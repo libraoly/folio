@@ -1,0 +1,73 @@
+version: '3'
+
+vars:
+  APP_NAME: "folio"
+  BIN_DIR: "bin"
+  PACKAGE_MANAGER: "pnpm"
+  VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
+  # Target OS for build/package/run. Defaults to the host OS, and is overridden
+  # by `wails3 build GOOS=...` (or the GOOS env var) for cross-compilation. The
+  # tasks below dispatch to the matching platform Taskfile via this variable.
+  GOOS: '{{.GOOS | default OS}}'
+
+includes:
+  common: ./build/Taskfile.yml
+  windows: ./build/windows/Taskfile.yml
+  darwin: ./build/darwin/Taskfile.yml
+  linux: ./build/linux/Taskfile.yml
+
+tasks:
+  build:
+    summary: Builds the application
+    cmds:
+      - task: "{{.GOOS}}:build"
+
+  package:
+    summary: Packages a production build of the application
+    cmds:
+      - task: "{{.GOOS}}:package"
+
+  run:
+    summary: Runs the application
+    cmds:
+      - task: "{{.GOOS}}:run"
+
+  dev:
+    summary: Runs the application in development mode
+    cmds:
+      - wails3 dev -config ./build/config.yml -port {{.VITE_PORT}}
+
+  install:msix:tools:
+    summary: Installs tools required for Windows MSIX packaging
+    cmds:
+      - task: windows:install:msix:tools
+
+  build:server:
+    summary: Builds the public read-only HTTP server
+    cmds:
+      - go build -trimpath -buildvcs=false -ldflags="-w -s" -o "{{.BIN_DIR}}/folio-server{{exeExt}}" ./cmd/folio-server
+    env:
+      CGO_ENABLED: "0"
+
+  run:server:
+    summary: Builds and runs the public read-only HTTP server
+    deps:
+      - task: build:server
+    cmds:
+      - '"./{{.BIN_DIR}}/folio-server{{exeExt}}"'
+
+  check:
+    summary: Runs frontend typecheck, go vet, and dependency boundary checks
+    cmds:
+      - pnpm --dir frontend run typecheck
+      - go vet ./...
+      - |
+        go list -deps ./cmd/folio-server | awk '
+          /wailsapp|folio\/frontend/ { print > "/dev/stderr"; bad=1 }
+          END {
+            if (bad) {
+              print "folio-server must not depend on Wails or frontend code" > "/dev/stderr"
+              exit 1
+            }
+          }
+        '

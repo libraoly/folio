@@ -1,0 +1,24 @@
+{
+  "name": "folio-frontend",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "prepare": "panda codegen",
+    "dev": "vite",
+    "build": "vite build --mode production",
+    "build:dev": "vite build --minify false --mode development",
+    "typecheck": "panda codegen && tsc --noEmit"
+  },
+  "dependencies": {
+    "@wailsio/runtime": "3.1.0",
+    "solid-js": "^1.9.20"
+  },
+  "devDependencies": {
+    "@pandacss/dev": "^2.6.0",
+    "@pandacss/preset-base": "^2.6.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.2.4",
+    "vite-plugin-solid": "^2.11.17"
+  }
+}

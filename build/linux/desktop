@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=Folio
+Comment=Local-first media manager and gallery publisher
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/folio %u
+Terminal=false
+Type=Application
+Icon=folio
+Categories=Utility;
+StartupWMClass=folio
+
+ 
