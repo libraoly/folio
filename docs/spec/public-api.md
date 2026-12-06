@@ -1,5 +1,8 @@
 # Public HTTP API Contract (`folio-server`)
 
+> **Status: Deferred (S7+)**
+> Current development focuses on the `folio` desktop application (S1–S6 in [docs/roadmap.md](../roadmap.md)). This specification is retained as the reference contract for future `folio-server` work. When publishing resumes, each `folio-server` instance will target a single library directory (or a published static snapshot directory, see [docs/ideas.md](../ideas.md)), and publishing columns on `collections` will be added via a forward SQLite migration.
+
 `cmd/folio-server` exposes a read-only JSON REST API and static WebP derivative endpoints for external consumers (personal websites, portfolios, blogs, static site generators, and custom clients).
 
 ---
