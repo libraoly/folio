@@ -1,5 +1,15 @@
 # Agent Instructions
 
+## Core Principles
+
+- Do not preserve backward compatibility. Remove obsolete paths instead of adding compatibility layers, fallbacks, or migrations.
+- Choose the simplest implementation that fully meets the current requirements. Avoid speculative abstractions, configuration, and indirection.
+- Grow the system in layers. Start from the smallest version that works end to end, and add each new capability on top of a product that already works. Never trade a working product for unfinished complexity.
+- Keep components modular and concerns clearly separated.
+- Prefer established, well-maintained libraries when they reduce overall complexity or improve reliability. Do not reimplement common functionality without a clear reason.
+- Lean on the dependencies already in the project before writing your own implementation or adding packages. Do not assume a library lacks a capability without checking its documentation and types.
+- Make architectural decisions for the long term. Do not accept a stopgap that only works for now and is meant to be replaced later.
+
 ## Docs Map
 
 Each contract has a single source of truth. Read the relevant document before changing behavior, and update it when a contract changes.
@@ -47,22 +57,26 @@ build/                 Wails build assets and platform Taskfiles
 - **`CGO_ENABLED=0`** for every Go binary. Desktop builds use the Wails `purego` tag. Never add a dependency that requires cgo.
 - **Generated code is read-only**: never edit `frontend/bindings/`, `frontend/styled-system/`, or `sqlc` generated files.
 - **Strict design tokens**: frontend styles use Panda tokens from `frontend/panda.config.ts` only (`strictTokens: true`). No raw colors, sizes, or spacing.
-- **Forward-only SQL migrations**: never modify committed `00N_*.sql` files; add a new numbered migration instead.
-- **No dead paths**: remove obsolete code instead of keeping compatibility layers or silent fallbacks.
+- **Forward-only SQLite migrations**: SQLite schema changes use numbered `00N_*.sql` migrations so user curation data persists; never modify committed migration files.
 
-## Guardrails
+## Ask First
 
-- **Ask First**:
-  - Before adding a Go or npm dependency (confirm `CGO_ENABLED=0`, license compatibility, and why existing deps do not suffice; `frontend/.npmrc` enforces `minimum-release-age=10080`).
-  - Before adding or modifying database migrations.
-- **Always**:
-  - Verify APIs of Wails v3, SolidJS, Ark UI, and Panda CSS via `go doc` or `frontend/node_modules` instead of guessing.
-  - Regenerate Wails bindings after changing exposed Go methods and re-run `sqlc generate` after SQL changes.
-  - Run `wails3 task check` and `CGO_ENABLED=0 go test -tags purego ./...` after code changes and report exact results.
-- **Never**:
-  - Use empty `catch` blocks or ignore Go errors (`_ = ...` on writes/closes without justification).
-  - Create `internal/common`, `internal/util`, or `internal/core`.
-- **Style**:
-  - Touch only what the task requires; prefer the simplest implementation that meets current requirements.
-  - Comments explain why, not what.
-  - Write documentation in plain, restrained engineering prose without marketing/corporate buzzwords or casual filler.
+- Adding any Go or npm dependency (confirm `CGO_ENABLED=0`, license compatibility, and why existing deps do not suffice; `frontend/.npmrc` enforces `minimum-release-age=10080`).
+- Adding or modifying database migrations.
+
+## Always
+
+- Verify APIs of Wails v3, SolidJS, Ark UI, and Panda CSS via `go doc` or `frontend/node_modules` instead of guessing.
+- Regenerate Wails bindings after changing exposed Go methods and re-run `sqlc generate` after SQL changes.
+- Run `wails3 task check` and `CGO_ENABLED=0 go test -tags purego ./...` after code changes and report exact results.
+
+## Never
+
+- Use empty `catch` blocks or ignore Go errors (`_ = ...` on writes/closes without justification).
+- Create `internal/common`, `internal/util`, or `internal/core`.
+
+## Style
+
+- Touch only what the task requires.
+- Comments explain why, not what.
+- Write documentation in plain, restrained engineering prose without marketing/corporate buzzwords or casual filler.
