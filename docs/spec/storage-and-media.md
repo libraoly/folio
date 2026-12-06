@@ -1,29 +1,40 @@
-# Storage, Scanning & Media Pipeline Contract
+# Storage, Scanning, Media & Export Contract
 
-This specification defines the `~/.folio` directory layout, Lightroom-style scanner state machine, `internal/media` boundaries, and derivative lifecycle rules.
+This specification is the single source of truth for the multi-library directory layout, scanner state machine, `internal/media` platform boundaries, local preview caching, and pure-Go export, watermark, and EXIF frame rendering.
 
 ---
 
-## 1. Data Directory (`~/.folio`)
+## 1. Multi-Library Directory Layout
 
+Folio supports multiple independent libraries (similar to Lightroom Catalogs or Eagle libraries). Each library stores its own SQLite database and image caches, while global application state tracks registered libraries.
+
+### Global App Directory (`~/.folio`)
 - **Default path**: `filepath.Join(os.UserHomeDir(), ".folio")`.
-- **Overrides**: `--data-dir <path>` CLI flag takes precedence over `FOLIO_DATA_DIR` environment variable.
-- **Local filesystem check**: On startup, detect and reject/warn if `<dataDir>` sits on SMB, NFS, or cloud-synced storage (SQLite WAL requires local `mmap`/`fcntl` locks).
+- **Overrides**: `--data-dir <path>` CLI flag takes precedence over the `FOLIO_DATA_DIR` environment variable.
 
-### Directory Layout
 ```text
 ~/.folio/
-  config.json         # server listen addr, CORS origins, thumbnail cache cap, settings
-  library.db          # SQLite database (+ library.db-wal, library.db-shm)
-  thumbs/             # desktop HiDPI grid thumbnails & cached high-res previews (excluded from Time Machine)
-  derivatives/        # public metadata-stripped sRGB WebP files (excluded from Time Machine by default)
-    <uuid[:2]>/<uuid>/<rev>/{sm,md,lg}.webp
+  config.json             # global settings, registered/recent libraries list, active library path
+  libraries/
+    default/              # auto-created default library on first launch
 ```
 
-### macOS Time Machine & Cache Policy
-- **Time Machine exclusion**: When creating `thumbs/` (and `derivatives/` unless user opts into backing up derivatives), `folio` applies a non-root macOS Time Machine exclusion (`tmutil addexclusion` without `-p`, or `com.apple.metadata:com_apple_backup_excludeItem` xattr via `golang.org/x/sys/unix.Setxattr`).
-- **Thumbnail eviction**: Because `~/.folio/thumbs/` is not auto-purged by macOS under disk pressure, `folio` enforces a configurable disk cap (LRU eviction by last access/mtime) plus a manual cache-clear action. Missing thumbnails regenerate asynchronously on demand from original files.
-- **Derivatives sharing across collections**: Storing derivatives under `<uuid[:2]>/<uuid>/<rev>/` prevents duplicating WebP files when one asset belongs to multiple published collections; SQLite still verifies `(token, uuid, rev)` on every `folio-server` request.
+### Library Directory (`<libraryDir>`)
+Users may create or open libraries under `~/.folio/libraries/` or at any chosen local directory path.
+
+```text
+<libraryDir>/
+  library.json            # library metadata (uuid, display name, format version)
+  library.db              # SQLite database (+ library.db-wal, library.db-shm)
+  thumbs/                 # local HiDPI grid thumbnails and cached Lightbox sRGB previews
+  derivatives/            # [Deferred S7+] public metadata-stripped sRGB WebP files
+```
+
+### Switching Libraries & Filesystem Policy
+- **Switching**: When switching active libraries, `folio` cancels active scan and thumbnail workers for the current library, closes its SQLite pool, and opens the target `<libraryDir>`.
+- **Local filesystem advisory**: On startup or library open, check whether `~/.folio` or `<libraryDir>` resides on SMB, NFS, or cloud-synced storage (such as iCloud Drive). Display a non-blocking warning in UI and logs without refusing startup.
+- **macOS Time Machine exclusion**: When creating `thumbs/` (and future default `derivatives/`), `folio` applies a non-root macOS Time Machine exclusion (`tmutil addexclusion` without `-p`, or `com.apple.metadata:com_apple_backup_excludeItem` xattr via `golang.org/x/sys/unix.Setxattr`). Database backup policy belongs to the user (see [docs/product.md](../product.md)).
+- **Thumbnail cache eviction**: Enforce a configurable disk cap on `<libraryDir>/thumbs/` (LRU eviction by access/mtime) plus a manual cache-clear action. Missing thumbnails regenerate on demand from original files.
 
 ---
 
@@ -31,54 +42,86 @@ This specification defines the `~/.folio` directory layout, Lightroom-style scan
 
 ### Core Rules
 - **Non-destructive guarantee**: Never modify, move, rename, or delete original files.
-- **Separate RAW & JPEG assets**: `DSC0001.ARW` and `DSC0001.JPG` are indexed as two independent `assets` rows (`1:1` per physical file).
-- **Default ignore list**: Skip `.DS_Store`, `._*` (AppleDouble), `.Trashes`, `.Spotlight-V100`, `.fseventsd`, `@eaDir`, `Thumbs.db`, `.git`, and all symlinks (prevents directory traversal loops).
+- **Separate RAW & JPEG assets**: `DSC0001.ARW` and `DSC0001.JPG` are indexed as two independent rows (`1:1` per physical file).
+- **Canonical ignore list** (single source of truth): skip `.DS_Store`, `._*` (AppleDouble), `.Trashes`, `.Spotlight-V100`, `.fseventsd`, `@eaDir`, `Thumbs.db`, `.git`, and all symlinks by default.
 - **Identity fingerprint (`xxhash`)**: `xxHash64` computed over head 64KB + tail 64KB + 8-byte little-endian file size (for files ≤ 128KB, hash full file + size).
 
-### Scan Transitions (Lightroom Model)
+### Root & Recovery Guards
+- **No nested or overlapping roots**: Reject adding a root path that is identical to, an ancestor of, or a descendant of an existing root in the same library.
+- **Relocate root**: Provide an explicit action to update `roots.abs_path` when an external drive remounts at a different path (for example `/Volumes/Photos` → `/Volumes/Photos 1`), preserving all assets and curation metadata.
+- **Rebind missing asset**: Provide an explicit action to rebind a `missing` asset to a new file path when a file was both moved and re-exported between scans (which changes `xxhash`).
+- **Remove root confirmation**: Removing a root cascades to delete its `assets`, tags links, and collection entries. The UI must present a clear confirmation prompt stating that library metadata for that folder will be deleted (while original files on disk remain untouched).
+
+### Two-Phase Scan Transitions (Lightroom Model)
 1. **Root availability check**:
-   - If `roots.abs_path` does not exist or fails `stat` (external drive unplugged / permission revoked), mark `roots.status = 'offline'`, **abort missing sweep**, and keep all `assets`, metadata, and `derivatives/` intact.
+   - If `roots.abs_path` does not exist or fails `stat` (external drive unplugged or permission revoked), mark `roots.status = 'offline'`, abort the missing sweep, and keep all indexed records and caches intact.
    - Otherwise mark `roots.status = 'online'`.
-2. **Walk `online` root**:
-   - `(root_id, rel_path)` exists in DB with matching `size_bytes` and `mtime_ns` → ensure `status = 'online'`, clear `missing_since`, done.
-   - `(root_id, rel_path)` exists in DB with changed `size_bytes` or `mtime_ns` → recompute `xxhash`:
-     - `xxhash` unchanged → update `mtime_ns` only (no `rev` bump).
-     - `xxhash` changed → **In-place edit / re-export**: update `size_bytes`, `mtime_ns`, `xxhash`, EXIF, dimensions, `thumbhash`; preserve `uuid` and curation metadata; increment `rev`; regenerate local thumb and any active public derivatives.
-3. **Missing sweep** (only for `online` root after full walk completes without I/O errors):
-   - Any DB asset under `root_id` with `status = 'online'` not visited during this walk → set `status = 'missing'`, `missing_since = now`. Never auto-delete from DB or delete published derivatives.
-4. **New path resolution** (`(root_id, rel_path)` not in DB):
-   - Compute `xxhash` and query `assets` where `xxhash = ? AND status = 'missing'`.
-   - If a matching `missing` asset exists (prefer same `root_id`, then same `filename` if multiple): **Move / Rename** → update `(root_id, rel_path, filename, mtime_ns)`, restore `status = 'online'`, `missing_since = NULL`, preserving `uuid`, `rev`, curation metadata, and derivatives.
-   - If `xxhash` only matches already-`online` assets (or matches none): insert a **new asset** with a fresh `uuid` (never hijack an existing `online` path).
+2. **Walk `online` root (collect before mutating missing state)**:
+   - Visit all non-ignored supported image files under `roots.abs_path`, tracking visited `rel_path` entries and collecting any unseen `(root_id, rel_path)` candidates.
+   - For an existing `(root_id, rel_path)` with matching `size_bytes` and `mtime_ns`: ensure `status = 'online'`, clear `missing_since`.
+   - For an existing `(root_id, rel_path)` with changed `size_bytes` or `mtime_ns`, recompute `xxhash`:
+     - `xxhash` unchanged: update `mtime_ns` only (no `rev` bump).
+     - `xxhash` changed (in-place edit / re-export): update `size_bytes`, `mtime_ns`, `xxhash`, `width`, `height`, `orientation`, `thumbhash`, and extracted `asset_exif` (preserving `uuid`, curation metadata, tags, collections, and `asset_exif_overrides`); recompute effective `assets.captured_at`; increment `rev`; invalidate cached local thumbnail and preview.
+3. **Missing sweep (must run before new-path resolution, only if walk completed without I/O errors)**:
+   - Inside a `BEGIN IMMEDIATE` transaction, mark every `online` DB asset under `root_id` not visited during Step 2 as `status = 'missing'`, `missing_since = now`. Never auto-delete missing records.
+4. **New path resolution (same transaction, strictly after Step 3)**:
+   - For each new `(root_id, rel_path)` collected in Step 2, compute `xxhash` and query `assets` where `xxhash = ? AND status = 'missing'`.
+   - If matching `missing` rows exist, select deterministically by `same root_id DESC, same filename DESC, missing_since DESC, id ASC` and relink: update `(root_id, rel_path, filename, mtime_ns)`, restore `status = 'online'`, clear `missing_since`, preserving `uuid`, `rev`, metadata, tags, and collections.
+   - If `xxhash` only matches already-`online` rows or matches none, insert a new asset with a fresh `uuid`.
 
 ---
 
 ## 3. Media Pipeline (`internal/media`, `CGO_ENABLED=0`)
 
+Core application logic (scanning, SQLite, tags, collections, export orchestration, watermark and EXIF frame layout/compositing) is pure Go and platform-agnostic. Only image reading, metadata extraction, and image encoding sit behind `internal/media` interfaces.
+
 ### Interface Boundaries
-Keep decoding/metadata isolated behind platform-neutral Go interfaces so `darwin` uses native acceleration while `!darwin` stays buildable:
-- `MetadataReader`: extracts normalized EXIF fields (`make`, `model`, `lens`, focal length, aperture, shutter, ISO, GPS, serials, capture time, orientation, color space).
-- `ImageDecoder`: decodes and downscales source media into an sRGB `image.Image` respecting EXIF orientation + `orientation_override`.
-- `WebPEncoder`: encodes sRGB `image.Image` to metadata-stripped WebP bytes (`gen2brain/webp` via `wazero`).
+- **`MetadataReader`**: extracts normalized EXIF and XMP fields (`make`, `model`, `lens_model`, focal length, aperture, shutter speed, ISO, exposure bias, `DateTimeOriginal`, GPS, serials, orientation, color space) across JPEG, PNG (`eXIf` and `iTXt` XMP chunks), HEIC, WebP, TIFF, and RAW containers.
+- **`ImageDecoder`**: decodes and optionally downscales a source file into an sRGB `image.Image` with source EXIF orientation applied and source color profiles (Display P3 `nclx`/ICC, AdobeRGB, ProPhoto RGB, 16-bit PNG, HDR Gain Map HEIC) mapped to sRGB.
+- **`ImageEncoder`**:
+  - `SupportedFormats() []Format` declares which output formats the current platform backend can encode.
+  - `Encode(img image.Image, opts EncodeOptions) ([]byte, error)` encodes an sRGB `image.Image` with all file metadata stripped.
 
-### `darwin` Native Implementation (`ebitengine/purego` → `ImageIO` + `CoreGraphics`)
-- Supported inputs: `JPEG`, `PNG`, `WebP`, `HEIC` (including 10-bit & Apple HDR Gain Map), camera `RAW` (`CR3`, `RAF`, `ARW`, `NEF`, `DNG`, `CR2`, etc. supported by macOS `ImageIO`).
-- Pipeline:
-  1. Load file via `CGImageSourceCreateWithURL` / `CGImageSourceCreateWithData` (`kCGImageSourceShouldCache = false`).
-  2. Extract properties via `CGImageSourceCopyPropertiesAtIndex`.
-  3. Generate downsampled `CGImage` via `CGImageSourceCreateThumbnailAtIndex` with `kCGImageSourceCreateThumbnailFromImageAlways = true`, `kCGImageSourceCreateThumbnailWithTransform = true`, and target long-edge max pixel size.
-  4. Draw into `CGBitmapContextCreate` backed by `CGColorSpaceCreateWithName(kCGColorSpaceSRGB)` to guarantee Display P3 (`nclx` + ICC) and AdobeRGB gamut mapping into sRGB.
-  5. Apply non-destructive `orientation_override` (if set) before encoding.
-  6. Pass sRGB pixel buffer to `gen2brain/webp` (`wazero` bounded worker pool with `sync.Pool` byte buffers) — converting premultiplied RGBA to straight alpha when source has alpha, or using `kCGImageAlphaNoneSkipLast` for opaque photographs.
+### `darwin` Native Implementation (`//go:build darwin`, first milestone backend)
+- Uses `ebitengine/purego` calling macOS `ImageIO` (`CGImageSource` / `CGImageDestination`) and `CoreGraphics` (`CGBitmapContextCreate` with `kCGColorSpaceSRGB`).
+- **Supported decode inputs**: `PNG` (including 16-bit wide-gamut LR/PS exports), `JPEG`, `WebP`, `HEIC` (including 10-bit and Apple HDR Gain Map), `TIFF`, and macOS-supported camera `RAW` (`CR3`, `RAF`, `ARW`, `NEF`, `DNG`, `CR2`).
+- **Decode pipeline**:
+  1. Open source via `CGImageSourceCreateWithURL` (`kCGImageSourceShouldCache = false`).
+  2. Read EXIF and XMP properties via `CGImageSourceCopyPropertiesAtIndex`.
+  3. Decode/downsample via `CGImageSourceCreateThumbnailAtIndex` (`kCGImageSourceCreateThumbnailFromImageAlways = true`, `kCGImageSourceCreateThumbnailWithTransform = true`) for thumbnails/previews, or full-resolution decode for export.
+  4. Render into `CGBitmapContextCreate` with `kCGColorSpaceSRGB` to guarantee accurate sRGB gamut conversion; convert premultiplied alpha to straight alpha when the source has transparency, or use `kCGImageAlphaNoneSkipLast` for opaque images.
+- **Supported encode outputs**: `jpeg`, `png`, and `heic` natively via `CGImageDestination`; `webp` via cross-platform `gen2brain/webp` (introduced in S5).
 
-### Derivative Tiers & Garbage Collection
-- **Local grid thumbnails (`thumbs/`)**: ~`800px` long edge, sRGB, generated on ingest/edit.
-- **Lightbox high-res preview**: JPEG/PNG/WebP stream originals via Wails `AssetOptions.Middleware` (`http.ServeContent`); HEIC/RAW stream cached sRGB high-res previews (~`2560px` long edge) from `thumbs/`.
-- **Public derivatives (`derivatives/`)**: generated **only** for assets belonging to at least one `unlisted` or `public` collection, in fixed long-edge WebP tiers:
-  - `sm`: `800px`
-  - `md`: `1600px`
-  - `lg`: `2560px`
-  - Never upscale above the source's natural long-edge resolution (cap target size to source dimensions while keeping tier key `sm`/`md`/`lg` or omitting tiers larger than source if configured—record exact upscaling policy during Slice 3).
-- **Garbage Collection**:
-  - Delete `derivatives/<uuid[:2]>/<uuid>/<rev>/` only when `(uuid, rev)` is no longer referenced by any asset in a `public` or `unlisted` collection (including superseded `< oldRev`).
-  - **Never** delete derivatives for `offline` roots or `missing` assets that remain inside a published collection.
+### Non-macOS Buildability (`!darwin`)
+- Compiles cleanly behind the same `internal/media` interfaces without cgo. Baseline pure-Go encoding supports `jpeg`, `png`, and (from S5) `webp`. Full non-macOS decoding parity (RAW/HEIC/ICC) is documented as future work in [docs/technology.md](../technology.md) and [docs/ideas.md](../ideas.md).
+
+### Local Thumbnail & Lightbox Preview Cache (`thumbs/`)
+- **On-disk format (S1–S4 zero-WASM)**: Store local cached thumbnails and Lightbox previews as native **JPEG** (or native **PNG** when the source image contains an alpha channel). This keeps S1–S4 free of `gen2brain/webp` (`wazero` WASM) overhead; `gen2brain/webp` enters only in S5 for WebP export.
+- **Grid thumbnails**: ~`800px` long edge, sRGB, generated by a bounded worker pool on ingest or in-place update.
+- **Lightbox previews**: ~`2560px` long edge, sRGB cached previews for PNG (such as 30–100MB 16-bit wide-gamut LR/PS exports), HEIC, RAW, TIFF, or oversized/non-sRGB images. Streamed to the frontend via Wails `AssetOptions.Middleware` using `http.ServeContent` (`Range`, `ETag`, and path-jail validation).
+- **Placeholders**: Pure-Go ThumbHash computed during ingest and stored base64-encoded in SQLite.
+
+---
+
+## 4. Export, Watermark & EXIF Frame Pipeline (S5–S6)
+
+Export orchestration, resizing, filename templating, watermark compositing, and EXIF border frame rendering run in pure Go across all platforms. Originals are never modified.
+
+### Multi-Format Export (S5)
+- **Targets**: Export a single asset, a multi-selection, or an entire collection to a user-chosen destination directory.
+- **Options**: Output format (from `ImageEncoder.SupportedFormats()`: `jpeg`, `png`, `heic` on macOS, `webp`), optional max long-edge dimension (never upscale above source dimensions), encoder quality (where applicable), and filename template.
+- **Metadata policy**: Exported files strip **all** file metadata (EXIF, XMP, GPS, device serials) by default across all four formats so output behavior and privacy guarantees are identical across JPEG, PNG, HEIC, and WebP.
+
+### Watermarks & EXIF Photo Frames (S6)
+- **Text & PNG logo watermarks**: Sized as a percentage of the image short edge (keeping proportions consistent across portrait/landscape and varying export sizes), positioned on a 9-grid anchor with configurable margin and opacity.
+- **EXIF shooting-parameter frames**: Built-in border frame layouts rendering effective shooting metadata resolved through `asset_exif_overrides` → `asset_exif` (camera make/model, lens, focal length, aperture, shutter speed, ISO, capture date). Any field that is missing or explicitly cleared in `asset_exif_overrides.cleared_fields` is omitted without leaving blank labels or broken separators.
+- **Preview parity**: The export dialog renders a live preview matching the final full-resolution composited output.
+
+---
+
+## 5. Deferred: Public Derivatives (`S7+`)
+
+> **Status: Deferred** — Retained for future `folio-server` work (see [docs/spec/public-api.md](public-api.md) and [docs/ideas.md](../ideas.md)).
+
+- Stored under `<libraryDir>/derivatives/<uuid[:2]>/<uuid>/<rev>/{sm,md,lg}.webp` (`sm: 800px`, `md: 1600px`, `lg: 2560px`, sRGB, metadata stripped, never upscaled).
+- Generated only for assets in published collections; garbage-collected only when `(uuid, rev)` is no longer referenced by any published collection, preserving derivatives for `offline` roots and `missing` assets.
