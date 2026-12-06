@@ -1,106 +1,132 @@
 # Roadmap
 
-Folio grows in layered, runnable milestones. Each slice ends in a working product before the next layer begins.
+Folio grows in thin, independently usable vertical slices. Every slice ends in a runnable desktop application before the next layer begins. Deferred ideas outside S1–S6 live in [docs/ideas.md](ideas.md).
 
 ## Current Status
 
 | Field | State |
 | :--- | :--- |
-| **Active Stage** | **Milestone 0 Complete → Starting Slice 1** |
-| **Next Immediate Work** | Commit docs & `docs/spec/` baseline → `001_init.sql` + `sqlc` → `internal/media` `darwin` `purego` `ImageIO` + `gen2brain/webp` spike |
-| **Last Updated** | 2026-11-29 |
+| **Active Stage** | **Milestone 0 & Documentation Restructure Complete → Ready for S1** |
+| **Next Immediate Work** | Confirm S1 dependencies (`sqlc`, `golangci-lint`, `vitest`) → `001_init.sql` + multi-library init → `darwin` `purego` `ImageIO` spike |
+| **Last Updated** | 2026-12-07 |
 
 ---
 
 ## Milestone 0: Scaffold (Completed)
 
 - [x] Wails v3 + SolidJS + Panda CSS (`strictTokens: true`, neutral palette) desktop shell in `cmd/folio` and `frontend/`
-- [x] Minimal read-only HTTP server in `cmd/folio-server` with `/healthz` and graceful shutdown
-- [x] Cross-platform Taskfiles (`Taskfile.yml`, `build/`) and boundary check (`wails3 task check`) ensuring `folio-server` never imports Wails or frontend code
+- [x] Minimal read-only HTTP server scaffold in `cmd/folio-server` with `/healthz` and graceful shutdown
+- [x] Cross-platform Taskfiles (`Taskfile.yml`, `build/`) and boundary check (`wails3 task check`)
 
 ---
 
-## Slice 1: Local Indexer, Media Pipeline & High-Quality Viewer
+## S1: Add Folders & Browse
 
-**Goal**: Index local or external photo folders safely into SQLite and browse them in a crisp HiDPI justified virtual grid and Lightbox.
+**Goal**: Open or switch independent libraries, index local or external photo folders safely into SQLite, and browse them in a crisp HiDPI justified virtual grid.
 
 ### Deliverables
-- **Engineering Baseline & Contracts**
-  - [ ] Install and configure `sqlc` (`sqlc.yaml`) and `golangci-lint` (`.golangci.yml`).
-  - [ ] Expand `Taskfile.yml` `check` target to enforce `CGO_ENABLED=0 go vet -tags purego ./...` and `CGO_ENABLED=0 go test -tags purego ./...` alongside `typecheck` and `folio-server` boundary checks.
-  - [ ] Add `vitest` to `frontend/` for pure-TS justified layout and query-builder tests.
-- **Database & Migrations (`internal/store`)**
-  - [ ] Implement `~/.folio` data-dir resolver (`--data-dir` / `FOLIO_DATA_DIR`), local-FS check, and macOS Time Machine exclusion for `thumbs/` (and default `derivatives/`).
-  - [ ] Implement `PRAGMA user_version` forward migration runner + embedded `001_init.sql` matching [docs/spec/database.md](spec/database.md).
-  - [ ] Core tables: `roots`, `assets`, `asset_exif`, `fts_assets` (external content + sync triggers), plus `sqlc` repository layer.
-- **Scanner & Identity (`internal/library`)**
-  - [ ] Add/remove watched root folders; mark unreachable/unmounted external drives `offline` without losing records or published derivatives.
-  - [ ] Index RAW and same-name JPEG as separate independent assets with `format`/`mime` metadata.
-  - [ ] Implement Lightroom-style state machine (`online` / `missing` / `offline`), incremental `size + mtime` fast path, `xxhash` (head 64KB + tail 64KB + size) move matching strictly against `missing` assets, and in-place overwrite handling (preserve `uuid`, bump `rev`).
-  - [ ] Skip symlinks by default and ignore system junk (`.DS_Store`, `._*`, `.Trashes`, `.Spotlight-V100`, `.fseventsd`, `Thumbs.db`).
-- **Media & Color Pipeline (`internal/media`)**
-  - [ ] **Slice 1 Spike**: Build fixture corpus (Display P3 HEIC, HDR Gain Map HEIC, AdobeRGB JPEG, Orientation `1–8`, Canon `CR3`, Fujifilm `RAF`, Sony `ARW`, Nikon `NEF`, `DNG`, GPS/serial EXIF samples) and benchmark `darwin` `purego` `ImageIO`/`CoreGraphics` sRGB decode + `gen2brain/webp` throughput and peak RSS. Record findings in [docs/technology.md](technology.md).
-  - [ ] Bounded worker pool generating ~`800px` HiDPI sRGB local grid thumbnails (`thumbs/`), high-res Lightbox previews (HEIC/RAW), and pure-Go ThumbHash placeholders; keep `!darwin` buildable behind the `internal/media` interfaces.
-  - [ ] Enforce configurable thumbnail cache size cap / LRU cleanup and manual purge.
-- **Desktop UI — Browse & Inspect (`frontend/`)**
-  - [ ] Wails `AssetOptions.Middleware` streaming local grid thumbs and Lightbox originals/previews via `http.ServeContent` (Range + ETag + path-jail check).
-  - [ ] Complete `panda.config.ts` `sizes` and `zIndex` tokens; build sidebar (`All Photos`, `Folders`, offline root badge, missing asset indicator).
-  - [ ] Pure-TS aspect-preserving justified virtual grid with density slider, format badges (`RAW` / `JPEG` / `HEIC`), and smooth ThumbHash transitions.
-  - [ ] Lightbox / Loupe view with arrow navigation, logical non-destructive orientation override, and initial EXIF readout.
+- **Engineering Baseline**
+  - [ ] Install and configure `sqlc` (`sqlc.yaml`), `golangci-lint` (`.golangci.yml`), and frontend `vitest` (ask before adding dependencies).
+  - [ ] Expand `Taskfile.yml` `check` target to run `CGO_ENABLED=0 go vet -tags purego ./...`, `CGO_ENABLED=0 go test -tags purego ./...`, frontend typecheck, and `folio-server` boundary checks.
+- **Multi-Library Storage & Schema (`internal/store`, `internal/library`)**
+  - [ ] Implement `~/.folio/config.json` library registry, auto-created default library (`~/.folio/libraries/default/`), library create/open/switch lifecycle, non-blocking local-FS advisory warning, and macOS Time Machine exclusion on `<libraryDir>/thumbs/`.
+  - [ ] Implement `PRAGMA user_version` forward migration runner and embedded `001_init.sql` matching [docs/spec/database.md](spec/database.md).
+  - [ ] Implement root folder management (reject nested/overlapping roots, relocate root, rebind missing asset, confirmation before root removal) and the two-phase `xxhash` scanner state machine (`online` / `missing` / `offline` root).
+- **Media Pipeline & Local Thumbnails (`internal/media`)**
+  - [ ] **S1 Spike**: Test fixture corpus (16-bit Display P3 / AdobeRGB LR/PS PNGs, JPEG, HDR Gain Map HEIC, Orientation `1–8`, TIFF, and `CR3`/`RAF`/`ARW`/`NEF`/`DNG` samples) against `darwin` `purego` `ImageIO`/`CoreGraphics` sRGB decode + native JPEG/PNG thumbnail encode; record throughput and peak RSS in [docs/technology.md](technology.md).
+  - [ ] Bounded worker pool generating ~`800px` native JPEG (or PNG for alpha) grid thumbnails and pure-Go ThumbHash placeholders; keep `!darwin` buildable behind `internal/media` interfaces; enforce `thumbs/` LRU disk cap and manual purge.
+- **Desktop UI — Browse (`frontend/`)**
+  - [ ] Wails `AssetOptions.Middleware` streaming cached thumbnails via `http.ServeContent` (`Range`, `ETag`, path-jail check).
+  - [ ] Complete `panda.config.ts` `sizes` and `zIndex` tokens; build sidebar (`All Photos`, `Folders`, library switcher, offline root badge, missing asset indicator).
+  - [ ] Pure-TS aspect-preserving justified virtual grid with density slider, format badges (`PNG` / `JPEG` / `HEIC` / `RAW`), and ThumbHash transitions.
 
-**Done when**: You can point Folio at a real folder of mixed JPEG/HEIC/CR3/RAF/ARW photos (including an external SSD), unplug/replug the drive, overwrite or move a photo, and scroll thousands of photos smoothly at 60fps Retina sharpness with accurate sRGB color.
+**Done when**: You can create or switch libraries, add a real folder of LR/PS-exported PNGs alongside JPEG/HEIC/RAW photos (including on an external SSD), unplug/replug the drive, move or re-export a photo, and scroll thousands of photos smoothly at 60fps with accurate sRGB color.
 
 ---
 
-## Slice 2: Curation, Search & Collections
+## S2: Lightbox & Metadata Editing
 
-**Goal**: Turn the browser into a fast photography curation workspace for organizing collections and preparing publishable sets.
+**Goal**: Inspect photos in detail at high resolution, view and supplement EXIF shooting parameters, and edit core photo metadata.
 
 ### Deliverables
-- **Fast Curation & Batch Editing**
-  - [ ] Keyboard triage in grid & Lightbox: `1–5` ratings, `P` Pick / `X` Reject / `U` Unflag, `B` quick-add to active target collection, non-destructive `90°` rotate (`orientation_override`).
-  - [ ] Multi-select grid selection and batch actions (rate, tag, add/remove collection, relocate/purge `missing` entries).
-  - [ ] Inspector panel for `Title`, `Caption`, `Alt-text`, `Tags`, and sanitized EXIF summary.
-- **Search & Filtering**
-  - [ ] SQLite FTS5 search with Go-side query sanitization across filename, `title`, `caption`, `alt`, and `tags`.
-  - [ ] Multi-facet filter bar: folder/root, collection, file format (`RAW` / `JPEG` / `HEIC` / etc.), rating threshold, Pick/Reject state, tag, capture year.
-- **Virtual Collections & Command Registry**
-  - [ ] Schema migration (`002_collections.sql` if split from `001`) + CRUD for `collections` (`slug`, `share_token`, `description`, `cover_asset_id`).
+- **High-Res Lightbox Previews (`internal/media`, `frontend/`)**
+  - [ ] Generate and cache ~`2560px` sRGB Lightbox previews in `thumbs/` (native JPEG, or PNG when alpha is present) for large PNG, HEIC, RAW, TIFF, and non-sRGB files; stream via `AssetOptions.Middleware`.
+  - [ ] Lightbox view with keyboard navigation (arrow keys, Esc) and smooth transition from grid.
+- **Metadata & EXIF Overrides (`internal/store`, `frontend/`)**
+  - [ ] Inspector panel for `Title`, `Caption`, `Alt`, `1–5` ratings, and `Pick` / `Reject` / `Unflag` (`P`/`X`/`U` keyboard triage in grid and Lightbox).
+  - [ ] Display extracted EXIF/XMP shooting parameters (`asset_exif`) and support manual override or explicit field hiding in `asset_exif_overrides` (including `captured_at` sync to `assets.captured_at`), stored in SQLite only.
+
+**Done when**: You can open any 16-bit PNG or RAW photo in Lightbox without lag or color shift, inspect and fill in missing camera/lens/date parameters without touching the file, and rate or annotate photos quickly.
+
+---
+
+## S3: Flat Tags & CJK Search / Filtering
+
+**Goal**: Organize large finished-photo libraries with flat tags and locate any photo immediately using CJK/Latin substring search and multi-facet filters.
+
+### Deliverables
+- **Flat Tags & Batch Editing**
+  - [ ] CRUD for `tags` and `asset_tags` keeping `assets.tags_text` synchronized inside transactions.
+  - [ ] Multi-select in grid and batch actions (add/remove tags, rate, flag, relocate/purge `missing` entries).
+- **Search & Multi-Facet Filtering**
+  - [ ] SQLite FTS5 `trigram` search across `filename`, `title`, `caption`, `alt`, and `tags_text` with Go-side query sanitization and automatic `< 3` rune parameterized `LIKE` fallback for 1–2 character Chinese terms.
+  - [ ] Filter bar: root folder, format, rating threshold, pick/reject status, tag, and capture year.
+
+**Done when**: You can batch-tag a set of photos with Chinese and English tags and locate any subset immediately via short Chinese substrings and combined facet filters.
+
+---
+
+## S4: Share Curation & Collections
+
+**Goal**: Curate ordered collections of photos ready for batch export (and future web publishing).
+
+### Deliverables
+- **Collections (`internal/store`, `frontend/`)**
+  - [ ] CRUD for `collections` and `collection_items` (sidebar list, title, description, cover asset selection).
+  - [ ] Quick-add shortcut (`B`) to add selected photos to the active target collection.
   - [ ] Drag-and-drop manual item ordering inside a collection.
-  - [ ] Visibility modes (`private`, `unlisted`, `public`), `share_token` rotation, and per-collection DTO opt-in toggles (shooting metadata, GPS coordinates, device serials — all off by default).
-  - [ ] Command registry integration (`Cmd+K` palette, shortcuts, context menus).
+- **Command Registry**
+  - [ ] Unified command registry driving `Cmd+K` palette, keyboard shortcuts, and context menus.
 
-**Done when**: You can import a trip folder, filter/cull the top 20 shots with keyboard shortcuts, write captions/alt-text, arrange their order in a collection, and toggle visibility and metadata disclosure settings.
+**Done when**: You can group selected photos into named collections, arrange their display order, set covers, and switch between collections and folders from the sidebar or `Cmd+K`.
 
 ---
 
-## Slice 3: Public Derivatives & `folio-server` Headless API
+## S5: Multi-Format Export
 
-**Goal**: Pre-generate stripped WebP variants for published collections and serve them reliably to external sites, portfolios, blogs, or custom clients.
+**Goal**: Export single photos, multi-selections, or entire collections cleanly to JPEG, PNG, HEIC, or WebP with consistent sRGB color and stripped file metadata.
 
 ### Deliverables
-- **Derivative Pipeline (`internal/publish`)**
-  - [ ] Background derivative generator triggered when assets enter `unlisted` / `public` collections (and on in-place edits or `orientation_override` changes of published assets).
-  - [ ] Fixed sRGB metadata-stripped WebP tiers (`sm: 800px`, `md: 1600px`, `lg: 2560px`) stored under `~/.folio/derivatives/` via `gen2brain/webp`.
-  - [ ] Derivative garbage collection when an asset leaves all published collections or an `rev` is superseded (strictly preserving derivatives for `offline` roots).
-- **`folio-server` Public Endpoints (`cmd/folio-server`)**
-  - [ ] Read-only SQLite open (`mode=ro`, `query_only=1`, `busy_timeout=5000`, pooled connections); integration test verifying open succeeds while `folio` is closed and while `folio` writes concurrently.
-  - [ ] `GET /v1/collections`, `GET /v1/collections/{tokenOrSlug}`, and `GET /v1/assets/{token}/{uuid}/{rev}/{variant}.webp` matching [docs/spec/public-api.md](spec/public-api.md), including SQLite verification of `(token, uuid, rev)` before serving WebP files.
-  - [ ] Configurable CORS origin allowlist, `Cache-Control: public, max-age=31536000, immutable`, `ETag`, and `If-None-Match` (`304`).
-- **OS Service Management & Packaging**
-  - [ ] Integrate `github.com/kardianos/service` (`UserService: true` LaunchAgent on macOS, `systemd --user` on Linux, Windows service) with log redirection to `~/Library/Logs/Folio/` and automatic executable-path repair if `.app` moves.
-  - [ ] Package `folio-server` inside `build/darwin/Taskfile.yml` `.app` bundle and sign both binaries cleanly.
-  - [ ] Desktop settings & diagnostics panel: configure listen address, CORS origins, inspect service health, copy public collection URLs / `curl` commands, and preview sanitized JSON output.
+- **Pure-Go Export Pipeline (`internal/export`, `internal/media`)**
+  - [ ] Add `ImageEncoder` capability declaration (`SupportedFormats()`), macOS `ImageIO` JPEG/PNG/HEIC encoder, and introduce `gen2brain/webp` (`wazero` WASM in bounded worker pool) for cross-platform WebP encoding (ask before adding dependency; benchmark and record in [docs/technology.md](technology.md)).
+  - [ ] Export orchestrator supporting single asset, multi-selection, and entire collection targets; configurable max long-edge resize (never upscale), quality, and filename template; strip all file metadata across all four formats by default.
+- **Desktop Export UI (`frontend/`)**
+  - [ ] Export dialog exposing supported formats, sizing, quality, destination picker, filename pattern, and progress/cancellation feedback.
 
-**Done when (v1 Daily-Driver Release)**: External clients (sites, portfolios, blogs, or scripts) fetch collections and responsive `srcset` WebP images from `folio-server` over a Tunnel/CDN, keep working when the desktop app closes or external photo drives are unplugged, and reflect edited captions or re-exported photos cleanly.
+**Done when**: You can export a collection of 16-bit PNGs to JPEG, PNG, HEIC, or WebP in one batch with accurate sRGB color, zero leaked EXIF/GPS/serial metadata, and untouched originals.
 
 ---
 
-## Post-v1 (Deferred)
+## S6: Watermarks & EXIF Photo Frames
 
-- Full cross-platform pure-Go/WASM media pipeline parity (Route 2 `bep/imagemeta` + `kovidgoyal/imaging` + RAW preview extractors, or Route 3 `wazero` `rawler` / `exiftool-go`) for non-macOS hosts.
-- System tray residency and periodic background rescanning.
-- Video support via external `ffmpeg` (thumbnails, metadata stripping, public video streaming).
-- Smart / rule-based collections (e.g., auto-sync by rating + tag).
-- Static bundle export mode for zero-runtime SSG deployments.
-- Optional XMP sidecar interop (only if a concrete workflow requires it).
+**Goal**: Composite text/PNG logo watermarks and shooting-parameter border frames onto exported images with accurate live preview.
+
+### Deliverables
+- **Pure-Go Compositing Engine (`internal/export`)**
+  - [ ] Evaluate and add a `CGO_ENABLED=0` pure-Go OpenType/TrueType font and drawing library (ask before adding dependency; record choice in [docs/technology.md](technology.md)).
+  - [ ] Text watermark and PNG logo watermark: percentage-of-short-edge sizing, 9-grid anchor positioning, margin, and opacity.
+  - [ ] Built-in EXIF border frame templates rendering effective shooting metadata (`asset_exif_overrides` → `asset_exif`), cleanly omitting missing or user-cleared fields.
+- **Live Preview (`frontend/`)**
+  - [ ] Real-time watermark and EXIF frame preview inside the export dialog matching full-resolution export output.
+
+**Done when**: You can preview and batch-export photos with text watermarks, PNG logos, or shooting-parameter frames (including PNGs whose missing EXIF was manually filled in S2) with consistent layout across portrait, landscape, and resized exports.
+
+---
+
+## Deferred (S7+): Public Publishing & `folio-server`
+
+Retained for post-desktop milestones (see [docs/spec/public-api.md](spec/public-api.md) and [docs/ideas.md](ideas.md)):
+
+- Forward SQLite migration (`002_*.sql`) adding `collections` publishing columns (`slug`, `share_token`, `visibility`, `include_exif`, `include_gps`, `include_serial`).
+- Background sRGB WebP derivative pipeline (`internal/publish`) or atomic static snapshot publisher targeting a chosen library directory.
+- Read-only `cmd/folio-server` HTTP endpoints, CORS allowlist, immutable cache headers, and optional `kardianos/service` user-service lifecycle.

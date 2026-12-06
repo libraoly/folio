@@ -1,57 +1,65 @@
 # Technology Choices & Trade-offs
 
-This document records the technical stack decisions for Folio, the constraints driving them, Slice 1 verification targets, and documented alternative paths.
+This document records Folio's technical stack choices, constraints, slice verification targets, and documented alternatives.
 
 ## Hard Constraints
 
-- `CGO_ENABLED=0` for every binary (`folio` and `folio-server`), cross-compilable and reproducible without C toolchains.
+- `CGO_ENABLED=0` for every Go binary (`folio` and `folio-server`), using the Wails `purego` tag on desktop builds.
 - Single-binary desktop shell (`cmd/folio`) embedding `frontend/dist/`.
-- `cmd/folio-server` strictly isolated from Wails, frontend, scanning, media decoding/encoding, and DB write code (enforced by `wails3 task check`).
+- `cmd/folio-server` isolated from Wails, frontend, scanning, media, export, and DB write code (enforced by `wails3 task check`).
 
 ## Desktop Shell & Frontend
 
 | Layer | Choice | Rationale | Alternatives Rejected |
 | :--- | :--- | :--- | :--- |
-| Desktop Runtime | Wails v3 (`purego` tag) | Native OS webview with small binary footprint, pure-Go macOS bindings via `ebitengine/purego`, `AssetOptions.Middleware` + `http.ServeContent` for fast range-capable local image streaming. | Electron (heavy RAM/bundle), Tauri (adds Rust toolchain alongside Go server). |
-| UI Framework | SolidJS | Fine-grained reactivity fits high-frequency virtual grid scrolling, keyboard culling, and selection state without virtual-DOM diff overhead. | React (heavier re-render tuning on dense grids). |
-| Styling | Panda CSS (`strictTokens: true`) | Zero-runtime build-time CSS with compile-time token safety enforcing the neutral monochrome palette and explicit layout/layer tokens in `frontend/panda.config.ts`. | Tailwind / ad-hoc CSS (harder to enforce strict token discipline). |
-| UI Primitives | `@ark-ui/solid` (on demand) | Accessible headless primitives (dialogs, popovers, selects) styled with Panda tokens, added only when needed. | Custom ARIA widgets from scratch. |
-| Grid Virtualization | Pure-TS justified row layout + virtual window | Photography grids need aspect-ratio-preserving rows computed cheaply from SQLite `width`/`height` before images decode; pure-TS math is easily unit-tested with `vitest`. | Fixed-aspect square CSS grid (crops portrait/landscape framing). |
+| Desktop Runtime | Wails v3 (`purego` tag) | Native OS webview, small binary, pure-Go macOS bindings via `ebitengine/purego`, `AssetOptions.Middleware` + `http.ServeContent` for range-capable local preview streaming. | Electron (heavy RAM/bundle), Tauri (adds Rust toolchain alongside Go backend). |
+| UI Framework | SolidJS | Fine-grained reactivity suits dense virtual grids, keyboard curation, and selection updates without virtual-DOM diff overhead. | React (heavier re-render tuning on dense grids). |
+| Styling | Panda CSS (`strictTokens: true`) | Build-time CSS with compile-time token enforcement for the neutral palette and layout/layer tokens in `frontend/panda.config.ts`. | Tailwind / ad-hoc CSS (harder to enforce strict tokens). |
+| UI Primitives | `@ark-ui/solid` (on demand) | Accessible headless primitives (dialogs, popovers, selects) styled with Panda tokens, installed only when first needed. | Custom ARIA widgets from scratch. |
+| Grid Virtualization | Pure-TS justified row layout + virtual window | Preserves portrait/landscape aspect ratios from SQLite `width`/`height` before decoding; pure-TS math is unit-tested with `vitest`. | Square CSS grid (crops photo framing). |
 
 ## Storage & Search
 
 | Layer | Choice | Rationale | Notes |
 | :--- | :--- | :--- | :--- |
-| Data Directory | `~/.folio` (`--data-dir` / `FOLIO_DATA_DIR`) | Transparent, cross-platform location for CLI/service debugging without macOS `~/Library` nesting, `~/Documents` TCC prompts, or Windows `%AppData%\Roaming` sync. | Reject network/cloud-synced paths (SMB/NFS/iCloud); exclude `thumbs/` (and default `derivatives/`) from macOS Time Machine without root; cap `thumbs/` size. |
-| Database | `modernc.org/sqlite` (driver `"sqlite"`) | Pure-Go SQLite (`CGO_ENABLED=0`) with WAL mode, `mode=ro` reader support for `folio-server`, and built-in FTS5 support. | `mattn/go-sqlite3` (requires cgo). Set pragmas in DSN URI; writer uses `SetMaxOpenConns(1)` + `BEGIN IMMEDIATE`; `folio-server` requires dir write permission for `-shm` creation. |
-| Query Generation | `sqlc` + parameterized filter builder | `sqlc` ensures type-safe CRUD and schema verification; a small parameterized SQL builder + Go FTS5 sanitizer handles optional multi-facet filters safely. | Pure ORM (reflection overhead, opaque SQL). |
-| FTS5 Indexing | External content table (`content='assets'`) + SQLite triggers | Avoids duplicating text storage and keeps index synchronized atomically on insert/update/delete. | Independent duplicate FTS table (drift risk). |
-| Migrations | `PRAGMA user_version` + embedded `.sql` files | ~30 lines of Go with `embed.FS`, zero external dependencies, preserves `uuid`, `share_token`, and curation metadata across upgrades. | "Rebuild DB on schema change" (breaks external consumer URLs). |
+| Multi-Library Layout | `~/.folio/config.json` + per-library `<libraryDir>/` | Keeps global library registry separate from self-contained library directories (`library.db`, `thumbs/`, `library.json`) without adding `library_id` to every table. | Warns without blocking if opened on SMB/NFS/cloud-synced storage; see [docs/spec/storage-and-media.md](spec/storage-and-media.md). |
+| Database | `modernc.org/sqlite` (driver `"sqlite"`) | Pure-Go SQLite (`CGO_ENABLED=0`) with WAL mode and built-in FTS5 (including `trigram`). | `mattn/go-sqlite3` (requires cgo). See [docs/spec/database.md](spec/database.md) for DSN pragmas and pool rules. |
+| Queries | `sqlc` + parameterized filter builder | Type-safe generated CRUD plus a small parameterized SQL builder for optional multi-facet filters. | ORM (reflection overhead, opaque SQL). |
+| Full-Text Search | FTS5 external content (`tokenize='trigram'`) + `< 3` rune `LIKE` fallback | Built-in `trigram` supports CJK and Latin substring search with zero cgo; Go-side `< 3` rune fallback ensures 1–2 character Chinese terms match reliably. | `unicode61` (does not segment CJK text); cgo ICU/jieba tokenizers (violate `CGO_ENABLED=0`). |
+| Migrations | `PRAGMA user_version` + embedded `.sql` files | ~30 lines of Go using `embed.FS`, zero extra dependencies, forward-only upgrades preserving `uuid` and curation metadata. | Rebuilding DB on schema change (loses curation work). |
 
-## Media Pipeline (`CGO_ENABLED=0`)
+## Media, Preview & Export Pipeline (`CGO_ENABLED=0`)
 
-| Concern | Choice | Rationale | Verification Needed in Slice 1 |
+| Concern | Choice | Rationale | Verification Target |
 | :--- | :--- | :--- | :--- |
-| Decode, EXIF, Scaling & Color (macOS `darwin`) | `ebitengine/purego` → `ImageIO` (`CGImageSource`) + `CoreGraphics` (`CGBitmapContext` sRGB) | `ebitengine/purego` is already in `go.mod` with `CGO_ENABLED=0`. `ImageIO` natively decodes Canon `CR3`, Fujifilm `RAF`, Sony `ARW`, Nikon `NEF`, `DNG`, 10-bit/HDR Gain Map `HEIC`, JPEG/PNG/WebP, extracts EXIF, applies orientation, and converts Display P3 (`nclx` + ICC) / AdobeRGB to sRGB via `CoreGraphics`. | Benchmark throughput and RSS on 24MP–45MP HEIC and CR3/RAF/ARW/NEF fixtures; verify premultiplied alpha handling when feeding `gen2brain/webp`. |
-| Cross-Platform Interface (`!darwin`) | Build-tag isolated `internal/media` (`darwin` vs `!darwin`) | Keeps Windows and Linux buildable without stalling v1 on pure-Go RAW/Gain Map parsers; full non-macOS media parity can be plugged behind the same interface later. | Verify cross-compilation (`GOOS=linux`, `GOOS=windows`) passes cleanly in CI/checks. |
-| WebP Encoding (`CGO_ENABLED=0`) | `gen2brain/webp` (`wazero` WASM in bounded worker pool) | macOS `ImageIO` (`CGImageDestination`) supports decoding WebP but **cannot encode WebP**. `gen2brain/webp` runs deterministic sRGB WebP encoding with metadata stripped across all platforms (`sync.Pool` buffer reuse). | Benchmark 2560px WebP encode throughput and RSS on Apple Silicon; verify output files contain zero EXIF/XMP/ICC chunks. |
-| Placeholders | ThumbHash (pure Go) | Compact (~25 bytes), encodes aspect ratio cleanly, decodes client-side in <1ms for smooth progressive rendering in both desktop and external consumers. | Standardize base64 encoding in DTOs. |
+| Decode, EXIF/XMP, Color & Native Encode (`darwin`) | `ebitengine/purego` → `ImageIO` (`CGImageSource` / `CGImageDestination`) + `CoreGraphics` (`CGBitmapContext` sRGB) | `ebitengine/purego` is already in `go.mod` with `CGO_ENABLED=0`. `ImageIO` decodes 16-bit wide-gamut PNG (Display P3, AdobeRGB, ProPhoto RGB), JPEG, WebP, 10-bit/HDR Gain Map HEIC, TIFF, and camera RAW (`CR3`, `RAF`, `ARW`, `NEF`, `DNG`), reads EXIF + XMP (including PNG `eXIf`/`iTXt`), converts to sRGB via `CoreGraphics`, and encodes JPEG, PNG, and HEIC natively. | **S1 Spike**: Benchmark throughput, peak RSS, EXIF/XMP extraction, and sRGB color accuracy on LR/PS 16-bit PNGs, HEIC, and RAW fixtures; verify premultiplied alpha conversion. |
+| Cross-Platform Interface (`!darwin`) | Build-tag isolated `internal/media` (`darwin` vs `!darwin`) | Keeps core packages platform-agnostic and Windows/Linux buildable without blocking S1–S6 on pure-Go RAW/Gain Map parsers. | Verify `GOOS=linux` and `GOOS=windows` cross-compilation passes in checks. |
+| Local `thumbs/` Format (S1–S4) | Native JPEG (native PNG when source has alpha) | Avoids WASM overhead in S1–S4, speeds up ingest and ~2560px Lightbox preview generation, and keeps S1 slim. Disk usage stays bounded by the LRU cache cap. | Verify preview quality and cache eviction under realistic 16-bit PNG libraries in S1–S2. |
+| WebP Export (`CGO_ENABLED=0`, S5) | `gen2brain/webp` (`wazero` WASM in bounded worker pool) | macOS `ImageIO` decodes WebP but cannot encode it. Introducing `gen2brain/webp` in S5 adds deterministic metadata-stripped sRGB WebP export across all platforms (`sync.Pool` buffer reuse). | **S5 Benchmark**: Measure 2560px+ WebP export throughput and peak RSS; verify zero EXIF/XMP/ICC chunks in output. |
+| Watermark & EXIF Frame Compositing (S6) | Pure-Go image compositing and OpenType/TrueType font rendering (exact library selected before S6) | Keeps watermark and EXIF border layout identical across macOS, Linux, and Windows under `CGO_ENABLED=0`, with bundled fonts and SVG/PNG camera logos. | **S6 Evaluation**: Select a `CGO_ENABLED=0`, license-compatible pure-Go font/drawing library (such as `golang.org/x/image/font/opentype`) before S6 implementation; verify live UI preview parity. |
+| Placeholders | ThumbHash (pure Go) | ~25 bytes, preserves aspect ratio, decodes client-side in <1ms for progressive grid rendering. | Standard base64 encoding in DB and frontend. |
 
-## Public Server (`folio-server`)
+## Deferred: Public Server (`folio-server`, S7+)
 
-| Concern | Choice | Rationale |
+| Concern | Planned Choice | Rationale |
 | :--- | :--- | :--- |
-| HTTP Stack | Go stdlib `net/http` (Go 1.22+ method/path routing) | Zero external dependencies, minimal binary, clean graceful shutdown and middleware composition (CORS, logging, security headers). |
-| Caching & Cache Busting | Versioned asset URL `/{token}/{uuid}/{rev}/{variant}.webp` + `Cache-Control: public, max-age=31536000, immutable` | Lets CDNs cache derivatives indefinitely while in-place file edits or rotation overrides bump `{rev}` and invalidate immediately; DB verification prevents unauthorized token/UUID mixing. |
-| Service Lifecycle | `github.com/kardianos/service` | Installs, starts, and stops `folio-server` cleanly as a non-root macOS `LaunchAgent` (`UserService: true`), Linux `systemd --user`, or Windows service from inside `folio`. |
-| Network Exposure | Out of scope (Cloudflare Tunnel / Tailscale / reverse proxy) | Keeps TLS, auth edges, and domain routing decoupled from the local read-only server. |
+| HTTP Stack | Go stdlib `net/http` (Go 1.22+ routing) | Zero external dependencies, minimal binary, clean graceful shutdown. |
+| Service Lifecycle | `github.com/kardianos/service` | Non-root macOS `LaunchAgent` (`UserService: true`), Linux `systemd --user`, or Windows service. |
+| Data Source | Live read-only SQLite vs. atomic static snapshot | To be re-evaluated before S7+ (see [docs/ideas.md](ideas.md)). |
 
 ---
 
-## Decision Log & Future Alternatives
+## Decision Log & Alternatives
 
-### 2026-11-29: Superseding `bep/imagemeta` vs `evanoberholster/imagemeta` with Route 1 (`purego` `ImageIO`)
-- **Why changed**: Investigation showed `bep/imagemeta` reads metadata actively and securely, but lacks RAW embedded JPEG preview extraction as well as Canon `.CR3` and Fujifilm `.RAF` support. `evanoberholster/imagemeta` extracts `CR3` and TIFF-RAW previews, but also lacks `.RAF` support and sees slower upstream maintenance. Meanwhile, hand-rolling ICC v2/v4 + HEIC `nclx`/CICP + HDR Gain Map color conversion in pure Go is error-prone.
-- **Selected Route 1**: `darwin` uses `ebitengine/purego` → `ImageIO` / `CoreGraphics` for decoding, EXIF extraction, scaling, and sRGB color conversion; `gen2brain/webp` encodes stripped WebP derivatives; `!darwin` stays buildable behind `internal/media`.
-- **Deferred Alternative — Route 2 (Pure-Go Cross-Platform Parity)**: If full Linux/Windows media parity is prioritized later without native APIs, plug `bep/imagemeta` + `github.com/kovidgoyal/imaging` (MIT license, pure-Go ICC v2/v4 + CICP/nclx color management + Lanczos) + lightweight RAW preview container extractors (`evanoberholster/imagemeta` + 4-byte Big-Endian `0x54`/`0x58` `.RAF` JPEG extraction) behind the `!darwin` `internal/media` backend.
-- **Deferred Alternative — Route 3 (`wazero` WASM RAW/Metadata Engines)**: If sensor-level RAW demosaicing or universal exotic camera MakerNote parsing becomes necessary, evaluate compiling Rust `rawler` (LGPL-2.1) + `kamadak-exif` to `wasm32-wasip1`, or using `yashikota/exiftool-go` (`zeroperl` + `wazero`) strictly as an isolated fallback for unrecognized formats.
+### 2026-12-07: Desktop-First Pivot, Multi-Library, CJK Search & Export Architecture
+- **Workflow shift**: Aligned primary design to managing Lightroom/Photoshop finished outputs (primarily PNG, plus broad format support) with flat tags, collections, multi-format export, and watermarks/EXIF frames; deferred `folio-server` to S7+.
+- **Multi-library**: Adopted independent library directories (`<libraryDir>/library.db` + `thumbs/`) indexed by `~/.folio/config.json` instead of a single global DB or `library_id` partitioning.
+- **Zero-WASM S1–S4**: Changed local `thumbs/` storage from WebP to native JPEG (PNG for alpha) so `gen2brain/webp` enters only in S5 (WebP export).
+- **CJK search**: Switched FTS5 tokenizer from `unicode61` to SQLite's built-in `trigram` with a Go-side `< 3` rune parameterized `LIKE` fallback.
+- **Metadata-stripped export**: Standardized S5 multi-format export to strip all file metadata by default across JPEG, PNG, HEIC, and WebP, avoiding a four-format pure-Go EXIF writer in S5; selective EXIF write-back is deferred to [docs/ideas.md](ideas.md).
+
+### 2026-11-29: Selecting Route 1 (`purego` `ImageIO`) over Pure-Go Metadata/RAW Parsers
+- **Why changed**: `bep/imagemeta` lacks RAW embedded JPEG preview extraction plus Canon `.CR3` and Fujifilm `.RAF` support; `evanoberholster/imagemeta` also lacks `.RAF` support; hand-rolling ICC v2/v4, HEIC `nclx`/CICP, and HDR Gain Map conversion in pure Go is error-prone.
+- **Selected Route 1**: `darwin` uses `ebitengine/purego` → `ImageIO` / `CoreGraphics`; `!darwin` stays buildable behind `internal/media`.
+- **Deferred Alternative — Route 2 (Pure-Go Cross-Platform Parity)**: Plug `bep/imagemeta` + `github.com/kovidgoyal/imaging` (MIT, pure-Go ICC v2/v4 + CICP/nclx + Lanczos) + RAW preview extractors (`evanoberholster/imagemeta` + `.RAF` JPEG offset extraction) behind the `!darwin` backend.
+- **Deferred Alternative — Route 3 (`wazero` WASM RAW/Metadata Engines)**: Evaluate Rust `rawler` (LGPL-2.1) + `kamadak-exif` compiled to `wasm32-wasip1`, or `yashikota/exiftool-go` (`zeroperl` + `wazero`) as an isolated fallback if sensor-level RAW demosaicing or exotic MakerNote parsing becomes necessary.

@@ -1,79 +1,60 @@
 # Architecture
 
-## Overview
-
-Folio is a local-first photo curation desktop app (`folio`) paired with a standalone, read-only headless HTTP server (`folio-server`) designed to serve external consumers (personal websites, portfolios, blogs, static site generators, or custom clients) behind a deployer-managed tunnel, reverse proxy, and CDN.
+This document describes Folio's process boundaries, Go package topology, platform isolation model, and desktop frontend structure. Detailed contracts live in [docs/spec/](spec/database.md); product and host-environment boundaries live in [docs/product.md](product.md).
 
 ## Processes
 
-- `folio` — Wails v3 desktop app (`cmd/folio`). Sole writer of the library database, local thumbnail cache, and public derivative cache. Manages root folder scanning, curation metadata, HiDPI thumbnails, public derivatives, local media streaming via Wails `AssetOptions.Middleware` (`http.ServeContent` with HTTP `Range`, `ETag`, and path-jail validation), and OS service lifecycle for `folio-server`.
-- `folio-server` — public read-only HTTP server (`cmd/folio-server`, REST JSON API + pre-generated WebP derivatives, no built-in web UI). Runs as a non-root OS user service (`LaunchAgent` with `UserService: true` on macOS, `systemd --user` on Linux, Windows service) managed by `folio` via `github.com/kardianos/service`, and outlives the desktop app. Receives explicit `-addr`, `-data-dir`, log output path (`~/Library/Logs/Folio/` on macOS), and optional CORS allowlist. TLS, domains, tunnels, and reverse proxies belong to the deployer.
+- **`folio` (`cmd/folio`)**: Wails v3 desktop application and sole writer of library databases and local caches. Manages library switching, folder scanning, metadata and collection edits, thumbnail and preview generation, local media streaming via Wails `AssetOptions.Middleware`, and multi-format exports with watermarks and EXIF frames.
+- **`folio-server` (`cmd/folio-server`, deferred to S7+)**: Standalone read-only HTTP server for external consumers. Its minimal scaffold and dependency isolation remain in place so future publishing work does not require decoupling the desktop codebase.
 
-## Data & Storage
+## Package Topology & Dependency Rules
 
-- Default data dir: `~/.folio` (resolved via `os.UserHomeDir()`, overridable via `--data-dir` or `FOLIO_DATA_DIR`):
-  - `library.db` (`-wal`, `-shm`) — SQLite library index, curation metadata, collections, and FTS5 index.
-  - `config.json` — server listen address, CORS origins, thumbnail cache limits, and app settings.
-  - `thumbs/` — local desktop HiDPI thumbnails and cached previews; excluded from macOS Time Machine (sticky `tmutil` / `com.apple.metadata:com_apple_backup_excludeItem` xattr without root) and bounded by a configurable cache size limit / LRU eviction.
-  - `derivatives/` — metadata-stripped public sRGB WebP derivatives for published collections; excluded from macOS Time Machine by default (user-overridable) so backups stay lean without sacrificing offline-drive availability.
-- Local filesystem requirement: `~/.folio` must reside on a local filesystem. SMB, NFS, and cloud-synced folders (such as iCloud Drive) break SQLite WAL `mmap`/`fcntl` locking and must be rejected/warned on startup.
-- SQLite via `modernc.org/sqlite` (driver `"sqlite"`, FTS5 built in).
-  - Desktop (`cmd/folio`): DSN pragmas `_pragma=journal_mode(WAL)`, `_pragma=synchronous(NORMAL)`, `_pragma=busy_timeout(5000)`, `_pragma=foreign_keys(1)`; `SetMaxOpenConns(1)` and `BEGIN IMMEDIATE` for write transactions.
-  - Server (`cmd/folio-server`): `file:...?mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(1)` (never `immutable=1`), pooled read connections (`SetMaxOpenConns(4)`). The OS user running `folio-server` must retain write permission on `~/.folio` so SQLite can create/update `-shm` when opening a checkpointed WAL DB while `folio` is closed.
-- Queries via `sqlc`, paired with a parameterized dynamic filter builder and a Go-side FTS5 query sanitizer for safe multi-facet search.
-- Schema evolution: incremental forward-only SQL migrations tracked with `PRAGMA user_version` (embedded `.sql` files) so `asset.uuid`, `collection.share_token`, captions, ratings, and collection order persist across upgrades.
-- Library metadata (`title`, `caption`, `alt`, `tags`, `rating`, `pick/reject`, `orientation_override`, `collections`, visibility, opt-in DTO flags) lives in SQLite. XMP sidecars are out of scope.
-- Originals are never modified, moved, or deleted.
+```text
+cmd/folio/             desktop app (Wails v3, sole writer)
+cmd/folio-server/      [deferred S7+] read-only HTTP server (no UI, no media/write imports)
+internal/              flat domain packages (no common, util, or core packages)
+  ├── store/           [shared] per-library SQLite access, migrations, sqlc queries, filter/search builder
+  ├── library/         [writer] multi-library registry, root management, two-phase xxhash scanner
+  ├── media/           [writer] platform-isolated decode, EXIF/XMP extraction, and image encoding
+  ├── export/          [writer] pure-Go multi-format export orchestration, watermarks, and EXIF frames (S5–S6)
+  └── publish/         [writer, deferred S7+] public derivative generation/GC and OS service lifecycle
+frontend/              Wails desktop UI (SolidJS + Panda CSS) + embed.go
+build/                 Wails build assets and platform Taskfiles
+```
 
-## Library Roots, Identity & Scanning
+- `cmd/folio-server` may import only `internal/store` (read-only queries and allow-list DTOs) and the Go standard library. It never imports `internal/library`, `internal/media`, `internal/export`, `internal/publish`, `folio/frontend`, or `wailsapp` (enforced by `wails3 task check`).
+- Core domain packages (`store`, `library`, `export`) are pure Go and platform-agnostic.
 
-- Watched root folders (local or external drives) and virtual `collections` are decoupled. Users browse via disk folder tree, global timeline, or collections.
-- RAW and same-name JPEG files are indexed as **separate independent assets** (`1:1` per physical file), tagged with `format`/`mime` so grid badges and format filters distinguish them cleanly.
-- Lightroom-style state machine (`online`, `missing`, `offline` root):
-  - Offline drive protection: if a watched root path is unmounted or unreachable during a scan, mark the root `offline`, skip the `missing` sweep, and preserve all indexed items, metadata, and generated public derivatives.
-  - Incremental rescan uses `size + mtime`. Identity fingerprint uses `xxhash` of head 64KB + tail 64KB + file size:
-    - Unseen `(root_id, rel_path)` inside an `online` root → mark asset `missing` (never auto-delete; preserve `uuid`, metadata, and published derivatives until explicitly purged or relocated).
-    - New path matching `xxhash` against a **`missing`** asset → move/rename; relink existing record to the new `(root_id, rel_path)` and restore `online` while preserving `uuid`, `rev`, metadata, and derivatives.
-    - New path matching `xxhash` against an already **`online`** asset → create a separate duplicate asset instead of hijacking the existing record.
-    - Existing `(root_id, rel_path)` with changed `xxhash` → in-place edit/re-export; update hashes/EXIF/dimensions, preserve `uuid` and curation metadata, increment `asset.rev`, and regenerate local thumb + published derivatives.
-- Non-destructive logical rotation (`orientation_override` in SQLite) overrides EXIF orientation at render/export time and increments `asset.rev` when changed on a published asset.
-- Scanner skips symlinks by default (preventing directory cycles) and ignores system junk (`.DS_Store`, `._*`, `.Trashes`, `.Spotlight-V100`, `.fseventsd`, `Thumbs.db`, `.git`).
-- Filesystem watching (`fsnotify`) is deferred (`kqueue` uses one fd per file on macOS).
+## Platform Isolation (`CGO_ENABLED=0`)
 
-## Media Pipeline (`CGO_ENABLED=0`)
+Only image decoding, file metadata extraction, and native image encoding vary by OS and sit behind Go interfaces in `internal/media` (defined in [docs/spec/storage-and-media.md](spec/storage-and-media.md)):
 
-- Scope (v1): photos first (`JPEG`, `PNG`, `WebP`, `HEIC`, plus camera `RAW` containers such as `CR3`, `RAF`, `ARW`, `NEF`, `DNG`, `CR2`). Video thumbnails and video metadata stripping are deferred to post-v1 (requires external `ffmpeg`).
-- Interface-isolated `internal/media` (`MetadataReader`, `ImageDecoder`, `WebPEncoder`):
-  - **macOS (`//go:build darwin`)**: `ebitengine/purego` calling native `ImageIO` (`CGImageSource`) + `CoreGraphics` (`CGBitmapContextCreate` with `kCGColorSpaceSRGB`) for hardware-accelerated decoding, EXIF extraction, auto-orientation, downsampling, 10-bit/HDR Gain Map HEIC, camera RAW (`CR3`/`RAF`/`ARW`/`NEF`/`DNG`), and Display P3 (`nclx` + ICC) / AdobeRGB → sRGB conversion.
-  - **Windows & Linux (`!darwin`)**: builds cleanly behind the same `internal/media` interfaces (minimal baseline initially; full pure-Go/WASM decoding documented as a future expansion in [docs/technology.md](technology.md)).
-  - **WebP encoding & placeholders (cross-platform)**: macOS `ImageIO` decodes WebP but cannot encode it (`CGImageDestination` lacks WebP write support), so `gen2brain/webp` (`wazero` WASM in a bounded worker pool with `sync.Pool` buffer reuse) handles all metadata-stripped sRGB WebP encoding. ThumbHash is computed in pure Go and stored in SQLite.
-- Local vs public derivatives:
-  - Local desktop grid thumbnails (`thumbs/`): HiDPI-grade (~`800px` long edge, sRGB) generated for indexed assets; Lightbox streams original files (JPEG/PNG/WebP) or cached high-res sRGB previews (HEIC/RAW) via Wails `AssetOptions.Middleware`.
-  - Public derivatives (`derivatives/`): pre-generated **only** for assets belonging to `unlisted` or `public` collections, in fixed sRGB metadata-stripped WebP tiers (`sm: 800px`, `md: 1600px`, `lg: 2560px` long edge). No 4K tier in v1.
+- **macOS (`//go:build darwin`)**: First-milestone implementation using `ebitengine/purego` to call macOS `ImageIO` and `CoreGraphics` for wide-gamut PNG/HEIC/RAW decoding, EXIF/XMP extraction, sRGB color conversion, and native JPEG/PNG/HEIC encoding.
+- **Non-macOS (`!darwin`)**: Builds without cgo behind the same `internal/media` interfaces, with pure-Go JPEG/PNG/WebP encoding baseline and room to plug in native or pure-Go/WASM decoders later.
+- **Cross-platform compositing**: Resizing, filename templating, text/logo watermarks, and EXIF border frame rendering run in pure Go across all platforms.
 
-## Public Surface (`folio-server`)
+## Multi-Library Data Architecture
 
-- `Collection` is the sole publishing unit (`private`, `unlisted`, `public`). Assets outside published collections are never reachable.
-- `GET /v1/collections` — lists `public` collections only (`slug`, `token`, `title`, `description`, `cover`, `item_count`, `updated_at`).
-- `GET /v1/collections/{tokenOrSlug}` — resolves `public` collections by `slug` or `share_token`, and `unlisted` collections strictly by `share_token`; returns collection metadata and ordered item DTOs.
-- `GET /v1/assets/{token}/{uuid}/{rev}/{variant}.webp` — queries SQLite first to confirm `(token, uuid, rev)` belongs to an active `public` or `unlisted` collection, then serves the pre-generated static WebP derivative with `Cache-Control: public, max-age=31536000, immutable` and `ETag`. Updating an asset in-place bumps `{rev}` to bust CDN caches cleanly.
-- Allow-list DTOs: never expose local paths, sequential DB IDs, or private tags. Shooting parameters, GPS coordinates, and device serials default to omitted and are included only when explicitly enabled per collection.
-- Configurable CORS origin allowlist for browser-side external frontend requests.
+Folio separates global application config from per-library state:
+
+- **Global app dir (`~/.folio/`, overridable via `--data-dir` / `FOLIO_DATA_DIR`)**: Stores `config.json` (global settings, registered/recent library paths, active library) and the auto-created default library under `libraries/default/`.
+- **Per-library dir (`<libraryDir>/`)**: Each library is self-contained with its own `library.json`, `library.db`, and `thumbs/` cache (plus deferred `derivatives/`). Switching libraries cancels active workers, closes the current SQLite pool, and opens the target directory.
+
+Exact schemas, SQLite connection rules, scan state transitions, ignore lists, and cache policies are specified in [docs/spec/database.md](spec/database.md) and [docs/spec/storage-and-media.md](spec/storage-and-media.md).
 
 ## Frontend
 
-- Single Wails desktop frontend at `frontend/` (`pnpm`, single Vite and Panda CSS config; no public web UI).
-- SolidJS + Panda CSS (`strictTokens: true`, neutral-only palette + explicit `sizes`/`zIndex` semantic tokens in `frontend/panda.config.ts`); `@ark-ui/solid` introduced when the first interactive primitive needs it.
-- Pure-TS justified virtual grid layout (tested via unit tests) with density control and ThumbHash progressive placeholders; keyboard-driven Lightbox culling (`1–5` rating, Pick/Reject, `B` quick-add to target collection); metadata inspector (`Title`, `Caption`, `Alt`, `Tags`, `Format`, sanitized EXIF); drag-and-drop collection ordering and cover selection; FTS5 + multi-facet filtering.
-- Navigation: view stack (`push` / `present` / `window`), non-top views kept alive and hidden. One command registry feeds `Cmd+K`, shortcuts, context menus, and native menu/tray events.
-- State: Solid signals and stores; no router, no external state library.
+- Single Wails desktop frontend in `frontend/` using `pnpm`, Vite, SolidJS, and Panda CSS (`strictTokens: true`, neutral monochrome palette and explicit `sizes`/`zIndex` tokens in `frontend/panda.config.ts`). `@ark-ui/solid` is added only when interactive primitives require it.
+- Pure-TypeScript justified virtual grid (unit-tested with `vitest`) with density control and ThumbHash placeholders; Lightbox viewer backed by cached sRGB previews; inspector panel for metadata, flat tags, and EXIF overrides; collection management with drag-and-drop ordering; export dialog with live watermark and EXIF frame preview.
+- Navigation uses a view stack (`push` / `present` / `window`) keeping background views alive while hidden. A single command registry drives `Cmd+K`, keyboard shortcuts, and context menus.
+- State uses Solid signals and stores directly without a router or external state library.
 
-## Platforms
+## Contracts & Planning
 
-macOS first. Windows and Linux stay buildable.
-
-## Contracts & Roadmap
-
-- Contracts: [docs/spec/database.md](spec/database.md), [docs/spec/public-api.md](spec/public-api.md), [docs/spec/storage-and-media.md](spec/storage-and-media.md)
-- Phased milestones: [docs/roadmap.md](roadmap.md)
-- Tech choices & benchmarks: [docs/technology.md](technology.md)
+- Product scope & boundaries: [docs/product.md](product.md)
+- Database contract: [docs/spec/database.md](spec/database.md)
+- Storage, scanning, media & export contract: [docs/spec/storage-and-media.md](spec/storage-and-media.md)
+- Deferred public API contract: [docs/spec/public-api.md](spec/public-api.md)
+- Tech choices & decision log: [docs/technology.md](technology.md)
+- Slice roadmap: [docs/roadmap.md](roadmap.md)
+- Deferred ideas backlog: [docs/ideas.md](ideas.md)
