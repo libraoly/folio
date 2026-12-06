@@ -15,7 +15,7 @@ This specification is the single source of truth for per-library SQLite connecti
   `file:<libraryDir>/library.db?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)`
 - Pool settings: `db.SetMaxOpenConns(1)` to serialize writes inside the desktop process.
 - Write transactions: open with `BEGIN IMMEDIATE` so write-lock acquisition fails fast instead of deadlocking on read-to-write upgrades.
-- Library switching: finish or cancel in-flight library workers and call `db.Close()` before opening another library's `library.db`.
+- Library lifecycle: each open library session owns its own `sql.DB` pool (`SetMaxOpenConns(1)`). Switching the active UI library leaves the previous library's pool open while its in-flight background jobs (scan, thumbnail, export) complete, then calls `db.Close()` once idle or on application shutdown.
 
 ### Reader (`cmd/folio-server` — deferred to S7+, strictly read-only)
 - DSN:

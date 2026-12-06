@@ -38,7 +38,7 @@ Only image decoding, file metadata extraction, and native image encoding vary by
 Folio separates global application config from per-library state:
 
 - **Global app dir (`~/.folio/`, overridable via `--data-dir` / `FOLIO_DATA_DIR`)**: Stores `config.json` (global settings, registered/recent library paths, active library) and the auto-created default library under `libraries/default/`.
-- **Per-library dir (`<libraryDir>/`)**: Each library is self-contained with its own `library.json`, `library.db`, and `thumbs/` cache (plus deferred `derivatives/`). Switching libraries cancels active workers, closes the current SQLite pool, and opens the target directory.
+- **Per-library dir (`<libraryDir>/`)**: Each library is self-contained with its own `library.json`, `library.db`, and `thumbs/` cache (plus deferred `derivatives/`). Background jobs (scan, thumbnail, export) run at the application level alongside library sessions: switching the active UI library does not cancel in-flight jobs on the previous library; each session keeps its own SQLite pool open until its jobs finish and closes when idle or on app exit.
 
 Exact schemas, SQLite connection rules, scan state transitions, ignore lists, and cache policies are specified in [docs/spec/database.md](spec/database.md) and [docs/spec/storage-and-media.md](spec/storage-and-media.md).
 

@@ -32,4 +32,4 @@ Folio owns its core curation and export workflows. Operational concerns of the h
 - **Network exposure**: TLS, domains, reverse proxies, and tunnels (such as Cloudflare Tunnel or Tailscale) for any future `folio-server` deployment are managed externally.
 - **Host availability**: Server-side designs assume the host machine remains online; power management and uptime belong to the user.
 - **Database backups and Time Machine**: Whether and how to back up a library's `library.db` (including Time Machine inclusion) is left to the user. Folio automatically excludes regenerable image caches (`thumbs/` and future default `derivatives/`) from macOS Time Machine.
-- **Storage placement**: Libraries are expected on local filesystems for SQLite WAL reliability. If a library sits on network or cloud-synced storage, Folio warns on startup without blocking execution.
+- **Storage placement**: Libraries are expected on local filesystems for SQLite WAL reliability. If a library sits on network or cloud-synced storage, Folio warns on startup or when opening the library without blocking execution.
