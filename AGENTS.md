@@ -79,4 +79,6 @@ build/                 Wails build assets and platform Taskfiles
 
 - Touch only what the task requires.
 - Comments explain why, not what.
-- Write documentation in plain, restrained engineering prose without marketing/corporate buzzwords or casual filler.
+- Write documentation in plain, restrained engineering prose: state facts, contracts, and behavior directly, then stop.
+- Avoid corporate or marketing buzzwords (such as `robust`, `seamless`, `leverage`, `delve`, `harness`, `streamline`, `empower`, `crucial`, or 下钻, 闭环, 抓手, 赋能, 底座) and overly casual wording or filler.
+- Avoid formulaic AI writing patterns: no forced rule-of-three triads, no `"Not only ... but also ..."` constructions, no summary or future-outlook sign-offs, and no ornamental em-dashes or bolding.
