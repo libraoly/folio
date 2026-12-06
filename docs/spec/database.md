@@ -70,7 +70,7 @@ One row per indexed physical file (`1:1`). RAW and same-name JPEG files are sepa
 | `tags_text` | `TEXT` | `NOT NULL DEFAULT ''` (space-delimited normalized tag names for FTS5) |
 | `rating` | `INTEGER` | `NOT NULL DEFAULT 0 CHECK (rating BETWEEN 0 AND 5)` |
 | `pick_status` | `TEXT` | `NOT NULL DEFAULT 'none'` (`'none' \| 'pick' \| 'reject'`) |
-| `captured_at` | `INTEGER` | Nullable Unix epoch nanoseconds (effective timestamp: `asset_exif_overrides.captured_at` if set, else `asset_exif.captured_at`, else `mtime_ns`; updated on scan and override edits) |
+| `captured_at` | `INTEGER` | Nullable Unix epoch nanoseconds (effective timestamp: `NULL` if `"captured_at"` is in `asset_exif_overrides.cleared_fields`, else `asset_exif_overrides.captured_at` if non-NULL, else `asset_exif.captured_at` if non-NULL, else `mtime_ns`; updated on scan and override edits) |
 | `created_at` | `INTEGER` | `NOT NULL` |
 | `updated_at` | `INTEGER` | `NOT NULL` |
 

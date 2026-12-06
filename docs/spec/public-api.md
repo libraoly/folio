@@ -156,7 +156,7 @@ Serves a pre-generated, metadata-stripped sRGB WebP derivative (`variant` ∈ `{
 2. **Query SQLite (`mode=ro`) before opening any file on disk**: verify that a collection with `share_token = {token}` and `visibility IN ('public', 'unlisted')` currently contains an asset with `uuid = {uuid}` and `rev = {rev}`.
    - Prevents cross-collection `{uuid}` enumeration using an unrelated `{token}`.
    - Immediately returns `404 Not Found` if a collection turns `private`, its `share_token` is rotated, the asset is removed, or `{rev}` is superseded.
-3. Open `<dataDir>/derivatives/<uuid[:2]>/<uuid>/<rev>/<variant>.webp` inside a strict root-jailed path join. If missing on disk, return `404 Not Found` (never generate derivatives on request).
+3. Open `<libraryDir>/derivatives/<uuid[:2]>/<uuid>/<rev>/<variant>.webp` inside a strict root-jailed path join. If missing on disk, return `404 Not Found` (never generate derivatives on request).
 
 #### Caching & Security Headers
 - `Content-Type: image/webp`
@@ -168,6 +168,6 @@ Serves a pre-generated, metadata-stripped sRGB WebP derivative (`variant` ∈ `{
 
 ## 3. CORS Configuration
 
-- Controlled via CLI flag / `config.json` origin allowlist (default: disabled / empty allowlist).
+- Controlled via CLI flag or server/library configuration allowlist (final config location between `~/.folio/config.json` and per-library settings to be finalized when S7+ starts; default: disabled / empty allowlist).
 - When `Origin` matches the allowlist, respond with `Access-Control-Allow-Origin: <origin>`, `Vary: Origin`, `Access-Control-Allow-Methods: GET, HEAD, OPTIONS`, and `Access-Control-Allow-Headers: Content-Type, If-None-Match`.
 - Never emit `Access-Control-Allow-Origin: *` implicitly when an allowlist is configured.

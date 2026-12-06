@@ -48,25 +48,26 @@ Users may create or open libraries under `~/.folio/libraries/` or at any chosen 
 
 ### Root & Recovery Guards
 - **No nested or overlapping roots**: Reject adding a root path that is identical to, an ancestor of, or a descendant of an existing root in the same library.
-- **Relocate root**: Provide an explicit action to update `roots.abs_path` when an external drive remounts at a different path (for example `/Volumes/Photos` → `/Volumes/Photos 1`), preserving all assets and curation metadata.
+- **Relocate root**: Provide an explicit action to update `roots.abs_path` when an external drive remounts at a different path (for example `/Volumes/Photos` → `/Volumes/Photos 1`), preserving all assets and curation metadata. Enforce the same non-overlapping root guard against all other roots in the library before applying the change.
 - **Rebind missing asset**: Provide an explicit action to rebind a `missing` asset to a new file path when a file was both moved and re-exported between scans (which changes `xxhash`).
 - **Remove root confirmation**: Removing a root cascades to delete its `assets`, tags links, and collection entries. The UI must present a clear confirmation prompt stating that library metadata for that folder will be deleted (while original files on disk remain untouched).
 
 ### Two-Phase Scan Transitions (Lightroom Model)
-1. **Root availability check**:
-   - If `roots.abs_path` does not exist or fails `stat` (external drive unplugged or permission revoked), mark `roots.status = 'offline'`, abort the missing sweep, and keep all indexed records and caches intact.
+1. **Root availability check (all roots in scope)**:
+   - For each scanned root, if `roots.abs_path` does not exist or fails `stat` (external drive unplugged or permission revoked), mark `roots.status = 'offline'`, skip its missing sweep, and keep all indexed records and caches intact.
    - Otherwise mark `roots.status = 'online'`.
-2. **Walk `online` root (collect before mutating missing state)**:
-   - Visit all non-ignored supported image files under `roots.abs_path`, tracking visited `rel_path` entries and collecting any unseen `(root_id, rel_path)` candidates.
-   - For an existing `(root_id, rel_path)` with matching `size_bytes` and `mtime_ns`: ensure `status = 'online'`, clear `missing_since`.
+2. **Walk all `online` roots (collect and hash outside write lock)**:
+   - Visit all non-ignored supported image files under every `online` root in scope, tracking visited `(root_id, rel_path)` entries and collecting unseen `(root_id, rel_path)` candidates (computing `xxhash` outside the SQLite write transaction).
+   - For an existing `(root_id, rel_path)` with matching `size_bytes` and `mtime_ns`: ensure `status = 'online'` and `missing_since = NULL`.
    - For an existing `(root_id, rel_path)` with changed `size_bytes` or `mtime_ns`, recompute `xxhash`:
-     - `xxhash` unchanged: update `mtime_ns` only (no `rev` bump).
-     - `xxhash` changed (in-place edit / re-export): update `size_bytes`, `mtime_ns`, `xxhash`, `width`, `height`, `orientation`, `thumbhash`, and extracted `asset_exif` (preserving `uuid`, curation metadata, tags, collections, and `asset_exif_overrides`); recompute effective `assets.captured_at`; increment `rev`; invalidate cached local thumbnail and preview.
-3. **Missing sweep (must run before new-path resolution, only if walk completed without I/O errors)**:
-   - Inside a `BEGIN IMMEDIATE` transaction, mark every `online` DB asset under `root_id` not visited during Step 2 as `status = 'missing'`, `missing_since = now`. Never auto-delete missing records.
-4. **New path resolution (same transaction, strictly after Step 3)**:
-   - For each new `(root_id, rel_path)` collected in Step 2, compute `xxhash` and query `assets` where `xxhash = ? AND status = 'missing'`.
-   - If matching `missing` rows exist, select deterministically by `same root_id DESC, same filename DESC, missing_since DESC, id ASC` and relink: update `(root_id, rel_path, filename, mtime_ns)`, restore `status = 'online'`, clear `missing_since`, preserving `uuid`, `rev`, metadata, tags, and collections.
+     - `xxhash` unchanged: restore `status = 'online'`, clear `missing_since = NULL`, and update `mtime_ns` (no `rev` bump).
+     - `xxhash` changed (in-place edit / re-export): restore `status = 'online'`, clear `missing_since = NULL`, update `size_bytes`, `mtime_ns`, `xxhash`, `width`, `height`, `orientation`, `thumbhash`, and extracted `asset_exif` (preserving `uuid`, curation metadata, tags, collections, and `asset_exif_overrides`); recompute effective `assets.captured_at`; increment `rev`; invalidate cached local thumbnail and preview.
+3. **Missing sweep across all cleanly walked `online` roots (must run before Step 4)**:
+   - Inside a `BEGIN IMMEDIATE` transaction, for every `online` root whose walk in Step 2 completed without I/O errors, mark every `online` DB asset under that `root_id` not visited during Step 2 as `status = 'missing'`, `missing_since = now`. Never auto-delete missing records.
+4. **New path resolution across all collected candidates (same transaction, strictly after Step 3)**:
+   - Because Step 3 finishes across all scanned `online` roots first, cross-root moves are matched reliably regardless of root scan order.
+   - For each new `(root_id, rel_path)` candidate collected in Step 2, query `assets` where `xxhash = ? AND status = 'missing'`.
+   - If matching `missing` rows exist, select deterministically by `same root_id DESC, same filename DESC, missing_since DESC, id ASC` and relink: update `(root_id, rel_path, filename, mtime_ns)`, restore `status = 'online'`, clear `missing_since = NULL`, preserving `uuid`, `rev`, metadata, tags, and collections.
    - If `xxhash` only matches already-`online` rows or matches none, insert a new asset with a fresh `uuid`.
 
 ---
@@ -114,7 +115,7 @@ Export orchestration, resizing, filename templating, watermark compositing, and 
 
 ### Watermarks & EXIF Photo Frames (S6)
 - **Text & PNG logo watermarks**: Sized as a percentage of the image short edge (keeping proportions consistent across portrait/landscape and varying export sizes), positioned on a 9-grid anchor with configurable margin and opacity.
-- **EXIF shooting-parameter frames**: Built-in border frame layouts rendering effective shooting metadata resolved through `asset_exif_overrides` → `asset_exif` (camera make/model, lens, focal length, aperture, shutter speed, ISO, capture date). Any field that is missing or explicitly cleared in `asset_exif_overrides.cleared_fields` is omitted without leaving blank labels or broken separators.
+- **EXIF shooting-parameter frames**: Built-in border frame layouts rendering effective shooting metadata resolved strictly through `asset_exif_overrides.cleared_fields` → `asset_exif_overrides` → `asset_exif` (camera make/model, lens, focal length, aperture, shutter speed, ISO, capture date). Frames must not read `assets.captured_at` directly (which falls back to file `mtime_ns`), so an un-annotated PNG does not print its file export timestamp. Any field that is missing or explicitly cleared in `cleared_fields` is omitted without leaving blank labels or broken separators.
 - **Preview parity**: The export dialog renders a live preview matching the final full-resolution composited output.
 
 ---
