@@ -65,7 +65,7 @@ export function TokenGallery(props: TokenGalleryProps) {
       >
         <div class={css({ display: "flex", flexDirection: "column", gap: "1" })}>
           <h1 class={css({ textStyle: "title", color: "fg.default" })}>
-            Folio Design System · Contact Sheet
+            Folio Design System
           </h1>
           <p class={css({ textStyle: "meta", color: "fg.secondary" })}>
             Runtime Panda CSS semantic tokens and component recipes (strictTokens: true)

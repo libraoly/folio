@@ -22,7 +22,7 @@ Each contract has a single source of truth. Read the relevant document before ch
 - [docs/spec/database.md](docs/spec/database.md) — per-library SQLite DSN/pragmas, `001_init.sql` schema, FTS5 `trigram` search, and migration rules
 - [docs/spec/storage-and-media.md](docs/spec/storage-and-media.md) — multi-library layout, two-phase scanner state machine, ignore list, `internal/media` interfaces, previews, export, and watermarks/EXIF frames
 - [docs/spec/public-api.md](docs/spec/public-api.md) — deferred (`S7+`) `folio-server` HTTP API contract
-- [DESIGN.md](DESIGN.md) — Contact Sheet design system specification, tokens, layouts, component rules, and motion guardrails
+- [DESIGN.md](DESIGN.md) — Folio Design System specification, tokens, layouts, component rules, and motion guardrails
 
 ## Commands
 

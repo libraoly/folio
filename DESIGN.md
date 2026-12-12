@@ -1,4 +1,4 @@
-# Folio Design System Specification (Contact Sheet)
+# Folio Design System
 
 Single source of truth for design tokens: [frontend/panda.config.ts](frontend/panda.config.ts) (`strictTokens: true`).
 
@@ -6,7 +6,7 @@ Single source of truth for design tokens: [frontend/panda.config.ts](frontend/pa
 
 1. Uncolored neutral darkroom canvas. Dark mode uses pure neutral graphite (`#111111`, `#181818`, `#222222`) and light mode uses silver gelatin paper neutral (`#F5F5F5`, `#FFFFFF`, `#ECECEC`) with zero warm or cool color cast, so 16-bit PNG and RAW tonal judgments remain accurate.
 2. Single accent focus. Darkroom vermilion (`#B92B27` light, `#E0524D` dark) is reserved for the primary Export CTA, selected photo outlines, active focus accents, and EXIF override badges.
-3. Sharp print crop and optical monospace metrics. Photo tiles use a minimal `2px` radius with `6px` contact-sheet gutters. Dimensions, frame counts, and EXIF camera settings use `fonts.mono` with `tabular-nums`.
+3. Sharp print crop and optical monospace metrics. Photo tiles use a minimal `2px` radius with `6px` photo grid gutters. Dimensions, frame counts, and EXIF camera settings use `fonts.mono` with `tabular-nums`.
 4. Instant keyboard culling, interruptible overlays. High-frequency culling shortcuts (`P`, `X`, `U`, `1`–`5`, arrow keys), badge visibility toggle (`J`), and the `⌘K` command palette run at `0ms`. Popovers and drawers use interruptible `cubic-bezier(0.23, 1, 0.32, 1)` CSS transitions.
 5. Read-only indexing over form clutter. Sidebars and inspectors present quiet key-value rows separated by `10%` hairlines rather than nested boxes. EXIF editing opens inline on the clicked row.
 
@@ -97,7 +97,7 @@ All views maintain zero horizontal overflow at or below `1024px` and `860px` bre
 
 | View | Header and Navigation | Content Width and Density | Responsive Behavior |
 | --- | --- | --- | --- |
-| Browse and Collection | `48px` top bar (library switcher, `⌘K` search, `Show Badges (J)`, Export), collapsible `40px` filter bar, `220px` sidebar | Fluid justified contact sheet `>=560px` (`6px` gap, `12px` padding), `280px` docked right inspector | `<1024px`: inspector collapses into `280px` overlay drawer; `<860px`: sidebar collapses; multi-select mounts `44px` floating bottom batch bar |
+| Browse and Collection | `48px` top bar (library switcher, `⌘K` search, `Show Badges (J)`, Export), collapsible `40px` filter bar, `220px` sidebar | Fluid justified photo grid `>=560px` (`6px` gap, `12px` padding), `280px` docked right inspector | `<1024px`: inspector collapses into `280px` overlay drawer; `<860px`: sidebar collapses; multi-select mounts `44px` floating bottom batch bar |
 | Lightbox | `44px` top bar (Back to Grid, middle-truncated filename, `2560px sRGB` indicator, `Tab` chrome toggle, Export) | Centered `2560px sRGB` preview canvas, `68px` bottom filmstrip, `300px` right inspector | `Tab` toggles all chrome and filmstrip visibility in `0ms` |
 | Export Modal | `960x640` split modal with pinned `56px` destination and action footer | `56%` live watermark and EXIF frame preview pane, `44%` three-tab control form | Tab switches and EXIF field toggles never resize the modal container |
 | Empty Library and Relocate | Shared `48px` top bar, `220px` sidebar, non-blocking top iCloud WAL warning banner | Centered `440px` onboarding card (`Add Photo Folder...`); `440px` relocate confirmation dialog | Relocate updates `roots.path` only, preserving ratings, tags, collections, and EXIF overrides |

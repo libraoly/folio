@@ -2,7 +2,7 @@ import { defineConfig, defineRecipe } from "@pandacss/dev";
 
 const button = defineRecipe({
   className: "folio-btn",
-  description: "Contact Sheet action buttons with 120ms tactile press and zero layout shift",
+  description: "Folio Design System action buttons with 120ms tactile press and zero layout shift",
   base: {
     display: "inline-flex",
     alignItems: "center",
