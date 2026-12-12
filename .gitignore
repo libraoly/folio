@@ -199,6 +199,8 @@ Temporary Items
 .task/
 .wails/
 .artideck/
+.agents/skills/
+skills-lock.json
 bin/
 
 # Generated code

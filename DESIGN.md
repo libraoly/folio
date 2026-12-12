@@ -1,0 +1,140 @@
+# Folio Design System Specification (Contact Sheet)
+
+Single source of truth for design tokens: [frontend/panda.config.ts](frontend/panda.config.ts) (`strictTokens: true`).
+
+## 1. Visual Direction and Core Principles
+
+1. Uncolored neutral darkroom canvas. Dark mode uses pure neutral graphite (`#111111`, `#181818`, `#222222`) and light mode uses silver gelatin paper neutral (`#F5F5F5`, `#FFFFFF`, `#ECECEC`) with zero warm or cool color cast, so 16-bit PNG and RAW tonal judgments remain accurate.
+2. Single accent focus. Darkroom vermilion (`#B92B27` light, `#E0524D` dark) is reserved for the primary Export CTA, selected photo outlines, active focus accents, and EXIF override badges.
+3. Sharp print crop and optical monospace metrics. Photo tiles use a minimal `2px` radius with `6px` contact-sheet gutters. Dimensions, frame counts, and EXIF camera settings use `fonts.mono` with `tabular-nums`.
+4. Instant keyboard culling, interruptible overlays. High-frequency culling shortcuts (`P`, `X`, `U`, `1`–`5`, arrow keys), badge visibility toggle (`J`), and the `⌘K` command palette run at `0ms`. Popovers and drawers use interruptible `cubic-bezier(0.23, 1, 0.32, 1)` CSS transitions.
+5. Read-only indexing over form clutter. Sidebars and inspectors present quiet key-value rows separated by `10%` hairlines rather than nested boxes. EXIF editing opens inline on the clicked row.
+
+## 2. Design Tokens
+
+Application code in `frontend/src/` references semantic tokens from `styled-system` only; raw color or pixel literals are prohibited. Both `data-theme="light"` and `data-theme="dark"` enforce WCAG text contrast of at least `4.5:1` for body copy and optical labels.
+
+### 2.1 Surface
+
+| Token | Light | Dark | Use |
+| --- | --- | --- | --- |
+| `bg.canvas` | `#F5F5F5` | `#111111` | App backdrop, photo grid, and lightbox stage |
+| `bg.surface` | `#FFFFFF` | `#181818` | Sidebar, inspector, top bar, and standard panels |
+| `bg.raised` | `#ECECEC` | `#222222` | Active nav rows, secondary buttons, segmented wells |
+| `bg.float` | `#FFFFFF` | `#222222` | Popovers, ⌘K palette, batch bar, toasts, and modals |
+| `bg.fill` | `rgba(20, 20, 20, 0.06)` | `rgba(255, 255, 255, 0.08)` | Row hover fill, keycap badges, quiet pill surface |
+| `bg.scrim` | `rgba(20, 20, 20, 0.24)` | `rgba(10, 10, 10, 0.72)` | Modal and ⌘K command palette backdrop scrim |
+| `bg.badge` | `rgba(17, 17, 17, 0.76)` | `rgba(17, 17, 17, 0.76)` | Semi-opaque corner badge background on photo tiles |
+
+### 2.2 Text
+
+| Token | Light | Dark | Use |
+| --- | --- | --- | --- |
+| `fg.default` | `#141414` | `#ECECEC` | Headings, body copy, EXIF values, active nav text |
+| `fg.secondary` | `#525252` | `#A3A3A3` | Secondary labels, inactive nav rows, helper copy |
+| `fg.muted` | `#6B6B6B` | `#878787` | Field keys, counts, footers, cleared EXIF values |
+| `fg.onAccent` | `#FFFFFF` | `#111111` | Text and icons on solid `accent.default` and `status.reject` buttons |
+| `fg.badge` | `#ECECEC` | `#ECECEC` | High-contrast label text on `bg.badge` overlays |
+
+### 2.3 Border
+
+| Token | Light | Dark | Use |
+| --- | --- | --- | --- |
+| `border.hairline` | `rgba(20, 20, 20, 0.10)` | `rgba(255, 255, 255, 0.10)` | Region dividers, control borders, table separators |
+| `border.floatTop` | `rgba(20, 20, 20, 0.12)` | `rgba(255, 255, 255, 0.12)` | Floating panel top highlight and popover outer border |
+
+### 2.4 Accent and Semantic Status
+
+| Token | Light | Dark | Use |
+| --- | --- | --- | --- |
+| `accent.default` | `#B92B27` | `#E0524D` | Primary Export CTA, selection ring, EXIF override marker |
+| `accent.soft` | `rgba(185, 43, 39, 0.12)` | `rgba(224, 82, 77, 0.16)` | ⌘K active item, `B` quick-add target pill, EXIF override badge bg |
+| `status.pick` | `#1B7348` | `#4CC38A` | Pick flag, success toast icon, completion indicator |
+| `status.pickSoft` | `rgba(27, 115, 72, 0.14)` | `rgba(76, 195, 138, 0.16)` | Pick badge background |
+| `status.reject` | `#B92B27` | `#E55A55` | Reject flag, destructive actions, error toast icon |
+| `status.rejectSoft` | `rgba(185, 43, 39, 0.12)` | `rgba(229, 90, 85, 0.16)` | Error indicator and destructive badge background |
+| `status.warn` | `#945400` | `#E5A93C` | Star ratings, missing roots/assets, iCloud WAL notice, cleared field marker |
+| `status.warnSoft` | `rgba(148, 84, 0, 0.12)` | `rgba(229, 169, 60, 0.16)` | Warning banners and cleared EXIF field badge background |
+
+### 2.5 Typography
+
+Font families: `fonts.sans` (`-apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif`), `fonts.display`, and `fonts.mono` (`ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace`).
+
+| `textStyle` | Spec | Use |
+| --- | --- | --- |
+| `title` | `600 20px / 26px` (`-0.015em`) | Workspace view headings and empty-state title |
+| `lightboxTitle` | `600 24px / 30px` (`-0.018em`) | Lightbox and collection cover title |
+| `body` | `400 14px / 20px` | Inspector text inputs, modal body copy, descriptions |
+| `control` | `500 13px / 18px` | Buttons, sidebar nav rows, filter chips, menu items |
+| `mono` | `400 12.5px / 18px`, `tabular-nums` | EXIF values, filenames, pixel dimensions, shortcuts |
+| `meta` | `400 12px / 16px` | Property labels, secondary hints, section captions |
+| `badge` | `500 11px / 14px` | Tile corner format tags, sidebar status pills, keycaps |
+
+### 2.6 Spacing, Sizes, and Radii
+
+- Spacing: `spacing.1` (`4px`), `spacing.1.5` (`6px` grid gutter), `spacing.2` (`8px`), `spacing.3` (`12px` canvas and panel padding), `spacing.4` (`16px`), `spacing.6` (`24px`).
+- Control and row sizes: `sizes.control` (`32px`), `sizes.controlSm` (`28px`), `sizes.chip` (`26px`), `sizes.row` (`30px`), `sizes.icon` (`15px`).
+- Shell dimensions: `sizes.topbar` (`48px`), `sizes.topbarLightbox` (`44px`), `sizes.filterbar` (`40px`), `sizes.batchbar` (`44px`), `sizes.filmstrip` (`68px`), `sizes.sidebar` (`220px`), `sizes.inspector` (`280px`), `sizes.inspectorLightbox` (`300px`), `sizes.gridMin` (`560px`).
+- Dialog dimensions: `sizes.cmdk` (`560px`), `sizes.modalSm` (`440px`), `sizes.exportModalW` (`960px`), `sizes.exportModalH` (`640px`), `sizes.exportFooter` (`56px`).
+- Radii: `radii.none` (`0px`), `radii.photo` (`2px`), `radii.badge` (`3px`), `radii.control` (`6px`), `radii.panel` (`10px`), `radii.modal` (`12px`), `radii.full` (`9999px`).
+
+### 2.7 Depth, Motion, and Z-Index
+
+| Token | Light | Dark | Use |
+| --- | --- | --- | --- |
+| `shadows.subtle` | `0 1px 2px rgba(0, 0, 0, 0.05)` | `none` | Light mode raised control shadow |
+| `shadows.float` | `0 8px 24px rgba(0, 0, 0, 0.08)` | `0 12px 32px rgba(0, 0, 0, 0.45)` | Popovers, modals, ⌘K palette, batch bar, toasts |
+| `durations.instant` | `0ms` | `0ms` | Culling keys (`P/X/U/1–5`), badge toggle (`J`), `⌘K`, selection |
+| `durations.press` | `120ms` | `120ms` | Button active press (`scale(0.97)`) |
+| `durations.popover` | `160ms` | `160ms` | Origin-aware popover transition (`scale(0.95)` to `1`) |
+| `durations.panel` | `220ms` | `220ms` | Drawer collapse, modal fade, toast offset shift |
+| `easings.out` | `cubic-bezier(0.23, 1, 0.32, 1)` | `cubic-bezier(0.23, 1, 0.32, 1)` | Standard interactive easing without spring bounce |
+| `zIndex` | `base: 0`, `sticky: 10`, `batch: 20`, `drawer: 30`, `popover: 40`, `modal: 50`, `command: 60`, `toast: 70` | Same | Overlay stacking order |
+
+## 3. Layout Rules
+
+All views maintain zero horizontal overflow at or below `1024px` and `860px` breakpoints.
+
+| View | Header and Navigation | Content Width and Density | Responsive Behavior |
+| --- | --- | --- | --- |
+| Browse and Collection | `48px` top bar (library switcher, `⌘K` search, `Show Badges (J)`, Export), collapsible `40px` filter bar, `220px` sidebar | Fluid justified contact sheet `>=560px` (`6px` gap, `12px` padding), `280px` docked right inspector | `<1024px`: inspector collapses into `280px` overlay drawer; `<860px`: sidebar collapses; multi-select mounts `44px` floating bottom batch bar |
+| Lightbox | `44px` top bar (Back to Grid, middle-truncated filename, `2560px sRGB` indicator, `Tab` chrome toggle, Export) | Centered `2560px sRGB` preview canvas, `68px` bottom filmstrip, `300px` right inspector | `Tab` toggles all chrome and filmstrip visibility in `0ms` |
+| Export Modal | `960x640` split modal with pinned `56px` destination and action footer | `56%` live watermark and EXIF frame preview pane, `44%` three-tab control form | Tab switches and EXIF field toggles never resize the modal container |
+| Empty Library and Relocate | Shared `48px` top bar, `220px` sidebar, non-blocking top iCloud WAL warning banner | Centered `440px` onboarding card (`Add Photo Folder...`); `440px` relocate confirmation dialog | Relocate updates `roots.path` only, preserving ratings, tags, collections, and EXIF overrides |
+
+## 4. Component Rules
+
+### 4.1 Button and Segmented Control
+- Variants: `primary` (at most one per screen/dialog, `accent.default` + `fg.onAccent`), `secondary` (`bg.raised` + `hairline`), `ghost` (top bar controls, active state uses `bg.fill` + `hairline`), `danger` (destructive confirmation), `segmented` (export tabs and mutually exclusive mode switches).
+- Interaction: hover states are gated by `canHover`; active press scales to `0.97` (`120ms`); disabled opacity is `0.42`. Never use gradients, outer glows, or bold weight shifts on hover.
+
+### 4.2 Photo Tile
+- Nine supported states: default, hover (pointer-only top-right check circle), single-selected and multi-selected (`2px` inner `accent.default` outline), Pick (`Pick` badge), Reject (image dimmed to `42%` opacity), ThumbHash placeholder, missing file (warm border + `folder-x` cue), offline volume cached preview.
+- Resting badge toggle: lightweight corner badges (`RAW`/`PNG`/`JPG`, star rating, `Pick`/`Reject`) render by default so paired RAW and processed exports are distinct; pressing `J` or clicking the top-bar toggle hides all badges in `0ms`.
+
+### 4.3 Sidebar Nav Row and Filter Chips
+- Single-column `30px` rows: Library views, Roots, Collections, and flat Tags share `30px` height, `15px` icon column, and right-aligned `tabular-nums` counts (`30+` tags collapse after the top 6 with an expand control).
+- Status pills: offline roots show muted `Offline` pill, missing items show `status.warnSoft` count pill, the `B` quick-collection target shows `accent.soft` `B` pill. Long paths truncate in the middle so right-side pills are never clipped.
+- Filter chips: `40px` filter bar chips mark active state with `1px accent.default` border and `fg.default` text without solid background fills.
+
+### 4.4 Inspector Metadata and EXIF Override
+- Read-only by default, inline row edit: the 9 editable shooting parameters (`make`, `model`, `lens_model`, `focal_length_mm`, `focal_length_35mm`, `aperture`, `shutter_speed`, `iso`, `exposure_bias`) plus `captured_at` render as compact monospace key-value rows. Clicking a row opens an inline editor with a Hide-in-Frame toggle, Restore, and Save.
+- Resolution precedence and multi-select: evaluate `cleared_fields` (strikethrough + `Hidden`), then non-NULL override (`accent.default` + `Override`), then `asset_exif`, then `—`. Multi-selection shows dashed mixed placeholders and never overwrites unedited fields.
+
+### 4.5 Popovers, Modals, ⌘K, and Toast
+- Motion separation: `⌘K` palette opens at `0ms` with first row focused; Popovers scale from `0.95` to `1` at `160ms` from trigger origin; Modals appear at `220ms` with focus lock and top-layer-first `Esc` dismissal.
+- Single-instance Toast host: culling shortcuts (`P`, `X`, `U`, `1`–`5`) never emit toasts. Toasts fire only for batch mutations (with Undo), incremental scan summaries, determinate export progress (with Cancel), and storage/permission errors (persistent until dismissed). Anchored bottom-right and shifts to `bottom: 66px` when the `44px` batch bar is visible.
+
+## 5. Craft and Engineering Guardrails
+
+1. Composite-only transitions: animate only `transform`, `opacity`, `background-color`, `border-color`, and `bottom`. Never transition `width`, `height`, `top`, `left`, or `font-weight` (`CLS = 0`).
+2. Broken-data resilience: middle-truncate filenames (`L1040892…Final.PNG`), single-line end-truncate long lens names (`min-width: 0`) with full-value tooltips, and never fall back to `mtime_ns` or output `undefined`/`NaN` when EXIF timestamps or fields are missing or cleared.
+3. macOS WKWebView alignment: set `overscroll-behavior: none` on `html, body`, `user-select: none` on interactive chrome, `@media (hover: hover) and (pointer: fine)` around hover rules, and `@media (prefers-reduced-motion: reduce)` resetting durations to `0ms`.
+
+## 6. Prohibitions
+
+- Never write raw `#hex`, `rgb()`, `rgba()`, or unregistered spacing/size literals inside `frontend/src/`.
+- Never add open delays or toast popups to `P`/`X`/`U`/`1`–`5` culling, selection changes, `J` badge toggles, or `⌘K`.
+- Never open popovers from `scale(0)` or center them detached from their trigger.
+- Never render all 9 EXIF fields as heavy open text inputs by default in the `280px` inspector.
+- Never emit filesystem `mtime_ns` in an EXIF frame or ignore `cleared_fields`.
