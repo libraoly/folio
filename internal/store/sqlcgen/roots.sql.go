@@ -119,6 +119,65 @@ func (q *Queries) ListRoots(ctx context.Context) ([]Root, error) {
 	return items, nil
 }
 
+const listRootsWithCounts = `-- name: ListRootsWithCounts :many
+SELECT
+    r.id,
+    r.abs_path,
+    r.label,
+    r.status,
+    r.last_scan_at,
+    r.created_at,
+    COUNT(CASE WHEN a.status = 'online' THEN 1 END) AS online_count,
+    COUNT(CASE WHEN a.status = 'missing' THEN 1 END) AS missing_count
+FROM roots r
+LEFT JOIN assets a ON a.root_id = r.id
+GROUP BY r.id
+ORDER BY r.id ASC
+`
+
+type ListRootsWithCountsRow struct {
+	ID           int64         `json:"id"`
+	AbsPath      string        `json:"abs_path"`
+	Label        string        `json:"label"`
+	Status       string        `json:"status"`
+	LastScanAt   sql.NullInt64 `json:"last_scan_at"`
+	CreatedAt    int64         `json:"created_at"`
+	OnlineCount  int64         `json:"online_count"`
+	MissingCount int64         `json:"missing_count"`
+}
+
+func (q *Queries) ListRootsWithCounts(ctx context.Context) ([]ListRootsWithCountsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRootsWithCounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRootsWithCountsRow{}
+	for rows.Next() {
+		var i ListRootsWithCountsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AbsPath,
+			&i.Label,
+			&i.Status,
+			&i.LastScanAt,
+			&i.CreatedAt,
+			&i.OnlineCount,
+			&i.MissingCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateRootPath = `-- name: UpdateRootPath :one
 UPDATE roots
 SET abs_path = ?, status = 'online'

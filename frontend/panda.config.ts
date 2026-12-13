@@ -195,6 +195,7 @@ export default defineConfig({
   conditions: {
     extend: {
       canHover: "@media (hover: hover) and (pointer: fine)",
+      compactSidebar: "@media (max-width: 860px)",
       dark: '[data-theme="dark"] &, .dark &',
       light: '[data-theme="light"] &, .light &',
     },
@@ -324,8 +325,10 @@ export default defineConfig({
         4: { value: "16px" },
         6: { value: "24px" },
         8: { value: "32px" },
+        topbar: { value: "48px" },
       },
       sizes: {
+        0: { value: "0px" },
         full: { value: "100%" },
         screen: { value: "100vh" },
         control: { value: "32px" },
@@ -333,7 +336,16 @@ export default defineConfig({
         chip: { value: "26px" },
         row: { value: "30px" },
         icon: { value: "15px" },
+        iconSm: { value: "13px" },
         swatch: { value: "24px" },
+        tileCheck: { value: "20px" },
+        trafficLights: { value: "76px" },
+        sliderWidth: { value: "112px" },
+        sliderTrack: { value: "3px" },
+        sliderThumb: { value: "12px" },
+        menuMin: { value: "220px" },
+        menuMaxH: { value: "320px" },
+        toastMax: { value: "360px" },
         topbar: { value: "48px" },
         topbarLightbox: { value: "44px" },
         filterbar: { value: "40px" },
@@ -391,6 +403,12 @@ export default defineConfig({
         lightFloat: { value: "0 8px 24px rgba(0, 0, 0, 0.08)" },
         darkSubtle: { value: "0 0 0 0 transparent" },
         darkFloat: { value: "0 12px 32px rgba(0, 0, 0, 0.45)" },
+      },
+    },
+    keyframes: {
+      spin: {
+        from: { transform: "rotate(0deg)" },
+        to: { transform: "rotate(360deg)" },
       },
     },
     semanticTokens: {

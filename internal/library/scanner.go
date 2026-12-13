@@ -34,6 +34,7 @@ type ScanReport struct {
 	Updated      int
 	Touched      int
 	Missing      int
+	UpdatedUUIDs []string
 	Errors       []string
 }
 
@@ -354,6 +355,7 @@ func (s *Session) Scan(ctx context.Context, prober FileProber, opts ScanOptions)
 			if err := q.UpsertAssetExif(ctx, upsertExifParams(u.file.existing.ID, u.probe.Exif)); err != nil {
 				return fmt.Errorf("upsert exif %d: %w", u.file.existing.ID, err)
 			}
+			report.UpdatedUUIDs = append(report.UpdatedUUIDs, u.file.existing.Uuid)
 			report.Updated++
 		}
 

@@ -2,6 +2,21 @@
 SELECT * FROM roots
 ORDER BY id ASC;
 
+-- name: ListRootsWithCounts :many
+SELECT
+    r.id,
+    r.abs_path,
+    r.label,
+    r.status,
+    r.last_scan_at,
+    r.created_at,
+    COUNT(CASE WHEN a.status = 'online' THEN 1 END) AS online_count,
+    COUNT(CASE WHEN a.status = 'missing' THEN 1 END) AS missing_count
+FROM roots r
+LEFT JOIN assets a ON a.root_id = r.id
+GROUP BY r.id
+ORDER BY r.id ASC;
+
 -- name: GetRoot :one
 SELECT * FROM roots
 WHERE id = ?;

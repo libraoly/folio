@@ -227,8 +227,8 @@ func TestScannerTwoPhaseMovesDuplicatesOfflineAndInPlaceUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Scan 4 (in-place edit): %v", err)
 	}
-	if rep4.Updated != 1 {
-		t.Fatalf("expected 1 updated asset, got %+v", rep4)
+	if rep4.Updated != 1 || len(rep4.UpdatedUUIDs) != 1 || rep4.UpdatedUUIDs[0] != assetA.Uuid {
+		t.Fatalf("expected 1 updated asset %s, got %+v", assetA.Uuid, rep4)
 	}
 	updatedA, err := sess.Store.Queries().GetAssetByID(ctx, assetA.ID)
 	if err != nil {

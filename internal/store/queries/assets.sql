@@ -129,6 +129,24 @@ WHERE id = ?;
 SELECT COUNT(*) FROM assets
 WHERE status = 'online';
 
+-- name: CountMissingAssets :one
+SELECT COUNT(*) FROM assets
+WHERE status = 'missing';
+
 -- name: CountRootAssetsByStatus :one
 SELECT COUNT(*) FROM assets
 WHERE root_id = ? AND status = ?;
+
+-- name: ListOnlineAssetsWithRootPath :many
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.thumbhash,
+    r.abs_path AS root_abs_path
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.status = 'online' AND r.status = 'online'
+ORDER BY a.captured_at DESC, a.id DESC;

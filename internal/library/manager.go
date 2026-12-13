@@ -212,6 +212,27 @@ func (m *Manager) ActiveSession() *Session {
 	return m.sessions[m.activeDir]
 }
 
+// SessionByUUID returns an open (active or retiring) library session matching id.
+func (m *Manager) SessionByUUID(id string) (*Session, bool) {
+	if id == "" {
+		return nil, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	for _, sess := range m.sessions {
+		if sess.Meta.UUID == id && !sess.IsClosed() {
+			return sess, true
+		}
+	}
+	for sess := range m.retiring {
+		if sess.Meta.UUID == id && !sess.IsClosed() {
+			return sess, true
+		}
+	}
+	return nil, false
+}
+
 // CreateLibrary initializes a new self-contained library at dir and switches to it.
 func (m *Manager) CreateLibrary(ctx context.Context, dir string, name string) (*Session, error) {
 	trimmedName := strings.TrimSpace(name)

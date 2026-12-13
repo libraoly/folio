@@ -1,38 +1,81 @@
 package main
 
 import (
+	"context"
+	"flag"
 	"log"
+	"log/slog"
+	"os"
 
 	"folio/frontend"
+	"folio/internal/library"
+	"folio/internal/media"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	dataDirFlag := flag.String("data-dir", "", "override Folio application data directory")
+	flag.Parse()
+
+	appDir, err := library.ResolveAppDir(*dataDirFlag)
+	if err != nil {
+		return err
+	}
+
+	ctx := context.Background()
+	mgr, err := library.NewManager(ctx, appDir)
+	if err != nil {
+		return err
+	}
+
+	backend := media.NewBackend()
+	svc := NewFolioService(mgr, backend)
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+
 	app := application.New(application.Options{
-		Name: "Folio",
+		Name:   "Folio",
+		Logger: logger,
+		Services: []application.Service{
+			application.NewService(svc),
+		},
 		Assets: application.AssetOptions{
-			Handler: application.AssetFileServerFS(frontend.FS()),
+			Handler:    application.AssetFileServerFS(frontend.FS()),
+			Middleware: newThumbMiddleware(mgr, backend, logger),
 		},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
+		OnShutdown: func() {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownWaitTimeout)
+			defer cancel()
+			if closeErr := mgr.Close(shutdownCtx); closeErr != nil {
+				logger.Error("close library manager", "err", closeErr)
+			}
+		},
 	})
+	svc.setApp(app)
 
 	app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:  "Folio",
-		Width:  1200,
-		Height: 760,
+		Title:     "Folio",
+		Width:     1280,
+		Height:    820,
+		MinWidth:  760,
+		MinHeight: 540,
 		Mac: application.MacWindow{
-			InvisibleTitleBarHeight: 50,
+			InvisibleTitleBarHeight: 48,
 			Backdrop:                application.MacBackdropTranslucent,
 			TitleBar:                application.MacTitleBarHiddenInset,
 		},
-		BackgroundColour: application.NewRGB(10, 10, 10),
+		BackgroundColour: application.NewRGB(17, 17, 17),
 		URL:              "/",
 	})
 
-	if err := app.Run(); err != nil {
-		log.Fatal(err)
-	}
+	return app.Run()
 }

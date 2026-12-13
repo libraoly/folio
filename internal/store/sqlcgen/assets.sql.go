@@ -10,6 +10,18 @@ import (
 	"database/sql"
 )
 
+const countMissingAssets = `-- name: CountMissingAssets :one
+SELECT COUNT(*) FROM assets
+WHERE status = 'missing'
+`
+
+func (q *Queries) CountMissingAssets(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countMissingAssets)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countOnlineAssets = `-- name: CountOnlineAssets :one
 SELECT COUNT(*) FROM assets
 WHERE status = 'online'
@@ -445,6 +457,62 @@ func (q *Queries) ListOnlineAssetsByRoot(ctx context.Context, rootID int64) ([]L
 	for rows.Next() {
 		var i ListOnlineAssetsByRootRow
 		if err := rows.Scan(&i.ID, &i.RelPath); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOnlineAssetsWithRootPath = `-- name: ListOnlineAssetsWithRootPath :many
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.thumbhash,
+    r.abs_path AS root_abs_path
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.status = 'online' AND r.status = 'online'
+ORDER BY a.captured_at DESC, a.id DESC
+`
+
+type ListOnlineAssetsWithRootPathRow struct {
+	ID          int64  `json:"id"`
+	Uuid        string `json:"uuid"`
+	Rev         int64  `json:"rev"`
+	RootID      int64  `json:"root_id"`
+	RelPath     string `json:"rel_path"`
+	Thumbhash   string `json:"thumbhash"`
+	RootAbsPath string `json:"root_abs_path"`
+}
+
+func (q *Queries) ListOnlineAssetsWithRootPath(ctx context.Context) ([]ListOnlineAssetsWithRootPathRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOnlineAssetsWithRootPath)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOnlineAssetsWithRootPathRow{}
+	for rows.Next() {
+		var i ListOnlineAssetsWithRootPathRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Uuid,
+			&i.Rev,
+			&i.RootID,
+			&i.RelPath,
+			&i.Thumbhash,
+			&i.RootAbsPath,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -1,13 +1,65 @@
-import { Show, createEffect, createSignal } from "solid-js";
+import { X } from "@lucide/solid";
+import { createEffect, createMemo, createSignal, onSettled, Show } from "solid-js";
 import { css } from "styled-system/css";
-import { button } from "styled-system/recipes";
+import {
+  addRootDialog,
+  createLibrary,
+  getAppState,
+  isWailsRuntime,
+  listAssets,
+  openLibraryDialog,
+  purgeThumbCache,
+  relocateRootDialog,
+  removeRoot,
+  subscribeFolioEvents,
+  switchLibrary,
+  triggerScan,
+  type AppStateDTO,
+  type AssetDTO,
+} from "./api/folio";
+import { CreateLibraryDialog } from "./components/CreateLibraryDialog";
+import { EmptyLibraryState } from "./components/EmptyLibraryState";
+import { PhotoGrid } from "./components/PhotoGrid";
+import { Sidebar } from "./components/Sidebar";
+import { TopBar } from "./components/TopBar";
+import { WarningBanner } from "./components/WarningBanner";
 import { TokenGallery, type AppearanceMode } from "./design-system/TokenGallery";
+
+const EMPTY_STATE: AppStateDTO = {
+  activeLibrary: { uuid: "", name: "Folio", dir: "", lastOpened: 0, active: true },
+  libraries: [],
+  roots: [],
+  totalOnline: 0,
+  totalMissing: 0,
+  warnings: [],
+  scanning: false,
+};
+
+function errorMessage(err: unknown): string {
+  if (err instanceof Error && err.message) {
+    return err.message;
+  }
+  return String(err);
+}
 
 export default function App() {
   const [mode, setMode] = createSignal<AppearanceMode>("dark");
   const [showGallery, setShowGallery] = createSignal(
     new URLSearchParams(window.location.search).get("gallery") === "1",
   );
+  const [wailsConnected, setWailsConnected] = createSignal(isWailsRuntime());
+  const [appState, setAppState] = createSignal<AppStateDTO>(EMPTY_STATE);
+  const [assets, setAssets] = createSignal<AssetDTO[]>([]);
+  const [selectedRootId, setSelectedRootId] = createSignal(0);
+  const [selectedAssetId, setSelectedAssetId] = createSignal<number | null>(null);
+  const [targetRowHeight, setTargetRowHeight] = createSignal(220);
+  const [showBadges, setShowBadges] = createSignal(true);
+  const [thumbEpoch, setThumbEpoch] = createSignal(0);
+  const [busy, setBusy] = createSignal(false);
+  const [sidebarOpen, setSidebarOpen] = createSignal(false);
+  const [createLibOpen, setCreateLibOpen] = createSignal(false);
+  const [warningsDismissed, setWarningsDismissed] = createSignal(false);
+  const [errorNotice, setErrorNotice] = createSignal<string | null>(null);
 
   createEffect(
     () => mode(),
@@ -17,6 +69,188 @@ export default function App() {
   );
 
   const toggleMode = () => setMode((current) => (current === "dark" ? "light" : "dark"));
+
+  const activeRoots = createMemo(() => appState().roots ?? []);
+  const registeredLibraries = createMemo(() => appState().libraries ?? []);
+  const activeWarnings = createMemo(() => (warningsDismissed() ? [] : (appState().warnings ?? [])));
+
+  const currentViewTitle = createMemo(() => {
+    const rid = selectedRootId();
+    if (rid === 0) {
+      return "All Photos";
+    }
+    const found = activeRoots().find((r) => r.id === rid);
+    return found?.label || "Folder";
+  });
+
+  const refreshData = async (rootID = selectedRootId()) => {
+    try {
+      const nextState = await getAppState();
+      setWailsConnected(true);
+      const nextRoots = nextState.roots ?? [];
+      const resolvedRoot = rootID !== 0 && !nextRoots.some((r) => r.id === rootID) ? 0 : rootID;
+      if (resolvedRoot !== selectedRootId()) {
+        setSelectedRootId(resolvedRoot);
+      }
+      setAppState(nextState);
+      const nextAssets = await listAssets(resolvedRoot);
+      setAssets(nextAssets);
+    } catch (err) {
+      if (!isWailsRuntime()) {
+        setWailsConnected(false);
+        return;
+      }
+      setErrorNotice(errorMessage(err));
+    }
+  };
+
+  onSettled(() => {
+    void refreshData(0);
+
+    let thumbRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+    const unsubEvents = subscribeFolioEvents({
+      onStateChanged: () => {
+        void refreshData(selectedRootId());
+      },
+      onThumbsUpdated: () => {
+        if (thumbRefreshTimer !== undefined) {
+          clearTimeout(thumbRefreshTimer);
+        }
+        thumbRefreshTimer = setTimeout(() => {
+          setThumbEpoch((n) => n + 1);
+          void refreshData(selectedRootId());
+        }, 120);
+      },
+      onScanCompleted: (summary) => {
+        setThumbEpoch((n) => n + 1);
+        if (summary?.errors && summary.errors.length > 0) {
+          setErrorNotice(summary.errors[0]);
+        }
+        void refreshData(selectedRootId());
+      },
+    });
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === "j" || e.key === "J") {
+        e.preventDefault();
+        setShowBadges((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      if (thumbRefreshTimer !== undefined) {
+        clearTimeout(thumbRefreshTimer);
+      }
+      unsubEvents();
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  });
+
+  const runAction = async (fn: () => Promise<void>) => {
+    if (busy()) {
+      return;
+    }
+    setBusy(true);
+    setErrorNotice(null);
+    try {
+      await fn();
+    } catch (err) {
+      setErrorNotice(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSelectRoot = (rootID: number) => {
+    setSelectedRootId(rootID);
+    setSelectedAssetId(null);
+    void refreshData(rootID);
+  };
+
+  const handleSwitchLibrary = (dir: string) => {
+    void runAction(async () => {
+      const next = await switchLibrary(dir);
+      setAppState(next);
+      setSelectedRootId(0);
+      setSelectedAssetId(null);
+      setWarningsDismissed(false);
+      setAssets(await listAssets(0));
+    });
+  };
+
+  const handleCreateLibrary = async (name: string, useCustomDir: boolean) => {
+    await runAction(async () => {
+      const next = await createLibrary(name, useCustomDir);
+      setAppState(next);
+      setSelectedRootId(0);
+      setSelectedAssetId(null);
+      setWarningsDismissed(false);
+      setCreateLibOpen(false);
+      setAssets(await listAssets(0));
+    });
+  };
+
+  const handleOpenLibraryDialog = () => {
+    void runAction(async () => {
+      const next = await openLibraryDialog();
+      setAppState(next);
+      setSelectedRootId(0);
+      setSelectedAssetId(null);
+      setWarningsDismissed(false);
+      setAssets(await listAssets(0));
+    });
+  };
+
+  const handleAddRoot = () => {
+    void runAction(async () => {
+      const next = await addRootDialog();
+      setAppState(next);
+      setAssets(await listAssets(selectedRootId()));
+    });
+  };
+
+  const handleRelocateRoot = (rootID: number) => {
+    void runAction(async () => {
+      const next = await relocateRootDialog(rootID);
+      setAppState(next);
+      setAssets(await listAssets(selectedRootId()));
+    });
+  };
+
+  const handleRemoveRoot = async (rootID: number) => {
+    await runAction(async () => {
+      const next = await removeRoot(rootID);
+      const nextRoot = selectedRootId() === rootID ? 0 : selectedRootId();
+      setSelectedRootId(nextRoot);
+      setSelectedAssetId(null);
+      setAppState(next);
+      setAssets(await listAssets(nextRoot));
+    });
+  };
+
+  const handleRescan = (rootIDs: number[] = []) => {
+    void runAction(async () => {
+      await triggerScan(rootIDs);
+    });
+  };
+
+  const handlePurgeCache = () => {
+    void runAction(async () => {
+      await purgeThumbCache();
+      setThumbEpoch((n) => n + 1);
+    });
+  };
 
   return (
     <Show
@@ -31,81 +265,162 @@ export default function App() {
     >
       <div
         class={css({
-          minH: "screen",
+          h: "screen",
           bg: "bg.canvas",
           color: "fg.default",
           display: "flex",
           flexDirection: "column",
+          overflow: "hidden",
         })}
       >
-        <header
-          class={css({
-            h: "topbar",
-            px: "4",
-            bg: "bg.surface",
-            borderBottom: "hairline",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: "3",
-          })}
-        >
-          <span class={css({ textStyle: "control", color: "fg.default" })}>Folio</span>
-          <div class={css({ display: "flex", alignItems: "center", gap: "2" })}>
-            <button
-              type="button"
-              class={button({ variant: "ghost", size: "sm" })}
-              onClick={toggleMode}
-            >
-              {mode() === "dark" ? "Darkroom" : "Paper Light"}
-            </button>
-            <button
-              type="button"
-              class={button({ variant: "secondary", size: "sm" })}
-              onClick={() => setShowGallery(true)}
-            >
-              Design System
-            </button>
-          </div>
-        </header>
+        <TopBar
+          activeLibrary={appState().activeLibrary}
+          libraries={registeredLibraries()}
+          viewTitle={currentViewTitle()}
+          photoCount={assets().length}
+          scanning={appState().scanning}
+          hasRoots={activeRoots().length > 0}
+          wailsConnected={wailsConnected()}
+          busy={busy()}
+          targetRowHeight={targetRowHeight()}
+          showBadges={showBadges()}
+          mode={mode()}
+          onToggleSidebar={() => setSidebarOpen((v) => !v)}
+          onSwitchLibrary={handleSwitchLibrary}
+          onOpenCreateLibrary={() => setCreateLibOpen(true)}
+          onOpenLibraryDialog={handleOpenLibraryDialog}
+          onPurgeCache={handlePurgeCache}
+          onAddFolder={handleAddRoot}
+          onRescanAll={() => handleRescan([])}
+          onChangeRowHeight={setTargetRowHeight}
+          onToggleBadges={() => setShowBadges((v) => !v)}
+          onToggleMode={toggleMode}
+          onOpenGallery={() => setShowGallery(true)}
+        />
 
-        <main
+        <WarningBanner warnings={activeWarnings()} onDismiss={() => setWarningsDismissed(true)} />
+
+        <div
           class={css({
             flex: "1",
+            minH: "0",
+            minW: "0",
             display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            p: "6",
+            position: "relative",
           })}
         >
-          <div
-            class={css({
-              maxW: "modalSm",
-              w: "full",
-              bg: "bg.surface",
-              border: "hairline",
-              borderRadius: "modal",
-              p: "6",
-              display: "flex",
-              flexDirection: "column",
-              gap: "3",
-            })}
+          <Sidebar
+            open={sidebarOpen()}
+            roots={activeRoots()}
+            totalOnline={appState().totalOnline}
+            totalMissing={appState().totalMissing}
+            selectedRootId={selectedRootId()}
+            wailsConnected={wailsConnected()}
+            scanning={appState().scanning}
+            onClose={() => setSidebarOpen(false)}
+            onSelectRoot={handleSelectRoot}
+            onAddRoot={handleAddRoot}
+            onRescanRoot={(id) => handleRescan([id])}
+            onRelocateRoot={handleRelocateRoot}
+            onRemoveRoot={handleRemoveRoot}
+          />
+
+          <Show
+            when={activeRoots().length > 0 || assets().length > 0}
+            fallback={
+              <EmptyLibraryState
+                libraryName={appState().activeLibrary.name}
+                wailsConnected={wailsConnected()}
+                busy={busy()}
+                onAddFolder={handleAddRoot}
+              />
+            }
           >
-            <h1 class={css({ textStyle: "title", color: "fg.default" })}>Folio Darkroom Shell</h1>
-            <p class={css({ textStyle: "body", color: "fg.secondary" })}>
-              Design tokens and base component recipes are configured under strictTokens mode.
-            </p>
-            <div class={css({ display: "flex", gap: "2", pt: "1" })}>
+            <Show
+              when={assets().length > 0}
+              fallback={
+                <div
+                  class={css({
+                    flex: "1",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    p: "6",
+                    bg: "bg.canvas",
+                  })}
+                >
+                  <p class={css({ textStyle: "body", color: "fg.muted" })}>
+                    {appState().scanning
+                      ? "Scanning folder contents…"
+                      : "No indexed photos in this view yet."}
+                  </p>
+                </div>
+              }
+            >
+              <PhotoGrid
+                assets={assets()}
+                targetRowHeight={targetRowHeight()}
+                selectedAssetId={selectedAssetId()}
+                showBadges={showBadges()}
+                thumbEpoch={thumbEpoch()}
+                onSelectAsset={setSelectedAssetId}
+              />
+            </Show>
+          </Show>
+        </div>
+
+        <CreateLibraryDialog
+          open={createLibOpen()}
+          busy={busy()}
+          onOpenChange={setCreateLibOpen}
+          onSubmit={handleCreateLibrary}
+        />
+
+        <Show when={errorNotice()}>
+          {(msg) => (
+            <div
+              role="alert"
+              class={css({
+                position: "fixed",
+                bottom: "4",
+                right: "4",
+                maxW: "toastMax",
+                zIndex: "toast",
+                bg: "bg.float",
+                border: "hairline",
+                borderRadius: "panel",
+                boxShadow: "float",
+                px: "3",
+                py: "2.5",
+                display: "flex",
+                alignItems: "center",
+                gap: "2",
+              })}
+            >
+              <span class={css({ textStyle: "meta", color: "status.reject", flex: "1" })}>
+                {msg()}
+              </span>
               <button
                 type="button"
-                class={button({ variant: "primary" })}
-                onClick={() => setShowGallery(true)}
+                aria-label="Dismiss error"
+                onClick={() => setErrorNotice(null)}
+                class={css({
+                  w: "swatch",
+                  h: "swatch",
+                  borderRadius: "control",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  color: "fg.secondary",
+                  cursor: "pointer",
+                  _canHover: { bg: "bg.fill", color: "fg.default" },
+                })}
               >
-                Open Design System Gallery
+                <X size={13} />
               </button>
             </div>
-          </div>
-        </main>
+          )}
+        </Show>
       </div>
     </Show>
   );

@@ -56,6 +56,16 @@ func TestManagerLifecycleAndActiveJobSwitch(t *testing.T) {
 		t.Fatalf("expected library A SQLite store still usable during active job: %v", err)
 	}
 
+	if _, ok := mgr.SessionByUUID(sessA.Meta.UUID); !ok {
+		t.Fatal("expected SessionByUUID to find retiring session while active job is running")
+	}
+	if _, ok := mgr.SessionByUUID(sessB.Meta.UUID); !ok {
+		t.Fatal("expected SessionByUUID to find active session B")
+	}
+	if _, ok := mgr.SessionByUUID("00000000-0000-0000-0000-000000000000"); ok {
+		t.Fatal("expected unknown UUID lookup to return false")
+	}
+
 	sessA.ReleaseJob()
 	waitCtx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
@@ -64,6 +74,9 @@ func TestManagerLifecycleAndActiveJobSwitch(t *testing.T) {
 	}
 	if !sessA.IsClosed() {
 		t.Fatal("expected library A IsClosed == true after ReleaseJob")
+	}
+	if _, ok := mgr.SessionByUUID(sessA.Meta.UUID); ok {
+		t.Fatal("expected closed session A to not be returned by SessionByUUID")
 	}
 
 	// Reopening Manager from disk should restore active library B.
