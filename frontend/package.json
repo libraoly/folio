@@ -1,24 +1,35 @@
 {
   "name": "folio-frontend",
-  "private": true,
   "version": "0.0.0",
+  "private": true,
   "type": "module",
   "scripts": {
     "prepare": "panda codegen",
-    "dev": "vite",
-    "build": "vite build --mode production",
-    "build:dev": "vite build --minify false --mode development",
-    "typecheck": "panda codegen && tsc --noEmit"
+    "dev": "vp dev",
+    "build": "vp build --mode production",
+    "build:dev": "vp build --minify false --mode development",
+    "typecheck": "panda codegen && tsc --noEmit",
+    "check": "panda codegen && vp check",
+    "fmt": "vp fmt --write",
+    "lint": "vp lint",
+    "test": "vp test run"
   },
   "dependencies": {
+    "@kobalte/core": "^2.1.0",
+    "@lucide/solid": "^1.88.0",
+    "@solidjs/web": "^2.0.4",
     "@wailsio/runtime": "3.1.0",
-    "solid-js": "^1.9.20"
+    "solid-js": "^2.0.4",
+    "thumbhash": "^0.1.1"
   },
   "devDependencies": {
     "@pandacss/dev": "^2.6.0",
     "@pandacss/preset-base": "^2.6.0",
-    "typescript": "^5.9.3",
-    "vite": "^8.2.4",
-    "vite-plugin-solid": "^2.11.17"
+    "@pandacss/vite": "^2.6.0",
+    "@solidjs/testing-library": "1.0.0-rc.2",
+    "@solidjs/vite-plugin": "^3.0.1",
+    "happy-dom": "^21.0.4",
+    "typescript": "^7.0.2",
+    "vite-plus": "1.9.0"
   }
 }

@@ -44,8 +44,8 @@ Exact schemas, SQLite connection rules, scan state transitions, ignore lists, an
 
 ## Frontend
 
-- Single Wails desktop frontend in `frontend/` using `pnpm`, Vite, SolidJS, and Panda CSS (`strictTokens: true`, neutral monochrome palette and explicit `sizes`/`zIndex` tokens in `frontend/panda.config.ts`). `@ark-ui/solid` is added only when interactive primitives require it.
-- Pure-TypeScript justified virtual grid (unit-tested with `vitest`) with density control and ThumbHash placeholders; Lightbox viewer backed by cached sRGB previews; inspector panel for metadata, flat tags, and EXIF overrides; collection management with drag-and-drop ordering; export dialog with live watermark and EXIF frame preview.
+- Single Wails desktop frontend in `frontend/` using `pnpm`, Vite+ (Vite 8 / Rolldown, Vitest 5, Oxlint, Oxfmt), TypeScript 7.0, SolidJS 2.0 (`@solidjs/vite-plugin`), `@kobalte/core`, `@lucide/solid`, and Panda CSS (`@pandacss/vite`, `strictTokens: true`, neutral monochrome palette and explicit `sizes`/`zIndex` tokens in `frontend/panda.config.ts`).
+- Pure-TypeScript justified virtual grid (unit-tested with Vitest) with density control and ThumbHash (`thumbhash`) placeholders; Lightbox viewer backed by cached sRGB previews; inspector panel for metadata, flat tags, and EXIF overrides; collection management with drag-and-drop ordering; export dialog with live watermark and EXIF frame preview.
 - Navigation uses a view stack (`push` / `present` / `window`) keeping background views alive while hidden. A single command registry drives `Cmd+K`, keyboard shortcuts, and context menus.
 - State uses Solid signals and stores directly without a router or external state library.
 

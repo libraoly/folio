@@ -9,16 +9,25 @@ export default function App() {
     new URLSearchParams(window.location.search).get("gallery") === "1",
   );
 
-  createEffect(() => {
-    document.documentElement.dataset.theme = mode();
-  });
+  createEffect(
+    () => mode(),
+    (current) => {
+      document.documentElement.dataset.theme = current;
+    },
+  );
 
   const toggleMode = () => setMode((current) => (current === "dark" ? "light" : "dark"));
 
   return (
     <Show
       when={!showGallery()}
-      fallback={<TokenGallery mode={mode()} onToggleMode={toggleMode} onBack={() => setShowGallery(false)} />}
+      fallback={
+        <TokenGallery
+          mode={mode()}
+          onToggleMode={toggleMode}
+          onBack={() => setShowGallery(false)}
+        />
+      }
     >
       <div
         class={css({
@@ -43,7 +52,11 @@ export default function App() {
         >
           <span class={css({ textStyle: "control", color: "fg.default" })}>Folio</span>
           <div class={css({ display: "flex", alignItems: "center", gap: "2" })}>
-            <button type="button" class={button({ variant: "ghost", size: "sm" })} onClick={toggleMode}>
+            <button
+              type="button"
+              class={button({ variant: "ghost", size: "sm" })}
+              onClick={toggleMode}
+            >
               {mode() === "dark" ? "Darkroom" : "Paper Light"}
             </button>
             <button
@@ -83,7 +96,11 @@ export default function App() {
               Design tokens and base component recipes are configured under strictTokens mode.
             </p>
             <div class={css({ display: "flex", gap: "2", pt: "1" })}>
-              <button type="button" class={button({ variant: "primary" })} onClick={() => setShowGallery(true)}>
+              <button
+                type="button"
+                class={button({ variant: "primary" })}
+                onClick={() => setShowGallery(true)}
+              >
                 Open Design System Gallery
               </button>
             </div>

@@ -6,9 +6,9 @@ Folio grows in thin, independently usable vertical slices. Every slice ends in a
 
 | Field | State |
 | :--- | :--- |
-| **Active Stage** | **Milestone 0 & Documentation Restructure Complete → Ready for S1** |
-| **Next Immediate Work** | Confirm S1 dependencies (`sqlc`, `golangci-lint`, `vitest`) → `001_init.sql` + multi-library init → `darwin` `purego` `ImageIO` spike |
-| **Last Updated** | 2026-12-07 |
+| **Active Stage** | **S1 Engineering Baseline Complete → Ready for Schema & Media Spike** |
+| **Next Immediate Work** | `001_init.sql` + multi-library init (`modernc.org/sqlite`, `cespare/xxhash/v2`, `google/uuid`, `galdor/go-thumbhash`, `golang.org/x/sync`) → `darwin` `purego` `ImageIO` spike |
+| **Last Updated** | 2026-12-13 |
 
 ---
 
@@ -26,8 +26,8 @@ Folio grows in thin, independently usable vertical slices. Every slice ends in a
 
 ### Deliverables
 - **Engineering Baseline**
-  - [ ] Install and configure `sqlc` (`sqlc.yaml`), `golangci-lint` (`.golangci.yml`), and frontend `vitest` (ask before adding dependencies).
-  - [ ] Expand `Taskfile.yml` `check` target to run `CGO_ENABLED=0 go vet -tags purego ./...`, `CGO_ENABLED=0 go test -tags purego ./...`, frontend typecheck, and `folio-server` boundary checks.
+  - [x] Install and configure `sqlc` (`sqlc.yaml` + `tools/go.mod`), `golangci-lint` v2 (`.golangci.yml` + `tools/go.mod`), and frontend Vite+ (`vitest`, `oxlint`, `oxfmt`) + SolidJS 2.0 + TypeScript 7.0.
+  - [x] Expand `Taskfile.yml` `check` target to run frontend checks/tests, `CGO_ENABLED=0 go vet -tags purego ./...`, `golangci-lint`, `CGO_ENABLED=0 go test -tags purego ./...`, and `folio-server` boundary checks.
 - **Multi-Library Storage & Schema (`internal/store`, `internal/library`)**
   - [ ] Implement `~/.folio/config.json` library registry, auto-created default library (`~/.folio/libraries/default/`), library create/open/switch lifecycle, non-blocking local-FS advisory warning, and macOS Time Machine exclusion on `<libraryDir>/thumbs/`.
   - [ ] Implement `PRAGMA user_version` forward migration runner and embedded `001_init.sql` matching [docs/spec/database.md](spec/database.md).

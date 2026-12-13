@@ -6,35 +6,155 @@ export interface TokenEntry {
 }
 
 export const DESIGN_TOKENS: readonly TokenEntry[] = [
-  { key: "bg.canvas", cssVar: "--colors-bg-canvas", group: "surface", use: "App backdrop, photo grid, and lightbox stage" },
-  { key: "bg.surface", cssVar: "--colors-bg-surface", group: "surface", use: "Sidebar, inspector, top bar, and standard panels" },
-  { key: "bg.raised", cssVar: "--colors-bg-raised", group: "surface", use: "Active nav rows, secondary buttons, segmented wells" },
-  { key: "bg.float", cssVar: "--colors-bg-float", group: "surface", use: "Popovers, ⌘K palette, batch bar, toasts, and modals" },
-  { key: "bg.fill", cssVar: "--colors-bg-fill", group: "surface", use: "Row hover fill, keycap badges, quiet pill surface" },
-  { key: "bg.scrim", cssVar: "--colors-bg-scrim", group: "surface", use: "Modal and ⌘K command palette backdrop scrim" },
-  { key: "bg.badge", cssVar: "--colors-bg-badge", group: "surface", use: "Semi-opaque corner badge background on photo tiles" },
+  {
+    key: "bg.canvas",
+    cssVar: "--colors-bg-canvas",
+    group: "surface",
+    use: "App backdrop, photo grid, and lightbox stage",
+  },
+  {
+    key: "bg.surface",
+    cssVar: "--colors-bg-surface",
+    group: "surface",
+    use: "Sidebar, inspector, top bar, and standard panels",
+  },
+  {
+    key: "bg.raised",
+    cssVar: "--colors-bg-raised",
+    group: "surface",
+    use: "Active nav rows, secondary buttons, segmented wells",
+  },
+  {
+    key: "bg.float",
+    cssVar: "--colors-bg-float",
+    group: "surface",
+    use: "Popovers, ⌘K palette, batch bar, toasts, and modals",
+  },
+  {
+    key: "bg.fill",
+    cssVar: "--colors-bg-fill",
+    group: "surface",
+    use: "Row hover fill, keycap badges, quiet pill surface",
+  },
+  {
+    key: "bg.scrim",
+    cssVar: "--colors-bg-scrim",
+    group: "surface",
+    use: "Modal and ⌘K command palette backdrop scrim",
+  },
+  {
+    key: "bg.badge",
+    cssVar: "--colors-bg-badge",
+    group: "surface",
+    use: "Semi-opaque corner badge background on photo tiles",
+  },
 
-  { key: "fg.default", cssVar: "--colors-fg-default", group: "text", use: "Headings, body copy, EXIF values, active nav text" },
-  { key: "fg.secondary", cssVar: "--colors-fg-secondary", group: "text", use: "Secondary labels, inactive nav rows, helper copy" },
-  { key: "fg.muted", cssVar: "--colors-fg-muted", group: "text", use: "Field keys, counts, footers, cleared EXIF values" },
-  { key: "fg.onAccent", cssVar: "--colors-fg-on-accent", group: "text", use: "Text and icons on solid accent.default and status.reject buttons" },
-  { key: "fg.badge", cssVar: "--colors-fg-badge", group: "text", use: "High-contrast label text on bg.badge overlays" },
+  {
+    key: "fg.default",
+    cssVar: "--colors-fg-default",
+    group: "text",
+    use: "Headings, body copy, EXIF values, active nav text",
+  },
+  {
+    key: "fg.secondary",
+    cssVar: "--colors-fg-secondary",
+    group: "text",
+    use: "Secondary labels, inactive nav rows, helper copy",
+  },
+  {
+    key: "fg.muted",
+    cssVar: "--colors-fg-muted",
+    group: "text",
+    use: "Field keys, counts, footers, cleared EXIF values",
+  },
+  {
+    key: "fg.onAccent",
+    cssVar: "--colors-fg-on-accent",
+    group: "text",
+    use: "Text and icons on solid accent.default and status.reject buttons",
+  },
+  {
+    key: "fg.badge",
+    cssVar: "--colors-fg-badge",
+    group: "text",
+    use: "High-contrast label text on bg.badge overlays",
+  },
 
-  { key: "border.hairline", cssVar: "--colors-border-hairline", group: "border", use: "Region dividers, control borders, table separators" },
-  { key: "border.floatTop", cssVar: "--colors-border-float-top", group: "border", use: "Floating panel top highlight and popover outer border" },
+  {
+    key: "border.hairline",
+    cssVar: "--colors-border-hairline",
+    group: "border",
+    use: "Region dividers, control borders, table separators",
+  },
+  {
+    key: "border.floatTop",
+    cssVar: "--colors-border-float-top",
+    group: "border",
+    use: "Floating panel top highlight and popover outer border",
+  },
 
-  { key: "accent.default", cssVar: "--colors-accent-default", group: "accent", use: "Primary Export CTA, selection ring, EXIF override marker" },
-  { key: "accent.soft", cssVar: "--colors-accent-soft", group: "accent", use: "⌘K active item, B quick-add target pill, EXIF override badge bg" },
+  {
+    key: "accent.default",
+    cssVar: "--colors-accent-default",
+    group: "accent",
+    use: "Primary Export CTA, selection ring, EXIF override marker",
+  },
+  {
+    key: "accent.soft",
+    cssVar: "--colors-accent-soft",
+    group: "accent",
+    use: "⌘K active item, B quick-add target pill, EXIF override badge bg",
+  },
 
-  { key: "status.pick", cssVar: "--colors-status-pick", group: "status", use: "Pick flag, success toast icon, completion indicator" },
-  { key: "status.pickSoft", cssVar: "--colors-status-pick-soft", group: "status", use: "Pick badge background" },
-  { key: "status.reject", cssVar: "--colors-status-reject", group: "status", use: "Reject flag, destructive actions, error toast icon" },
-  { key: "status.rejectSoft", cssVar: "--colors-status-reject-soft", group: "status", use: "Error indicator and destructive badge background" },
-  { key: "status.warn", cssVar: "--colors-status-warn", group: "status", use: "Star ratings, missing roots/assets, iCloud WAL notice, cleared field marker" },
-  { key: "status.warnSoft", cssVar: "--colors-status-warn-soft", group: "status", use: "Warning banners and cleared EXIF field badge background" },
+  {
+    key: "status.pick",
+    cssVar: "--colors-status-pick",
+    group: "status",
+    use: "Pick flag, success toast icon, completion indicator",
+  },
+  {
+    key: "status.pickSoft",
+    cssVar: "--colors-status-pick-soft",
+    group: "status",
+    use: "Pick badge background",
+  },
+  {
+    key: "status.reject",
+    cssVar: "--colors-status-reject",
+    group: "status",
+    use: "Reject flag, destructive actions, error toast icon",
+  },
+  {
+    key: "status.rejectSoft",
+    cssVar: "--colors-status-reject-soft",
+    group: "status",
+    use: "Error indicator and destructive badge background",
+  },
+  {
+    key: "status.warn",
+    cssVar: "--colors-status-warn",
+    group: "status",
+    use: "Star ratings, missing roots/assets, iCloud WAL notice, cleared field marker",
+  },
+  {
+    key: "status.warnSoft",
+    cssVar: "--colors-status-warn-soft",
+    group: "status",
+    use: "Warning banners and cleared EXIF field badge background",
+  },
 
-  { key: "shadows.subtle", cssVar: "--shadows-subtle", group: "shadow", use: "Light mode raised control shadow" },
-  { key: "shadows.float", cssVar: "--shadows-float", group: "shadow", use: "Popovers, modals, ⌘K palette, batch bar, toasts" },
+  {
+    key: "shadows.subtle",
+    cssVar: "--shadows-subtle",
+    group: "shadow",
+    use: "Light mode raised control shadow",
+  },
+  {
+    key: "shadows.float",
+    cssVar: "--shadows-float",
+    group: "shadow",
+    use: "Popovers, modals, ⌘K palette, batch bar, toasts",
+  },
 ];
 
 export const TEXT_STYLE_NAMES = [

@@ -1,0 +1,27 @@
+version: "2"
+
+run:
+  build-tags:
+    - purego
+  timeout: 5m
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - errorlint
+    - gocritic
+    - gosec
+    - misspell
+    - nilerr
+    - unconvert
+    - unparam
+  exclusions:
+    generated: strict
+    paths:
+      - tools
+
+formatters:
+  enable:
+    - gofmt
+    - goimports

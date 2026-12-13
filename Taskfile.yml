@@ -56,18 +56,39 @@ tasks:
     cmds:
       - '"./{{.BIN_DIR}}/folio-server{{exeExt}}"'
 
-  check:
-    summary: Runs frontend typecheck, go vet, and dependency boundary checks
+  sqlc:generate:
+    summary: Generates SQLite query code with sqlc
     cmds:
+      - go tool -modfile=tools/go.mod sqlc generate
+    env:
+      CGO_ENABLED: "0"
+
+  lint:
+    summary: Runs frontend and Go linters
+    cmds:
+      - pnpm --dir frontend run check
+      - go tool -modfile=tools/go.mod golangci-lint run
+    env:
+      CGO_ENABLED: "0"
+
+  check:
+    summary: Runs frontend checks, tests, Go vet/lint/tests, and boundary checks
+    cmds:
+      - pnpm --dir frontend run check
       - pnpm --dir frontend run typecheck
-      - go vet ./...
+      - pnpm --dir frontend run test
+      - go vet -tags purego ./...
+      - go tool -modfile=tools/go.mod golangci-lint run
+      - go test -tags purego ./...
       - |
         go list -deps ./cmd/folio-server | awk '
-          /wailsapp|folio\/frontend/ { print > "/dev/stderr"; bad=1 }
+          /wailsapp|folio\/frontend|folio\/internal\/(library|media|export|publish)/ { print > "/dev/stderr"; bad=1 }
           END {
             if (bad) {
-              print "folio-server must not depend on Wails or frontend code" > "/dev/stderr"
+              print "folio-server must only depend on internal/store and stdlib" > "/dev/stderr"
               exit 1
             }
           }
         '
+    env:
+      CGO_ENABLED: "0"

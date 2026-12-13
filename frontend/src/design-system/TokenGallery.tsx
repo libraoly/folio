@@ -33,10 +33,12 @@ export function TokenGallery(props: TokenGalleryProps) {
     setResolved(next);
   };
 
-  createEffect(() => {
-    void props.mode;
-    queueMicrotask(readRuntimeTokens);
-  });
+  createEffect(
+    () => props.mode,
+    () => {
+      queueMicrotask(readRuntimeTokens);
+    },
+  );
 
   return (
     <div
@@ -64,9 +66,7 @@ export function TokenGallery(props: TokenGalleryProps) {
         })}
       >
         <div class={css({ display: "flex", flexDirection: "column", gap: "1" })}>
-          <h1 class={css({ textStyle: "title", color: "fg.default" })}>
-            Folio Design System
-          </h1>
+          <h1 class={css({ textStyle: "title", color: "fg.default" })}>Folio Design System</h1>
           <p class={css({ textStyle: "meta", color: "fg.secondary" })}>
             Runtime Panda CSS semantic tokens and component recipes (strictTokens: true)
           </p>
@@ -74,11 +74,19 @@ export function TokenGallery(props: TokenGalleryProps) {
 
         <div class={css({ display: "flex", alignItems: "center", gap: "2" })}>
           {props.onBack && (
-            <button type="button" class={button({ variant: "ghost", size: "sm" })} onClick={props.onBack}>
+            <button
+              type="button"
+              class={button({ variant: "ghost", size: "sm" })}
+              onClick={props.onBack}
+            >
               Back
             </button>
           )}
-          <button type="button" class={button({ variant: "secondary", size: "sm" })} onClick={props.onToggleMode}>
+          <button
+            type="button"
+            class={button({ variant: "secondary", size: "sm" })}
+            onClick={props.onToggleMode}
+          >
             Appearance: {props.mode === "dark" ? "Darkroom" : "Paper Light"}
           </button>
           <button type="button" class={button({ variant: "primary", size: "sm" })}>
@@ -121,22 +129,34 @@ export function TokenGallery(props: TokenGalleryProps) {
                 Buttons and Filter Chips (120ms press, 1px active outline)
               </span>
               <div class={css({ display: "flex", flexWrap: "wrap", gap: "2" })}>
-                <button type="button" class={button({ variant: "primary" })}>Export Selected</button>
-                <button type="button" class={button({ variant: "secondary" })}>Rescan Root</button>
+                <button type="button" class={button({ variant: "primary" })}>
+                  Export Selected
+                </button>
+                <button type="button" class={button({ variant: "secondary" })}>
+                  Rescan Root
+                </button>
                 <button
                   type="button"
                   class={button({ variant: "ghost" })}
-                  aria-pressed={showBadges()}
+                  aria-pressed={showBadges() ? "true" : "false"}
                   onClick={() => setShowBadges((v) => !v)}
                 >
                   {showBadges() ? "Badges On (J)" : "Pure Canvas (J)"}
                 </button>
-                <button type="button" class={button({ variant: "danger", size: "sm" })}>Remove Root</button>
+                <button type="button" class={button({ variant: "danger", size: "sm" })}>
+                  Remove Root
+                </button>
               </div>
               <div class={css({ display: "flex", flexWrap: "wrap", gap: "1.5" })}>
-                <button type="button" class={filterChip()} aria-pressed="true">Pick</button>
-                <button type="button" class={filterChip()} aria-pressed="true">&gt;= 4 Stars</button>
-                <button type="button" class={filterChip()}>PNG / RAW</button>
+                <button type="button" class={filterChip()} aria-pressed="true">
+                  Pick
+                </button>
+                <button type="button" class={filterChip()} aria-pressed="true">
+                  &gt;= 4 Stars
+                </button>
+                <button type="button" class={filterChip()}>
+                  PNG / RAW
+                </button>
               </div>
             </div>
 
@@ -230,8 +250,12 @@ export function TokenGallery(props: TokenGalleryProps) {
                             _last: { borderBottom: "none" },
                           })}
                         >
-                          <span class={css({ textStyle: "mono", color: "fg.default" })}>{item.key}</span>
-                          <span class={css({ display: "inline-flex", alignItems: "center", gap: "2" })}>
+                          <span class={css({ textStyle: "mono", color: "fg.default" })}>
+                            {item.key}
+                          </span>
+                          <span
+                            class={css({ display: "inline-flex", alignItems: "center", gap: "2" })}
+                          >
                             <span
                               class={css({
                                 w: "swatch",
@@ -241,15 +265,21 @@ export function TokenGallery(props: TokenGalleryProps) {
                                 flexShrink: 0,
                               })}
                               style={{
-                                background: item.group === "shadow" ? "var(--colors-bg-float)" : `var(${item.cssVar})`,
-                                "box-shadow": item.group === "shadow" ? `var(${item.cssVar})` : "none",
+                                background:
+                                  item.group === "shadow"
+                                    ? "var(--colors-bg-float)"
+                                    : `var(${item.cssVar})`,
+                                "box-shadow":
+                                  item.group === "shadow" ? `var(${item.cssVar})` : "none",
                               }}
                             />
                             <span class={css({ textStyle: "mono", color: "fg.secondary" })}>
                               {resolved()[item.cssVar] ?? "—"}
                             </span>
                           </span>
-                          <span class={css({ textStyle: "meta", color: "fg.secondary" })}>{item.use}</span>
+                          <span class={css({ textStyle: "meta", color: "fg.secondary" })}>
+                            {item.use}
+                          </span>
                         </div>
                       )}
                     </For>

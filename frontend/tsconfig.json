@@ -9,12 +9,8 @@
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
     "jsx": "preserve",
-    "jsxImportSource": "solid-js",
-    "lib": [
-      "DOM",
-      "DOM.Iterable",
-      "ESNext"
-    ],
+    "jsxImportSource": "@solidjs/web",
+    "lib": ["DOM", "DOM.Iterable", "ESNext"],
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": false,
@@ -24,9 +20,5 @@
       "styled-system/*": ["./styled-system/*"]
     }
   },
-  "include": [
-    "src",
-    "bindings",
-    "styled-system"
-  ]
+  "include": ["src", "bindings", "styled-system"]
 }

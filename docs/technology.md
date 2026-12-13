@@ -13,10 +13,11 @@ This document records Folio's technical stack choices, constraints, slice verifi
 | Layer | Choice | Rationale | Alternatives Rejected |
 | :--- | :--- | :--- | :--- |
 | Desktop Runtime | Wails v3 (`purego` tag) | Native OS webview, small binary, pure-Go macOS bindings via `ebitengine/purego`, `AssetOptions.Middleware` + `http.ServeContent` for range-capable local preview streaming. | Electron (heavy RAM/bundle), Tauri (adds Rust toolchain alongside Go backend). |
-| UI Framework | SolidJS | Fine-grained reactivity suits dense virtual grids, keyboard curation, and selection updates without virtual-DOM diff overhead. | React (heavier re-render tuning on dense grids). |
-| Styling | Panda CSS (`strictTokens: true`) | Build-time CSS with compile-time token enforcement for the neutral palette and layout/layer tokens in `frontend/panda.config.ts`. | Tailwind / ad-hoc CSS (harder to enforce strict tokens). |
-| UI Primitives | `@ark-ui/solid` (on demand) | Accessible headless primitives (dialogs, popovers, selects) styled with Panda tokens, installed only when first needed. | Custom ARIA widgets from scratch. |
-| Grid Virtualization | Pure-TS justified row layout + virtual window | Preserves portrait/landscape aspect ratios from SQLite `width`/`height` before decoding; pure-TS math is unit-tested with `vitest`. | Square CSS grid (crops photo framing). |
+| UI Framework | SolidJS 2.0 (`solid-js`, `@solidjs/web`, `@solidjs/vite-plugin` with Rust/Oxc compiler) | Fine-grained reactivity with first-class async graph and Oxc compilation suits dense virtual grids, keyboard curation, and selection updates without virtual-DOM diff overhead or Babel transforms. | React (heavier re-render tuning on dense grids); SolidJS 1.x + Babel. |
+| Styling | Panda CSS (`@pandacss/dev` + `@pandacss/vite`, `strictTokens: true`) | Build-time CSS with compile-time token enforcement for the neutral palette and layout/layer tokens in `frontend/panda.config.ts`. | Tailwind / ad-hoc CSS (harder to enforce strict tokens). |
+| UI Primitives & Icons | `@kobalte/core` 2.1 + `@lucide/solid` | Accessible headless primitives (dialogs, popovers, selects, sliders, toasts) with native SolidJS 2.0 support, paired with tree-shaken SVG icons and styled via Panda tokens. | `@ark-ui/solid` (Solid 2.0 support still in `next` pre-release); custom ARIA widgets from scratch. |
+| Frontend Toolchain | VoidZero Vite+ (`vite-plus` `vp`: Vite 8 Rolldown, Vitest 5, Oxlint, Oxfmt) + TypeScript 7.0 | Single `vite.config.ts` orchestrating Rolldown bundling, happy-dom unit tests, Rust linting/formatting, and Go-native TypeScript 7 typechecking (`tsc`). | Separate ESLint + Prettier + Babel + TS 5 toolchain. |
+| Grid Virtualization | Pure-TS justified row layout + virtual window | Preserves portrait/landscape aspect ratios from SQLite `width`/`height` before decoding; pure-TS math and ThumbHash helpers (`thumbhash`) are unit-tested with Vitest. | Square CSS grid (crops photo framing). |
 
 ## Storage & Search
 
@@ -24,7 +25,7 @@ This document records Folio's technical stack choices, constraints, slice verifi
 | :--- | :--- | :--- | :--- |
 | Multi-Library Layout | `~/.folio/config.json` + per-library `<libraryDir>/` | Keeps global library registry separate from self-contained library directories (`library.db`, `thumbs/`, `library.json`) without adding `library_id` to every table. | Warns without blocking if opened on SMB/NFS/cloud-synced storage; see [docs/spec/storage-and-media.md](spec/storage-and-media.md). |
 | Database | `modernc.org/sqlite` (driver `"sqlite"`) | Pure-Go SQLite (`CGO_ENABLED=0`) with WAL mode and built-in FTS5 (including `trigram`). | `mattn/go-sqlite3` (requires cgo). See [docs/spec/database.md](spec/database.md) for DSN pragmas and pool rules. |
-| Queries | `sqlc` + parameterized filter builder | Type-safe generated CRUD plus a small parameterized SQL builder for optional multi-facet filters. | ORM (reflection overhead, opaque SQL). |
+| Queries | `sqlc` (`tools/go.mod`) + parameterized filter builder | Type-safe generated CRUD plus a small parameterized SQL builder for optional multi-facet filters; CLI tools (`sqlc`, `golangci-lint` v2) are isolated in `tools/go.mod` via Go `tool` directives. | ORM (reflection overhead, opaque SQL). |
 | Full-Text Search | FTS5 external content (`tokenize='trigram'`) + `< 3` rune `LIKE` fallback | Built-in `trigram` supports CJK and Latin substring search with zero cgo; Go-side `< 3` rune fallback ensures 1–2 character Chinese terms match reliably. | `unicode61` (does not segment CJK text); cgo ICU/jieba tokenizers (violate `CGO_ENABLED=0`). |
 | Migrations | `PRAGMA user_version` + embedded `.sql` files | ~30 lines of Go using `embed.FS`, zero extra dependencies, forward-only upgrades preserving `uuid` and curation metadata. | Rebuilding DB on schema change (loses curation work). |
 
@@ -37,7 +38,8 @@ This document records Folio's technical stack choices, constraints, slice verifi
 | Local `thumbs/` Format (S1–S4) | Native JPEG (native PNG when source has alpha) | Avoids WASM overhead in S1–S4, speeds up ingest and ~2560px Lightbox preview generation, and keeps S1 slim. Disk usage stays bounded by the LRU cache cap. | Verify preview quality and cache eviction under realistic 16-bit PNG libraries in S1–S2. |
 | WebP Export (`CGO_ENABLED=0`, S5) | `gen2brain/webp` (`wazero` WASM in bounded worker pool) | macOS `ImageIO` decodes WebP but cannot encode it. Introducing `gen2brain/webp` in S5 adds deterministic metadata-stripped sRGB WebP export across all platforms (`sync.Pool` buffer reuse). | **S5 Benchmark**: Measure 2560px+ WebP export throughput and peak RSS; verify zero EXIF/XMP/ICC chunks in output. |
 | Watermark & EXIF Frame Compositing (S6) | Pure-Go image compositing and OpenType/TrueType font rendering (exact library selected before S6) | Keeps watermark and EXIF border layout identical across macOS, Linux, and Windows under `CGO_ENABLED=0`, with bundled fonts and SVG/PNG camera logos. | **S6 Evaluation**: Select a `CGO_ENABLED=0`, license-compatible pure-Go font/drawing library (such as `golang.org/x/image/font/opentype`) before S6 implementation; verify live UI preview parity. |
-| Placeholders | ThumbHash (pure Go) | ~25 bytes, preserves aspect ratio, decodes client-side in <1ms for progressive grid rendering. | Standard base64 encoding in DB and frontend. |
+| Placeholders | ThumbHash (`github.com/galdor/go-thumbhash` + `thumbhash`) | ~25 bytes, pure Go (`CGO_ENABLED=0`), preserves aspect ratio, decodes client-side in <1ms for progressive grid rendering. | Standard base64 encoding in DB and frontend. |
+| Scan & Worker Concurrency | `github.com/cespare/xxhash/v2`, `github.com/google/uuid` (UUIDv7), `golang.org/x/sync` | Fast pure-Go `xxHash64` file fingerprinting, time-ordered immutable `assets.uuid` (RFC 9562), and bounded worker pools (`errgroup`/`semaphore`). | Hand-rolled hash/UUID/worker-pool boilerplate. |
 
 ## Deferred: Public Server (`folio-server`, S7+)
 
@@ -50,6 +52,12 @@ This document records Folio's technical stack choices, constraints, slice verifi
 ---
 
 ## Decision Log & Alternatives
+
+### 2026-12-13: SolidJS 2.0, Kobalte, Vite+, TypeScript 7.0 & Isolated `tools/go.mod`
+- **Frontend stack upgrade**: Upgraded from SolidJS 1.9 + Babel (`vite-plugin-solid`) + TS 5.9 to SolidJS 2.0 (`solid-js`, `@solidjs/web`, `@solidjs/vite-plugin` using the Rust/Oxc compiler) and Go-native TypeScript 7.0 (`tsc`).
+- **UI primitives**: Adopted `@kobalte/core` 2.1 + `@lucide/solid` instead of `@ark-ui/solid` because `@kobalte/core` already ships stable SolidJS 2.0 support while Ark UI v6 remains in pre-release.
+- **Unified frontend tooling**: Adopted VoidZero Vite+ (`vite-plus`, configured via `pnpm-workspace.yaml` `overrides` for pnpm v12) and native `@pandacss/vite` to unify Vite 8 (Rolldown), Vitest 5, Oxlint, and Oxfmt inside `frontend/vite.config.ts`.
+- **Go tooling isolation & S1 runtime dependencies**: Isolated `sqlc` and `golangci-lint` v2 in `tools/go.mod` using Go `tool` directives so `cmd/folio` and `cmd/folio-server` dependency graphs stay clean. Approved S1 pure-Go runtime dependencies (`modernc.org/sqlite`, `cespare/xxhash/v2`, `google/uuid`, `galdor/go-thumbhash`, `golang.org/x/sync`) for addition when `internal/store`, `internal/library`, and `internal/media` land.
 
 ### 2026-12-07: Desktop-First Pivot, Multi-Library, CJK Search & Export Architecture
 - **Workflow shift**: Aligned primary design to managing Lightroom/Photoshop finished outputs (primarily PNG, plus broad format support) with flat tags, collections, multi-format export, and watermarks/EXIF frames; deferred `folio-server` to S7+.

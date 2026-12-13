@@ -31,10 +31,11 @@ Each contract has a single source of truth. Read the relevant document before ch
 - `wails3 dev` — run desktop app with hot reload
 - `wails3 task build` — build desktop binary in `bin/`
 - `wails3 task build:server` / `wails3 task run:server` — build or run deferred public server (`CGO_ENABLED=0`)
-- `wails3 task check` — frontend typecheck, `go vet`, and `folio-server` dependency boundary check
+- `wails3 task check` — frontend format/lint/typecheck/tests, `go vet`, `golangci-lint`, `go test`, and `folio-server` dependency boundary check
+- `wails3 task lint` — run frontend `vp check` and `golangci-lint`
 - `CGO_ENABLED=0 go test -tags purego ./...` — run Go unit/integration tests (`-tags purego` is required by Wails v3 `buildguard` under `CGO_ENABLED=0`)
 - `wails3 task common:generate:bindings` — regenerate `frontend/bindings/` after changing exposed Wails Go service methods
-- `sqlc generate` — regenerate SQL query code after changing `sqlc` schemas or queries
+- `wails3 task sqlc:generate` — regenerate SQL query code via `tools/go.mod` after changing `sqlc` schemas or queries
 
 ## Package Topology & Import Boundaries
 
@@ -62,12 +63,12 @@ build/                 Wails build assets and platform Taskfiles
 
 ## Ask First
 
-- Adding any Go or npm dependency (confirm `CGO_ENABLED=0`, license compatibility, and why existing deps do not suffice; `frontend/.npmrc` enforces `minimum-release-age=10080`).
+- Adding any Go or npm dependency (confirm `CGO_ENABLED=0`, license compatibility, and why existing deps do not suffice; `frontend/pnpm-workspace.yaml` enforces `minimumReleaseAge: 10080`).
 - Adding or modifying database migrations.
 
 ## Always
 
-- Verify APIs of Wails v3, SolidJS, Ark UI, and Panda CSS via `go doc` or `frontend/node_modules` instead of guessing.
+- Verify APIs of Wails v3, SolidJS 2.0, `@kobalte/core`, Panda CSS, and Vite+ via `go doc` or `frontend/node_modules` instead of guessing.
 - Regenerate Wails bindings after changing exposed Go methods and re-run `sqlc generate` after SQL changes.
 - Run `wails3 task check` and `CGO_ENABLED=0 go test -tags purego ./...` after code changes and report exact results.
 

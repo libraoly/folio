@@ -1,10 +1,11 @@
 import path from "node:path";
-import pandacss from "@pandacss/dev/postcss";
+import pandacss from "@pandacss/vite";
+import solid from "@solidjs/vite-plugin";
 import wails from "@wailsio/runtime/plugins/vite";
-import { defineConfig } from "vite";
-import solid from "vite-plugin-solid";
+import { defineConfig } from "vite-plus";
 
 const frontendDir = import.meta.dirname;
+const isTest = Boolean(process.env.VITEST);
 
 export default defineConfig({
   server: {
@@ -17,15 +18,26 @@ export default defineConfig({
       "styled-system": path.resolve(frontendDir, "styled-system"),
     },
   },
-  css: {
-    postcss: {
-      plugins: [
-        pandacss({
-          configPath: "panda.config.ts",
-          cwd: frontendDir,
-        }),
-      ],
+  plugins: [
+    pandacss({
+      configPath: "panda.config.ts",
+      cwd: frontendDir,
+    }),
+    solid(),
+    ...(!isTest ? [wails(path.resolve(frontendDir, "bindings"))] : []),
+  ],
+  test: {
+    environment: "happy-dom",
+    include: ["src/**/*.test.{ts,tsx}"],
+  },
+  fmt: {
+    ignorePatterns: ["dist/**", "bindings/**", "styled-system/**"],
+  },
+  lint: {
+    ignorePatterns: ["dist/**", "bindings/**", "styled-system/**"],
+    options: {
+      typeAware: true,
+      typeCheck: true,
     },
   },
-  plugins: [solid(), wails(path.resolve(frontendDir, "bindings"))],
 });

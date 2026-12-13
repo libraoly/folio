@@ -276,8 +276,12 @@ export default defineConfig({
         transparent: { value: "transparent" },
       },
       fonts: {
-        sans: { value: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif' },
-        display: { value: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif' },
+        sans: {
+          value: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif',
+        },
+        display: {
+          value: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif',
+        },
         mono: { value: 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace' },
       },
       fontSizes: {
