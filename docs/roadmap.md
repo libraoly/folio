@@ -6,8 +6,8 @@ Folio grows in thin, independently usable vertical slices. Every slice ends in a
 
 | Field | State |
 | :--- | :--- |
-| **Active Stage** | **S1 Engineering Baseline Complete → Ready for Schema & Media Spike** |
-| **Next Immediate Work** | `001_init.sql` + multi-library init (`modernc.org/sqlite`, `cespare/xxhash/v2`, `google/uuid`, `galdor/go-thumbhash`, `golang.org/x/sync`) → `darwin` `purego` `ImageIO` spike |
+| **Active Stage** | **S1 Engineering Baseline + Storage/Scanner Core Complete → Ready for Media Spike** |
+| **Next Immediate Work** | `darwin` `purego` `ImageIO` spike (`internal/media`) + `galdor/go-thumbhash` thumbnail worker pool |
 | **Last Updated** | 2026-12-13 |
 
 ---
@@ -29,9 +29,9 @@ Folio grows in thin, independently usable vertical slices. Every slice ends in a
   - [x] Install and configure `sqlc` (`sqlc.yaml` + `tools/go.mod`), `golangci-lint` v2 (`.golangci.yml` + `tools/go.mod`), and frontend Vite+ (`vitest`, `oxlint`, `oxfmt`) + SolidJS 2.0 + TypeScript 7.0.
   - [x] Expand `Taskfile.yml` `check` target to run frontend checks/tests, `CGO_ENABLED=0 go vet -tags purego ./...`, `golangci-lint`, `CGO_ENABLED=0 go test -tags purego ./...`, and `folio-server` boundary checks.
 - **Multi-Library Storage & Schema (`internal/store`, `internal/library`)**
-  - [ ] Implement `~/.folio/config.json` library registry, auto-created default library (`~/.folio/libraries/default/`), library create/open/switch lifecycle, non-blocking local-FS advisory warning, and macOS Time Machine exclusion on `<libraryDir>/thumbs/`.
-  - [ ] Implement `PRAGMA user_version` forward migration runner and embedded `001_init.sql` matching [docs/spec/database.md](spec/database.md).
-  - [ ] Implement root folder management (reject nested/overlapping roots, relocate root, rebind missing asset, confirmation before root removal) and the two-phase `xxhash` scanner state machine (`online` / `missing` / `offline` root).
+  - [x] Implement `~/.folio/config.json` library registry, auto-created default library (`~/.folio/libraries/default/`), library create/open/switch lifecycle, non-blocking local-FS advisory warning, and macOS Time Machine exclusion on `<libraryDir>/thumbs/`.
+  - [x] Implement `PRAGMA user_version` forward migration runner and embedded `001_init.sql` matching [docs/spec/database.md](spec/database.md).
+  - [x] Implement root folder management (reject nested/overlapping roots, relocate root, rebind missing asset, confirmation before root removal) and the two-phase `xxhash` scanner state machine (`online` / `missing` / `offline` root).
 - **Media Pipeline & Local Thumbnails (`internal/media`)**
   - [ ] **S1 Spike**: Test fixture corpus (16-bit Display P3 / AdobeRGB LR/PS PNGs, JPEG, HDR Gain Map HEIC, Orientation `1–8`, TIFF, and `CR3`/`RAF`/`ARW`/`NEF`/`DNG` samples) against `darwin` `purego` `ImageIO`/`CoreGraphics` sRGB decode + native JPEG/PNG thumbnail encode; record throughput and peak RSS in [docs/technology.md](technology.md).
   - [ ] Bounded worker pool generating ~`800px` native JPEG (or PNG for alpha) grid thumbnails and pure-Go ThumbHash placeholders; keep `!darwin` buildable behind `internal/media` interfaces; enforce `thumbs/` LRU disk cap and manual purge.

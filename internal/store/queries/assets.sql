@@ -1,0 +1,128 @@
+-- name: ListAssetsByRoot :many
+SELECT * FROM assets
+WHERE root_id = ?
+ORDER BY captured_at DESC, id DESC;
+
+-- name: ListAssets :many
+SELECT * FROM assets
+ORDER BY captured_at DESC, id DESC;
+
+-- name: ListOnlineAssetsByRoot :many
+SELECT id, rel_path FROM assets
+WHERE root_id = ? AND status = 'online'
+ORDER BY id ASC;
+
+-- name: GetAssetByID :one
+SELECT * FROM assets
+WHERE id = ?;
+
+-- name: GetAssetByUUID :one
+SELECT * FROM assets
+WHERE uuid = ?;
+
+-- name: GetAssetByRootRelPath :one
+SELECT * FROM assets
+WHERE root_id = ? AND rel_path = ?;
+
+-- name: InsertAsset :one
+INSERT INTO assets (
+    uuid,
+    rev,
+    root_id,
+    rel_path,
+    filename,
+    status,
+    format,
+    mime,
+    size_bytes,
+    mtime_ns,
+    xxhash,
+    width,
+    height,
+    orientation,
+    thumbhash,
+    captured_at,
+    created_at,
+    updated_at
+) VALUES (
+    ?, 1, ?, ?, ?, 'online', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+)
+RETURNING *;
+
+-- name: TouchAssetOnline :exec
+UPDATE assets
+SET status = 'online',
+    missing_since = NULL,
+    mtime_ns = ?,
+    updated_at = ?
+WHERE id = ?;
+
+-- name: UpdateAssetContent :exec
+UPDATE assets
+SET rev = rev + 1,
+    status = 'online',
+    missing_since = NULL,
+    format = ?,
+    mime = ?,
+    size_bytes = ?,
+    mtime_ns = ?,
+    xxhash = ?,
+    width = ?,
+    height = ?,
+    orientation = ?,
+    thumbhash = ?,
+    captured_at = ?,
+    updated_at = ?
+WHERE id = ?;
+
+-- name: MarkAssetMissing :exec
+UPDATE assets
+SET status = 'missing',
+    missing_since = ?,
+    updated_at = ?
+WHERE id = ? AND status = 'online';
+
+-- name: FindMissingAssetsByHash :many
+SELECT * FROM assets
+WHERE xxhash = ? AND status = 'missing'
+ORDER BY missing_since DESC, id ASC;
+
+-- name: RelinkAsset :exec
+UPDATE assets
+SET root_id = ?,
+    rel_path = ?,
+    filename = ?,
+    mtime_ns = ?,
+    status = 'online',
+    missing_since = NULL,
+    updated_at = ?
+WHERE id = ?;
+
+-- name: RebindMissingAsset :exec
+UPDATE assets
+SET rev = rev + 1,
+    root_id = ?,
+    rel_path = ?,
+    filename = ?,
+    format = ?,
+    mime = ?,
+    size_bytes = ?,
+    mtime_ns = ?,
+    xxhash = ?,
+    width = ?,
+    height = ?,
+    orientation = ?,
+    thumbhash = ?,
+    captured_at = ?,
+    status = 'online',
+    missing_since = NULL,
+    updated_at = ?
+WHERE id = ? AND status = 'missing';
+
+-- name: CountOnlineAssets :one
+SELECT COUNT(*) FROM assets
+WHERE status = 'online';
+
+-- name: CountRootAssetsByStatus :one
+SELECT COUNT(*) FROM assets
+WHERE root_id = ? AND status = ?;

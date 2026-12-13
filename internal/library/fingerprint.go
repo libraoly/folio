@@ -1,0 +1,94 @@
+package library
+
+import (
+	"encoding/binary"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/cespare/xxhash/v2"
+)
+
+const hashChunkBytes = 64 * 1024
+
+// HashFile computes the canonical xxHash64 identity fingerprint over head 64KB,
+// tail 64KB, and 8-byte little-endian file size (or full file + size if <= 128KB).
+func HashFile(path string) (string, int64, error) {
+	f, err := os.Open(path) // #nosec G304 -- scanner hashes discovered files inside registered roots.
+	if err != nil {
+		return "", 0, fmt.Errorf("open file for hash: %w", err)
+	}
+	defer func() {
+		_ = f.Close()
+	}()
+
+	info, err := f.Stat()
+	if err != nil {
+		return "", 0, fmt.Errorf("stat file for hash: %w", err)
+	}
+	size := info.Size()
+
+	h := xxhash.New()
+	if size <= 2*hashChunkBytes {
+		if _, err := io.Copy(h, f); err != nil {
+			return "", 0, fmt.Errorf("read file for hash: %w", err)
+		}
+	} else {
+		if _, err := io.CopyN(h, f, hashChunkBytes); err != nil {
+			return "", 0, fmt.Errorf("read head chunk: %w", err)
+		}
+		if _, err := f.Seek(size-hashChunkBytes, io.SeekStart); err != nil {
+			return "", 0, fmt.Errorf("seek tail chunk: %w", err)
+		}
+		if _, err := io.CopyN(h, f, hashChunkBytes); err != nil {
+			return "", 0, fmt.Errorf("read tail chunk: %w", err)
+		}
+	}
+
+	var sizeBuf [8]byte
+	binary.LittleEndian.PutUint64(sizeBuf[:], uint64(size)) // #nosec G115 -- file sizes from Stat are non-negative.
+	if _, err := h.Write(sizeBuf[:]); err != nil {
+		return "", 0, fmt.Errorf("write size to hash: %w", err)
+	}
+
+	return fmt.Sprintf("%016x", h.Sum64()), size, nil
+}
+
+// ShouldIgnore applies the canonical ignore list for files, directories, and symlinks.
+func ShouldIgnore(name string, mode fs.FileMode) bool {
+	if mode&fs.ModeSymlink != 0 {
+		return true
+	}
+	if strings.HasPrefix(name, "._") {
+		return true
+	}
+	switch name {
+	case ".DS_Store", ".Trashes", ".Spotlight-V100", ".fseventsd", "@eaDir", "Thumbs.db", ".git":
+		return true
+	default:
+		return false
+	}
+}
+
+// ClassifyFormat maps a filename extension to its canonical Folio format tag and MIME type.
+func ClassifyFormat(filename string) (format, mime string, ok bool) {
+	switch strings.ToLower(filepath.Ext(filename)) {
+	case ".png":
+		return "png", "image/png", true
+	case ".jpg", ".jpeg":
+		return "jpeg", "image/jpeg", true
+	case ".heic", ".heif":
+		return "heic", "image/heic", true
+	case ".webp":
+		return "webp", "image/webp", true
+	case ".tif", ".tiff":
+		return "tiff", "image/tiff", true
+	case ".cr3", ".raf", ".arw", ".nef", ".dng", ".cr2":
+		return "raw", "image/x-raw", true
+	default:
+		return "", "", false
+	}
+}
