@@ -642,3 +642,21 @@ func (q *Queries) UpdateAssetContent(ctx context.Context, arg UpdateAssetContent
 	)
 	return err
 }
+
+const updateAssetThumbhash = `-- name: UpdateAssetThumbhash :exec
+UPDATE assets
+SET thumbhash = ?,
+    updated_at = ?
+WHERE id = ?
+`
+
+type UpdateAssetThumbhashParams struct {
+	Thumbhash string `json:"thumbhash"`
+	UpdatedAt int64  `json:"updated_at"`
+	ID        int64  `json:"id"`
+}
+
+func (q *Queries) UpdateAssetThumbhash(ctx context.Context, arg UpdateAssetThumbhashParams) error {
+	_, err := q.db.ExecContext(ctx, updateAssetThumbhash, arg.Thumbhash, arg.UpdatedAt, arg.ID)
+	return err
+}

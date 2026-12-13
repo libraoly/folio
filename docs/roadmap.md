@@ -6,8 +6,8 @@ Folio grows in thin, independently usable vertical slices. Every slice ends in a
 
 | Field | State |
 | :--- | :--- |
-| **Active Stage** | **S1 Engineering Baseline + Storage/Scanner Core Complete → Ready for Media Spike** |
-| **Next Immediate Work** | `darwin` `purego` `ImageIO` spike (`internal/media`) + `galdor/go-thumbhash` thumbnail worker pool |
+| **Active Stage** | **S1 Storage & Media Pipeline Complete → Ready for Desktop UI (Browse)** |
+| **Next Immediate Work** | Wails `AssetOptions.Middleware` (`thumbs/` streaming) + sidebar + pure-TS justified virtual grid |
 | **Last Updated** | 2026-12-13 |
 
 ---
@@ -33,8 +33,8 @@ Folio grows in thin, independently usable vertical slices. Every slice ends in a
   - [x] Implement `PRAGMA user_version` forward migration runner and embedded `001_init.sql` matching [docs/spec/database.md](spec/database.md).
   - [x] Implement root folder management (reject nested/overlapping roots, relocate root, rebind missing asset, confirmation before root removal) and the two-phase `xxhash` scanner state machine (`online` / `missing` / `offline` root).
 - **Media Pipeline & Local Thumbnails (`internal/media`)**
-  - [ ] **S1 Spike**: Test fixture corpus (16-bit Display P3 / AdobeRGB LR/PS PNGs, JPEG, HDR Gain Map HEIC, Orientation `1–8`, TIFF, and `CR3`/`RAF`/`ARW`/`NEF`/`DNG` samples) against `darwin` `purego` `ImageIO`/`CoreGraphics` sRGB decode + native JPEG/PNG thumbnail encode; record throughput and peak RSS in [docs/technology.md](technology.md).
-  - [ ] Bounded worker pool generating ~`800px` native JPEG (or PNG for alpha) grid thumbnails and pure-Go ThumbHash placeholders; keep `!darwin` buildable behind `internal/media` interfaces; enforce `thumbs/` LRU disk cap and manual purge.
+  - [x] **S1 Spike**: Test fixture corpus (16-bit Display P3 / AdobeRGB PNGs, JPEG, HEIC, Orientation `1–8`, TIFF, premultiplied alpha, EXIF/GPS/serials) against `darwin` `purego` `ImageIO`/`CoreGraphics` sRGB decode + native JPEG/PNG/HEIC encode; record throughput and peak RSS in [docs/technology.md](technology.md) (real camera `CR3`/`RAF`/`ARW`/`NEF`/`DNG` samples remain for local spot-check).
+  - [x] Bounded worker pool generating ~`800px` native JPEG (or PNG for alpha) grid thumbnails and pure-Go ThumbHash placeholders; keep `!darwin` buildable behind `internal/media` interfaces; enforce `thumbs/` LRU disk cap and manual purge.
 - **Desktop UI — Browse (`frontend/`)**
   - [ ] Wails `AssetOptions.Middleware` streaming cached thumbnails via `http.ServeContent` (`Range`, `ETag`, path-jail check).
   - [ ] Complete `panda.config.ts` `sizes` and `zIndex` tokens; build sidebar (`All Photos`, `Folders`, library switcher, offline root badge, missing asset indicator).

@@ -119,6 +119,12 @@ SET rev = rev + 1,
     updated_at = ?
 WHERE id = ? AND status = 'missing';
 
+-- name: UpdateAssetThumbhash :exec
+UPDATE assets
+SET thumbhash = ?,
+    updated_at = ?
+WHERE id = ?;
+
 -- name: CountOnlineAssets :one
 SELECT COUNT(*) FROM assets
 WHERE status = 'online';
