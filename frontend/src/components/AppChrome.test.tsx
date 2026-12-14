@@ -192,8 +192,18 @@ describe("Sidebar split header and bottom library switcher", () => {
     expect(view.getByLabelText("Toggle sidebar").className).toContain("folio-btn");
     expect(view.getByLabelText("Add photo folder").className).toContain("folio-btn");
     expect(view.getByLabelText("Actions for Wallpaper").className).toContain("folio-btn");
-    const folderRow = view.getByTitle("/Users/test/Pictures/Wallpaper").parentElement;
+    const allPhotosButton = view.getByRole("button", { name: /All Photos/ });
+    expect(allPhotosButton.className).toContain("folio-nav-row");
+    expect(allPhotosButton.getAttribute("data-active")).toBe("false");
+    expect(allPhotosButton.getAttribute("aria-current")).toBeNull();
+
+    const folderButton = view.getByTitle("/Users/test/Pictures/Wallpaper");
+    expect(folderButton.getAttribute("data-active")).toBe("true");
+    expect(folderButton.getAttribute("aria-current")).toBe("page");
+
+    const folderRow = folderButton.parentElement;
     expect(folderRow?.className).toContain("folio-nav-row");
+    expect(folderRow?.getAttribute("data-active")).toBe("true");
 
     fireEvent.keyDown(trigger, { key: "Enter" });
 
@@ -243,6 +253,45 @@ describe("Sidebar split header and bottom library switcher", () => {
     const header = container.querySelector("[data-sidebar-header='true']");
     expect(header).not.toBeNull();
     expect(header?.querySelector("[data-traffic-lights-spacer='true']")).toBeNull();
+  });
+
+  it("marks All Photos with aria-current when selectedRootId is 0 and clears folder active state", () => {
+    const view = render(() => (
+      <Sidebar
+        open={false}
+        isCompact={false}
+        collapsed={false}
+        showTrafficLightInset={true}
+        windowFocused={true}
+        activeLibrary={LIBRARIES[0]}
+        libraries={LIBRARIES}
+        roots={ROOTS}
+        totalOnline={4}
+        totalMissing={0}
+        selectedRootId={0}
+        wailsConnected={true}
+        scanning={false}
+        onClose={vi.fn()}
+        onToggleCollapse={vi.fn()}
+        onSwitchLibrary={vi.fn()}
+        onOpenCreateLibrary={vi.fn()}
+        onOpenLibraryDialog={vi.fn()}
+        onPurgeCache={vi.fn()}
+        onSelectRoot={vi.fn()}
+        onAddRoot={vi.fn()}
+        onRescanRoot={vi.fn()}
+        onRelocateRoot={vi.fn()}
+        onRemoveRoot={vi.fn(async () => {})}
+      />
+    ));
+
+    const allPhotosButton = view.getByRole("button", { name: /All Photos/ });
+    expect(allPhotosButton.getAttribute("data-active")).toBe("true");
+    expect(allPhotosButton.getAttribute("aria-current")).toBe("page");
+
+    const folderButton = view.getByTitle("/Users/test/Pictures/Wallpaper");
+    expect(folderButton.getAttribute("data-active")).toBe("false");
+    expect(folderButton.getAttribute("aria-current")).toBeNull();
   });
 
   it("keeps sidebar mounted for interruptible collapse and compact drawer transitions", () => {

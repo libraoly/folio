@@ -164,6 +164,7 @@ export function Sidebar(props: SidebarProps) {
                 type="button"
                 class={navRow()}
                 data-active={props.selectedRootId === 0 ? "true" : "false"}
+                aria-current={props.selectedRootId === 0 ? "page" : undefined}
                 onClick={() => {
                   props.onSelectRoot(0);
                   props.onClose();
@@ -277,6 +278,7 @@ export function Sidebar(props: SidebarProps) {
                           <button
                             type="button"
                             data-active={isActive() ? "true" : "false"}
+                            aria-current={isActive() ? "page" : undefined}
                             data-offline={isOffline() ? "true" : "false"}
                             title={root.absPath}
                             onClick={() => {
@@ -469,8 +471,10 @@ export function Sidebar(props: SidebarProps) {
                     },
                   },
                   "&[data-expanded]": {
-                    bg: "bg.fill",
-                    borderColor: "border.hairline",
+                    bg: "bg.raised",
+                    _hover: {
+                      bg: "bg.raised",
+                    },
                   },
                   _disabled: {
                     opacity: 0.42,

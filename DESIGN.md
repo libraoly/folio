@@ -4,7 +4,7 @@ Single source of truth for design tokens: [frontend/panda.config.ts](frontend/pa
 
 ## 1. Visual Direction and Core Principles
 
-1. Uncolored neutral darkroom canvas. Dark mode uses pure neutral graphite (`#111111`, `#181818`, `#222222`) and light mode uses silver gelatin paper neutral (`#F5F5F5`, `#FFFFFF`, `#ECECEC`) with zero warm or cool color cast, so 16-bit PNG and RAW tonal judgments remain accurate.
+1. Uncolored neutral darkroom canvas. Dark mode uses pure neutral graphite (`#111111`, `#181818`, `#222222`, `#2A2A2A`) and light mode uses silver gelatin paper neutral (`#F5F5F5`, `#FFFFFF`, `#EAEAEA`) with zero warm or cool color cast, so 16-bit PNG and RAW tonal judgments remain accurate.
 2. Single accent focus. Darkroom vermilion (`#B92B27` light, `#E0524D` dark) is reserved for the primary Export CTA, selected photo outlines, active focus accents, and EXIF override badges.
 3. Sharp print crop and optical monospace metrics. Photo tiles use a minimal `2px` radius with `6px` photo grid gutters. Dimensions, frame counts, and EXIF camera settings use `fonts.mono` with `tabular-nums`.
 4. Instant keyboard culling, interruptible overlays. High-frequency culling shortcuts (`P`, `X`, `U`, `1`–`5`, arrow keys), badge visibility toggle (`J`), and the `⌘K` command palette run at `0ms`. Popovers and drawers use interruptible `cubic-bezier(0.23, 1, 0.32, 1)` CSS transitions.
@@ -20,9 +20,9 @@ Application code in `frontend/src/` references semantic tokens from `styled-syst
 | --- | --- | --- | --- |
 | `bg.canvas` | `#F5F5F5` | `#111111` | App backdrop, photo grid, and lightbox stage |
 | `bg.surface` | `#FFFFFF` | `#181818` | Sidebar, inspector, top bar, and standard panels |
-| `bg.raised` | `#ECECEC` | `#222222` | Active nav rows, secondary buttons, segmented wells |
+| `bg.raised` | `#EAEAEA` | `#2A2A2A` | Active nav rows, secondary buttons, segmented wells |
 | `bg.float` | `#FFFFFF` | `#222222` | Popovers, ⌘K palette, batch bar, toasts, and modals |
-| `bg.fill` | `rgba(20, 20, 20, 0.06)` | `rgba(255, 255, 255, 0.08)` | Row hover fill, keycap badges, quiet pill surface |
+| `bg.fill` | `rgba(20, 20, 20, 0.035)` | `rgba(255, 255, 255, 0.045)` | Row hover fill, keycap badges, quiet pill surface |
 | `bg.scrim` | `rgba(20, 20, 20, 0.24)` | `rgba(10, 10, 10, 0.72)` | Modal and ⌘K command palette backdrop scrim |
 | `bg.badge` | `rgba(17, 17, 17, 0.76)` | `rgba(17, 17, 17, 0.76)` | Semi-opaque corner badge background on photo tiles |
 
@@ -32,7 +32,7 @@ Application code in `frontend/src/` references semantic tokens from `styled-syst
 | --- | --- | --- | --- |
 | `fg.default` | `#141414` | `#ECECEC` | Headings, body copy, EXIF values, active nav text |
 | `fg.secondary` | `#525252` | `#A3A3A3` | Secondary labels, inactive nav rows, helper copy |
-| `fg.muted` | `#6B6B6B` | `#878787` | Field keys, counts, footers, cleared EXIF values |
+| `fg.muted` | `#666666` | `#919191` | Field keys, counts, footers, cleared EXIF values |
 | `fg.onAccent` | `#FFFFFF` | `#111111` | Text and icons on solid `accent.default` and `status.reject` buttons |
 | `fg.badge` | `#ECECEC` | `#ECECEC` | High-contrast label text on `bg.badge` overlays |
 
@@ -111,7 +111,7 @@ All views maintain zero horizontal overflow at or below `1024px` and `860px` bre
 ## 4. Component Rules
 
 ### 4.1 Button and Segmented Control
-- Variants: `primary` (at most one per screen/dialog, `accent.default` + `fg.onAccent`), `secondary` (`bg.raised` + `hairline`), `ghost` (top bar controls, active state uses `bg.fill` + `hairline`), `danger` (destructive confirmation), `segmented` (export tabs and mutually exclusive mode switches).
+- Variants: `primary` (at most one per screen/dialog, `accent.default` + `fg.onAccent`), `secondary` (`bg.raised` + `hairline`), `ghost` (top bar controls; transparent at rest, subtle `bg.fill` rounded pill on hover, borderless `bg.raised` when active/expanded), `danger` (destructive confirmation), `segmented` (export tabs and mutually exclusive mode switches).
 - Interaction: hover states are gated by `canHover`; active press scales to `0.97` (`120ms`); disabled opacity is `0.42`. Never use gradients, outer glows, or bold weight shifts on hover.
 
 ### 4.2 Photo Tile
@@ -119,7 +119,7 @@ All views maintain zero horizontal overflow at or below `1024px` and `860px` bre
 - Resting badge toggle: lightweight corner badges (`RAW`/`PNG`/`JPG`, star rating, `Pick`/`Reject`) render by default so paired RAW and processed exports are distinct; pressing `J` hides or restores all badges in `0ms` without cluttering the top bar.
 
 ### 4.3 Sidebar Nav Row and Filter Chips
-- Single-column `30px` rows: Library views, Roots, Collections, and flat Tags share `30px` height, `15px` icon column, and right-aligned `tabular-nums` counts (`30+` tags collapse after the top 6 with an expand control).
+- Single-column `30px` rows: Library views, Roots, Collections, and flat Tags share `30px` height, `15px` icon column, and right-aligned `tabular-nums` counts (`30+` tags collapse after the top 6 with an expand control). Rows stay transparent at rest, show a subtle `bg.fill` rounded pill on hover, and show a borderless `bg.raised` rounded rectangle when selected (unchanged on hover).
 - Status pills: offline roots show muted `Offline` pill, missing items show `status.warnSoft` count pill, the `B` quick-collection target shows `accent.soft` `B` pill. Long paths truncate in the middle so right-side pills are never clipped.
 - Filter chips: `40px` filter bar chips mark active state with `1px accent.default` border and `fg.default` text without solid background fills.
 

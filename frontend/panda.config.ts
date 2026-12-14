@@ -59,7 +59,8 @@ const button = defineRecipe({
         color: "fg.default",
         shadow: "subtle",
         _hover: {
-          bg: "bg.fill",
+          borderColor: "border.floatTop",
+          opacity: 0.9,
         },
       },
       ghost: {
@@ -69,10 +70,13 @@ const button = defineRecipe({
           bg: "bg.fill",
           color: "fg.default",
         },
-        "&[aria-pressed='true'], &[data-active='true']": {
-          bg: "bg.fill",
-          borderColor: "border.hairline",
+        "&[aria-pressed='true'], &[data-active='true'], &[data-expanded]": {
+          bg: "bg.raised",
           color: "fg.default",
+          _hover: {
+            bg: "bg.raised",
+            color: "fg.default",
+          },
         },
       },
       danger: {
@@ -124,6 +128,7 @@ const navRow = defineRecipe({
     height: "row",
     px: "2",
     borderRadius: "control",
+    bg: "transparent",
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
@@ -152,6 +157,10 @@ const navRow = defineRecipe({
       bg: "bg.raised",
       color: "fg.default",
       fontWeight: "medium",
+      _hover: {
+        bg: "bg.raised",
+        color: "fg.default",
+      },
     },
   },
   variants: {
@@ -434,7 +443,7 @@ const slider = defineSlotRecipe({
       w: "full",
       h: "sliderTrack",
       borderRadius: "full",
-      bg: "bg.fill",
+      bg: "bg.raised",
     },
     range: {
       position: "absolute",
@@ -684,25 +693,26 @@ export default defineConfig({
         paper: {
           canvas: { value: "#F5F5F5" },
           surface: { value: "#FFFFFF" },
-          raised: { value: "#ECECEC" },
+          raised: { value: "#EAEAEA" },
           ink: { value: "#141414" },
           secondary: { value: "#525252" },
-          muted: { value: "#6B6B6B" },
+          muted: { value: "#666666" },
           hairline: { value: "rgba(20, 20, 20, 0.10)" },
           floatTop: { value: "rgba(20, 20, 20, 0.12)" },
-          fill: { value: "rgba(20, 20, 20, 0.06)" },
+          fill: { value: "rgba(20, 20, 20, 0.035)" },
           scrim: { value: "rgba(20, 20, 20, 0.24)" },
         },
         graphite: {
           canvas: { value: "#111111" },
           surface: { value: "#181818" },
-          raised: { value: "#222222" },
+          float: { value: "#222222" },
+          raised: { value: "#2A2A2A" },
           ink: { value: "#ECECEC" },
           secondary: { value: "#A3A3A3" },
-          muted: { value: "#878787" },
+          muted: { value: "#919191" },
           hairline: { value: "rgba(255, 255, 255, 0.10)" },
           floatTop: { value: "rgba(255, 255, 255, 0.12)" },
-          fill: { value: "rgba(255, 255, 255, 0.08)" },
+          fill: { value: "rgba(255, 255, 255, 0.045)" },
           scrim: { value: "rgba(10, 10, 10, 0.72)" },
         },
         vermilion: {
@@ -907,8 +917,8 @@ export default defineConfig({
           float: {
             value: {
               base: "{colors.paper.surface}",
-              _osDark: "{colors.graphite.raised}",
-              _dark: "{colors.graphite.raised}",
+              _osDark: "{colors.graphite.float}",
+              _dark: "{colors.graphite.float}",
               _light: "{colors.paper.surface}",
             },
           },
