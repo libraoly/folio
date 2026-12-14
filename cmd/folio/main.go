@@ -62,20 +62,26 @@ func run() error {
 	})
 	svc.setApp(app)
 
-	app.Window.NewWithOptions(application.WebviewWindowOptions{
+	app.Window.NewWithOptions(mainWindowOptions())
+
+	return app.Run()
+}
+
+func mainWindowOptions() application.WebviewWindowOptions {
+	titleBar := application.MacTitleBarHiddenInset
+	titleBar.ToolbarStyle = application.MacToolbarStyleUnifiedCompact
+
+	return application.WebviewWindowOptions{
 		Title:     "Folio",
 		Width:     1280,
 		Height:    820,
 		MinWidth:  760,
 		MinHeight: 540,
 		Mac: application.MacWindow{
-			InvisibleTitleBarHeight: 48,
-			Backdrop:                application.MacBackdropTranslucent,
-			TitleBar:                application.MacTitleBarHiddenInset,
+			Backdrop: application.MacBackdropNormal,
+			TitleBar: titleBar,
 		},
 		BackgroundColour: application.NewRGB(17, 17, 17),
 		URL:              "/",
-	})
-
-	return app.Run()
+	}
 }

@@ -1,89 +1,32 @@
-import * as DropdownMenu from "@kobalte/core/dropdown-menu";
 import * as Slider from "@kobalte/core/slider";
-import {
-  Check,
-  ChevronDown,
-  Database,
-  FolderOpen,
-  FolderPlus,
-  Menu,
-  Moon,
-  Palette,
-  Plus,
-  RefreshCw,
-  SlidersHorizontal,
-  Sun,
-  Trash2,
-} from "@lucide/solid";
-import { For, Show } from "solid-js";
+import { Moon, PanelLeft, RefreshCw, SlidersHorizontal, Sun } from "@lucide/solid";
+import { Show } from "solid-js";
 import { css } from "styled-system/css";
 import { button } from "styled-system/recipes";
-import type { LibraryDTO } from "../api/folio";
 import type { AppearanceMode } from "../design-system/TokenGallery";
-import { middleTruncate } from "../grid/justifiedLayout";
 
 interface TopBarProps {
-  activeLibrary: LibraryDTO;
-  libraries: readonly LibraryDTO[];
   viewTitle: string;
   photoCount: number;
   scanning: boolean;
   hasRoots: boolean;
   wailsConnected: boolean;
-  busy: boolean;
   targetRowHeight: number;
-  showBadges: boolean;
   mode: AppearanceMode;
+  showSidebarToggle: boolean;
+  showTrafficLightInset: boolean;
+  windowFocused: boolean;
   onToggleSidebar: () => void;
-  onSwitchLibrary: (dir: string) => void;
-  onOpenCreateLibrary: () => void;
-  onOpenLibraryDialog: () => void;
-  onPurgeCache: () => void;
-  onAddFolder: () => void;
   onRescanAll: () => void;
   onChangeRowHeight: (height: number) => void;
-  onToggleBadges: () => void;
   onToggleMode: () => void;
-  onOpenGallery: () => void;
 }
-
-const popContentClass = css({
-  minW: "menuMin",
-  maxH: "menuMaxH",
-  overflowY: "auto",
-  bg: "bg.float",
-  border: "floatTop",
-  borderRadius: "panel",
-  boxShadow: "float",
-  p: "1",
-  zIndex: "popover",
-  display: "flex",
-  flexDirection: "column",
-  gap: "0.5",
-});
-
-const popItemClass = css({
-  h: "row",
-  px: "2",
-  borderRadius: "control",
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "space-between",
-  gap: "2",
-  textStyle: "control",
-  color: "fg.default",
-  cursor: "pointer",
-  userSelect: "none",
-  outline: "none",
-  "&[data-highlighted]": {
-    bg: "bg.fill",
-  },
-});
 
 export function TopBar(props: TopBarProps) {
   return (
     <header
       style={{ "--wails-draggable": "drag" }}
+      data-window-focused={props.windowFocused ? "true" : "false"}
       class={css({
         h: "topbar",
         flexShrink: 0,
@@ -96,10 +39,12 @@ export function TopBar(props: TopBarProps) {
         gap: "3",
         zIndex: "sticky",
         userSelect: "none",
+        "&[data-window-focused='false'] > *": {
+          opacity: 0.6,
+        },
       })}
     >
       <div
-        style={{ "--wails-draggable": "no-drag" }}
         class={css({
           display: "flex",
           alignItems: "center",
@@ -107,117 +52,47 @@ export function TopBar(props: TopBarProps) {
           minW: "0",
         })}
       >
-        {/* Leave room for macOS hidden-inset traffic lights */}
-        <div
-          style={{ "--wails-draggable": "drag" }}
-          class={css({ w: "trafficLights", h: "control", flexShrink: 0 })}
-        />
+        <Show when={props.showSidebarToggle}>
+          <Show when={props.showTrafficLightInset}>
+            <div
+              data-traffic-lights-spacer="true"
+              class={css({ w: "trafficLights", h: "controlSm", flexShrink: 0 })}
+            />
+          </Show>
 
-        <button
-          type="button"
-          aria-label="Toggle folder sidebar"
-          onClick={props.onToggleSidebar}
-          class={css({
-            display: { base: "none", _compactSidebar: "inline-flex" },
-            w: "controlSm",
-            h: "controlSm",
-            borderRadius: "control",
-            alignItems: "center",
-            justifyContent: "center",
-            color: "fg.secondary",
-            cursor: "pointer",
-            _canHover: { bg: "bg.fill", color: "fg.default" },
-          })}
-        >
-          <Menu size={15} />
-        </button>
-
-        <DropdownMenu.Root>
-          <DropdownMenu.Trigger
-            class={button({ variant: "ghost", size: "sm" })}
-            disabled={!props.wailsConnected}
-            title={props.activeLibrary.dir || props.activeLibrary.name}
+          <button
+            type="button"
+            style={{ "--wails-draggable": "no-drag" }}
+            aria-label="Toggle sidebar"
+            title="Toggle sidebar (⌘\)"
+            onClick={props.onToggleSidebar}
+            class={css({
+              w: "controlSm",
+              h: "controlSm",
+              borderRadius: "control",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              color: "fg.secondary",
+              cursor: "pointer",
+              flexShrink: 0,
+              _canHover: { bg: "bg.fill", color: "fg.default" },
+            })}
           >
-            <Database size={14} />
-            <span class={css({ maxW: "sidebar", overflow: "hidden", textOverflow: "ellipsis" })}>
-              {middleTruncate(props.activeLibrary.name || "Folio", 24)}
-            </span>
-            <ChevronDown size={13} />
-          </DropdownMenu.Trigger>
+            <PanelLeft size={15} />
+          </button>
 
-          <DropdownMenu.Portal>
-            <DropdownMenu.Content class={popContentClass}>
-              <DropdownMenu.Group>
-                <DropdownMenu.GroupLabel
-                  class={css({ px: "2", py: "1", textStyle: "badge", color: "fg.muted" })}
-                >
-                  Libraries
-                </DropdownMenu.GroupLabel>
-                <For each={props.libraries}>
-                  {(lib) => (
-                    <DropdownMenu.Item
-                      class={popItemClass}
-                      onSelect={() => {
-                        if (!lib.active) {
-                          props.onSwitchLibrary(lib.dir);
-                        }
-                      }}
-                    >
-                      <span
-                        class={css({
-                          minW: "0",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                        })}
-                        title={lib.dir}
-                      >
-                        {lib.name}
-                      </span>
-                      <Show when={lib.active}>
-                        <span class={css({ color: "accent.default", flexShrink: 0 })}>
-                          <Check size={14} />
-                        </span>
-                      </Show>
-                    </DropdownMenu.Item>
-                  )}
-                </For>
-              </DropdownMenu.Group>
-
-              <DropdownMenu.Separator class={css({ h: "0", my: "1", borderTop: "hairline" })} />
-
-              <DropdownMenu.Item class={popItemClass} onSelect={props.onOpenCreateLibrary}>
-                <span class={css({ display: "inline-flex", alignItems: "center", gap: "2" })}>
-                  <Plus size={14} />
-                  New Library…
-                </span>
-              </DropdownMenu.Item>
-              <DropdownMenu.Item class={popItemClass} onSelect={props.onOpenLibraryDialog}>
-                <span class={css({ display: "inline-flex", alignItems: "center", gap: "2" })}>
-                  <FolderOpen size={14} />
-                  Open Library Folder…
-                </span>
-              </DropdownMenu.Item>
-
-              <DropdownMenu.Separator class={css({ h: "0", my: "1", borderTop: "hairline" })} />
-
-              <DropdownMenu.Item class={popItemClass} onSelect={props.onPurgeCache}>
-                <span class={css({ display: "inline-flex", alignItems: "center", gap: "2" })}>
-                  <Trash2 size={14} />
-                  Purge Thumbnail Cache
-                </span>
-              </DropdownMenu.Item>
-            </DropdownMenu.Content>
-          </DropdownMenu.Portal>
-        </DropdownMenu.Root>
+          <span
+            aria-hidden="true"
+            class={css({ h: "icon", borderLeft: "hairline", flexShrink: 0 })}
+          />
+        </Show>
 
         <div
           class={css({
-            display: { base: "flex", _compactSidebar: "none" },
+            display: "flex",
             alignItems: "center",
             gap: "2",
-            pl: "2",
-            borderLeft: "hairline",
             minW: "0",
           })}
         >
@@ -247,6 +122,7 @@ export function TopBar(props: TopBarProps) {
                 bg: "bg.fill",
                 textStyle: "badge",
                 color: "fg.secondary",
+                whiteSpace: "nowrap",
               })}
             >
               Indexing…
@@ -298,6 +174,8 @@ export function TopBar(props: TopBarProps) {
             <Slider.Track
               class={css({
                 position: "relative",
+                display: "flex",
+                alignItems: "center",
                 w: "full",
                 h: "sliderTrack",
                 borderRadius: "full",
@@ -307,6 +185,7 @@ export function TopBar(props: TopBarProps) {
               <Slider.Fill
                 class={css({
                   position: "absolute",
+                  top: "0",
                   h: "full",
                   borderRadius: "full",
                   bg: "fg.secondary",
@@ -336,33 +215,16 @@ export function TopBar(props: TopBarProps) {
 
         <button
           type="button"
-          class={button({ variant: "ghost", size: "sm" })}
-          aria-pressed={props.showBadges ? "true" : "false"}
-          onClick={props.onToggleBadges}
-          title="Toggle corner badges (J)"
-        >
-          Badges (J)
-        </button>
-
-        <button
-          type="button"
-          class={button({ variant: "secondary", size: "sm" })}
+          class={button({ variant: "ghost", size: "iconSm" })}
           disabled={!props.wailsConnected || !props.hasRoots || props.scanning}
           onClick={props.onRescanAll}
+          aria-label="Rescan folders"
           title="Rescan folders"
         >
-          <RefreshCw size={13} />
-          <span class={css({ display: { base: "inline", _compactSidebar: "none" } })}>Rescan</span>
-        </button>
-
-        <button
-          type="button"
-          class={button({ variant: props.hasRoots ? "primary" : "secondary", size: "sm" })}
-          disabled={!props.wailsConnected || props.busy}
-          onClick={props.onAddFolder}
-        >
-          <FolderPlus size={14} />
-          <span>Add Folder</span>
+          <RefreshCw
+            size={14}
+            class={props.scanning ? css({ animation: "spin 1s linear infinite" }) : undefined}
+          />
         </button>
 
         <button
@@ -375,16 +237,6 @@ export function TopBar(props: TopBarProps) {
           <Show when={props.mode === "dark"} fallback={<Moon size={14} />}>
             <Sun size={14} />
           </Show>
-        </button>
-
-        <button
-          type="button"
-          class={button({ variant: "ghost", size: "iconSm" })}
-          onClick={props.onOpenGallery}
-          aria-label="Open Design System Gallery"
-          title="Design System Tokens"
-        >
-          <Palette size={14} />
         </button>
       </div>
     </header>

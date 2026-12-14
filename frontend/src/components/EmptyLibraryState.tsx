@@ -52,7 +52,7 @@ export function EmptyLibraryState(props: EmptyLibraryStateProps) {
         {!props.wailsConnected && (
           <p class={css({ textStyle: "meta", color: "status.warn" })}>
             Desktop backend unavailable outside the Folio Wails shell. Token Gallery remains
-            accessible from the top bar.
+            accessible via ?gallery=1.
           </p>
         )}
 

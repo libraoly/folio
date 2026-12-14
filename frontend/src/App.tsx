@@ -17,6 +17,14 @@ import {
   type AppStateDTO,
   type AssetDTO,
 } from "./api/folio";
+import {
+  detectIsMacDesktop,
+  isBadgeToggleShortcut,
+  isSidebarToggleShortcut,
+  shouldReserveTrafficLights,
+  subscribeWindowChrome,
+  syncWindowBackground,
+} from "./api/windowChrome";
 import { CreateLibraryDialog } from "./components/CreateLibraryDialog";
 import { EmptyLibraryState } from "./components/EmptyLibraryState";
 import { PhotoGrid } from "./components/PhotoGrid";
@@ -24,6 +32,8 @@ import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { WarningBanner } from "./components/WarningBanner";
 import { TokenGallery, type AppearanceMode } from "./design-system/TokenGallery";
+
+const COMPACT_SIDEBAR_QUERY = "(max-width: 860px)";
 
 const EMPTY_STATE: AppStateDTO = {
   activeLibrary: { uuid: "", name: "Folio", dir: "", lastOpened: 0, active: true },
@@ -56,7 +66,14 @@ export default function App() {
   const [showBadges, setShowBadges] = createSignal(true);
   const [thumbEpoch, setThumbEpoch] = createSignal(0);
   const [busy, setBusy] = createSignal(false);
-  const [sidebarOpen, setSidebarOpen] = createSignal(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = createSignal(false);
+  const [drawerOpen, setDrawerOpen] = createSignal(false);
+  const [isCompact, setIsCompact] = createSignal(
+    typeof window !== "undefined" ? window.matchMedia(COMPACT_SIDEBAR_QUERY).matches : false,
+  );
+  const [isMac, setIsMac] = createSignal(detectIsMacDesktop());
+  const [isFullscreen, setIsFullscreen] = createSignal(false);
+  const [windowFocused, setWindowFocused] = createSignal(true);
   const [createLibOpen, setCreateLibOpen] = createSignal(false);
   const [warningsDismissed, setWarningsDismissed] = createSignal(false);
   const [errorNotice, setErrorNotice] = createSignal<string | null>(null);
@@ -65,6 +82,7 @@ export default function App() {
     () => mode(),
     (current) => {
       document.documentElement.dataset.theme = current;
+      syncWindowBackground(current);
     },
   );
 
@@ -73,6 +91,10 @@ export default function App() {
   const activeRoots = createMemo(() => appState().roots ?? []);
   const registeredLibraries = createMemo(() => appState().libraries ?? []);
   const activeWarnings = createMemo(() => (warningsDismissed() ? [] : (appState().warnings ?? [])));
+  const showTrafficLightInset = createMemo(() =>
+    shouldReserveTrafficLights({ isMac: isMac(), isFullscreen: isFullscreen() }),
+  );
+  const showTopBarSidebarToggle = createMemo(() => isCompact() || sidebarCollapsed());
 
   const currentViewTitle = createMemo(() => {
     const rid = selectedRootId();
@@ -107,6 +129,22 @@ export default function App() {
   onSettled(() => {
     void refreshData(0);
 
+    const mediaQuery = window.matchMedia(COMPACT_SIDEBAR_QUERY);
+    setIsCompact(mediaQuery.matches);
+    const handleMediaChange = (e: MediaQueryListEvent) => {
+      setIsCompact(e.matches);
+      if (!e.matches) {
+        setDrawerOpen(false);
+      }
+    };
+    mediaQuery.addEventListener("change", handleMediaChange);
+
+    const unsubChrome = subscribeWindowChrome({
+      onMacChange: setIsMac,
+      onFullscreenChange: setIsFullscreen,
+      onFocusChange: setWindowFocused,
+    });
+
     let thumbRefreshTimer: ReturnType<typeof setTimeout> | undefined;
     const unsubEvents = subscribeFolioEvents({
       onStateChanged: () => {
@@ -131,17 +169,16 @@ export default function App() {
     });
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) {
+      if (isSidebarToggleShortcut(e)) {
+        e.preventDefault();
+        if (isCompact()) {
+          setDrawerOpen((prev) => !prev);
+        } else {
+          setSidebarCollapsed((prev) => !prev);
+        }
         return;
       }
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
-      ) {
-        return;
-      }
-      if (e.key === "j" || e.key === "J") {
+      if (isBadgeToggleShortcut(e)) {
         e.preventDefault();
         setShowBadges((prev) => !prev);
       }
@@ -152,6 +189,8 @@ export default function App() {
       if (thumbRefreshTimer !== undefined) {
         clearTimeout(thumbRefreshTimer);
       }
+      mediaQuery.removeEventListener("change", handleMediaChange);
+      unsubChrome();
       unsubEvents();
       window.removeEventListener("keydown", handleKeyDown);
     };
@@ -170,6 +209,14 @@ export default function App() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleToggleSidebar = () => {
+    if (isCompact()) {
+      setDrawerOpen((prev) => !prev);
+      return;
+    }
+    setSidebarCollapsed((prev) => !prev);
   };
 
   const handleSelectRoot = (rootID: number) => {
@@ -269,36 +316,36 @@ export default function App() {
           bg: "bg.canvas",
           color: "fg.default",
           display: "flex",
-          flexDirection: "column",
+          flexDirection: "row",
           overflow: "hidden",
         })}
       >
-        <TopBar
+        <Sidebar
+          open={drawerOpen()}
+          isCompact={isCompact()}
+          collapsed={sidebarCollapsed()}
+          showTrafficLightInset={showTrafficLightInset()}
+          windowFocused={windowFocused()}
           activeLibrary={appState().activeLibrary}
           libraries={registeredLibraries()}
-          viewTitle={currentViewTitle()}
-          photoCount={assets().length}
-          scanning={appState().scanning}
-          hasRoots={activeRoots().length > 0}
+          roots={activeRoots()}
+          totalOnline={appState().totalOnline}
+          totalMissing={appState().totalMissing}
+          selectedRootId={selectedRootId()}
           wailsConnected={wailsConnected()}
-          busy={busy()}
-          targetRowHeight={targetRowHeight()}
-          showBadges={showBadges()}
-          mode={mode()}
-          onToggleSidebar={() => setSidebarOpen((v) => !v)}
+          scanning={appState().scanning}
+          onClose={() => setDrawerOpen(false)}
+          onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
           onSwitchLibrary={handleSwitchLibrary}
           onOpenCreateLibrary={() => setCreateLibOpen(true)}
           onOpenLibraryDialog={handleOpenLibraryDialog}
           onPurgeCache={handlePurgeCache}
-          onAddFolder={handleAddRoot}
-          onRescanAll={() => handleRescan([])}
-          onChangeRowHeight={setTargetRowHeight}
-          onToggleBadges={() => setShowBadges((v) => !v)}
-          onToggleMode={toggleMode}
-          onOpenGallery={() => setShowGallery(true)}
+          onSelectRoot={handleSelectRoot}
+          onAddRoot={handleAddRoot}
+          onRescanRoot={(id) => handleRescan([id])}
+          onRelocateRoot={handleRelocateRoot}
+          onRemoveRoot={handleRemoveRoot}
         />
-
-        <WarningBanner warnings={activeWarnings()} onDismiss={() => setWarningsDismissed(true)} />
 
         <div
           class={css({
@@ -306,24 +353,28 @@ export default function App() {
             minH: "0",
             minW: "0",
             display: "flex",
+            flexDirection: "column",
             position: "relative",
           })}
         >
-          <Sidebar
-            open={sidebarOpen()}
-            roots={activeRoots()}
-            totalOnline={appState().totalOnline}
-            totalMissing={appState().totalMissing}
-            selectedRootId={selectedRootId()}
-            wailsConnected={wailsConnected()}
+          <TopBar
+            viewTitle={currentViewTitle()}
+            photoCount={assets().length}
             scanning={appState().scanning}
-            onClose={() => setSidebarOpen(false)}
-            onSelectRoot={handleSelectRoot}
-            onAddRoot={handleAddRoot}
-            onRescanRoot={(id) => handleRescan([id])}
-            onRelocateRoot={handleRelocateRoot}
-            onRemoveRoot={handleRemoveRoot}
+            hasRoots={activeRoots().length > 0}
+            wailsConnected={wailsConnected()}
+            targetRowHeight={targetRowHeight()}
+            mode={mode()}
+            showSidebarToggle={showTopBarSidebarToggle()}
+            showTrafficLightInset={showTrafficLightInset()}
+            windowFocused={windowFocused()}
+            onToggleSidebar={handleToggleSidebar}
+            onRescanAll={() => handleRescan([])}
+            onChangeRowHeight={setTargetRowHeight}
+            onToggleMode={toggleMode}
           />
+
+          <WarningBanner warnings={activeWarnings()} onDismiss={() => setWarningsDismissed(true)} />
 
           <Show
             when={activeRoots().length > 0 || assets().length > 0}

@@ -74,7 +74,7 @@ Font families: `fonts.sans` (`-apple-system, BlinkMacSystemFont, "PingFang SC", 
 
 - Spacing: `spacing.1` (`4px`), `spacing.1.5` (`6px` grid gutter), `spacing.2` (`8px`), `spacing.3` (`12px` canvas and panel padding), `spacing.4` (`16px`), `spacing.6` (`24px`).
 - Control and row sizes: `sizes.control` (`32px`), `sizes.controlSm` (`28px`), `sizes.chip` (`26px`), `sizes.row` (`30px`), `sizes.icon` (`15px`).
-- Shell dimensions: `sizes.topbar` (`48px`), `sizes.topbarLightbox` (`44px`), `sizes.filterbar` (`40px`), `sizes.batchbar` (`44px`), `sizes.filmstrip` (`68px`), `sizes.sidebar` (`220px`), `sizes.inspector` (`280px`), `sizes.inspectorLightbox` (`300px`), `sizes.gridMin` (`560px`).
+- Shell dimensions: `sizes.topbar` (`44px`), `sizes.topbarLightbox` (`44px`), `sizes.filterbar` (`40px`), `sizes.batchbar` (`44px`), `sizes.filmstrip` (`68px`), `sizes.sidebar` (`220px`), `sizes.inspector` (`280px`), `sizes.inspectorLightbox` (`300px`), `sizes.gridMin` (`560px`).
 - Dialog dimensions: `sizes.cmdk` (`560px`), `sizes.modalSm` (`440px`), `sizes.exportModalW` (`960px`), `sizes.exportModalH` (`640px`), `sizes.exportFooter` (`56px`).
 - Radii: `radii.none` (`0px`), `radii.photo` (`2px`), `radii.badge` (`3px`), `radii.control` (`6px`), `radii.panel` (`10px`), `radii.modal` (`12px`), `radii.full` (`9999px`).
 
@@ -97,10 +97,10 @@ All views maintain zero horizontal overflow at or below `1024px` and `860px` bre
 
 | View | Header and Navigation | Content Width and Density | Responsive Behavior |
 | --- | --- | --- | --- |
-| Browse and Collection | `48px` top bar (library switcher, `⌘K` search, `Show Badges (J)`, Export), collapsible `40px` filter bar, `220px` sidebar | Fluid justified photo grid `>=560px` (`6px` gap, `12px` padding), `280px` docked right inspector | `<1024px`: inspector collapses into `280px` overlay drawer; `<860px`: sidebar collapses; multi-select mounts `44px` floating bottom batch bar |
+| Browse and Collection | Full-height `220px` sidebar (`44px` top window strip, bottom library switcher), split `44px` top bar (`⌘K` search, Export), collapsible `40px` filter bar | Fluid justified photo grid `>=560px` (`6px` gap, `12px` padding), `280px` docked right inspector | `<1024px`: inspector collapses into `280px` overlay drawer; `<=860px`: sidebar collapses (`⌘\`); multi-select mounts `44px` floating bottom batch bar |
 | Lightbox | `44px` top bar (Back to Grid, middle-truncated filename, `2560px sRGB` indicator, `Tab` chrome toggle, Export) | Centered `2560px sRGB` preview canvas, `68px` bottom filmstrip, `300px` right inspector | `Tab` toggles all chrome and filmstrip visibility in `0ms` |
 | Export Modal | `960x640` split modal with pinned `56px` destination and action footer | `56%` live watermark and EXIF frame preview pane, `44%` three-tab control form | Tab switches and EXIF field toggles never resize the modal container |
-| Empty Library and Relocate | Shared `48px` top bar, `220px` sidebar, non-blocking top iCloud WAL warning banner | Centered `440px` onboarding card (`Add Photo Folder...`); `440px` relocate confirmation dialog | Relocate updates `roots.path` only, preserving ratings, tags, collections, and EXIF overrides |
+| Empty Library and Relocate | Shared full-height `220px` sidebar and split `44px` top bar, non-blocking top iCloud WAL warning banner | Centered `440px` onboarding card (`Add Photo Folder...`); `440px` relocate confirmation dialog | Relocate updates `roots.path` only, preserving ratings, tags, collections, and EXIF overrides |
 
 ## 4. Component Rules
 
@@ -110,7 +110,7 @@ All views maintain zero horizontal overflow at or below `1024px` and `860px` bre
 
 ### 4.2 Photo Tile
 - Nine supported states: default, hover (pointer-only top-right check circle), single-selected and multi-selected (`2px` inner `accent.default` outline), Pick (`Pick` badge), Reject (image dimmed to `42%` opacity), ThumbHash placeholder, missing file (warm border + `folder-x` cue), offline volume cached preview.
-- Resting badge toggle: lightweight corner badges (`RAW`/`PNG`/`JPG`, star rating, `Pick`/`Reject`) render by default so paired RAW and processed exports are distinct; pressing `J` or clicking the top-bar toggle hides all badges in `0ms`.
+- Resting badge toggle: lightweight corner badges (`RAW`/`PNG`/`JPG`, star rating, `Pick`/`Reject`) render by default so paired RAW and processed exports are distinct; pressing `J` hides or restores all badges in `0ms` without cluttering the top bar.
 
 ### 4.3 Sidebar Nav Row and Filter Chips
 - Single-column `30px` rows: Library views, Roots, Collections, and flat Tags share `30px` height, `15px` icon column, and right-aligned `tabular-nums` counts (`30+` tags collapse after the top 6 with an expand control).
