@@ -34,25 +34,18 @@ export function EmptyLibraryState(props: EmptyLibraryStateProps) {
           gap: "3",
         })}
       >
-        <div
-          class={css({ display: "flex", alignItems: "center", gap: "2", color: "fg.secondary" })}
-        >
-          <FolderPlus size={18} />
-          <span class={css({ textStyle: "meta", color: "fg.secondary" })}>
-            {props.libraryName || "Folio Library"}
-          </span>
+        <div class={css({ display: "flex", alignItems: "center", gap: "2", color: "fg.default" })}>
+          <FolderPlus size={18} class={css({ color: "fg.secondary", flexShrink: 0 })} />
+          <h1 class={css({ textStyle: "title", color: "fg.default" })}>Add your photo folders</h1>
         </div>
-
-        <h1 class={css({ textStyle: "title", color: "fg.default" })}>Add Your Photo Folders</h1>
         <p class={css({ textStyle: "body", color: "fg.secondary" })}>
-          Folio indexes JPEG, 16-bit PNG, HEIC, TIFF, and RAW files in place without moving or
-          modifying your originals.
+          Folio indexes JPEG, 16-bit PNG, HEIC, TIFF, and RAW files in place for “
+          {props.libraryName || "Default Library"}” without moving or modifying your originals.
         </p>
 
         {!props.wailsConnected && (
           <p class={css({ textStyle: "meta", color: "status.warn" })}>
-            Desktop backend unavailable outside the Folio Wails shell. Token Gallery remains
-            accessible via ?gallery=1.
+            Desktop backend unavailable outside the Folio app window.
           </p>
         )}
 

@@ -39,6 +39,8 @@ export function PhotoTile(props: PhotoTileProps) {
     props.thumbEpoch > 0 ? `${props.asset.thumbUrl}?v=${props.thumbEpoch}` : props.asset.thumbUrl,
   );
   const placeholderUrl = createMemo(() => decodeThumbHashDataURL(props.asset.thumbhash));
+  const badgeLabel = createMemo(() => formatBadgeLabel(props.asset.format));
+  const isRoutineJpg = () => badgeLabel() === "JPG";
   const isMissing = () => props.asset.status === "missing";
   const isRejected = () => props.asset.pickStatus === "reject";
 
@@ -74,9 +76,7 @@ export function PhotoTile(props: PhotoTileProps) {
         p: "0",
         bg: "bg.raised",
         borderRadius: "photo",
-        borderStyle: "solid",
-        borderWidth: "hairline",
-        borderColor: "transparent",
+        border: "none",
         overflow: "hidden",
         cursor: "pointer",
         userSelect: "none",
@@ -93,9 +93,6 @@ export function PhotoTile(props: PhotoTileProps) {
           _starting: {
             opacity: 0,
           },
-        },
-        "&[data-missing='true']": {
-          borderColor: "status.warn",
         },
         "&[data-rejected='true']": {
           opacity: 0.42,
@@ -217,32 +214,45 @@ export function PhotoTile(props: PhotoTileProps) {
 
       {/* Missing file indicator */}
       <Show when={isMissing()}>
-        <span
-          class={css({
-            position: "absolute",
-            top: "1.5",
-            left: "1.5",
-            px: "1.5",
-            py: "0.5",
-            borderRadius: "badge",
-            bg: "bg.badge",
-            color: "status.warn",
-            textStyle: "badge",
-            display: "inline-flex",
-            alignItems: "center",
-            gap: "1",
-            pointerEvents: "none",
-          })}
-          title="Original file missing on disk"
-        >
-          <FolderX size={12} />
-          <span>Missing</span>
-        </span>
+        <>
+          <div
+            aria-hidden="true"
+            class={css({
+              position: "absolute",
+              inset: "0",
+              borderRadius: "photo",
+              border: "warn",
+              pointerEvents: "none",
+            })}
+          />
+          <span
+            class={css({
+              position: "absolute",
+              top: "1.5",
+              left: "1.5",
+              px: "1.5",
+              py: "0.5",
+              borderRadius: "badge",
+              bg: "bg.badge",
+              color: "status.warn",
+              textStyle: "badge",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "1",
+              pointerEvents: "none",
+            })}
+            title="Original file missing on disk"
+          >
+            <FolderX size={12} />
+            <span>Missing</span>
+          </span>
+        </>
       </Show>
 
       {/* Resting format corner badge toggled in 0ms via J */}
       <Show when={props.showBadges}>
         <span
+          data-routine={isRoutineJpg() ? "true" : "false"}
           class={css({
             position: "absolute",
             bottom: "1.5",
@@ -251,13 +261,27 @@ export function PhotoTile(props: PhotoTileProps) {
             py: "0.5",
             borderRadius: "badge",
             bg: "bg.badge",
+            backdropFilter: "auto",
+            backdropBlur: "badge",
             color: "fg.badge",
             textStyle: "badge",
             letterSpacing: "kicker",
             pointerEvents: "none",
+            opacity: 1,
+            transitionProperty: "opacity",
+            transitionDuration: "press",
+            transitionTimingFunction: "out",
+            "&[data-routine='true']": {
+              opacity: 0.72,
+              _canHover: {
+                "button:hover &": {
+                  opacity: 1,
+                },
+              },
+            },
           })}
         >
-          {formatBadgeLabel(props.asset.format)}
+          {badgeLabel()}
         </span>
       </Show>
     </button>

@@ -1,6 +1,7 @@
 import * as Dialog from "@kobalte/core/dialog";
+import * as RadioGroup from "@kobalte/core/radio-group";
 import { X } from "@lucide/solid";
-import { createEffect, createSignal } from "solid-js";
+import { createEffect, createSignal, For } from "solid-js";
 import { css } from "styled-system/css";
 import { button, dialog } from "styled-system/recipes";
 
@@ -75,7 +76,15 @@ export function CreateLibraryDialog(props: CreateLibraryDialogProps) {
                     borderRadius: "control",
                     textStyle: "body",
                     color: "fg.default",
+                    _placeholder: {
+                      color: "fg.muted",
+                    },
+                    _focus: {
+                      borderColor: "accent.default",
+                      outline: "none",
+                    },
                     _focusVisible: {
+                      borderColor: "accent.default",
                       outlineStyle: "solid",
                       outlineWidth: "selection",
                       outlineColor: "accent.default",
@@ -84,45 +93,79 @@ export function CreateLibraryDialog(props: CreateLibraryDialogProps) {
                 />
               </label>
 
-              <div class={css({ display: "flex", flexDirection: "column", gap: "2" })}>
-                <span class={css({ textStyle: "meta", color: "fg.secondary" })}>Location</span>
-                <label
-                  class={css({
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "2",
-                    cursor: "pointer",
-                    textStyle: "control",
-                    color: "fg.default",
-                  })}
+              <RadioGroup.Root
+                value={useCustomDir() ? "custom" : "default"}
+                onChange={(value) => setUseCustomDir(value === "custom")}
+                class={css({ display: "flex", flexDirection: "column", gap: "2" })}
+              >
+                <RadioGroup.Label class={css({ textStyle: "meta", color: "fg.secondary" })}>
+                  Location
+                </RadioGroup.Label>
+                <For
+                  each={[
+                    { value: "default", label: "Default folder (~/.folio/libraries/)" },
+                    { value: "custom", label: "Choose custom folder…" },
+                  ]}
                 >
-                  <input
-                    type="radio"
-                    name="lib-location"
-                    checked={!useCustomDir()}
-                    onChange={() => setUseCustomDir(false)}
-                  />
-                  <span>Default folder (~/.folio/libraries/)</span>
-                </label>
-                <label
-                  class={css({
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "2",
-                    cursor: "pointer",
-                    textStyle: "control",
-                    color: "fg.default",
-                  })}
-                >
-                  <input
-                    type="radio"
-                    name="lib-location"
-                    checked={useCustomDir()}
-                    onChange={() => setUseCustomDir(true)}
-                  />
-                  <span>Choose custom folder…</span>
-                </label>
-              </div>
+                  {(opt) => (
+                    <RadioGroup.Item
+                      value={opt.value}
+                      class={css({
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "2",
+                        cursor: "pointer",
+                        userSelect: "none",
+                      })}
+                    >
+                      <RadioGroup.ItemInput />
+                      <RadioGroup.ItemControl
+                        class={css({
+                          w: "icon",
+                          h: "icon",
+                          borderRadius: "full",
+                          border: "hairline",
+                          bg: "bg.surface",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          flexShrink: 0,
+                          transitionProperty: "border-color",
+                          transitionDuration: "press",
+                          transitionTimingFunction: "out",
+                          "&[data-checked]": {
+                            borderColor: "accent.default",
+                          },
+                          "input:focus-visible + &": {
+                            outlineStyle: "solid",
+                            outlineWidth: "selection",
+                            outlineColor: "accent.default",
+                            outlineOffset: "0.5",
+                          },
+                        })}
+                      >
+                        <RadioGroup.ItemIndicator
+                          class={css({
+                            w: "radioDot",
+                            h: "radioDot",
+                            borderRadius: "full",
+                            bg: "accent.default",
+                          })}
+                        />
+                      </RadioGroup.ItemControl>
+                      <RadioGroup.ItemLabel
+                        class={css({
+                          textStyle: "control",
+                          color: "fg.default",
+                          cursor: "pointer",
+                        })}
+                      >
+                        {opt.label}
+                      </RadioGroup.ItemLabel>
+                    </RadioGroup.Item>
+                  )}
+                </For>
+              </RadioGroup.Root>
 
               <div class={dialogStyles.footer}>
                 <button

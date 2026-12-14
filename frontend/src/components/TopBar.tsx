@@ -1,7 +1,7 @@
 import * as Slider from "@kobalte/core/slider";
-import { Moon, PanelLeft, RefreshCw, SlidersHorizontal, Sun } from "@lucide/solid";
+import { Image, Moon, PanelLeft, RefreshCw, Sun } from "@lucide/solid";
 import { Show } from "solid-js";
-import { css } from "styled-system/css";
+import { css, cx } from "styled-system/css";
 import { button, slider } from "styled-system/recipes";
 import type { AppearanceMode } from "../design-system/TokenGallery";
 
@@ -109,7 +109,8 @@ export function TopBar(props: TopBarProps) {
         >
           <span
             class={css({
-              textStyle: "control",
+              textStyle: "body",
+              fontWeight: "semibold",
               color: "fg.default",
               whiteSpace: "nowrap",
               overflow: "hidden",
@@ -118,7 +119,14 @@ export function TopBar(props: TopBarProps) {
           >
             {props.viewTitle}
           </span>
-          <span class={css({ textStyle: "mono", color: "fg.muted", whiteSpace: "nowrap" })}>
+          <span
+            class={css({
+              textStyle: "meta",
+              fontVariantNumeric: "tabular-nums",
+              color: "fg.muted",
+              whiteSpace: "nowrap",
+            })}
+          >
             {props.photoCount}
           </span>
           <Show when={props.scanning}>
@@ -160,7 +168,7 @@ export function TopBar(props: TopBarProps) {
           })}
           title={`Row height ${props.targetRowHeight}px`}
         >
-          <SlidersHorizontal size={13} class={css({ color: "fg.muted", flexShrink: 0 })} />
+          <Image size={12} aria-hidden="true" class={css({ color: "fg.muted", flexShrink: 0 })} />
           <Slider.Root
             value={[props.targetRowHeight]}
             onChange={(values) => {
@@ -181,15 +189,40 @@ export function TopBar(props: TopBarProps) {
               </Slider.Thumb>
             </Slider.Track>
           </Slider.Root>
+          <Image size={15} aria-hidden="true" class={css({ color: "fg.muted", flexShrink: 0 })} />
         </div>
+
+        <span
+          aria-hidden="true"
+          class={css({
+            display: { base: "block", _compactSidebar: "none" },
+            h: "icon",
+            borderLeft: "hairline",
+            flexShrink: 0,
+          })}
+        />
 
         <button
           type="button"
-          class={button({ variant: "ghost", size: "iconSm" })}
-          disabled={!props.wailsConnected || !props.hasRoots || props.scanning}
-          onClick={props.onRescanAll}
+          class={cx(
+            button({ variant: "ghost", size: "iconSm" }),
+            css({
+              "&[data-scanning='true']": {
+                color: "fg.default",
+                cursor: "progress",
+              },
+            }),
+          )}
+          disabled={!props.wailsConnected || !props.hasRoots}
+          aria-busy={props.scanning ? "true" : undefined}
+          data-scanning={props.scanning ? "true" : "false"}
+          onClick={() => {
+            if (!props.scanning) {
+              props.onRescanAll();
+            }
+          }}
           aria-label="Rescan folders"
-          title="Rescan folders"
+          title={props.scanning ? "Scanning folders…" : "Rescan folders"}
         >
           <RefreshCw
             size={14}

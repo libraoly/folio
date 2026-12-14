@@ -24,7 +24,7 @@ Application code in `frontend/src/` references semantic tokens from `styled-syst
 | `bg.float` | `#FFFFFF` | `#222222` | Popovers, ⌘K palette, batch bar, toasts, and modals |
 | `bg.fill` | `rgba(20, 20, 20, 0.035)` | `rgba(255, 255, 255, 0.045)` | Row hover fill, keycap badges, quiet pill surface |
 | `bg.scrim` | `rgba(20, 20, 20, 0.24)` | `rgba(10, 10, 10, 0.72)` | Modal and ⌘K command palette backdrop scrim |
-| `bg.badge` | `rgba(17, 17, 17, 0.76)` | `rgba(17, 17, 17, 0.76)` | Semi-opaque corner badge background on photo tiles |
+| `bg.badge` | `rgba(17, 17, 17, 0.62)` | `rgba(17, 17, 17, 0.62)` | Frosted corner badge (`6px` blur) on photo tiles |
 
 ### 2.2 Text
 
@@ -66,7 +66,7 @@ Font families: `fonts.sans` (`-apple-system, BlinkMacSystemFont, "PingFang SC", 
 | `lightboxTitle` | `600 24px / 30px` (`-0.018em`) | Lightbox and collection cover title |
 | `body` | `400 14px / 20px` | Inspector text inputs, modal body copy, descriptions |
 | `control` | `500 13px / 18px` | Buttons, sidebar nav rows, filter chips, menu items |
-| `mono` | `400 12.5px / 18px`, `tabular-nums` | EXIF values, filenames, pixel dimensions, shortcuts |
+| `mono` | `400 12px / 16px`, `tabular-nums` | EXIF values, filenames, pixel dimensions, shortcuts |
 | `meta` | `400 12px / 16px` | Property labels, secondary hints, section captions |
 | `badge` | `500 11px / 14px` | Tile corner format tags, sidebar status pills, keycaps |
 
@@ -116,10 +116,10 @@ All views maintain zero horizontal overflow at or below `1024px` and `860px` bre
 
 ### 4.2 Photo Tile
 - Nine supported states: default, hover (pointer-only top-right check circle), single-selected and multi-selected (`2px` inner `accent.default` outline), Pick (`Pick` badge), Reject (image dimmed to `42%` opacity), ThumbHash placeholder, missing file (warm border + `folder-x` cue), offline volume cached preview.
-- Resting badge toggle: lightweight corner badges (`RAW`/`PNG`/`JPG`, star rating, `Pick`/`Reject`) render by default so paired RAW and processed exports are distinct; pressing `J` hides or restores all badges in `0ms` without cluttering the top bar.
+- Resting badge toggle: lightweight frosted corner badges (`RAW`/`PNG`/`JPG`, star rating, `Pick`/`Reject`) render by default so paired RAW and processed exports are distinct (`JPG` sits at `72%` opacity at rest and `100%` on pointer hover); pressing `J` hides or restores all badges in `0ms` without cluttering the top bar.
 
 ### 4.3 Sidebar Nav Row and Filter Chips
-- Single-column `30px` rows: Library views, Roots, Collections, and flat Tags share `30px` height, `15px` icon column, and right-aligned `tabular-nums` counts (`30+` tags collapse after the top 6 with an expand control). Rows stay transparent at rest, show a subtle `bg.fill` rounded pill on hover, and show a borderless `bg.raised` rounded rectangle when selected (unchanged on hover).
+- Single-column `30px` rows: Library views, Roots, Collections, and flat Tags share `30px` height, `15px` icon column, sentence-case section headers (`Catalog`, `Folders`), and right-aligned `tabular-nums` counts (`30+` tags collapse after the top 6 with an expand control). Rows stay transparent at rest, show a subtle `bg.fill` rounded pill on hover, and show a borderless `bg.raised` rounded rectangle when selected (unchanged on hover). Folder rows reveal `...` over the right-aligned count slot on hover/focus and support right-click context menus.
 - Status pills: offline roots show muted `Offline` pill, missing items show `status.warnSoft` count pill, the `B` quick-collection target shows `accent.soft` `B` pill. Long paths truncate in the middle so right-side pills are never clipped.
 - Filter chips: `40px` filter bar chips mark active state with `1px accent.default` border and `fg.default` text without solid background fills.
 

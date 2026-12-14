@@ -3,6 +3,7 @@ import {
   computeJustifiedLayout,
   getVisibleRowRange,
   middleTruncate,
+  stringDisplayWidth,
   type LayoutInputItem,
 } from "./justifiedLayout";
 
@@ -67,6 +68,18 @@ describe("computeJustifiedLayout", () => {
     const lastRow = res.rows[res.rows.length - 1];
     const lastTile = lastRow.items[lastRow.items.length - 1];
     expect(lastTile.left + lastTile.width).toBeLessThanOrEqual(containerWidth - padding);
+
+    const tailRes = computeJustifiedLayout(
+      [
+        { id: 1, width: 3000, height: 2000 },
+        { id: 2, width: 3000, height: 2000 },
+        { id: 3, width: 3000, height: 2000 },
+        { id: 4, width: 3000, height: 2000 },
+      ],
+      { containerWidth: 900, targetRowHeight: 220, gap: 6, padding: 12 },
+    );
+    expect(tailRes.rows.length).toBe(2);
+    expect(tailRes.rows[1].height).toBeLessThanOrEqual(tailRes.rows[0].height);
   });
 
   it("handles 5,000 photos and computes accurate binary-search virtual windows", () => {
@@ -103,7 +116,9 @@ describe("middleTruncate", () => {
     expect(truncated.endsWith(".PNG")).toBe(true);
 
     const cjk = middleTruncate("京都秋叶摄影归档原始素材文件夹", 10);
-    expect(Array.from(cjk).length).toBe(10);
+    expect(stringDisplayWidth(cjk)).toBeLessThanOrEqual(10);
     expect(cjk).toContain("…");
+    expect(cjk.startsWith("京都")).toBe(true);
+    expect(cjk.endsWith("文件夹") || cjk.endsWith("件夹")).toBe(true);
   });
 });

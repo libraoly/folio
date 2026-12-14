@@ -1,15 +1,16 @@
 import * as AlertDialog from "@kobalte/core/alert-dialog";
+import * as ContextMenu from "@kobalte/core/context-menu";
 import * as DropdownMenu from "@kobalte/core/dropdown-menu";
 import {
   Check,
   ChevronsUpDown,
-  Database,
   Ellipsis,
   Folder,
   FolderOpen,
   FolderPlus,
   HardDrive,
   Images,
+  Library,
   PanelLeft,
   Plus,
   RefreshCw,
@@ -71,6 +72,28 @@ export function Sidebar(props: SidebarProps) {
       setRemoving(false);
     }
   };
+
+  const renderRootMenuItems = (root: RootDTO) => (
+    <>
+      <DropdownMenu.Item
+        class={menuStyles.item}
+        disabled={props.scanning}
+        onSelect={() => props.onRescanRoot(root.id)}
+      >
+        <RefreshCw size={14} />
+        Rescan Folder
+      </DropdownMenu.Item>
+      <DropdownMenu.Item class={menuStyles.item} onSelect={() => props.onRelocateRoot(root.id)}>
+        <HardDrive size={14} />
+        Relocate Folder…
+      </DropdownMenu.Item>
+      <DropdownMenu.Separator class={menuStyles.separator} />
+      <DropdownMenu.Item class={dangerMenuItemClass} onSelect={() => setConfirmRoot(root)}>
+        <Trash2 size={14} />
+        Remove Folder…
+      </DropdownMenu.Item>
+    </>
+  );
 
   return (
     <>
@@ -148,17 +171,26 @@ export function Sidebar(props: SidebarProps) {
             })}
           >
             <section class={css({ display: "flex", flexDirection: "column", gap: "1" })}>
-              <span
+              <div
                 class={css({
-                  px: "2",
-                  textStyle: "badge",
-                  letterSpacing: "kicker",
-                  textTransform: "uppercase",
-                  color: "fg.muted",
+                  h: "swatch",
+                  pl: "2",
+                  pr: "0",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
                 })}
               >
-                Catalog
-              </span>
+                <span
+                  class={css({
+                    textStyle: "meta",
+                    fontWeight: "medium",
+                    color: "fg.muted",
+                  })}
+                >
+                  Catalog
+                </span>
+              </div>
 
               <button
                 type="button"
@@ -223,7 +255,9 @@ export function Sidebar(props: SidebarProps) {
             <section class={css({ display: "flex", flexDirection: "column", gap: "1", minW: "0" })}>
               <div
                 class={css({
-                  px: "2",
+                  h: "swatch",
+                  pl: "2",
+                  pr: "0",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
@@ -232,9 +266,8 @@ export function Sidebar(props: SidebarProps) {
               >
                 <span
                   class={css({
-                    textStyle: "badge",
-                    letterSpacing: "kicker",
-                    textTransform: "uppercase",
+                    textStyle: "meta",
+                    fontWeight: "medium",
                     color: "fg.muted",
                   })}
                 >
@@ -246,7 +279,7 @@ export function Sidebar(props: SidebarProps) {
                   title="Add photo folder"
                   disabled={!props.wailsConnected}
                   onClick={props.onAddRoot}
-                  class={button({ variant: "ghost", size: "iconSm" })}
+                  class={button({ variant: "ghost", size: "iconXs" })}
                 >
                   <FolderPlus size={14} />
                 </button>
@@ -265,153 +298,197 @@ export function Sidebar(props: SidebarProps) {
                 >
                   <For each={props.roots}>
                     {(root) => {
+                      const [menuOpen, setMenuOpen] = createSignal(false);
                       const isOffline = () => root.status === "offline";
                       const isActive = () => props.selectedRootId === root.id;
                       return (
-                        <div
-                          data-active={isActive() ? "true" : "false"}
-                          class={cx(
-                            navRow({ tone: isOffline() ? "offline" : "default" }),
-                            css({ gap: "1.5" }),
-                          )}
-                        >
-                          <button
-                            type="button"
+                        <ContextMenu.Root>
+                          <ContextMenu.Trigger
+                            data-folder-row="true"
                             data-active={isActive() ? "true" : "false"}
-                            aria-current={isActive() ? "page" : undefined}
-                            data-offline={isOffline() ? "true" : "false"}
-                            title={root.absPath}
-                            onClick={() => {
-                              props.onSelectRoot(root.id);
-                              props.onClose();
-                            }}
-                            class={css({
-                              flex: "1",
-                              minW: "0",
-                              h: "full",
-                              display: "flex",
-                              alignItems: "center",
-                              gap: "2",
-                              bg: "transparent",
-                              border: "none",
-                              p: "0",
-                              cursor: "pointer",
-                              fontFamily: "inherit",
-                              fontSize: "inherit",
-                              lineHeight: "inherit",
-                              fontWeight: "inherit",
-                              color: "inherit",
-                              textAlign: "left",
-                              borderRadius: "control",
-                              _focusVisible: {
-                                outlineStyle: "solid",
-                                outlineWidth: "selection",
-                                outlineColor: "accent.default",
-                                outlineOffset: "0.5",
-                              },
-                            })}
+                            data-menu-open={menuOpen() ? "true" : "false"}
+                            class={cx(
+                              navRow({ tone: isOffline() ? "offline" : "default" }),
+                              css({ gap: "1.5" }),
+                            )}
                           >
-                            <Show
-                              when={isOffline()}
-                              fallback={<Folder size={15} class={css({ flexShrink: 0 })} />}
-                            >
-                              <HardDrive size={15} class={css({ flexShrink: 0 })} />
-                            </Show>
-                            <span
+                            <button
+                              type="button"
+                              data-active={isActive() ? "true" : "false"}
+                              aria-current={isActive() ? "page" : undefined}
+                              data-offline={isOffline() ? "true" : "false"}
+                              title={root.absPath}
+                              onClick={() => {
+                                props.onSelectRoot(root.id);
+                                props.onClose();
+                              }}
                               class={css({
-                                overflow: "hidden",
-                                textOverflow: "ellipsis",
-                                whiteSpace: "nowrap",
+                                flex: "1",
                                 minW: "0",
+                                h: "full",
+                                display: "flex",
+                                alignItems: "center",
+                                gap: "2",
+                                bg: "transparent",
+                                border: "none",
+                                p: "0",
+                                cursor: "pointer",
+                                fontFamily: "inherit",
+                                fontSize: "inherit",
+                                lineHeight: "inherit",
+                                fontWeight: "inherit",
+                                color: "inherit",
+                                textAlign: "left",
+                                borderRadius: "control",
+                                _focusVisible: {
+                                  outlineStyle: "solid",
+                                  outlineWidth: "selection",
+                                  outlineColor: "accent.default",
+                                  outlineOffset: "0.5",
+                                },
                               })}
                             >
-                              {middleTruncate(root.label || root.absPath, 18)}
-                            </span>
-                          </button>
+                              <Show
+                                when={isOffline()}
+                                fallback={<Folder size={15} class={css({ flexShrink: 0 })} />}
+                              >
+                                <HardDrive size={15} class={css({ flexShrink: 0 })} />
+                              </Show>
+                              <span
+                                class={css({
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap",
+                                  minW: "0",
+                                })}
+                              >
+                                {middleTruncate(root.label || root.absPath, 18)}
+                              </span>
+                            </button>
 
-                          <div
-                            class={css({
-                              display: "flex",
-                              alignItems: "center",
-                              gap: "1",
-                              flexShrink: 0,
-                            })}
-                          >
-                            <Show when={isOffline()}>
-                              <span
-                                class={css({
-                                  px: "1",
-                                  borderRadius: "badge",
-                                  bg: "bg.fill",
-                                  color: "fg.muted",
-                                  textStyle: "badge",
-                                })}
-                              >
-                                Offline
-                              </span>
-                            </Show>
-                            <Show when={root.missingCount > 0}>
-                              <span
-                                class={css({
-                                  px: "1",
-                                  borderRadius: "badge",
-                                  bg: "status.warnSoft",
-                                  color: "status.warn",
-                                  textStyle: "badge",
-                                  fontVariantNumeric: "tabular-nums",
-                                })}
-                                title={`${root.missingCount} missing photos in this folder`}
-                              >
-                                {root.missingCount}
-                              </span>
-                            </Show>
-                            <span
+                            <div
                               class={css({
-                                textStyle: "meta",
-                                color: "fg.muted",
-                                fontVariantNumeric: "tabular-nums",
+                                display: "flex",
+                                alignItems: "center",
+                                gap: "1",
+                                flexShrink: 0,
                               })}
                             >
-                              {root.onlineCount}
-                            </span>
+                              <Show when={isOffline()}>
+                                <span
+                                  class={css({
+                                    px: "1",
+                                    borderRadius: "badge",
+                                    bg: "bg.fill",
+                                    color: "fg.muted",
+                                    textStyle: "badge",
+                                  })}
+                                >
+                                  Offline
+                                </span>
+                              </Show>
+                              <Show when={root.missingCount > 0}>
+                                <span
+                                  class={css({
+                                    px: "1",
+                                    borderRadius: "badge",
+                                    bg: "status.warnSoft",
+                                    color: "status.warn",
+                                    textStyle: "badge",
+                                    fontVariantNumeric: "tabular-nums",
+                                  })}
+                                  title={`${root.missingCount} missing photos in this folder`}
+                                >
+                                  {root.missingCount}
+                                </span>
+                              </Show>
 
-                            <DropdownMenu.Root>
-                              <DropdownMenu.Trigger
-                                aria-label={`Actions for ${root.label}`}
-                                class={button({ variant: "ghost", size: "iconXs" })}
+                              <div
+                                class={css({
+                                  position: "relative",
+                                  minW: "swatch",
+                                  h: "swatch",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  justifyContent: "flex-end",
+                                  flexShrink: 0,
+                                })}
                               >
-                                <Ellipsis size={13} />
-                              </DropdownMenu.Trigger>
-                              <DropdownMenu.Portal>
-                                <DropdownMenu.Content class={menuStyles.content}>
-                                  <DropdownMenu.Item
-                                    class={menuStyles.item}
-                                    disabled={props.scanning}
-                                    onSelect={() => props.onRescanRoot(root.id)}
-                                  >
-                                    <RefreshCw size={14} />
-                                    Rescan Folder
-                                  </DropdownMenu.Item>
-                                  <DropdownMenu.Item
-                                    class={menuStyles.item}
-                                    onSelect={() => props.onRelocateRoot(root.id)}
-                                  >
-                                    <HardDrive size={14} />
-                                    Relocate Folder…
-                                  </DropdownMenu.Item>
-                                  <DropdownMenu.Separator class={menuStyles.separator} />
-                                  <DropdownMenu.Item
-                                    class={dangerMenuItemClass}
-                                    onSelect={() => setConfirmRoot(root)}
-                                  >
-                                    <Trash2 size={14} />
-                                    Remove Folder…
-                                  </DropdownMenu.Item>
-                                </DropdownMenu.Content>
-                              </DropdownMenu.Portal>
-                            </DropdownMenu.Root>
-                          </div>
-                        </div>
+                                <span
+                                  class={css({
+                                    textStyle: "meta",
+                                    color: "fg.muted",
+                                    fontVariantNumeric: "tabular-nums",
+                                    opacity: 1,
+                                    transitionProperty: "opacity",
+                                    transitionDuration: "instant",
+                                    "[data-folder-row='true'][data-menu-open='true'] &": {
+                                      opacity: 0,
+                                    },
+                                    "[data-folder-row='true']:focus-within &": {
+                                      opacity: 0,
+                                    },
+                                    _canHover: {
+                                      "[data-folder-row='true']:hover &": {
+                                        opacity: 0,
+                                      },
+                                    },
+                                  })}
+                                >
+                                  {root.onlineCount}
+                                </span>
+
+                                <span
+                                  class={css({
+                                    position: "absolute",
+                                    inset: "0",
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "flex-end",
+                                    opacity: 0,
+                                    pointerEvents: "none",
+                                    transitionProperty: "opacity",
+                                    transitionDuration: "instant",
+                                    "[data-folder-row='true'][data-menu-open='true'] &": {
+                                      opacity: 1,
+                                      pointerEvents: "auto",
+                                    },
+                                    "[data-folder-row='true']:focus-within &": {
+                                      opacity: 1,
+                                      pointerEvents: "auto",
+                                    },
+                                    _canHover: {
+                                      "[data-folder-row='true']:hover &": {
+                                        opacity: 1,
+                                        pointerEvents: "auto",
+                                      },
+                                    },
+                                  })}
+                                >
+                                  <DropdownMenu.Root open={menuOpen()} onOpenChange={setMenuOpen}>
+                                    <DropdownMenu.Trigger
+                                      aria-label={`Actions for ${root.label}`}
+                                      class={button({ variant: "ghost", size: "iconXs" })}
+                                    >
+                                      <Ellipsis size={13} />
+                                    </DropdownMenu.Trigger>
+                                    <DropdownMenu.Portal>
+                                      <DropdownMenu.Content class={menuStyles.content}>
+                                        {renderRootMenuItems(root)}
+                                      </DropdownMenu.Content>
+                                    </DropdownMenu.Portal>
+                                  </DropdownMenu.Root>
+                                </span>
+                              </div>
+                            </div>
+                          </ContextMenu.Trigger>
+
+                          <ContextMenu.Portal>
+                            <ContextMenu.Content class={menuStyles.content}>
+                              {renderRootMenuItems(root)}
+                            </ContextMenu.Content>
+                          </ContextMenu.Portal>
+                        </ContextMenu.Root>
                       );
                     }}
                   </For>
@@ -491,7 +568,7 @@ export function Sidebar(props: SidebarProps) {
                     minW: "0",
                   })}
                 >
-                  <Database size={14} class={css({ color: "fg.secondary", flexShrink: 0 })} />
+                  <Library size={14} class={css({ color: "fg.secondary", flexShrink: 0 })} />
                   <span
                     class={css({
                       textStyle: "control",
@@ -557,7 +634,7 @@ export function Sidebar(props: SidebarProps) {
 
                   <DropdownMenu.Separator class={menuStyles.separator} />
 
-                  <DropdownMenu.Item class={menuStyles.item} onSelect={props.onPurgeCache}>
+                  <DropdownMenu.Item class={dangerMenuItemClass} onSelect={props.onPurgeCache}>
                     <Trash2 size={14} />
                     Purge Thumbnail Cache
                   </DropdownMenu.Item>

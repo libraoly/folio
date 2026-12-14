@@ -736,12 +736,15 @@ export default defineConfig({
           warnDarkSoft: { value: "rgba(229, 169, 60, 0.16)" },
         },
         overlay: {
-          badgeBg: { value: "rgba(17, 17, 17, 0.76)" },
+          badgeBg: { value: "rgba(17, 17, 17, 0.62)" },
           badgeText: { value: "#ECECEC" },
           white: { value: "#FFFFFF" },
           ink: { value: "#111111" },
         },
         transparent: { value: "transparent" },
+      },
+      blurs: {
+        badge: { value: "6px" },
       },
       fonts: {
         sans: {
@@ -755,7 +758,7 @@ export default defineConfig({
       fontSizes: {
         badge: { value: "11px" },
         meta: { value: "12px" },
-        mono: { value: "12.5px" },
+        mono: { value: "12px" },
         control: { value: "13px" },
         body: { value: "14px" },
         title: { value: "20px" },
@@ -764,7 +767,7 @@ export default defineConfig({
       lineHeights: {
         badge: { value: "14px" },
         meta: { value: "16px" },
-        mono: { value: "18px" },
+        mono: { value: "16px" },
         control: { value: "18px" },
         body: { value: "20px" },
         title: { value: "26px" },
@@ -805,6 +808,7 @@ export default defineConfig({
         row: { value: "30px" },
         icon: { value: "15px" },
         iconSm: { value: "13px" },
+        radioDot: { value: "7px" },
         swatch: { value: "24px" },
         tileCheck: { value: "20px" },
         trafficLights: { value: "76px" },

@@ -1,4 +1,4 @@
-import { cleanup, render } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { AssetDTO } from "../api/folio";
@@ -128,5 +128,65 @@ describe("PhotoGrid sidebar reflow and view swap transitions", () => {
     expect(sharedAfter.getAttribute("data-enter")).toBe("false");
     expect(enteredTile.getAttribute("data-reflow")).toBe("false");
     expect(enteredTile.getAttribute("data-enter")).toBe("false");
+  });
+
+  it("deselects on blank canvas click or Escape and navigates with arrow keys", () => {
+    const assets = [makeAsset(1), makeAsset(2), makeAsset(3), makeAsset(4)];
+    const [selectedId, setSelectedId] = createSignal<number | null>(1);
+
+    const view = render(() => (
+      <div style={{ width: "1120px", height: "720px" }}>
+        <div style={{ width: "900px", height: "720px" }}>
+          <PhotoGrid
+            assets={assets}
+            targetRowHeight={220}
+            selectedAssetId={selectedId()}
+            showBadges={true}
+            thumbEpoch={0}
+            sidebarOpenOnDesktop={true}
+            viewKey="lib-1:0"
+            onSelectAsset={setSelectedId}
+          />
+        </div>
+      </div>
+    ));
+
+    const rootEl = view.container.firstElementChild as HTMLDivElement;
+    const gridOuter = rootEl.firstElementChild as HTMLDivElement;
+    const scrollEl = gridOuter.firstElementChild as HTMLDivElement;
+    Object.defineProperty(scrollEl, "clientWidth", { configurable: true, value: 900 });
+    Object.defineProperty(scrollEl, "offsetWidth", { configurable: true, value: 900 });
+    Object.defineProperty(scrollEl, "clientHeight", { configurable: true, value: 720 });
+    fireEvent(window, new Event("resize"));
+    flush();
+
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    flush();
+    expect(selectedId()).toBe(2);
+
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    flush();
+    expect(selectedId()).toBe(1);
+
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    flush();
+    expect(selectedId()).toBe(4);
+
+    fireEvent.keyDown(window, { key: "ArrowUp" });
+    flush();
+    expect(selectedId()).toBe(1);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    flush();
+    expect(selectedId()).toBeNull();
+
+    fireEvent.click(view.getByLabelText("IMG_2.JPG"));
+    flush();
+    expect(selectedId()).toBe(2);
+
+    const surface = scrollEl.querySelector("[data-grid-surface='true']") as HTMLDivElement;
+    fireEvent.click(surface);
+    flush();
+    expect(selectedId()).toBeNull();
   });
 });

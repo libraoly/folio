@@ -26,7 +26,7 @@ interface PhotoGridProps {
   thumbEpoch: number;
   sidebarOpenOnDesktop: boolean;
   viewKey: string;
-  onSelectAsset: (id: number) => void;
+  onSelectAsset: (id: number | null) => void;
 }
 
 export function PhotoGrid(props: PhotoGridProps) {
@@ -148,7 +148,131 @@ export function PhotoGrid(props: PhotoGridProps) {
       }
     });
     observer.observe(scrollEl);
+
+    const ensureRowVisible = (targetId: number) => {
+      if (!scrollEl) {
+        return;
+      }
+      const targetRow = layout().rows.find((row) => row.items.some((item) => item.id === targetId));
+      if (!targetRow) {
+        return;
+      }
+      const padding = 12;
+      const viewTop = scrollEl.scrollTop;
+      const viewHeight = scrollEl.clientHeight;
+      if (viewHeight <= 0) {
+        return;
+      }
+      if (targetRow.top - padding < viewTop) {
+        scrollEl.scrollTop = Math.max(0, targetRow.top - padding);
+        setScrollTop(scrollEl.scrollTop);
+      } else if (targetRow.top + targetRow.height + padding > viewTop + viewHeight) {
+        scrollEl.scrollTop = targetRow.top + targetRow.height + padding - viewHeight;
+        setScrollTop(scrollEl.scrollTop);
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) {
+        return;
+      }
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (document.querySelector("[role='dialog'], [role='alertdialog'], [role='menu']")) {
+        return;
+      }
+
+      if (e.key === "Escape") {
+        if (props.selectedAssetId !== null) {
+          e.preventDefault();
+          props.onSelectAsset(null);
+        }
+        return;
+      }
+
+      if (
+        e.key !== "ArrowLeft" &&
+        e.key !== "ArrowRight" &&
+        e.key !== "ArrowUp" &&
+        e.key !== "ArrowDown"
+      ) {
+        return;
+      }
+
+      const currentAssets = props.assets;
+      if (currentAssets.length === 0) {
+        return;
+      }
+
+      const currentId = props.selectedAssetId;
+      let nextId: number | null = null;
+
+      if (currentId === null) {
+        nextId =
+          e.key === "ArrowLeft" || e.key === "ArrowUp"
+            ? currentAssets[currentAssets.length - 1].id
+            : currentAssets[0].id;
+      } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        const currentIndex = currentAssets.findIndex((a) => a.id === currentId);
+        if (currentIndex === -1) {
+          nextId = currentAssets[0].id;
+        } else {
+          const delta = e.key === "ArrowRight" ? 1 : -1;
+          const nextIndex = Math.max(0, Math.min(currentAssets.length - 1, currentIndex + delta));
+          nextId = currentAssets[nextIndex].id;
+        }
+      } else {
+        const rows = layout().rows;
+        let currentRowIdx = -1;
+        let currentCenter = 0;
+        for (let r = 0; r < rows.length; r += 1) {
+          const found = rows[r].items.find((item) => item.id === currentId);
+          if (found) {
+            currentRowIdx = r;
+            currentCenter = found.left + found.width / 2;
+            break;
+          }
+        }
+        if (currentRowIdx === -1) {
+          nextId = currentAssets[0].id;
+        } else {
+          const targetRowIdx = e.key === "ArrowDown" ? currentRowIdx + 1 : currentRowIdx - 1;
+          if (targetRowIdx >= 0 && targetRowIdx < rows.length) {
+            const candidateRow = rows[targetRowIdx].items;
+            let best = candidateRow[0];
+            let bestDist = Infinity;
+            for (const cand of candidateRow) {
+              const dist = Math.abs(cand.left + cand.width / 2 - currentCenter);
+              if (dist < bestDist) {
+                bestDist = dist;
+                best = cand;
+              }
+            }
+            if (best) {
+              nextId = best.id;
+            }
+          }
+        }
+      }
+
+      e.preventDefault();
+      if (nextId !== null && nextId !== currentId) {
+        props.onSelectAsset(nextId);
+        ensureRowVisible(nextId);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
     return () => {
+      window.removeEventListener("keydown", handleKeyDown);
       observer.disconnect();
       if (settleTimer !== undefined) {
         clearTimeout(settleTimer);
@@ -194,6 +318,15 @@ export function PhotoGrid(props: PhotoGridProps) {
         scrollEl = el;
       }}
       onScroll={handleScroll}
+      onClick={(e) => {
+        if (
+          props.selectedAssetId !== null &&
+          (e.target === e.currentTarget ||
+            (e.target instanceof HTMLElement && e.target.dataset.gridSurface === "true"))
+        ) {
+          props.onSelectAsset(null);
+        }
+      }}
       class={css({
         flex: "1",
         minW: "0",
@@ -206,6 +339,7 @@ export function PhotoGrid(props: PhotoGridProps) {
       })}
     >
       <div
+        data-grid-surface="true"
         style={{ height: `${layout().totalHeight}px` }}
         class={css({
           position: "relative",
