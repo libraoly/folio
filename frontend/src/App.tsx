@@ -1,6 +1,7 @@
 import { X } from "@lucide/solid";
 import { createEffect, createMemo, createSignal, onSettled, Show } from "solid-js";
 import { css } from "styled-system/css";
+import { button, toast } from "styled-system/recipes";
 import {
   addRootDialog,
   createLibrary,
@@ -77,6 +78,7 @@ export default function App() {
   const [createLibOpen, setCreateLibOpen] = createSignal(false);
   const [warningsDismissed, setWarningsDismissed] = createSignal(false);
   const [errorNotice, setErrorNotice] = createSignal<string | null>(null);
+  const errorToast = toast({ tone: "error" });
 
   createEffect(
     () => mode(),
@@ -398,6 +400,13 @@ export default function App() {
                     justifyContent: "center",
                     p: "6",
                     bg: "bg.canvas",
+                    opacity: 1,
+                    transitionProperty: "opacity",
+                    transitionDuration: "popover",
+                    transitionTimingFunction: "out",
+                    _starting: {
+                      opacity: 0,
+                    },
                   })}
                 >
                   <p class={css({ textStyle: "body", color: "fg.muted" })}>
@@ -414,6 +423,8 @@ export default function App() {
                 selectedAssetId={selectedAssetId()}
                 showBadges={showBadges()}
                 thumbEpoch={thumbEpoch()}
+                sidebarOpenOnDesktop={!isCompact() && !sidebarCollapsed()}
+                viewKey={`${appState().activeLibrary.uuid}:${selectedRootId()}`}
                 onSelectAsset={setSelectedAssetId}
               />
             </Show>
@@ -429,43 +440,13 @@ export default function App() {
 
         <Show when={errorNotice()}>
           {(msg) => (
-            <div
-              role="alert"
-              class={css({
-                position: "fixed",
-                bottom: "4",
-                right: "4",
-                maxW: "toastMax",
-                zIndex: "toast",
-                bg: "bg.float",
-                border: "hairline",
-                borderRadius: "panel",
-                boxShadow: "float",
-                px: "3",
-                py: "2.5",
-                display: "flex",
-                alignItems: "center",
-                gap: "2",
-              })}
-            >
-              <span class={css({ textStyle: "meta", color: "status.reject", flex: "1" })}>
-                {msg()}
-              </span>
+            <div role="alert" class={errorToast.root}>
+              <span class={errorToast.message}>{msg()}</span>
               <button
                 type="button"
                 aria-label="Dismiss error"
                 onClick={() => setErrorNotice(null)}
-                class={css({
-                  w: "swatch",
-                  h: "swatch",
-                  borderRadius: "control",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  color: "fg.secondary",
-                  cursor: "pointer",
-                  _canHover: { bg: "bg.fill", color: "fg.default" },
-                })}
+                class={button({ variant: "ghost", size: "iconXs" })}
               >
                 <X size={13} />
               </button>

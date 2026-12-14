@@ -137,7 +137,13 @@ describe("TopBar minimal browse chrome", () => {
     expect(
       collapsedFullscreen.container.querySelector("[data-traffic-lights-spacer='true']"),
     ).toBeNull();
-    expect(collapsedFullscreen.getByLabelText("Toggle sidebar")).toBeTruthy();
+    const sidebarToggle = collapsedFullscreen.getByLabelText("Toggle sidebar");
+    expect(sidebarToggle).toBeTruthy();
+    expect(sidebarToggle.className).toContain("folio-btn");
+    expect(collapsedFullscreen.getByLabelText("Rescan folders").className).toContain("folio-btn");
+    expect(
+      collapsedFullscreen.getByLabelText("Toggle Darkroom / Paper Light theme").className,
+    ).toContain("folio-btn");
   });
 });
 
@@ -183,6 +189,11 @@ describe("Sidebar split header and bottom library switcher", () => {
     const trigger = view.getByTitle("/Users/test/.folio/libraries/default");
     expect(footer?.contains(trigger)).toBe(true);
     expect(view.getByText("Default Library")).toBeTruthy();
+    expect(view.getByLabelText("Toggle sidebar").className).toContain("folio-btn");
+    expect(view.getByLabelText("Add photo folder").className).toContain("folio-btn");
+    expect(view.getByLabelText("Actions for Wallpaper").className).toContain("folio-btn");
+    const folderRow = view.getByTitle("/Users/test/Pictures/Wallpaper").parentElement;
+    expect(folderRow?.className).toContain("folio-nav-row");
 
     fireEvent.keyDown(trigger, { key: "Enter" });
 
@@ -232,5 +243,87 @@ describe("Sidebar split header and bottom library switcher", () => {
     const header = container.querySelector("[data-sidebar-header='true']");
     expect(header).not.toBeNull();
     expect(header?.querySelector("[data-traffic-lights-spacer='true']")).toBeNull();
+  });
+
+  it("keeps sidebar mounted for interruptible collapse and compact drawer transitions", () => {
+    const desktopCollapsed = render(() => (
+      <Sidebar
+        open={false}
+        isCompact={false}
+        collapsed={true}
+        showTrafficLightInset={true}
+        windowFocused={true}
+        activeLibrary={LIBRARIES[0]}
+        libraries={LIBRARIES}
+        roots={ROOTS}
+        totalOnline={4}
+        totalMissing={0}
+        selectedRootId={1}
+        wailsConnected={true}
+        scanning={false}
+        onClose={vi.fn()}
+        onToggleCollapse={vi.fn()}
+        onSwitchLibrary={vi.fn()}
+        onOpenCreateLibrary={vi.fn()}
+        onOpenLibraryDialog={vi.fn()}
+        onPurgeCache={vi.fn()}
+        onSelectRoot={vi.fn()}
+        onAddRoot={vi.fn()}
+        onRescanRoot={vi.fn()}
+        onRelocateRoot={vi.fn()}
+        onRemoveRoot={vi.fn(async () => {})}
+      />
+    ));
+
+    const aside = desktopCollapsed.container.querySelector(
+      "aside[aria-label='Library Navigation']",
+    );
+    expect(aside).not.toBeNull();
+    expect(aside?.className).toContain("folio-drawer__panel");
+    expect(aside?.getAttribute("data-open")).toBe("false");
+    expect(aside?.getAttribute("aria-hidden")).toBe("true");
+    expect(aside?.hasAttribute("inert")).toBe(true);
+    expect(aside?.parentElement?.className).toContain("folio-drawer__shell");
+    expect(aside?.parentElement?.getAttribute("data-open")).toBe("false");
+    expect(desktopCollapsed.container.querySelector(".folio-drawer__backdrop")).toBeNull();
+    cleanup();
+
+    const compactClosed = render(() => (
+      <Sidebar
+        open={false}
+        isCompact={true}
+        collapsed={false}
+        showTrafficLightInset={true}
+        windowFocused={true}
+        activeLibrary={LIBRARIES[0]}
+        libraries={LIBRARIES}
+        roots={ROOTS}
+        totalOnline={4}
+        totalMissing={0}
+        selectedRootId={1}
+        wailsConnected={true}
+        scanning={false}
+        onClose={vi.fn()}
+        onToggleCollapse={vi.fn()}
+        onSwitchLibrary={vi.fn()}
+        onOpenCreateLibrary={vi.fn()}
+        onOpenLibraryDialog={vi.fn()}
+        onPurgeCache={vi.fn()}
+        onSelectRoot={vi.fn()}
+        onAddRoot={vi.fn()}
+        onRescanRoot={vi.fn()}
+        onRelocateRoot={vi.fn()}
+        onRemoveRoot={vi.fn(async () => {})}
+      />
+    ));
+
+    const backdrop = compactClosed.container.querySelector(".folio-drawer__backdrop");
+    expect(backdrop).not.toBeNull();
+    expect(backdrop?.getAttribute("data-open")).toBe("false");
+    expect(
+      compactClosed.container
+        .querySelector("aside[aria-label='Library Navigation']")
+        ?.getAttribute("data-open"),
+    ).toBe("false");
   });
 });

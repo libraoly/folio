@@ -1,4 +1,4 @@
-import { For, createEffect, createSignal } from "solid-js";
+import { For, Show, createEffect, createSignal } from "solid-js";
 import { css } from "styled-system/css";
 import { button, filterChip, navRow } from "styled-system/recipes";
 import { DESIGN_TOKENS, LAYOUT_SIZES, type TokenEntry } from "./tokens";
@@ -18,6 +18,7 @@ const GROUPS: ReadonlyArray<{ id: TokenEntry["group"]; label: string }> = [
   { id: "accent", label: "Accent" },
   { id: "status", label: "Status" },
   { id: "shadow", label: "Depth" },
+  { id: "motion", label: "Motion" },
 ];
 
 export function TokenGallery(props: TokenGalleryProps) {
@@ -256,23 +257,25 @@ export function TokenGallery(props: TokenGalleryProps) {
                           <span
                             class={css({ display: "inline-flex", alignItems: "center", gap: "2" })}
                           >
-                            <span
-                              class={css({
-                                w: "swatch",
-                                h: "swatch",
-                                borderRadius: "badge",
-                                border: "hairline",
-                                flexShrink: 0,
-                              })}
-                              style={{
-                                background:
-                                  item.group === "shadow"
-                                    ? "var(--colors-bg-float)"
-                                    : `var(${item.cssVar})`,
-                                "box-shadow":
-                                  item.group === "shadow" ? `var(${item.cssVar})` : "none",
-                              }}
-                            />
+                            <Show when={item.group !== "motion"}>
+                              <span
+                                class={css({
+                                  w: "swatch",
+                                  h: "swatch",
+                                  borderRadius: "badge",
+                                  border: "hairline",
+                                  flexShrink: 0,
+                                })}
+                                style={{
+                                  background:
+                                    item.group === "shadow"
+                                      ? "var(--colors-bg-float)"
+                                      : `var(${item.cssVar})`,
+                                  "box-shadow":
+                                    item.group === "shadow" ? `var(${item.cssVar})` : "none",
+                                }}
+                              />
+                            </Show>
                             <span class={css({ textStyle: "mono", color: "fg.secondary" })}>
                               {resolved()[item.cssVar] ?? "—"}
                             </span>

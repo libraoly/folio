@@ -1,4 +1,4 @@
-import { defineConfig, defineRecipe } from "@pandacss/dev";
+import { defineConfig, defineRecipe, defineSlotRecipe } from "@pandacss/dev";
 
 const button = defineRecipe({
   className: "folio-btn",
@@ -17,6 +17,7 @@ const button = defineRecipe({
     lineHeight: "control",
     fontWeight: "medium",
     whiteSpace: "nowrap",
+    flexShrink: 0,
     cursor: "pointer",
     userSelect: "none",
     transitionProperty: "background-color, border-color, color, transform, opacity",
@@ -26,10 +27,16 @@ const button = defineRecipe({
       outlineStyle: "solid",
       outlineWidth: "selection",
       outlineColor: "accent.default",
-      outlineOffset: "2px",
+      outlineOffset: "0.5",
     },
     _active: {
       transform: "scale(0.97)",
+    },
+    _motionReduce: {
+      transitionProperty: "background-color, border-color, color, opacity",
+      _active: {
+        transform: "none",
+      },
     },
     _disabled: {
       opacity: 0.42,
@@ -42,7 +49,7 @@ const button = defineRecipe({
       primary: {
         bg: "accent.default",
         color: "fg.onAccent",
-        _canHover: {
+        _hover: {
           opacity: 0.92,
         },
       },
@@ -51,14 +58,14 @@ const button = defineRecipe({
         borderColor: "border.hairline",
         color: "fg.default",
         shadow: "subtle",
-        _canHover: {
+        _hover: {
           bg: "bg.fill",
         },
       },
       ghost: {
         bg: "transparent",
         color: "fg.secondary",
-        _canHover: {
+        _hover: {
           bg: "bg.fill",
           color: "fg.default",
         },
@@ -71,7 +78,7 @@ const button = defineRecipe({
       danger: {
         bg: "status.reject",
         color: "fg.onAccent",
-        _canHover: {
+        _hover: {
           opacity: 0.92,
         },
       },
@@ -95,6 +102,11 @@ const button = defineRecipe({
       iconSm: {
         width: "controlSm",
         height: "controlSm",
+        px: "0",
+      },
+      iconXs: {
+        width: "swatch",
+        height: "swatch",
         px: "0",
       },
     },
@@ -126,9 +138,15 @@ const navRow = defineRecipe({
     userSelect: "none",
     transitionProperty: "background-color, color",
     transitionDuration: "instant",
-    _canHover: {
+    _hover: {
       bg: "bg.fill",
       color: "fg.default",
+    },
+    _focusVisible: {
+      outlineStyle: "solid",
+      outlineWidth: "selection",
+      outlineColor: "accent.default",
+      outlineOffset: "0.5",
     },
     "&[data-active='true'], &[aria-current='page']": {
       bg: "bg.raised",
@@ -173,16 +191,451 @@ const filterChip = defineRecipe({
     whiteSpace: "nowrap",
     cursor: "pointer",
     userSelect: "none",
-    transitionProperty: "border-color, color, background-color",
-    transitionDuration: "instant",
-    _canHover: {
+    transitionProperty: "border-color, color, background-color, transform",
+    transitionDuration: "press",
+    transitionTimingFunction: "out",
+    _hover: {
       bg: "bg.fill",
       color: "fg.default",
+    },
+    _active: {
+      transform: "scale(0.97)",
+    },
+    _focusVisible: {
+      outlineStyle: "solid",
+      outlineWidth: "selection",
+      outlineColor: "accent.default",
+      outlineOffset: "0.5",
+    },
+    _motionReduce: {
+      transitionProperty: "border-color, color, background-color",
+      _active: {
+        transform: "none",
+      },
     },
     "&[aria-pressed='true'], &[data-active='true']": {
       borderColor: "accent.default",
       color: "fg.default",
     },
+  },
+});
+
+const dialog = defineSlotRecipe({
+  className: "folio-dialog",
+  description: "Centered modal dialog with 220ms fade-scale entrance and 140ms exit",
+  slots: ["backdrop", "positioner", "content", "header", "title", "description", "footer"],
+  base: {
+    backdrop: {
+      position: "fixed",
+      inset: "0",
+      bg: "bg.scrim",
+      zIndex: "modal",
+      opacity: 1,
+      transitionProperty: "opacity",
+      transitionDuration: "panel",
+      transitionTimingFunction: "out",
+      _starting: {
+        opacity: 0,
+      },
+      _closed: {
+        opacity: 0,
+        transitionDuration: "exit",
+      },
+    },
+    positioner: {
+      position: "fixed",
+      inset: "0",
+      zIndex: "modal",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      p: "4",
+      pointerEvents: "none",
+    },
+    content: {
+      w: "full",
+      maxW: "modalSm",
+      bg: "bg.float",
+      border: "floatTop",
+      borderRadius: "modal",
+      boxShadow: "float",
+      p: "6",
+      display: "flex",
+      flexDirection: "column",
+      gap: "4",
+      pointerEvents: "auto",
+      transformOrigin: "center",
+      opacity: 1,
+      transform: "scale(1)",
+      transitionProperty: "opacity, transform",
+      transitionDuration: "panel",
+      transitionTimingFunction: "out",
+      _starting: {
+        opacity: 0,
+        transform: "scale(0.95)",
+      },
+      _closed: {
+        opacity: 0,
+        transform: "scale(0.97)",
+        transitionDuration: "exit",
+      },
+      _motionReduce: {
+        transitionProperty: "opacity",
+        _starting: {
+          opacity: 0,
+          transform: "none",
+        },
+        _closed: {
+          opacity: 0,
+          transform: "none",
+        },
+      },
+    },
+    header: {
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: "3",
+    },
+    title: {
+      textStyle: "title",
+      color: "fg.default",
+    },
+    description: {
+      textStyle: "body",
+      color: "fg.secondary",
+    },
+    footer: {
+      display: "flex",
+      justifyContent: "flex-end",
+      gap: "2",
+    },
+  },
+});
+
+const menu = defineSlotRecipe({
+  className: "folio-menu",
+  description: "Origin-aware popover menu with 160ms entrance and instant item highlight",
+  slots: ["content", "groupLabel", "item", "separator"],
+  base: {
+    content: {
+      minW: "menuMin",
+      maxH: "menuMaxH",
+      overflowY: "auto",
+      bg: "bg.float",
+      border: "floatTop",
+      borderRadius: "panel",
+      boxShadow: "float",
+      p: "1",
+      zIndex: "popover",
+      display: "flex",
+      flexDirection: "column",
+      gap: "0.5",
+      outline: "none",
+      transformOrigin:
+        "var(--kb-menu-content-transform-origin, var(--kb-popper-content-transform-origin, center))",
+      opacity: 1,
+      transform: "scale(1)",
+      transitionProperty: "opacity, transform",
+      transitionDuration: "popover",
+      transitionTimingFunction: "out",
+      _starting: {
+        opacity: 0,
+        transform: "scale(0.95)",
+      },
+      _closed: {
+        opacity: 0,
+        transform: "scale(0.97)",
+        transitionDuration: "exit",
+      },
+      _motionReduce: {
+        transitionProperty: "opacity",
+        _starting: {
+          opacity: 0,
+          transform: "none",
+        },
+        _closed: {
+          opacity: 0,
+          transform: "none",
+        },
+      },
+    },
+    groupLabel: {
+      px: "2",
+      py: "1",
+      textStyle: "badge",
+      color: "fg.muted",
+    },
+    item: {
+      h: "row",
+      px: "2",
+      borderRadius: "control",
+      display: "flex",
+      alignItems: "center",
+      gap: "2",
+      textStyle: "control",
+      color: "fg.default",
+      cursor: "pointer",
+      userSelect: "none",
+      outline: "none",
+      transitionProperty: "background-color, color",
+      transitionDuration: "instant",
+      _highlighted: {
+        bg: "bg.fill",
+      },
+      _disabled: {
+        opacity: 0.42,
+        cursor: "not-allowed",
+        pointerEvents: "none",
+      },
+    },
+    separator: {
+      h: "0",
+      my: "1",
+      borderTop: "hairline",
+    },
+  },
+  variants: {
+    tone: {
+      default: {},
+      danger: {
+        item: {
+          color: "status.reject",
+          _highlighted: {
+            bg: "status.rejectSoft",
+          },
+        },
+      },
+    },
+  },
+  defaultVariants: {
+    tone: "default",
+  },
+});
+
+const slider = defineSlotRecipe({
+  className: "folio-slider",
+  description: "Compact row-height slider with tactile thumb hover and press feedback",
+  slots: ["root", "track", "range", "thumb"],
+  base: {
+    root: {
+      position: "relative",
+      display: "flex",
+      alignItems: "center",
+      w: "sliderWidth",
+      h: "controlSm",
+      userSelect: "none",
+      touchAction: "none",
+    },
+    track: {
+      position: "relative",
+      display: "flex",
+      alignItems: "center",
+      w: "full",
+      h: "sliderTrack",
+      borderRadius: "full",
+      bg: "bg.fill",
+    },
+    range: {
+      position: "absolute",
+      top: "0",
+      h: "full",
+      borderRadius: "full",
+      bg: "fg.secondary",
+    },
+    thumb: {
+      display: "block",
+      w: "sliderThumb",
+      h: "sliderThumb",
+      borderRadius: "full",
+      bg: "fg.default",
+      border: "hairline",
+      cursor: "pointer",
+      transitionProperty: "transform, background-color",
+      transitionDuration: "press",
+      transitionTimingFunction: "out",
+      _hover: {
+        transform: "scale(1.12)",
+      },
+      _active: {
+        transform: "scale(1.06)",
+      },
+      _focusVisible: {
+        outlineStyle: "solid",
+        outlineWidth: "selection",
+        outlineColor: "accent.default",
+        outlineOffset: "0.5",
+      },
+      _motionReduce: {
+        transitionProperty: "background-color",
+        _hover: {
+          transform: "none",
+        },
+        _active: {
+          transform: "none",
+        },
+      },
+    },
+  },
+});
+
+const drawer = defineSlotRecipe({
+  className: "folio-drawer",
+  description: "Interruptible sidebar shell and compact overlay drawer using 220ms drawer easing",
+  slots: ["shell", "backdrop", "panel"],
+  base: {
+    shell: {
+      w: "sidebar",
+      h: "full",
+      flexShrink: 0,
+      overflow: "hidden",
+      transitionProperty: "width",
+      transitionDuration: "panel",
+      transitionTimingFunction: "drawer",
+      "&[data-open='false']": {
+        w: "0",
+        pointerEvents: "none",
+      },
+      "&[data-compact='true']": {
+        w: "0",
+        overflow: "visible",
+        transitionDuration: "instant",
+      },
+      _motionReduce: {
+        transitionDuration: "instant",
+      },
+    },
+    backdrop: {
+      position: "fixed",
+      inset: "0",
+      bg: "bg.scrim",
+      zIndex: "drawer",
+      opacity: 1,
+      pointerEvents: "auto",
+      transitionProperty: "opacity",
+      transitionDuration: "panel",
+      transitionTimingFunction: "out",
+      _starting: {
+        opacity: 0,
+      },
+      "&[data-open='false']": {
+        opacity: 0,
+        pointerEvents: "none",
+        transitionDuration: "exit",
+      },
+    },
+    panel: {
+      w: "sidebar",
+      h: "full",
+      flexShrink: 0,
+      bg: "bg.surface",
+      borderRight: "hairline",
+      display: "flex",
+      flexDirection: "column",
+      overflow: "hidden",
+      userSelect: "none",
+      transform: "translateX(0)",
+      opacity: 1,
+      transitionProperty: "transform, opacity",
+      transitionDuration: "panel",
+      transitionTimingFunction: "drawer",
+      "& [data-sidebar-header='true'] > *": {
+        transitionProperty: "opacity",
+        transitionDuration: "press",
+        transitionTimingFunction: "out",
+      },
+      "&[data-window-focused='false'] [data-sidebar-header='true'] > *": {
+        opacity: 0.6,
+      },
+      "&[data-compact='true']": {
+        position: "fixed",
+        top: "0",
+        bottom: "0",
+        left: "0",
+        zIndex: "drawer",
+        boxShadow: "float",
+      },
+      "&[data-open='false']": {
+        transform: "translateX(-100%)",
+        opacity: 0,
+        pointerEvents: "none",
+      },
+      _motionReduce: {
+        transitionProperty: "opacity",
+        transitionDuration: "press",
+        "&[data-open='false']": {
+          transform: "none",
+        },
+      },
+    },
+  },
+});
+
+const toast = defineSlotRecipe({
+  className: "folio-toast",
+  description: "Bottom-right floating toast surface with 220ms slide-fade entry",
+  slots: ["root", "message"],
+  base: {
+    root: {
+      position: "fixed",
+      bottom: "4",
+      right: "4",
+      maxW: "toastMax",
+      zIndex: "toast",
+      bg: "bg.float",
+      border: "hairline",
+      borderRadius: "panel",
+      boxShadow: "float",
+      px: "3",
+      py: "2.5",
+      display: "flex",
+      alignItems: "center",
+      gap: "2",
+      opacity: 1,
+      transform: "translateY(0)",
+      transitionProperty: "opacity, transform, bottom",
+      transitionDuration: "panel",
+      transitionTimingFunction: "out",
+      _starting: {
+        opacity: 0,
+        transform: "translateY(8px)",
+      },
+      _motionReduce: {
+        transitionProperty: "opacity",
+        _starting: {
+          opacity: 0,
+          transform: "none",
+        },
+      },
+    },
+    message: {
+      textStyle: "meta",
+      color: "fg.default",
+      flex: "1",
+    },
+  },
+  variants: {
+    tone: {
+      default: {},
+      error: {
+        message: {
+          color: "status.reject",
+        },
+      },
+      warn: {
+        message: {
+          color: "status.warn",
+        },
+      },
+      success: {
+        message: {
+          color: "status.pick",
+        },
+      },
+    },
+  },
+  defaultVariants: {
+    tone: "default",
   },
 });
 
@@ -194,6 +647,11 @@ export default defineConfig({
   include: ["./src/**/*.{ts,tsx}"],
   conditions: {
     extend: {
+      hover: {
+        "@media (hover: hover) and (pointer: fine)": {
+          "&:is(:hover, [data-hover])": "@slot",
+        },
+      },
       canHover: "@media (hover: hover) and (pointer: fine)",
       compactSidebar: "@media (max-width: 860px)",
       dark: '[data-theme="dark"] &, .dark &',
@@ -216,8 +674,7 @@ export default defineConfig({
     },
     "@media (prefers-reduced-motion: reduce)": {
       "*, *::before, *::after": {
-        transitionDuration: "instant",
-        animationDuration: "instant",
+        scrollBehavior: "auto",
       },
     },
   },
@@ -382,12 +839,20 @@ export default defineConfig({
       durations: {
         instant: { value: "0ms" },
         press: { value: "120ms" },
+        exit: { value: "140ms" },
         popover: { value: "160ms" },
         panel: { value: "220ms" },
+        spin: { value: "750ms" },
       },
       easings: {
         out: { value: "cubic-bezier(0.23, 1, 0.32, 1)" },
+        inOut: { value: "cubic-bezier(0.77, 0, 0.175, 1)" },
+        drawer: { value: "cubic-bezier(0.32, 0.72, 0, 1)" },
         linear: { value: "linear" },
+      },
+      animations: {
+        none: { value: "none" },
+        spin: { value: "spin 750ms linear infinite" },
       },
       zIndex: {
         base: { value: 0 },
@@ -678,6 +1143,13 @@ export default defineConfig({
       button,
       navRow,
       filterChip,
+    },
+    slotRecipes: {
+      dialog,
+      menu,
+      slider,
+      drawer,
+      toast,
     },
   },
 });

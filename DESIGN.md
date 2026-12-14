@@ -85,10 +85,16 @@ Font families: `fonts.sans` (`-apple-system, BlinkMacSystemFont, "PingFang SC", 
 | `shadows.subtle` | `0 1px 2px rgba(0, 0, 0, 0.05)` | `none` | Light mode raised control shadow |
 | `shadows.float` | `0 8px 24px rgba(0, 0, 0, 0.08)` | `0 12px 32px rgba(0, 0, 0, 0.45)` | Popovers, modals, ⌘K palette, batch bar, toasts |
 | `durations.instant` | `0ms` | `0ms` | Culling keys (`P/X/U/1–5`), badge toggle (`J`), `⌘K`, selection |
-| `durations.press` | `120ms` | `120ms` | Button active press (`scale(0.97)`) |
-| `durations.popover` | `160ms` | `160ms` | Origin-aware popover transition (`scale(0.95)` to `1`) |
-| `durations.panel` | `220ms` | `220ms` | Drawer collapse, modal fade, toast offset shift |
-| `easings.out` | `cubic-bezier(0.23, 1, 0.32, 1)` | `cubic-bezier(0.23, 1, 0.32, 1)` | Standard interactive easing without spring bounce |
+| `durations.press` | `120ms` | `120ms` | Button active press (`scale(0.97)`), slider thumb feedback, window focus fade |
+| `durations.exit` | `140ms` | `140ms` | Overlay and popover exit transition |
+| `durations.popover` | `160ms` | `160ms` | Origin-aware popover transition (`scale(0.95)` to `1`) and thumbnail fade-in |
+| `durations.panel` | `220ms` | `220ms` | Drawer slide, modal fade-scale, toast entrance and offset shift |
+| `durations.spin` | `750ms` | `750ms` | Background scan indicator rotation cycle |
+| `easings.out` | `cubic-bezier(0.23, 1, 0.32, 1)` | `cubic-bezier(0.23, 1, 0.32, 1)` | Standard UI enter, exit, and tactile press curve |
+| `easings.inOut` | `cubic-bezier(0.77, 0, 0.175, 1)` | `cubic-bezier(0.77, 0, 0.175, 1)` | On-screen movement and layout transitions |
+| `easings.drawer` | `cubic-bezier(0.32, 0.72, 0, 1)` | `cubic-bezier(0.32, 0.72, 0, 1)` | Compact sidebar drawer slide curve |
+| `easings.linear` | `linear` | `linear` | Continuous progress and spinner rotation |
+| `animations.spin` | `spin 750ms linear infinite` | `spin 750ms linear infinite` | Continuous scan indicator rotation |
 | `zIndex` | `base: 0`, `sticky: 10`, `batch: 20`, `drawer: 30`, `popover: 40`, `modal: 50`, `command: 60`, `toast: 70` | Same | Overlay stacking order |
 
 ## 3. Layout Rules
@@ -127,9 +133,9 @@ All views maintain zero horizontal overflow at or below `1024px` and `860px` bre
 
 ## 5. Craft and Engineering Guardrails
 
-1. Composite-only transitions: animate only `transform`, `opacity`, `background-color`, `border-color`, and `bottom`. Never transition `width`, `height`, `top`, `left`, or `font-weight` (`CLS = 0`).
+1. Composite-only transitions: animate only `transform`, `opacity`, `background-color`, `border-color`, and `bottom`. Never transition `width`, `height`, `top`, `left`, or `font-weight` (`CLS = 0`), except the docked sidebar outer shell `width` (`220px` ↔ `0px`) paired with the fixed-width inner `transform` slide, and virtualized photo tiles transitioning `transform`, `width`, and `height` over `durations.panel` (`220ms`, `easings.drawer`) during sidebar collapse/expand and folder switches (disabled during scroll/window resize and under `prefers-reduced-motion: reduce`).
 2. Broken-data resilience: middle-truncate filenames (`L1040892…Final.PNG`), single-line end-truncate long lens names (`min-width: 0`) with full-value tooltips, and never fall back to `mtime_ns` or output `undefined`/`NaN` when EXIF timestamps or fields are missing or cleared.
-3. macOS WKWebView alignment: set `overscroll-behavior: none` on `html, body`, `user-select: none` on interactive chrome, `@media (hover: hover) and (pointer: fine)` around hover rules, and `@media (prefers-reduced-motion: reduce)` resetting durations to `0ms`.
+3. macOS WKWebView alignment: set `overscroll-behavior: none` on `html, body`, `user-select: none` on interactive chrome, pointer-gated hover rules via Panda's `hover` condition (`@media (hover: hover) and (pointer: fine)` combined with `:hover`), and `@media (prefers-reduced-motion: reduce)` suppressing transform/position movement and continuous spin while retaining subtle opacity transitions.
 
 ## 6. Prohibitions
 

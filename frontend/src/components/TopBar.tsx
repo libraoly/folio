@@ -2,7 +2,7 @@ import * as Slider from "@kobalte/core/slider";
 import { Moon, PanelLeft, RefreshCw, SlidersHorizontal, Sun } from "@lucide/solid";
 import { Show } from "solid-js";
 import { css } from "styled-system/css";
-import { button } from "styled-system/recipes";
+import { button, slider } from "styled-system/recipes";
 import type { AppearanceMode } from "../design-system/TokenGallery";
 
 interface TopBarProps {
@@ -23,6 +23,7 @@ interface TopBarProps {
 }
 
 export function TopBar(props: TopBarProps) {
+  const sliderStyles = slider();
   return (
     <header
       style={{ "--wails-draggable": "drag" }}
@@ -39,6 +40,11 @@ export function TopBar(props: TopBarProps) {
         gap: "3",
         zIndex: "sticky",
         userSelect: "none",
+        "& > *": {
+          transitionProperty: "opacity",
+          transitionDuration: "press",
+          transitionTimingFunction: "out",
+        },
         "&[data-window-focused='false'] > *": {
           opacity: 0.6,
         },
@@ -53,39 +59,44 @@ export function TopBar(props: TopBarProps) {
         })}
       >
         <Show when={props.showSidebarToggle}>
-          <Show when={props.showTrafficLightInset}>
-            <div
-              data-traffic-lights-spacer="true"
-              class={css({ w: "trafficLights", h: "controlSm", flexShrink: 0 })}
-            />
-          </Show>
-
-          <button
-            type="button"
-            style={{ "--wails-draggable": "no-drag" }}
-            aria-label="Toggle sidebar"
-            title="Toggle sidebar (⌘\)"
-            onClick={props.onToggleSidebar}
+          <div
             class={css({
-              w: "controlSm",
-              h: "controlSm",
-              borderRadius: "control",
               display: "inline-flex",
               alignItems: "center",
-              justifyContent: "center",
-              color: "fg.secondary",
-              cursor: "pointer",
+              gap: "2",
               flexShrink: 0,
-              _canHover: { bg: "bg.fill", color: "fg.default" },
+              opacity: 1,
+              transitionProperty: "opacity",
+              transitionDuration: "popover",
+              transitionTimingFunction: "out",
+              _starting: {
+                opacity: 0,
+              },
             })}
           >
-            <PanelLeft size={15} />
-          </button>
+            <Show when={props.showTrafficLightInset}>
+              <div
+                data-traffic-lights-spacer="true"
+                class={css({ w: "trafficLights", h: "controlSm", flexShrink: 0 })}
+              />
+            </Show>
 
-          <span
-            aria-hidden="true"
-            class={css({ h: "icon", borderLeft: "hairline", flexShrink: 0 })}
-          />
+            <button
+              type="button"
+              style={{ "--wails-draggable": "no-drag" }}
+              aria-label="Toggle sidebar"
+              title="Toggle sidebar (⌘\)"
+              onClick={props.onToggleSidebar}
+              class={button({ variant: "ghost", size: "iconSm" })}
+            >
+              <PanelLeft size={15} />
+            </button>
+
+            <span
+              aria-hidden="true"
+              class={css({ h: "icon", borderLeft: "hairline", flexShrink: 0 })}
+            />
+          </div>
         </Show>
 
         <div
@@ -161,52 +172,11 @@ export function TopBar(props: TopBarProps) {
             maxValue={360}
             step={10}
             aria-label="Grid thumbnail size"
-            class={css({
-              position: "relative",
-              display: "flex",
-              alignItems: "center",
-              w: "sliderWidth",
-              h: "controlSm",
-              userSelect: "none",
-              touchAction: "none",
-            })}
+            class={sliderStyles.root}
           >
-            <Slider.Track
-              class={css({
-                position: "relative",
-                display: "flex",
-                alignItems: "center",
-                w: "full",
-                h: "sliderTrack",
-                borderRadius: "full",
-                bg: "bg.fill",
-              })}
-            >
-              <Slider.Fill
-                class={css({
-                  position: "absolute",
-                  top: "0",
-                  h: "full",
-                  borderRadius: "full",
-                  bg: "fg.secondary",
-                })}
-              />
-              <Slider.Thumb
-                class={css({
-                  display: "block",
-                  w: "sliderThumb",
-                  h: "sliderThumb",
-                  borderRadius: "full",
-                  bg: "fg.default",
-                  border: "hairline",
-                  cursor: "pointer",
-                  _focusVisible: {
-                    outlineStyle: "solid",
-                    outlineWidth: "selection",
-                    outlineColor: "accent.default",
-                  },
-                })}
-              >
+            <Slider.Track class={sliderStyles.track}>
+              <Slider.Fill class={sliderStyles.range} />
+              <Slider.Thumb class={sliderStyles.thumb}>
                 <Slider.Input />
               </Slider.Thumb>
             </Slider.Track>
@@ -223,7 +193,11 @@ export function TopBar(props: TopBarProps) {
         >
           <RefreshCw
             size={14}
-            class={props.scanning ? css({ animation: "spin 1s linear infinite" }) : undefined}
+            class={
+              props.scanning
+                ? css({ animation: "spin", _motionReduce: { animation: "none" } })
+                : undefined
+            }
           />
         </button>
 

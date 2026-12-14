@@ -1,6 +1,7 @@
 import { AlertTriangle, X } from "@lucide/solid";
 import { For, Show } from "solid-js";
 import { css } from "styled-system/css";
+import { button } from "styled-system/recipes";
 
 interface WarningBannerProps {
   warnings: readonly string[];
@@ -21,6 +22,13 @@ export function WarningBanner(props: WarningBannerProps) {
           alignItems: "center",
           justifyContent: "space-between",
           gap: "3",
+          opacity: 1,
+          transitionProperty: "opacity",
+          transitionDuration: "popover",
+          transitionTimingFunction: "out",
+          _starting: {
+            opacity: 0,
+          },
         })}
       >
         <div class={css({ display: "flex", alignItems: "center", gap: "2", minW: "0", flex: "1" })}>
@@ -57,21 +65,7 @@ export function WarningBanner(props: WarningBannerProps) {
           type="button"
           aria-label="Dismiss storage warning"
           onClick={props.onDismiss}
-          class={css({
-            w: "controlSm",
-            h: "controlSm",
-            borderRadius: "control",
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-            color: "fg.secondary",
-            cursor: "pointer",
-            flexShrink: 0,
-            _canHover: {
-              bg: "bg.fill",
-              color: "fg.default",
-            },
-          })}
+          class={button({ variant: "ghost", size: "iconSm" })}
         >
           <X size={14} />
         </button>

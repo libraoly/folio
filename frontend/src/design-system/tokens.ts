@@ -155,6 +155,73 @@ export const DESIGN_TOKENS: readonly TokenEntry[] = [
     group: "shadow",
     use: "Popovers, modals, ⌘K palette, batch bar, toasts",
   },
+
+  {
+    key: "durations.instant",
+    cssVar: "--durations-instant",
+    group: "motion",
+    use: "Culling shortcuts, J badge toggle, ⌘K, list highlight",
+  },
+  {
+    key: "durations.press",
+    cssVar: "--durations-press",
+    group: "motion",
+    use: "Button press feedback (scale(0.97)) and window focus fade",
+  },
+  {
+    key: "durations.exit",
+    cssVar: "--durations-exit",
+    group: "motion",
+    use: "Overlay and popover exit transition",
+  },
+  {
+    key: "durations.popover",
+    cssVar: "--durations-popover",
+    group: "motion",
+    use: "Origin-aware popover entrance and thumbnail fade-in",
+  },
+  {
+    key: "durations.panel",
+    cssVar: "--durations-panel",
+    group: "motion",
+    use: "Drawer slide, modal fade-scale, toast entrance",
+  },
+  {
+    key: "durations.spin",
+    cssVar: "--durations-spin",
+    group: "motion",
+    use: "Background scan indicator rotation cycle",
+  },
+  {
+    key: "easings.out",
+    cssVar: "--easings-out",
+    group: "motion",
+    use: "Standard UI enter, exit, and tactile press curve",
+  },
+  {
+    key: "easings.inOut",
+    cssVar: "--easings-in-out",
+    group: "motion",
+    use: "On-screen movement and layout transitions",
+  },
+  {
+    key: "easings.drawer",
+    cssVar: "--easings-drawer",
+    group: "motion",
+    use: "Compact sidebar drawer slide curve",
+  },
+  {
+    key: "easings.linear",
+    cssVar: "--easings-linear",
+    group: "motion",
+    use: "Continuous progress and spinner rotation",
+  },
+  {
+    key: "animations.spin",
+    cssVar: "--animations-spin",
+    group: "motion",
+    use: "Continuous 750ms linear scan indicator rotation",
+  },
 ];
 
 export const TEXT_STYLE_NAMES = [

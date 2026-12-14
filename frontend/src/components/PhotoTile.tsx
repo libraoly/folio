@@ -7,8 +7,11 @@ import { decodeThumbHashDataURL } from "../grid/thumbhash";
 interface PhotoTileProps {
   asset: AssetDTO;
   left: number;
+  top: number;
   width: number;
   height: number;
+  animateReflow: boolean;
+  animateEnter: boolean;
   selected: boolean;
   showBadges: boolean;
   thumbEpoch: number;
@@ -54,11 +57,13 @@ export function PhotoTile(props: PhotoTileProps) {
       data-selected={props.selected ? "true" : "false"}
       data-missing={isMissing() ? "true" : "false"}
       data-rejected={isRejected() ? "true" : "false"}
+      data-reflow={props.animateReflow ? "true" : "false"}
+      data-enter={props.animateEnter ? "true" : "false"}
       aria-label={props.asset.filename}
       aria-pressed={props.selected ? "true" : "false"}
       onClick={() => props.onSelect(props.asset.id)}
       style={{
-        transform: `translate3d(${props.left}px, 0, 0)`,
+        transform: `translate3d(${props.left}px, ${props.top}px, 0)`,
         width: `${props.width}px`,
         height: `${props.height}px`,
       }}
@@ -76,6 +81,19 @@ export function PhotoTile(props: PhotoTileProps) {
         cursor: "pointer",
         userSelect: "none",
         opacity: 1,
+        "&[data-reflow='true']": {
+          transitionProperty: "transform, width, height, opacity",
+          transitionDuration: "panel",
+          transitionTimingFunction: "drawer",
+        },
+        "&[data-enter='true']": {
+          transitionProperty: "transform, width, height, opacity",
+          transitionDuration: "panel",
+          transitionTimingFunction: "drawer",
+          _starting: {
+            opacity: 0,
+          },
+        },
         "&[data-missing='true']": {
           borderColor: "status.warn",
         },
@@ -86,6 +104,16 @@ export function PhotoTile(props: PhotoTileProps) {
           outlineStyle: "solid",
           outlineWidth: "selection",
           outlineColor: "accent.default",
+        },
+        _motionReduce: {
+          "&[data-reflow='true']": {
+            transitionDuration: "instant",
+          },
+          "&[data-enter='true']": {
+            transitionProperty: "opacity",
+            transitionDuration: "press",
+            transitionTimingFunction: "out",
+          },
         },
       })}
     >
@@ -110,6 +138,11 @@ export function PhotoTile(props: PhotoTileProps) {
 
       <Show when={!imgFailed() && thumbSrc()}>
         <img
+          ref={(el) => {
+            if (el.complete && el.naturalWidth > 0) {
+              setImgLoaded(true);
+            }
+          }}
           src={thumbSrc()}
           alt={props.asset.filename}
           loading="lazy"

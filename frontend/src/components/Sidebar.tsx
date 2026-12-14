@@ -16,8 +16,8 @@ import {
   Trash2,
 } from "@lucide/solid";
 import { createSignal, For, Show } from "solid-js";
-import { css } from "styled-system/css";
-import { button, navRow } from "styled-system/recipes";
+import { css, cx } from "styled-system/css";
+import { button, dialog, drawer, menu, navRow } from "styled-system/recipes";
 import type { LibraryDTO, RootDTO } from "../api/folio";
 import { middleTruncate } from "../grid/justifiedLayout";
 
@@ -48,76 +48,13 @@ interface SidebarProps {
   onRemoveRoot: (rootID: number) => Promise<void>;
 }
 
-const menuContentClass = css({
-  minW: "menuMin",
-  maxH: "menuMaxH",
-  overflowY: "auto",
-  bg: "bg.float",
-  border: "floatTop",
-  borderRadius: "panel",
-  boxShadow: "float",
-  p: "1",
-  zIndex: "popover",
-  display: "flex",
-  flexDirection: "column",
-  gap: "0.5",
-});
-
-const menuItemClass = css({
-  h: "row",
-  px: "2",
-  borderRadius: "control",
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "space-between",
-  gap: "2",
-  textStyle: "control",
-  color: "fg.default",
-  cursor: "pointer",
-  userSelect: "none",
-  outline: "none",
-  "&[data-highlighted]": {
-    bg: "bg.fill",
-  },
-});
-
-const menuActionItemClass = css({
-  h: "row",
-  px: "2",
-  borderRadius: "control",
-  display: "flex",
-  alignItems: "center",
-  gap: "2",
-  textStyle: "control",
-  color: "fg.default",
-  cursor: "pointer",
-  userSelect: "none",
-  outline: "none",
-  "&[data-highlighted]": {
-    bg: "bg.fill",
-  },
-});
-
-const menuDangerClass = css({
-  h: "row",
-  px: "2",
-  borderRadius: "control",
-  display: "flex",
-  alignItems: "center",
-  gap: "2",
-  textStyle: "control",
-  color: "status.reject",
-  cursor: "pointer",
-  userSelect: "none",
-  outline: "none",
-  "&[data-highlighted]": {
-    bg: "status.rejectSoft",
-  },
-});
-
 export function Sidebar(props: SidebarProps) {
   const [confirmRoot, setConfirmRoot] = createSignal<RootDTO | null>(null);
   const [removing, setRemoving] = createSignal(false);
+  const menuStyles = menu();
+  const dangerMenuItemClass = menu({ tone: "danger" }).item;
+  const dialogStyles = dialog();
+  const drawerStyles = drawer();
 
   const isVisible = () => (props.isCompact ? props.open : !props.collapsed);
 
@@ -137,45 +74,28 @@ export function Sidebar(props: SidebarProps) {
 
   return (
     <>
-      <Show when={props.isCompact && props.open}>
+      <Show when={props.isCompact}>
         <div
+          aria-hidden={!props.open ? "true" : undefined}
+          data-open={props.open ? "true" : "false"}
           onClick={props.onClose}
-          class={css({
-            position: "fixed",
-            inset: "0",
-            bg: "bg.scrim",
-            zIndex: "drawer",
-          })}
+          class={drawerStyles.backdrop}
         />
       </Show>
 
-      <Show when={isVisible()}>
+      <div
+        data-open={isVisible() ? "true" : "false"}
+        data-compact={props.isCompact ? "true" : "false"}
+        class={drawerStyles.shell}
+      >
         <aside
           aria-label="Library Navigation"
+          aria-hidden={!isVisible() ? "true" : undefined}
+          inert={!isVisible()}
+          data-open={isVisible() ? "true" : "false"}
           data-window-focused={props.windowFocused ? "true" : "false"}
           data-compact={props.isCompact ? "true" : "false"}
-          class={css({
-            w: "sidebar",
-            h: "full",
-            flexShrink: 0,
-            bg: "bg.surface",
-            borderRight: "hairline",
-            display: "flex",
-            flexDirection: "column",
-            overflow: "hidden",
-            userSelect: "none",
-            "&[data-compact='true']": {
-              position: "fixed",
-              top: "0",
-              bottom: "0",
-              left: "0",
-              zIndex: "drawer",
-              boxShadow: "float",
-            },
-            "&[data-window-focused='false'] [data-sidebar-header='true'] > *": {
-              opacity: 0.6,
-            },
-          })}
+          class={drawerStyles.panel}
         >
           <div
             data-sidebar-header="true"
@@ -208,18 +128,7 @@ export function Sidebar(props: SidebarProps) {
               aria-label="Toggle sidebar"
               title="Toggle sidebar (⌘\)"
               onClick={() => (props.isCompact ? props.onClose() : props.onToggleCollapse())}
-              class={css({
-                w: "controlSm",
-                h: "controlSm",
-                borderRadius: "control",
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-                color: "fg.secondary",
-                cursor: "pointer",
-                flexShrink: 0,
-                _canHover: { bg: "bg.fill", color: "fg.default" },
-              })}
+              class={button({ variant: "ghost", size: "iconSm" })}
             >
               <PanelLeft size={15} />
             </button>
@@ -336,18 +245,7 @@ export function Sidebar(props: SidebarProps) {
                   title="Add photo folder"
                   disabled={!props.wailsConnected}
                   onClick={props.onAddRoot}
-                  class={css({
-                    w: "controlSm",
-                    h: "controlSm",
-                    borderRadius: "control",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    color: "fg.secondary",
-                    cursor: "pointer",
-                    _canHover: { bg: "bg.fill", color: "fg.default" },
-                    _disabled: { opacity: 0.42, cursor: "not-allowed", pointerEvents: "none" },
-                  })}
+                  class={button({ variant: "ghost", size: "iconSm" })}
                 >
                   <FolderPlus size={14} />
                 </button>
@@ -371,24 +269,10 @@ export function Sidebar(props: SidebarProps) {
                       return (
                         <div
                           data-active={isActive() ? "true" : "false"}
-                          class={css({
-                            h: "row",
-                            px: "2",
-                            borderRadius: "control",
-                            display: "flex",
-                            alignItems: "center",
-                            gap: "1.5",
-                            minW: "0",
-                            bg: "transparent",
-                            transitionProperty: "background-color",
-                            transitionDuration: "instant",
-                            _canHover: {
-                              bg: "bg.fill",
-                            },
-                            "&[data-active='true']": {
-                              bg: "bg.raised",
-                            },
-                          })}
+                          class={cx(
+                            navRow({ tone: isOffline() ? "offline" : "default" }),
+                            css({ gap: "1.5" }),
+                          )}
                         >
                           <button
                             type="button"
@@ -410,16 +294,18 @@ export function Sidebar(props: SidebarProps) {
                               border: "none",
                               p: "0",
                               cursor: "pointer",
-                              textStyle: "control",
-                              fontWeight: "normal",
-                              color: "fg.secondary",
+                              fontFamily: "inherit",
+                              fontSize: "inherit",
+                              lineHeight: "inherit",
+                              fontWeight: "inherit",
+                              color: "inherit",
                               textAlign: "left",
-                              "&[data-active='true']": {
-                                fontWeight: "medium",
-                                color: "fg.default",
-                              },
-                              "&[data-offline='true']": {
-                                color: "fg.muted",
+                              borderRadius: "control",
+                              _focusVisible: {
+                                outlineStyle: "solid",
+                                outlineWidth: "selection",
+                                outlineColor: "accent.default",
+                                outlineOffset: "0.5",
                               },
                             })}
                           >
@@ -490,24 +376,14 @@ export function Sidebar(props: SidebarProps) {
                             <DropdownMenu.Root>
                               <DropdownMenu.Trigger
                                 aria-label={`Actions for ${root.label}`}
-                                class={css({
-                                  w: "swatch",
-                                  h: "swatch",
-                                  borderRadius: "control",
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  color: "fg.muted",
-                                  cursor: "pointer",
-                                  _canHover: { bg: "bg.fill", color: "fg.default" },
-                                })}
+                                class={button({ variant: "ghost", size: "iconXs" })}
                               >
                                 <Ellipsis size={13} />
                               </DropdownMenu.Trigger>
                               <DropdownMenu.Portal>
-                                <DropdownMenu.Content class={menuContentClass}>
+                                <DropdownMenu.Content class={menuStyles.content}>
                                   <DropdownMenu.Item
-                                    class={menuActionItemClass}
+                                    class={menuStyles.item}
                                     disabled={props.scanning}
                                     onSelect={() => props.onRescanRoot(root.id)}
                                   >
@@ -515,17 +391,15 @@ export function Sidebar(props: SidebarProps) {
                                     Rescan Folder
                                   </DropdownMenu.Item>
                                   <DropdownMenu.Item
-                                    class={menuActionItemClass}
+                                    class={menuStyles.item}
                                     onSelect={() => props.onRelocateRoot(root.id)}
                                   >
                                     <HardDrive size={14} />
                                     Relocate Folder…
                                   </DropdownMenu.Item>
-                                  <DropdownMenu.Separator
-                                    class={css({ h: "0", my: "1", borderTop: "hairline" })}
-                                  />
+                                  <DropdownMenu.Separator class={menuStyles.separator} />
                                   <DropdownMenu.Item
-                                    class={menuDangerClass}
+                                    class={dangerMenuItemClass}
                                     onSelect={() => setConfirmRoot(root)}
                                   >
                                     <Trash2 size={14} />
@@ -573,11 +447,26 @@ export function Sidebar(props: SidebarProps) {
                   gap: "2",
                   cursor: "pointer",
                   userSelect: "none",
-                  transitionProperty: "background-color, border-color",
+                  transitionProperty: "background-color, border-color, transform",
                   transitionDuration: "press",
                   transitionTimingFunction: "out",
-                  _canHover: {
+                  _hover: {
                     bg: "bg.fill",
+                  },
+                  _active: {
+                    transform: "scale(0.985)",
+                  },
+                  _focusVisible: {
+                    outlineStyle: "solid",
+                    outlineWidth: "selection",
+                    outlineColor: "accent.default",
+                    outlineOffset: "0.5",
+                  },
+                  _motionReduce: {
+                    transitionProperty: "background-color, border-color",
+                    _active: {
+                      transform: "none",
+                    },
                   },
                   "&[data-expanded]": {
                     bg: "bg.fill",
@@ -614,17 +503,15 @@ export function Sidebar(props: SidebarProps) {
               </DropdownMenu.Trigger>
 
               <DropdownMenu.Portal>
-                <DropdownMenu.Content class={menuContentClass}>
+                <DropdownMenu.Content class={menuStyles.content}>
                   <DropdownMenu.Group>
-                    <DropdownMenu.GroupLabel
-                      class={css({ px: "2", py: "1", textStyle: "badge", color: "fg.muted" })}
-                    >
+                    <DropdownMenu.GroupLabel class={menuStyles.groupLabel}>
                       Libraries
                     </DropdownMenu.GroupLabel>
                     <For each={props.libraries}>
                       {(lib) => (
                         <DropdownMenu.Item
-                          class={menuItemClass}
+                          class={menuStyles.item}
                           onSelect={() => {
                             if (!lib.active) {
                               props.onSwitchLibrary(lib.dir);
@@ -633,6 +520,7 @@ export function Sidebar(props: SidebarProps) {
                         >
                           <span
                             class={css({
+                              flex: "1",
                               minW: "0",
                               overflow: "hidden",
                               textOverflow: "ellipsis",
@@ -652,26 +540,20 @@ export function Sidebar(props: SidebarProps) {
                     </For>
                   </DropdownMenu.Group>
 
-                  <DropdownMenu.Separator class={css({ h: "0", my: "1", borderTop: "hairline" })} />
+                  <DropdownMenu.Separator class={menuStyles.separator} />
 
-                  <DropdownMenu.Item
-                    class={menuActionItemClass}
-                    onSelect={props.onOpenCreateLibrary}
-                  >
+                  <DropdownMenu.Item class={menuStyles.item} onSelect={props.onOpenCreateLibrary}>
                     <Plus size={14} />
                     New Library…
                   </DropdownMenu.Item>
-                  <DropdownMenu.Item
-                    class={menuActionItemClass}
-                    onSelect={props.onOpenLibraryDialog}
-                  >
+                  <DropdownMenu.Item class={menuStyles.item} onSelect={props.onOpenLibraryDialog}>
                     <FolderOpen size={14} />
                     Open Library Folder…
                   </DropdownMenu.Item>
 
-                  <DropdownMenu.Separator class={css({ h: "0", my: "1", borderTop: "hairline" })} />
+                  <DropdownMenu.Separator class={menuStyles.separator} />
 
-                  <DropdownMenu.Item class={menuActionItemClass} onSelect={props.onPurgeCache}>
+                  <DropdownMenu.Item class={menuStyles.item} onSelect={props.onPurgeCache}>
                     <Trash2 size={14} />
                     Purge Thumbnail Cache
                   </DropdownMenu.Item>
@@ -680,7 +562,7 @@ export function Sidebar(props: SidebarProps) {
             </DropdownMenu.Root>
           </div>
         </aside>
-      </Show>
+      </div>
 
       <AlertDialog.Root
         open={confirmRoot() !== null}
@@ -691,43 +573,13 @@ export function Sidebar(props: SidebarProps) {
         }}
       >
         <AlertDialog.Portal>
-          <AlertDialog.Overlay
-            class={css({
-              position: "fixed",
-              inset: "0",
-              bg: "bg.scrim",
-              zIndex: "modal",
-            })}
-          />
-          <div
-            class={css({
-              position: "fixed",
-              inset: "0",
-              zIndex: "modal",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              p: "4",
-            })}
-          >
-            <AlertDialog.Content
-              class={css({
-                w: "full",
-                maxW: "modalSm",
-                bg: "bg.float",
-                border: "floatTop",
-                borderRadius: "modal",
-                boxShadow: "float",
-                p: "6",
-                display: "flex",
-                flexDirection: "column",
-                gap: "4",
-              })}
-            >
-              <AlertDialog.Title class={css({ textStyle: "title", color: "fg.default" })}>
+          <AlertDialog.Overlay class={dialogStyles.backdrop} />
+          <div class={dialogStyles.positioner}>
+            <AlertDialog.Content class={dialogStyles.content}>
+              <AlertDialog.Title class={dialogStyles.title}>
                 Remove Folder from Library?
               </AlertDialog.Title>
-              <AlertDialog.Description class={css({ textStyle: "body", color: "fg.secondary" })}>
+              <AlertDialog.Description class={dialogStyles.description}>
                 Removing “{confirmRoot()?.label}” deletes its catalog records, ratings, tags, and
                 collection entries from Folio. Your original files on disk remain untouched.
               </AlertDialog.Description>
@@ -749,7 +601,7 @@ export function Sidebar(props: SidebarProps) {
                 {confirmRoot()?.absPath}
               </p>
 
-              <div class={css({ display: "flex", justifyContent: "flex-end", gap: "2" })}>
+              <div class={dialogStyles.footer}>
                 <AlertDialog.CloseButton
                   class={button({ variant: "secondary", size: "md" })}
                   disabled={removing()}

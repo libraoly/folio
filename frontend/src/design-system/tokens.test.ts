@@ -12,6 +12,8 @@ describe("design tokens registry", () => {
     expect(vars.size).toBe(DESIGN_TOKENS.length);
     expect(layoutKeys.size).toBe(LAYOUT_SIZES.length);
     expect(TEXT_STYLE_NAMES.length).toBeGreaterThan(0);
+    expect(DESIGN_TOKENS.some((t) => t.group === "motion")).toBe(true);
+    expect(DESIGN_TOKENS.some((t) => t.key === "animations.spin")).toBe(true);
   });
 });
 

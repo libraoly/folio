@@ -2,7 +2,7 @@ import * as Dialog from "@kobalte/core/dialog";
 import { X } from "@lucide/solid";
 import { createEffect, createSignal } from "solid-js";
 import { css } from "styled-system/css";
-import { button } from "styled-system/recipes";
+import { button, dialog } from "styled-system/recipes";
 
 interface CreateLibraryDialogProps {
   open: boolean;
@@ -14,6 +14,7 @@ interface CreateLibraryDialogProps {
 export function CreateLibraryDialog(props: CreateLibraryDialogProps) {
   const [name, setName] = createSignal("");
   const [useCustomDir, setUseCustomDir] = createSignal(false);
+  const dialogStyles = dialog();
 
   createEffect(
     () => props.open,
@@ -37,50 +38,11 @@ export function CreateLibraryDialog(props: CreateLibraryDialogProps) {
   return (
     <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay
-          class={css({
-            position: "fixed",
-            inset: "0",
-            bg: "bg.scrim",
-            zIndex: "modal",
-          })}
-        />
-        <div
-          class={css({
-            position: "fixed",
-            inset: "0",
-            zIndex: "modal",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            p: "4",
-          })}
-        >
-          <Dialog.Content
-            class={css({
-              w: "full",
-              maxW: "modalSm",
-              bg: "bg.float",
-              border: "floatTop",
-              borderRadius: "modal",
-              boxShadow: "float",
-              p: "6",
-              display: "flex",
-              flexDirection: "column",
-              gap: "4",
-            })}
-          >
-            <div
-              class={css({
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: "3",
-              })}
-            >
-              <Dialog.Title class={css({ textStyle: "title", color: "fg.default" })}>
-                Create Library
-              </Dialog.Title>
+        <Dialog.Overlay class={dialogStyles.backdrop} />
+        <div class={dialogStyles.positioner}>
+          <Dialog.Content class={dialogStyles.content}>
+            <div class={dialogStyles.header}>
+              <Dialog.Title class={dialogStyles.title}>Create Library</Dialog.Title>
               <Dialog.CloseButton
                 class={button({ variant: "ghost", size: "iconSm" })}
                 aria-label="Close"
@@ -89,7 +51,7 @@ export function CreateLibraryDialog(props: CreateLibraryDialogProps) {
               </Dialog.CloseButton>
             </div>
 
-            <Dialog.Description class={css({ textStyle: "body", color: "fg.secondary" })}>
+            <Dialog.Description class={dialogStyles.description}>
               Each Folio library stores its own SQLite catalog and local thumbnail cache.
             </Dialog.Description>
 
@@ -162,7 +124,7 @@ export function CreateLibraryDialog(props: CreateLibraryDialogProps) {
                 </label>
               </div>
 
-              <div class={css({ display: "flex", justifyContent: "flex-end", gap: "2", pt: "1" })}>
+              <div class={dialogStyles.footer}>
                 <button
                   type="button"
                   class={button({ variant: "secondary", size: "md" })}
