@@ -1,0 +1,253 @@
+package desktop
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"slices"
+	"sync"
+	"time"
+
+	"folio/internal/desktop/native"
+	"folio/internal/library"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+)
+
+const shutdownWaitTimeout = 10 * time.Second
+
+var errNoActiveSession = errors.New("no active library session")
+
+// Runtime coordinates shared library manager state, Wails event emission,
+// native directory picking, and idempotent shutdown across desktop services.
+type Runtime struct {
+	mgr    *library.Manager
+	logger *slog.Logger
+
+	mu        sync.RWMutex
+	app       *application.App
+	picker    native.DirectoryPicker
+	runCtx    context.Context
+	closeOnce sync.Once
+}
+
+// NewRuntime creates a desktop runtime wired to mgr and installs session hooks.
+func NewRuntime(mgr *library.Manager, logger *slog.Logger) *Runtime {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	rt := &Runtime{
+		mgr:    mgr,
+		logger: logger,
+	}
+	if mgr != nil {
+		mgr.SetSessionHooks(library.SessionHooks{
+			OnStateChanged: func(libraryUUID string) {
+				rt.EmitEvent(EventStateChanged, libraryUUID)
+			},
+			OnScanBatch: func(batch library.ScanBatchEvent) {
+				rt.EmitEvent(EventScanBatch, toScanBatchDTO(batch))
+			},
+			OnScanCompleted: func(summary library.ScanSummary) {
+				rt.EmitEvent(EventScanCompleted, toScanSummaryDTO(summary))
+			},
+			OnPrewarmChanged: func(st library.ThumbPrewarmState) {
+				rt.EmitEvent(EventPrewarmChanged, toPrewarmStateDTO(st))
+			},
+			OnThumbhashesUpdated: func(batch library.ThumbhashBatchEvent) {
+				rt.EmitEvent(EventThumbhashesUpdated, toThumbhashBatchDTO(batch))
+			},
+		})
+	}
+	return rt
+}
+
+// Attach binds the live Wails application and main window to the runtime.
+func (rt *Runtime) Attach(app *application.App, win application.Window) {
+	rt.mu.Lock()
+	oldPicker := rt.picker
+	rt.picker = nil
+	rt.app = app
+	var nextPicker native.DirectoryPicker
+	if app != nil {
+		nextPicker = native.NewDirectoryPicker(app, win)
+		rt.picker = nextPicker
+	}
+	rt.mu.Unlock()
+
+	if oldPicker != nil {
+		oldPicker.Close()
+	}
+	if nextPicker != nil {
+		nextPicker.AttachLifecycle()
+	}
+}
+
+// SetRunContext stores the Wails service lifecycle context for background calls.
+func (rt *Runtime) SetRunContext(ctx context.Context) {
+	rt.mu.Lock()
+	rt.runCtx = ctx
+	rt.mu.Unlock()
+}
+
+// Shutdown closes the native directory picker and library manager at most once.
+func (rt *Runtime) Shutdown() {
+	rt.closeOnce.Do(func() {
+		rt.mu.Lock()
+		picker := rt.picker
+		rt.picker = nil
+		rt.mu.Unlock()
+
+		if picker != nil {
+			picker.Close()
+		}
+		if rt.mgr == nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), shutdownWaitTimeout)
+		defer cancel()
+		if err := rt.mgr.Close(ctx); err != nil {
+			rt.logger.Error("close library manager", "err", err)
+		}
+	})
+}
+
+// Manager returns the underlying multi-library manager.
+func (rt *Runtime) Manager() *library.Manager {
+	return rt.mgr
+}
+
+// ActiveSession returns the current active library session or an error if none is open.
+func (rt *Runtime) ActiveSession() (*library.Session, error) {
+	if rt.mgr == nil {
+		return nil, errNoActiveSession
+	}
+	sess := rt.mgr.ActiveSession()
+	if sess == nil {
+		return nil, errNoActiveSession
+	}
+	return sess, nil
+}
+
+// ActiveLibraryUUID returns the UUID of the active library session, or empty when none is open.
+func (rt *Runtime) ActiveLibraryUUID() string {
+	if rt.mgr == nil {
+		return ""
+	}
+	if sess := rt.mgr.ActiveSession(); sess != nil {
+		return sess.Meta.UUID
+	}
+	return ""
+}
+
+// OpContext returns the service lifecycle context, falling back to context.Background.
+func (rt *Runtime) OpContext() context.Context {
+	rt.mu.RLock()
+	ctx := rt.runCtx
+	rt.mu.RUnlock()
+	if ctx != nil {
+		return ctx
+	}
+	return context.Background()
+}
+
+// PickDirectory prompts the user to choose a directory via the attached OS picker.
+func (rt *Runtime) PickDirectory(title string) (string, error) {
+	rt.mu.RLock()
+	picker := rt.picker
+	rt.mu.RUnlock()
+	if picker == nil {
+		return "", errors.New("application dialog unavailable")
+	}
+	return picker.Pick(rt.OpContext(), title)
+}
+
+// EmitEvent dispatches a named Wails custom event when an application is attached.
+func (rt *Runtime) EmitEvent(name string, payload any) {
+	rt.mu.RLock()
+	app := rt.app
+	rt.mu.RUnlock()
+	if app == nil || app.Event == nil {
+		return
+	}
+	app.Event.Emit(name, payload)
+}
+
+// AppState builds the current desktop snapshot from the active library session.
+func (rt *Runtime) AppState() (AppStateDTO, error) {
+	sess, err := rt.ActiveSession()
+	if err != nil {
+		return AppStateDTO{}, err
+	}
+
+	snap, err := sess.CatalogSnapshot(rt.OpContext())
+	if err != nil {
+		return AppStateDTO{}, err
+	}
+
+	rawLibs := rt.mgr.ListLibraries()
+	libs := make([]LibraryDTO, 0, len(rawLibs))
+	var activeLib LibraryDTO
+	for _, entry := range rawLibs {
+		isActive := entry.Dir == sess.Dir
+		dto := LibraryDTO{
+			UUID:       entry.UUID,
+			Name:       entry.Name,
+			Dir:        entry.Dir,
+			LastOpened: entry.LastOpened,
+			Active:     isActive,
+		}
+		if isActive {
+			activeLib = dto
+		}
+		libs = append(libs, dto)
+	}
+	if activeLib.UUID == "" {
+		activeLib = LibraryDTO{
+			UUID:   sess.Meta.UUID,
+			Name:   sess.Meta.Name,
+			Dir:    sess.Dir,
+			Active: true,
+		}
+	}
+
+	scanState := sess.ScanState()
+	prewarmState := sess.PrewarmState()
+
+	roots := make([]RootDTO, 0, len(snap.Roots))
+	for _, row := range snap.Roots {
+		isScanning := scanState.Active && (scanState.All || slices.Contains(scanState.RootIDs, row.ID))
+		isPrewarming := prewarmState.Active && slices.Contains(prewarmState.RootIDs, row.ID)
+		roots = append(roots, RootDTO{
+			ID:           row.ID,
+			AbsPath:      row.AbsPath,
+			Label:        row.Label,
+			Status:       row.Status,
+			OnlineCount:  row.OnlineCount,
+			MissingCount: row.MissingCount,
+			LastScanAt:   row.LastScanAt.Int64,
+			Scanning:     isScanning,
+			Prewarming:   isPrewarming,
+		})
+	}
+
+	return AppStateDTO{
+		ActiveLibrary: activeLib,
+		Libraries:     libs,
+		Roots:         roots,
+		TotalOnline:   snap.TotalOnline,
+		TotalMissing:  snap.TotalMissing,
+		Warnings:      mergeWarnings(rt.mgr.AppWarnings(), sess.Warnings),
+		Scanning:      scanState.Active,
+		ScanProgress: ScanProgressDTO{
+			Active:  scanState.Active,
+			Scanned: scanState.Scanned,
+			Total:   scanState.Total,
+		},
+		Prewarm: PrewarmProgressDTO{
+			Active:    prewarmState.Active,
+			Completed: prewarmState.Completed,
+			Total:     prewarmState.Total,
+		},
+	}, nil
+}

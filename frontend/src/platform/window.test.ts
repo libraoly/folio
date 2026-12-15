@@ -1,0 +1,81 @@
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { detectIsMacDesktop } from "./runtime";
+import { shouldReserveTrafficLights, subscribeWindowChrome, windowBackgroundRGBA } from "./window";
+
+interface TestWindowGlobals {
+  _wails?: {
+    environment?: { OS?: string };
+  };
+  webkit?: {
+    messageHandlers?: {
+      external?: {
+        postMessage?: (msg: unknown) => void;
+      };
+    };
+  };
+}
+
+const winGlobals = window as unknown as TestWindowGlobals;
+
+afterEach(() => {
+  delete winGlobals._wails;
+  delete winGlobals.webkit;
+});
+
+describe("window chrome helpers", () => {
+  it("reserves macOS traffic light inset only on non-fullscreen macOS", () => {
+    expect(shouldReserveTrafficLights({ isMac: true, isFullscreen: false })).toBe(true);
+    expect(shouldReserveTrafficLights({ isMac: true, isFullscreen: true })).toBe(false);
+    expect(shouldReserveTrafficLights({ isMac: false, isFullscreen: false })).toBe(false);
+    expect(shouldReserveTrafficLights({ isMac: false, isFullscreen: true })).toBe(false);
+  });
+
+  it("detects macOS via WKWebView bridge before _wails.environment arrives and respects explicit OS", () => {
+    expect(detectIsMacDesktop()).toBe(false);
+
+    winGlobals.webkit = {
+      messageHandlers: {
+        external: {
+          postMessage: () => {},
+        },
+      },
+    };
+    expect(detectIsMacDesktop()).toBe(true);
+
+    winGlobals._wails = { environment: { OS: "windows" } };
+    expect(detectIsMacDesktop()).toBe(false);
+
+    winGlobals._wails = { environment: { OS: "linux" } };
+    expect(detectIsMacDesktop()).toBe(false);
+
+    winGlobals._wails = { environment: { OS: "darwin" } };
+    expect(detectIsMacDesktop()).toBe(true);
+  });
+
+  it("updates macOS state when wails:runtime-config-ready fires and cleans up listener", () => {
+    const onMacChange = vi.fn();
+    const unsub = subscribeWindowChrome({
+      onMacChange,
+      onFullscreenChange: vi.fn(),
+      onFocusChange: vi.fn(),
+    });
+
+    expect(onMacChange).toHaveBeenCalledWith(false);
+
+    winGlobals._wails = { environment: { OS: "darwin" } };
+    window.dispatchEvent(new Event("wails:runtime-config-ready"));
+    expect(onMacChange).toHaveBeenLastCalledWith(true);
+
+    unsub();
+    onMacChange.mockClear();
+
+    winGlobals._wails = { environment: { OS: "windows" } };
+    window.dispatchEvent(new Event("wails:runtime-config-ready"));
+    expect(onMacChange).not.toHaveBeenCalled();
+  });
+
+  it("maps theme appearance modes to matching canvas background RGBA", () => {
+    expect(windowBackgroundRGBA("dark")).toEqual({ r: 17, g: 17, b: 17, a: 255 });
+    expect(windowBackgroundRGBA("light")).toEqual({ r: 245, g: 245, b: 245, a: 255 });
+  });
+});

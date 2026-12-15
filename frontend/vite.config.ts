@@ -15,6 +15,8 @@ export default defineConfig({
   },
   resolve: {
     alias: {
+      "@": path.resolve(frontendDir, "src"),
+      "@bindings": path.resolve(frontendDir, "bindings"),
       "styled-system": path.resolve(frontendDir, "styled-system"),
     },
   },
@@ -39,5 +41,193 @@ export default defineConfig({
       typeAware: true,
       typeCheck: true,
     },
+    overrides: [
+      {
+        files: ["src/lib/**/*.{ts,tsx}"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  group: [
+                    "@/ui/*",
+                    "@/ui/**",
+                    "@/stores/*",
+                    "@/stores/**",
+                    "@/features/*",
+                    "@/features/**",
+                    "@/platform/*",
+                    "@/platform/**",
+                    "@/app/*",
+                    "@/app/**",
+                    "@/devtools/*",
+                    "@/devtools/**",
+                    "@bindings/*",
+                    "@bindings/**",
+                    "@wailsio/runtime",
+                    "styled-system/*",
+                    "styled-system/**",
+                    "../ui/*",
+                    "../stores/*",
+                    "../features/*",
+                    "../platform/*",
+                    "../app/*",
+                    "../devtools/*",
+                  ],
+                  message: "src/lib must remain pure and framework/layer agnostic.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["src/ui/**/*.{ts,tsx}"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  group: [
+                    "@/stores/*",
+                    "@/stores/**",
+                    "@/features/*",
+                    "@/features/**",
+                    "@/platform/*",
+                    "@/platform/**",
+                    "@/app/*",
+                    "@/app/**",
+                    "@/devtools/*",
+                    "@/devtools/**",
+                    "@bindings/*",
+                    "@bindings/**",
+                    "@wailsio/runtime",
+                    "../stores/*",
+                    "../features/*",
+                    "../platform/*",
+                    "../app/*",
+                    "../devtools/*",
+                  ],
+                  message:
+                    "src/ui primitives cannot depend on stores, features, platform, or bindings.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["src/stores/**/*.{ts,tsx}"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  group: [
+                    "@/ui/*",
+                    "@/ui/**",
+                    "@/features/*",
+                    "@/features/**",
+                    "@/app/*",
+                    "@/app/**",
+                    "@/devtools/*",
+                    "@/devtools/**",
+                    "@bindings/*",
+                    "@bindings/**",
+                    "@wailsio/runtime",
+                    "../ui/*",
+                    "../features/*",
+                    "../app/*",
+                    "../devtools/*",
+                  ],
+                  message:
+                    "src/stores cannot depend on UI components, features, app, or raw Wails bindings.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["src/features/**/*.{ts,tsx}"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  group: [
+                    "@/app/*",
+                    "@/app/**",
+                    "@/devtools/*",
+                    "@/devtools/**",
+                    "@bindings/*",
+                    "@bindings/**",
+                    "@wailsio/runtime",
+                    "../app/*",
+                    "../../app/*",
+                    "../devtools/*",
+                    "../../devtools/*",
+                  ],
+                  message:
+                    "src/features cannot depend on app shell, devtools, or raw Wails bindings.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["src/app/**/*.{ts,tsx}"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  group: ["@bindings/*", "@bindings/**", "@wailsio/runtime"],
+                  message: "src/app must consume Wails via src/platform or src/stores.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["src/devtools/**/*.{ts,tsx}"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  group: [
+                    "@/stores/*",
+                    "@/stores/**",
+                    "@/features/*",
+                    "@/features/**",
+                    "@/platform/*",
+                    "@/platform/**",
+                    "@/app/*",
+                    "@/app/**",
+                    "@bindings/*",
+                    "@bindings/**",
+                    "@wailsio/runtime",
+                    "../stores/*",
+                    "../features/*",
+                    "../platform/*",
+                    "../app/*",
+                  ],
+                  message: "src/devtools can only depend on src/ui, src/lib, and styled-system.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ],
   },
 });

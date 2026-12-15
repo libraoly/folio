@@ -1,0 +1,174 @@
+import {
+  createContext,
+  createEffect,
+  createMemo,
+  createSignal,
+  useContext,
+  type Accessor,
+} from "solid-js";
+import { triggerThemeTransition, type AppearanceMode } from "@/lib/theme";
+import { detectIsMacDesktop } from "@/platform/runtime";
+import {
+  shouldReserveTrafficLights,
+  subscribeWindowChrome,
+  syncWindowBackground,
+} from "@/platform/window";
+
+const COMPACT_SIDEBAR_QUERY = "(max-width: 860px)";
+
+export interface WorkspaceStore {
+  mode: Accessor<AppearanceMode>;
+  toggleMode: () => void;
+  showGallery: Accessor<boolean>;
+  setShowGallery: (show: boolean) => void;
+  selectedAssetId: Accessor<number | null>;
+  setSelectedAssetId: (id: number | null) => void;
+  targetRowHeight: Accessor<number>;
+  adjustDensity: (delta: number) => void;
+  showBadges: Accessor<boolean>;
+  toggleBadges: () => void;
+  sidebarCollapsed: Accessor<boolean>;
+  setSidebarCollapsed: (collapsed: boolean) => void;
+  toggleSidebarCollapse: () => void;
+  drawerOpen: Accessor<boolean>;
+  setDrawerOpen: (open: boolean) => void;
+  closeDrawer: () => void;
+  toggleSidebar: () => void;
+  isCompact: Accessor<boolean>;
+  isMac: Accessor<boolean>;
+  isFullscreen: Accessor<boolean>;
+  windowFocused: Accessor<boolean>;
+  showTrafficLightInset: Accessor<boolean>;
+  sidebarOpenOnDesktop: Accessor<boolean>;
+  showTopBarSidebarToggle: Accessor<boolean>;
+  createLibOpen: Accessor<boolean>;
+  setCreateLibOpen: (open: boolean) => void;
+  gridScrolled: Accessor<boolean>;
+  setGridScrolled: (scrolled: boolean) => void;
+  topChromeHeight: Accessor<number>;
+  setTopChromeHeight: (height: number) => void;
+  start: () => () => void;
+}
+
+export function createWorkspaceStore(): WorkspaceStore {
+  const [mode, setMode] = createSignal<AppearanceMode>("dark");
+  const [showGallery, setShowGallery] = createSignal(
+    typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("gallery") === "1",
+  );
+  const [selectedAssetId, setSelectedAssetId] = createSignal<number | null>(null);
+  const [targetRowHeight, setTargetRowHeight] = createSignal(220);
+  const [showBadges, setShowBadges] = createSignal(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = createSignal(false);
+  const [drawerOpen, setDrawerOpen] = createSignal(false);
+  const [isCompact, setIsCompact] = createSignal(
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia(COMPACT_SIDEBAR_QUERY).matches
+      : false,
+  );
+  const [isMac, setIsMac] = createSignal(detectIsMacDesktop());
+  const [isFullscreen, setIsFullscreen] = createSignal(false);
+  const [windowFocused, setWindowFocused] = createSignal(true);
+  const [createLibOpen, setCreateLibOpen] = createSignal(false);
+  const [gridScrolled, setGridScrolled] = createSignal(false);
+  const [topChromeHeight, setTopChromeHeight] = createSignal(44);
+
+  createEffect(
+    () => mode(),
+    (current) => {
+      if (typeof document !== "undefined") {
+        document.documentElement.dataset.theme = current;
+      }
+      syncWindowBackground(current);
+    },
+  );
+
+  const showTrafficLightInset = createMemo(() =>
+    shouldReserveTrafficLights({ isMac: isMac(), isFullscreen: isFullscreen() }),
+  );
+  const sidebarOpenOnDesktop = createMemo(() => !isCompact() && !sidebarCollapsed());
+  const showTopBarSidebarToggle = createMemo(() => isCompact() || sidebarCollapsed());
+
+  const start = () => {
+    const mediaQuery =
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia(COMPACT_SIDEBAR_QUERY)
+        : null;
+    if (mediaQuery) {
+      setIsCompact(mediaQuery.matches);
+    }
+    const handleMediaChange = (e: MediaQueryListEvent) => {
+      setIsCompact(e.matches);
+      if (!e.matches) {
+        setDrawerOpen(false);
+      }
+    };
+    mediaQuery?.addEventListener("change", handleMediaChange);
+
+    const unsubChrome = subscribeWindowChrome({
+      onMacChange: setIsMac,
+      onFullscreenChange: setIsFullscreen,
+      onFocusChange: setWindowFocused,
+    });
+
+    return () => {
+      mediaQuery?.removeEventListener("change", handleMediaChange);
+      unsubChrome();
+    };
+  };
+
+  return {
+    mode,
+    toggleMode: () => {
+      triggerThemeTransition();
+      setMode((current) => (current === "dark" ? "light" : "dark"));
+    },
+    showGallery,
+    setShowGallery,
+    selectedAssetId,
+    setSelectedAssetId,
+    targetRowHeight,
+    adjustDensity: (delta: number) => {
+      setTargetRowHeight((prev) => Math.max(140, Math.min(360, prev + delta)));
+    },
+    showBadges,
+    toggleBadges: () => setShowBadges((prev) => !prev),
+    sidebarCollapsed,
+    setSidebarCollapsed,
+    toggleSidebarCollapse: () => setSidebarCollapsed((prev) => !prev),
+    drawerOpen,
+    setDrawerOpen,
+    closeDrawer: () => setDrawerOpen(false),
+    toggleSidebar: () => {
+      if (isCompact()) {
+        setDrawerOpen((prev) => !prev);
+      } else {
+        setSidebarCollapsed((prev) => !prev);
+      }
+    },
+    isCompact,
+    isMac,
+    isFullscreen,
+    windowFocused,
+    showTrafficLightInset,
+    sidebarOpenOnDesktop,
+    showTopBarSidebarToggle,
+    createLibOpen,
+    setCreateLibOpen,
+    gridScrolled,
+    setGridScrolled,
+    topChromeHeight,
+    setTopChromeHeight,
+    start,
+  };
+}
+
+export const WorkspaceContext = createContext<WorkspaceStore>();
+
+export function useWorkspaceStore(): WorkspaceStore {
+  const ctx = useContext(WorkspaceContext);
+  if (!ctx) {
+    throw new Error("useWorkspaceStore must be used inside WorkspaceContext");
+  }
+  return ctx;
+}

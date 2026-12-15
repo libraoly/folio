@@ -82,7 +82,8 @@ tasks:
       - go test -tags purego ./...
       - |
         go list -deps ./cmd/folio-server | awk '
-          /wailsapp|folio\/frontend|folio\/internal\/(library|media|export|publish)/ { print > "/dev/stderr"; bad=1 }
+          /^folio\// && $0 != "folio/cmd/folio-server" && $0 !~ /^folio\/internal\/store(\/|$)/ { print > "/dev/stderr"; bad=1 }
+          /wailsapp/ { print > "/dev/stderr"; bad=1 }
           END {
             if (bad) {
               print "folio-server must only depend on internal/store and stdlib" > "/dev/stderr"

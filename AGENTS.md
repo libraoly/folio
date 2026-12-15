@@ -40,25 +40,26 @@ Each contract has a single source of truth. Read the relevant document before ch
 ## Package Topology & Import Boundaries
 
 ```text
-cmd/folio/             desktop app (Wails v3, sole writer)
+cmd/folio/             thin desktop entrypoint (flag parsing + desktop.Run)
 cmd/folio-server/      [deferred S7+] read-only HTTP server
 internal/              flat domain packages; never create common, util, or core
+  ├── desktop/         [writer] Wails v3 runtime, multi-service bindings, typed events, thumbs HTTP, native/
   ├── store/           [shared] SQLite access, migrations, sqlc queries, search/filter builder
   ├── library/         [writer] multi-library registry, root management, two-phase scanner
   ├── media/           [writer] platform-isolated decode, metadata extraction, and encoding
   ├── export/          [writer] pure-Go multi-format export, watermarks, and EXIF frames
   └── publish/         [writer, deferred S7+] public derivatives and OS service lifecycle
-frontend/              Wails desktop UI (SolidJS + Panda CSS) + embed.go
+frontend/              Wails desktop UI (SolidJS + Panda CSS in theme/ and src/{app,ui,stores,features,platform,lib,devtools}/) + embed.go
 build/                 Wails build assets and platform Taskfiles
 ```
 
-- `cmd/folio-server` may import only `internal/store` and the Go standard library. Never import `internal/library`, `internal/media`, `internal/export`, `internal/publish`, `folio/frontend`, or `wailsapp` into `cmd/folio-server`.
+- `cmd/folio-server` may import only `internal/store` and the Go standard library. Never import `internal/desktop`, `internal/library`, `internal/media`, `internal/export`, `internal/publish`, `folio/frontend`, or `wailsapp` into `cmd/folio-server`.
 
 ## Hard Constraints
 
 - **`CGO_ENABLED=0`** for every Go binary. Desktop builds use the Wails `purego` tag. Never add a dependency that requires cgo.
 - **Generated code is read-only**: never edit `frontend/bindings/`, `frontend/styled-system/`, or `sqlc` generated files.
-- **Strict design tokens**: frontend styles use Panda tokens from `frontend/panda.config.ts` only (`strictTokens: true`). No raw colors, sizes, or spacing.
+- **Strict design tokens**: frontend styles use Panda tokens from `frontend/panda.config.ts` and `frontend/theme/` only (`strictTokens: true`). No raw colors, sizes, or spacing.
 - **Forward-only SQLite migrations**: SQLite schema changes use numbered `00N_*.sql` migrations so user curation data persists; never modify committed migration files.
 
 ## Ask First

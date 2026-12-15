@@ -10,19 +10,30 @@ This document describes Folio's process boundaries, Go package topology, platfor
 ## Package Topology & Dependency Rules
 
 ```text
-cmd/folio/             desktop app (Wails v3, sole writer)
+cmd/folio/             thin desktop entrypoint (flag parsing + desktop.Run)
 cmd/folio-server/      [deferred S7+] read-only HTTP server (no UI, no media/write imports)
 internal/              flat domain packages (no common, util, or core packages)
+  ├── desktop/         [writer] Wails v3 runtime, multi-service bindings, typed events, thumbs HTTP
+  │   └── native/      platform-isolated AppKit/Cocoa FFI and directory picker
   ├── store/           [shared] per-library SQLite access, migrations, sqlc queries, filter/search builder
   ├── library/         [writer] multi-library registry, root management, two-phase xxhash scanner
   ├── media/           [writer] platform-isolated decode, EXIF/XMP extraction, and image encoding
   ├── export/          [writer] pure-Go multi-format export orchestration, watermarks, and EXIF frames (S5–S6)
   └── publish/         [writer, deferred S7+] public derivative generation/GC and OS service lifecycle
 frontend/              Wails desktop UI (SolidJS + Panda CSS) + embed.go
+  ├── theme/           split Panda CSS tokens, semantic tokens, recipes, and slot recipes
+  └── src/
+      ├── app/         root App, AppShell layout, and global shortcut handlers
+      ├── ui/          design-system primitives (Button, Dialog, AlertDialog, Menu, Badge, Banner, Toast)
+      ├── stores/      SolidJS 2.0 context stores (library catalog state, workspace UI state)
+      ├── features/    vertical domain slices (library, chrome, grid)
+      ├── platform/    Wails runtime detection, typed bindings/events, window chrome sync
+      ├── lib/         pure utilities (text truncation, error formatting, theme transition, media queries)
+      └── devtools/    design-system TokenGallery and token catalog
 build/                 Wails build assets and platform Taskfiles
 ```
 
-- `cmd/folio-server` may import only `internal/store` (read-only queries and allow-list DTOs) and the Go standard library. It never imports `internal/library`, `internal/media`, `internal/export`, `internal/publish`, `folio/frontend`, or `wailsapp` (enforced by `wails3 task check`).
+- `cmd/folio-server` may import only `internal/store` (read-only queries and allow-list DTOs) and the Go standard library. It never imports `internal/desktop`, `internal/library`, `internal/media`, `internal/export`, `internal/publish`, `folio/frontend`, or `wailsapp` (enforced by a module-package whitelist in `wails3 task check`).
 - Core domain packages (`store`, `library`, `export`) are pure Go and platform-agnostic.
 
 ## Platform Isolation (`CGO_ENABLED=0`)
@@ -44,10 +55,11 @@ Exact schemas, SQLite connection rules, scan state transitions, ignore lists, an
 
 ## Frontend
 
-- Single Wails desktop frontend in `frontend/` using `pnpm`, Vite+ (Vite 8 / Rolldown, Vitest 5, Oxlint, Oxfmt), TypeScript 7.0, SolidJS 2.0 (`@solidjs/vite-plugin`), `@kobalte/core`, `@lucide/solid`, and Panda CSS (`@pandacss/vite`, `strictTokens: true`, neutral monochrome palette and explicit `sizes`/`zIndex` tokens in `frontend/panda.config.ts`).
+- Single Wails desktop frontend in `frontend/` using `pnpm`, Vite+ (Vite 8 / Rolldown, Vitest 5, Oxlint, Oxfmt), TypeScript 7.0, SolidJS 2.0 (`@solidjs/vite-plugin`), `@kobalte/core`, `@lucide/solid`, and Panda CSS (`@pandacss/vite`, `strictTokens: true`, neutral monochrome palette and recipes split under `frontend/theme/` and assembled by `frontend/panda.config.ts`).
+- `frontend/src/` enforces downward layer boundaries via `@/` and `@bindings/` path aliases and Oxlint `no-restricted-imports` overrides (`lib/` → pure utilities; `ui/` → stateless design-system primitives; `platform/` → Wails runtime and typed event/service bindings; `stores/` → SolidJS 2.0 context stores; `features/` → vertical slices such as `library/`, `chrome/`, and `grid/`; `app/` → root shell and global shortcuts; `devtools/` → `TokenGallery`).
 - Pure-TypeScript justified virtual grid (unit-tested with Vitest) with density control and ThumbHash (`thumbhash`) placeholders; Lightbox viewer backed by cached sRGB previews; inspector panel for metadata, flat tags, and EXIF overrides; collection management with drag-and-drop ordering; export dialog with live watermark and EXIF frame preview.
 - Navigation uses a view stack (`push` / `present` / `window`) keeping background views alive while hidden. A single command registry drives `Cmd+K`, keyboard shortcuts, and context menus.
-- State uses Solid signals and stores directly without a router or external state library.
+- State uses SolidJS 2.0 signals, stores, and `createContext` providers directly without a router or external state library.
 
 ## Contracts & Planning
 

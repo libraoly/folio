@@ -17,8 +17,10 @@
     "noImplicitReturns": true,
     "noFallthroughCasesInSwitch": true,
     "paths": {
+      "@/*": ["./src/*"],
+      "@bindings/*": ["./bindings/*"],
       "styled-system/*": ["./styled-system/*"]
     }
   },
-  "include": ["src", "bindings", "styled-system"]
+  "include": ["src", "theme", "bindings", "styled-system"]
 }
