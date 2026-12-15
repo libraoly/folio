@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"folio/internal/media"
 	"folio/internal/store"
 
 	"github.com/google/uuid"
@@ -31,12 +32,16 @@ type Session struct {
 	Store     *store.Store
 	Warnings  []string
 
-	mu         sync.Mutex
-	activeJobs int
-	closing    bool
-	closed     bool
-	doneCh     chan struct{}
-	onClosed   func()
+	rootOpMu     sync.Mutex
+	scanCommitMu sync.Mutex
+	scans        *scanQueue
+	media        *mediaScheduler
+	mu           sync.Mutex
+	activeJobs   int
+	closing      bool
+	closed       bool
+	doneCh       chan struct{}
+	onClosed     func()
 }
 
 // AcquireJob registers an in-flight background job so switching away from this
@@ -115,6 +120,100 @@ func (s *Session) Retire() error {
 	return nil
 }
 
+// Unretire cancels a pending retirement if the session has not yet closed.
+func (s *Session) Unretire() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	s.closing = false
+	return true
+}
+
+// Shutdown cancels in-flight scanning and media work and retires the session for closing.
+func (s *Session) Shutdown() error {
+	if s.scans != nil {
+		s.scans.shutdown()
+	}
+	if s.media != nil {
+		s.media.shutdown()
+	}
+	return s.Retire()
+}
+
+// PurgeThumbCache drains in-flight thumbnail work and deletes all cached
+// thumbnails for this library without interrupting active catalog scans.
+func (s *Session) PurgeThumbCache(ctx context.Context) error {
+	s.rootOpMu.Lock()
+	defer s.rootOpMu.Unlock()
+
+	if err := s.AcquireJob(); err != nil {
+		return err
+	}
+	defer s.ReleaseJob()
+
+	return s.media.purge(ctx)
+}
+
+// EnqueueScan schedules an asynchronous catalog scan for rootIDs (or all roots when empty).
+func (s *Session) EnqueueScan(rootIDs []int64) error {
+	return s.scans.enqueue(rootIDs)
+}
+
+// ScanState returns the current catalog scan status and root scope for this session.
+func (s *Session) ScanState() ScanState {
+	return s.scans.state()
+}
+
+// WaitScanIdle blocks until any active or queued catalog scan finishes or ctx is canceled.
+func (s *Session) WaitScanIdle(ctx context.Context) error {
+	return s.scans.waitIdle(ctx)
+}
+
+// EnsureGridThumb ensures a cached grid thumbnail exists for req at high priority.
+func (s *Session) EnsureGridThumb(ctx context.Context, req ThumbRequest) (media.ThumbResult, error) {
+	return s.media.ensureGridThumb(ctx, req)
+}
+
+// PrewarmRootThumbs schedules low-priority thumbnail prewarming for all online
+// assets in rootID.
+func (s *Session) PrewarmRootThumbs(ctx context.Context, rootID int64) error {
+	if err := s.AcquireJob(); err != nil {
+		return err
+	}
+	defer s.ReleaseJob()
+	return s.media.enqueuePrewarm(ctx, rootID, 0)
+}
+
+// CancelPrewarm cancels pending and pure low-priority background thumbnail prewarming.
+func (s *Session) CancelPrewarm() {
+	s.media.cancelPrewarm()
+}
+
+// PrewarmState returns the current background thumbnail prewarming status.
+func (s *Session) PrewarmState() ThumbPrewarmState {
+	return s.media.state()
+}
+
+// WaitIdle blocks until all active scans, thumbnail generation, cap eviction,
+// and orphan cleanups finish or ctx is canceled.
+func (s *Session) WaitIdle(ctx context.Context) error {
+	for {
+		if err := s.scans.waitIdle(ctx); err != nil {
+			return err
+		}
+		if err := s.media.waitIdle(ctx); err != nil {
+			return err
+		}
+		if !s.scans.state().Active && s.media.waitIdle(context.Background()) == nil {
+			if !s.scans.state().Active {
+				return nil
+			}
+		}
+	}
+}
+
 // WaitClosed blocks until the session finishes closing or ctx is cancelled.
 func (s *Session) WaitClosed(ctx context.Context) error {
 	select {
@@ -125,19 +224,62 @@ func (s *Session) WaitClosed(ctx context.Context) error {
 	}
 }
 
+// ManagerOption configures optional behavior on Manager.
+type ManagerOption func(*Manager)
+
+// WithMediaBackend configures the media backend used for session indexing.
+func WithMediaBackend(backend media.Backend) ManagerOption {
+	return func(m *Manager) {
+		if backend != nil {
+			m.backend = backend
+		}
+	}
+}
+
+// WithThumbCapBytes overrides the local thumbnail cache disk cap per library.
+func WithThumbCapBytes(capBytes int64) ManagerOption {
+	return func(m *Manager) {
+		if capBytes >= 0 {
+			m.thumbCapBytes = capBytes
+		}
+	}
+}
+
+// WithSessionHooks configures lifecycle callbacks for session scan queues and media schedulers.
+func WithSessionHooks(hooks SessionHooks) ManagerOption {
+	return func(m *Manager) {
+		m.hooks = hooks
+	}
+}
+
+// WithAutoPrewarmBudget overrides how many newest assets per scanned root are
+// automatically queued for background grid thumbnail prewarming (0 disables auto-prewarm).
+func WithAutoPrewarmBudget(budget int) ManagerOption {
+	return func(m *Manager) {
+		if budget >= 0 {
+			m.autoPrewarmBudget = budget
+		}
+	}
+}
+
 // Manager coordinates ~/.folio/config.json and open library sessions.
 type Manager struct {
-	mu        sync.Mutex
-	appDir    string
-	config    Config
-	sessions  map[string]*Session
-	retiring  map[*Session]struct{}
-	activeDir string
+	mu                sync.Mutex
+	appDir            string
+	config            Config
+	sessions          map[string]*Session
+	retiring          map[*Session]struct{}
+	activeDir         string
+	backend           media.Backend
+	thumbCapBytes     int64
+	autoPrewarmBudget int
+	hooksMu           sync.RWMutex
+	hooks             SessionHooks
 }
 
 // NewManager initializes the global Folio app directory, loads config.json, and
 // opens the active library (auto-creating the default library on first launch).
-func NewManager(ctx context.Context, appDir string) (*Manager, error) {
+func NewManager(ctx context.Context, appDir string, opts ...ManagerOption) (*Manager, error) {
 	cleanAppDir, err := filepath.Abs(appDir)
 	if err != nil {
 		return nil, fmt.Errorf("resolve app dir: %w", err)
@@ -159,10 +301,18 @@ func NewManager(ctx context.Context, appDir string) (*Manager, error) {
 	}
 
 	m := &Manager{
-		appDir:   cleanAppDir,
-		config:   cfg,
-		sessions: make(map[string]*Session),
-		retiring: make(map[*Session]struct{}),
+		appDir:            cleanAppDir,
+		config:            cfg,
+		sessions:          make(map[string]*Session),
+		retiring:          make(map[*Session]struct{}),
+		backend:           media.NewBackend(),
+		thumbCapBytes:     DefaultThumbCapBytes,
+		autoPrewarmBudget: DefaultAutoPrewarmBudget,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(m)
+		}
 	}
 
 	if len(m.config.Libraries) == 0 && m.config.ActiveLibrary == "" {
@@ -189,6 +339,19 @@ func NewManager(ctx context.Context, appDir string) (*Manager, error) {
 // AppDir returns the global Folio directory path.
 func (m *Manager) AppDir() string {
 	return m.appDir
+}
+
+// SetSessionHooks updates the callbacks invoked by library scan queues and media schedulers.
+func (m *Manager) SetSessionHooks(hooks SessionHooks) {
+	m.hooksMu.Lock()
+	m.hooks = hooks
+	m.hooksMu.Unlock()
+}
+
+func (m *Manager) sessionHooks() SessionHooks {
+	m.hooksMu.RLock()
+	defer m.hooksMu.RUnlock()
+	return m.hooks
 }
 
 // AppWarnings returns non-blocking filesystem advisories for the global app dir.
@@ -288,13 +451,37 @@ func (m *Manager) openOrSwitch(ctx context.Context, dir string, makeActive bool)
 	}
 
 	var retirePrev *Session
+	var waitClosing *Session
 	m.mu.Lock()
-	if existing, ok := m.sessions[canonDir]; ok && !existing.IsClosed() {
+	existing := m.sessions[canonDir]
+	if existing != nil && existing.IsClosed() {
+		existing = nil
+	}
+	if existing == nil {
+		for s := range m.retiring {
+			if s.Dir != canonDir {
+				continue
+			}
+			if s.Unretire() {
+				delete(m.retiring, s)
+				m.sessions[canonDir] = s
+				existing = s
+			} else {
+				waitClosing = s
+			}
+			break
+		}
+	}
+	if existing != nil {
 		if makeActive {
 			prev := m.sessions[m.activeDir]
+			prevActiveDir := m.activeDir
+			prevConfig := m.config
 			m.activeDir = canonDir
 			m.upsertLibraryConfigLocked(existing.Meta, canonDir, true)
 			if err := writeJSONAtomic(filepath.Join(m.appDir, configFileName), m.config); err != nil {
+				m.activeDir = prevActiveDir
+				m.config = prevConfig
 				m.mu.Unlock()
 				return nil, err
 			}
@@ -312,7 +499,13 @@ func (m *Manager) openOrSwitch(ctx context.Context, dir string, makeActive bool)
 	}
 	m.mu.Unlock()
 
-	sess, err := openSession(ctx, canonDir)
+	if waitClosing != nil {
+		if err := waitClosing.WaitClosed(ctx); err != nil {
+			return nil, err
+		}
+	}
+
+	sess, err := m.openSession(ctx, canonDir)
 	if err != nil {
 		return nil, err
 	}
@@ -361,8 +554,8 @@ func (m *Manager) openOrSwitch(ctx context.Context, dir string, makeActive bool)
 	return sess, nil
 }
 
-// Close retires all active and retiring sessions and waits for running background
-// jobs to finish until ctx expires.
+// Close cancels all running indexing work, retires all active and retiring
+// sessions, and waits for them to finish closing until ctx expires.
 func (m *Manager) Close(ctx context.Context) error {
 	m.mu.Lock()
 	all := make([]*Session, 0, len(m.sessions)+len(m.retiring))
@@ -376,9 +569,11 @@ func (m *Manager) Close(ctx context.Context) error {
 
 	var errs []error
 	for _, s := range all {
-		if err := s.Retire(); err != nil {
+		if err := s.Shutdown(); err != nil {
 			errs = append(errs, err)
 		}
+	}
+	for _, s := range all {
 		if err := s.WaitClosed(ctx); err != nil {
 			errs = append(errs, err)
 		}
@@ -409,7 +604,7 @@ func (m *Manager) upsertLibraryConfigLocked(meta LibraryMeta, dir string, setAct
 	})
 }
 
-func openSession(ctx context.Context, canonDir string) (*Session, error) {
+func (m *Manager) openSession(ctx context.Context, canonDir string) (*Session, error) {
 	metaPath := filepath.Join(canonDir, libraryMetaFileName)
 	meta, found, err := readJSONFile[LibraryMeta](metaPath)
 	if err != nil {
@@ -447,14 +642,17 @@ func openSession(ctx context.Context, canonDir string) (*Session, error) {
 		return nil, fmt.Errorf("open library db: %w", err)
 	}
 
-	return &Session{
+	sess := &Session{
 		Meta:      meta,
 		Dir:       canonDir,
 		ThumbsDir: thumbsDir,
 		Store:     st,
 		Warnings:  warnings,
 		doneCh:    make(chan struct{}),
-	}, nil
+	}
+	sess.scans = newScanQueue(sess, m.backend, m.sessionHooks)
+	sess.media = newMediaScheduler(sess, m.backend, m.thumbCapBytes, m.autoPrewarmBudget, m.sessionHooks)
+	return sess, nil
 }
 
 func ensureDirCanonical(dir string) (string, error) {

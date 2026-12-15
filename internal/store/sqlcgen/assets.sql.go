@@ -325,6 +325,34 @@ func (q *Queries) InsertAsset(ctx context.Context, arg InsertAssetParams) (Asset
 	return i, err
 }
 
+const listAssetUUIDsByRoot = `-- name: ListAssetUUIDsByRoot :many
+SELECT uuid FROM assets
+WHERE root_id = ?
+`
+
+func (q *Queries) ListAssetUUIDsByRoot(ctx context.Context, rootID int64) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listAssetUUIDsByRoot, rootID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var uuid string
+		if err := rows.Scan(&uuid); err != nil {
+			return nil, err
+		}
+		items = append(items, uuid)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAssets = `-- name: ListAssets :many
 SELECT id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at FROM assets
 ORDER BY captured_at DESC, id DESC
@@ -470,7 +498,7 @@ func (q *Queries) ListOnlineAssetsByRoot(ctx context.Context, rootID int64) ([]L
 	return items, nil
 }
 
-const listOnlineAssetsWithRootPath = `-- name: ListOnlineAssetsWithRootPath :many
+const listOnlineAssetsWithRootPathByRoot = `-- name: ListOnlineAssetsWithRootPathByRoot :many
 SELECT
     a.id,
     a.uuid,
@@ -481,11 +509,11 @@ SELECT
     r.abs_path AS root_abs_path
 FROM assets a
 JOIN roots r ON r.id = a.root_id
-WHERE a.status = 'online' AND r.status = 'online'
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online'
 ORDER BY a.captured_at DESC, a.id DESC
 `
 
-type ListOnlineAssetsWithRootPathRow struct {
+type ListOnlineAssetsWithRootPathByRootRow struct {
 	ID          int64  `json:"id"`
 	Uuid        string `json:"uuid"`
 	Rev         int64  `json:"rev"`
@@ -495,15 +523,77 @@ type ListOnlineAssetsWithRootPathRow struct {
 	RootAbsPath string `json:"root_abs_path"`
 }
 
-func (q *Queries) ListOnlineAssetsWithRootPath(ctx context.Context) ([]ListOnlineAssetsWithRootPathRow, error) {
-	rows, err := q.db.QueryContext(ctx, listOnlineAssetsWithRootPath)
+func (q *Queries) ListOnlineAssetsWithRootPathByRoot(ctx context.Context, rootID int64) ([]ListOnlineAssetsWithRootPathByRootRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOnlineAssetsWithRootPathByRoot, rootID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListOnlineAssetsWithRootPathRow{}
+	items := []ListOnlineAssetsWithRootPathByRootRow{}
 	for rows.Next() {
-		var i ListOnlineAssetsWithRootPathRow
+		var i ListOnlineAssetsWithRootPathByRootRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Uuid,
+			&i.Rev,
+			&i.RootID,
+			&i.RelPath,
+			&i.Thumbhash,
+			&i.RootAbsPath,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRecentOnlineAssetsWithRootPathByRoot = `-- name: ListRecentOnlineAssetsWithRootPathByRoot :many
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.thumbhash,
+    r.abs_path AS root_abs_path
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online'
+ORDER BY a.captured_at DESC, a.id DESC
+LIMIT ?
+`
+
+type ListRecentOnlineAssetsWithRootPathByRootParams struct {
+	RootID int64 `json:"root_id"`
+	Limit  int64 `json:"limit"`
+}
+
+type ListRecentOnlineAssetsWithRootPathByRootRow struct {
+	ID          int64  `json:"id"`
+	Uuid        string `json:"uuid"`
+	Rev         int64  `json:"rev"`
+	RootID      int64  `json:"root_id"`
+	RelPath     string `json:"rel_path"`
+	Thumbhash   string `json:"thumbhash"`
+	RootAbsPath string `json:"root_abs_path"`
+}
+
+func (q *Queries) ListRecentOnlineAssetsWithRootPathByRoot(ctx context.Context, arg ListRecentOnlineAssetsWithRootPathByRootParams) ([]ListRecentOnlineAssetsWithRootPathByRootRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRecentOnlineAssetsWithRootPathByRoot, arg.RootID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRecentOnlineAssetsWithRootPathByRootRow{}
+	for rows.Next() {
+		var i ListRecentOnlineAssetsWithRootPathByRootRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Uuid,
@@ -606,7 +696,7 @@ func (q *Queries) RebindMissingAsset(ctx context.Context, arg RebindMissingAsset
 	return err
 }
 
-const relinkAsset = `-- name: RelinkAsset :exec
+const relinkAsset = `-- name: RelinkAsset :one
 UPDATE assets
 SET root_id = ?,
     rel_path = ?,
@@ -616,6 +706,7 @@ SET root_id = ?,
     missing_since = NULL,
     updated_at = ?
 WHERE id = ?
+RETURNING id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at
 `
 
 type RelinkAssetParams struct {
@@ -627,8 +718,8 @@ type RelinkAssetParams struct {
 	ID        int64  `json:"id"`
 }
 
-func (q *Queries) RelinkAsset(ctx context.Context, arg RelinkAssetParams) error {
-	_, err := q.db.ExecContext(ctx, relinkAsset,
+func (q *Queries) RelinkAsset(ctx context.Context, arg RelinkAssetParams) (Asset, error) {
+	row := q.db.QueryRowContext(ctx, relinkAsset,
 		arg.RootID,
 		arg.RelPath,
 		arg.Filename,
@@ -636,16 +727,46 @@ func (q *Queries) RelinkAsset(ctx context.Context, arg RelinkAssetParams) error 
 		arg.UpdatedAt,
 		arg.ID,
 	)
-	return err
+	var i Asset
+	err := row.Scan(
+		&i.ID,
+		&i.Uuid,
+		&i.Rev,
+		&i.RootID,
+		&i.RelPath,
+		&i.Filename,
+		&i.Status,
+		&i.MissingSince,
+		&i.Format,
+		&i.Mime,
+		&i.SizeBytes,
+		&i.MtimeNs,
+		&i.Xxhash,
+		&i.Width,
+		&i.Height,
+		&i.Orientation,
+		&i.Thumbhash,
+		&i.Title,
+		&i.Caption,
+		&i.Alt,
+		&i.TagsText,
+		&i.Rating,
+		&i.PickStatus,
+		&i.CapturedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
-const touchAssetOnline = `-- name: TouchAssetOnline :exec
+const touchAssetOnline = `-- name: TouchAssetOnline :one
 UPDATE assets
 SET status = 'online',
     missing_since = NULL,
     mtime_ns = ?,
     updated_at = ?
 WHERE id = ?
+RETURNING id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at
 `
 
 type TouchAssetOnlineParams struct {
@@ -654,12 +775,41 @@ type TouchAssetOnlineParams struct {
 	ID        int64 `json:"id"`
 }
 
-func (q *Queries) TouchAssetOnline(ctx context.Context, arg TouchAssetOnlineParams) error {
-	_, err := q.db.ExecContext(ctx, touchAssetOnline, arg.MtimeNs, arg.UpdatedAt, arg.ID)
-	return err
+func (q *Queries) TouchAssetOnline(ctx context.Context, arg TouchAssetOnlineParams) (Asset, error) {
+	row := q.db.QueryRowContext(ctx, touchAssetOnline, arg.MtimeNs, arg.UpdatedAt, arg.ID)
+	var i Asset
+	err := row.Scan(
+		&i.ID,
+		&i.Uuid,
+		&i.Rev,
+		&i.RootID,
+		&i.RelPath,
+		&i.Filename,
+		&i.Status,
+		&i.MissingSince,
+		&i.Format,
+		&i.Mime,
+		&i.SizeBytes,
+		&i.MtimeNs,
+		&i.Xxhash,
+		&i.Width,
+		&i.Height,
+		&i.Orientation,
+		&i.Thumbhash,
+		&i.Title,
+		&i.Caption,
+		&i.Alt,
+		&i.TagsText,
+		&i.Rating,
+		&i.PickStatus,
+		&i.CapturedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
-const updateAssetContent = `-- name: UpdateAssetContent :exec
+const updateAssetContent = `-- name: UpdateAssetContent :one
 UPDATE assets
 SET rev = rev + 1,
     status = 'online',
@@ -676,6 +826,7 @@ SET rev = rev + 1,
     captured_at = ?,
     updated_at = ?
 WHERE id = ?
+RETURNING id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at
 `
 
 type UpdateAssetContentParams struct {
@@ -693,8 +844,8 @@ type UpdateAssetContentParams struct {
 	ID          int64         `json:"id"`
 }
 
-func (q *Queries) UpdateAssetContent(ctx context.Context, arg UpdateAssetContentParams) error {
-	_, err := q.db.ExecContext(ctx, updateAssetContent,
+func (q *Queries) UpdateAssetContent(ctx context.Context, arg UpdateAssetContentParams) (Asset, error) {
+	row := q.db.QueryRowContext(ctx, updateAssetContent,
 		arg.Format,
 		arg.Mime,
 		arg.SizeBytes,
@@ -708,7 +859,36 @@ func (q *Queries) UpdateAssetContent(ctx context.Context, arg UpdateAssetContent
 		arg.UpdatedAt,
 		arg.ID,
 	)
-	return err
+	var i Asset
+	err := row.Scan(
+		&i.ID,
+		&i.Uuid,
+		&i.Rev,
+		&i.RootID,
+		&i.RelPath,
+		&i.Filename,
+		&i.Status,
+		&i.MissingSince,
+		&i.Format,
+		&i.Mime,
+		&i.SizeBytes,
+		&i.MtimeNs,
+		&i.Xxhash,
+		&i.Width,
+		&i.Height,
+		&i.Orientation,
+		&i.Thumbhash,
+		&i.Title,
+		&i.Caption,
+		&i.Alt,
+		&i.TagsText,
+		&i.Rating,
+		&i.PickStatus,
+		&i.CapturedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const updateAssetThumbhash = `-- name: UpdateAssetThumbhash :exec

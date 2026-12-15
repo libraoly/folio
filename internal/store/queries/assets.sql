@@ -49,15 +49,16 @@ INSERT INTO assets (
 )
 RETURNING *;
 
--- name: TouchAssetOnline :exec
+-- name: TouchAssetOnline :one
 UPDATE assets
 SET status = 'online',
     missing_since = NULL,
     mtime_ns = ?,
     updated_at = ?
-WHERE id = ?;
+WHERE id = ?
+RETURNING *;
 
--- name: UpdateAssetContent :exec
+-- name: UpdateAssetContent :one
 UPDATE assets
 SET rev = rev + 1,
     status = 'online',
@@ -73,7 +74,8 @@ SET rev = rev + 1,
     thumbhash = ?,
     captured_at = ?,
     updated_at = ?
-WHERE id = ?;
+WHERE id = ?
+RETURNING *;
 
 -- name: MarkAssetMissing :exec
 UPDATE assets
@@ -87,7 +89,7 @@ SELECT * FROM assets
 WHERE xxhash = ? AND status = 'missing'
 ORDER BY missing_since DESC, id ASC;
 
--- name: RelinkAsset :exec
+-- name: RelinkAsset :one
 UPDATE assets
 SET root_id = ?,
     rel_path = ?,
@@ -96,7 +98,8 @@ SET root_id = ?,
     status = 'online',
     missing_since = NULL,
     updated_at = ?
-WHERE id = ?;
+WHERE id = ?
+RETURNING *;
 
 -- name: RebindMissingAsset :exec
 UPDATE assets
@@ -137,7 +140,7 @@ WHERE status = 'missing';
 SELECT COUNT(*) FROM assets
 WHERE root_id = ? AND status = ?;
 
--- name: ListOnlineAssetsWithRootPath :many
+-- name: ListOnlineAssetsWithRootPathByRoot :many
 SELECT
     a.id,
     a.uuid,
@@ -148,5 +151,24 @@ SELECT
     r.abs_path AS root_abs_path
 FROM assets a
 JOIN roots r ON r.id = a.root_id
-WHERE a.status = 'online' AND r.status = 'online'
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online'
 ORDER BY a.captured_at DESC, a.id DESC;
+
+-- name: ListRecentOnlineAssetsWithRootPathByRoot :many
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.thumbhash,
+    r.abs_path AS root_abs_path
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online'
+ORDER BY a.captured_at DESC, a.id DESC
+LIMIT ?;
+
+-- name: ListAssetUUIDsByRoot :many
+SELECT uuid FROM assets
+WHERE root_id = ?;

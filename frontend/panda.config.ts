@@ -856,7 +856,7 @@ export default defineConfig({
         exit: { value: "140ms" },
         popover: { value: "160ms" },
         panel: { value: "220ms" },
-        spin: { value: "750ms" },
+        spin: { value: "1400ms" },
       },
       easings: {
         out: { value: "cubic-bezier(0.23, 1, 0.32, 1)" },
@@ -866,7 +866,7 @@ export default defineConfig({
       },
       animations: {
         none: { value: "none" },
-        spin: { value: "spin 750ms linear infinite" },
+        spin: { value: "spin 1400ms linear infinite" },
       },
       zIndex: {
         base: { value: 0 },

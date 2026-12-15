@@ -4,11 +4,13 @@ import { css } from "styled-system/css";
 import { button, toast } from "styled-system/recipes";
 import {
   addRootDialog,
+  cancelPrewarm,
   createLibrary,
   getAppState,
   isWailsRuntime,
   listAssets,
   openLibraryDialog,
+  prewarmRootThumbs,
   purgeThumbCache,
   relocateRootDialog,
   removeRoot,
@@ -33,6 +35,7 @@ import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { WarningBanner } from "./components/WarningBanner";
 import { TokenGallery, type AppearanceMode } from "./design-system/TokenGallery";
+import { mergeScanBatchAssets } from "./grid/assetMerge";
 
 const COMPACT_SIDEBAR_QUERY = "(max-width: 860px)";
 
@@ -44,6 +47,8 @@ const EMPTY_STATE: AppStateDTO = {
   totalMissing: 0,
   warnings: [],
   scanning: false,
+  scanProgress: { active: false, scanned: 0, total: 0 },
+  prewarm: { active: false, completed: 0, total: 0 },
 };
 
 function errorMessage(err: unknown): string {
@@ -107,9 +112,23 @@ export default function App() {
     return found?.label || "Folder";
   });
 
+  const currentViewScanning = createMemo(() => {
+    const rid = selectedRootId();
+    if (rid === 0) {
+      return appState().scanning;
+    }
+    return activeRoots().some((r) => r.id === rid && r.scanning);
+  });
+
+  let refreshSeq = 0;
+
   const refreshData = async (rootID = selectedRootId()) => {
+    const seq = ++refreshSeq;
     try {
       const nextState = await getAppState();
+      if (seq !== refreshSeq) {
+        return;
+      }
       setWailsConnected(true);
       const nextRoots = nextState.roots ?? [];
       const resolvedRoot = rootID !== 0 && !nextRoots.some((r) => r.id === rootID) ? 0 : rootID;
@@ -118,8 +137,14 @@ export default function App() {
       }
       setAppState(nextState);
       const nextAssets = await listAssets(resolvedRoot);
+      if (seq !== refreshSeq) {
+        return;
+      }
       setAssets(nextAssets);
     } catch (err) {
+      if (seq !== refreshSeq) {
+        return;
+      }
       if (!isWailsRuntime()) {
         setWailsConnected(false);
         return;
@@ -147,26 +172,104 @@ export default function App() {
       onFocusChange: setWindowFocused,
     });
 
-    let thumbRefreshTimer: ReturnType<typeof setTimeout> | undefined;
     const unsubEvents = subscribeFolioEvents({
-      onStateChanged: () => {
+      onStateChanged: (libraryUUID) => {
+        const activeUUID = appState().activeLibrary.uuid;
+        if (activeUUID && libraryUUID && libraryUUID !== activeUUID) {
+          return;
+        }
         void refreshData(selectedRootId());
       },
-      onThumbsUpdated: () => {
-        if (thumbRefreshTimer !== undefined) {
-          clearTimeout(thumbRefreshTimer);
+      onScanBatch: (batch) => {
+        if (!batch) {
+          return;
         }
-        thumbRefreshTimer = setTimeout(() => {
-          setThumbEpoch((n) => n + 1);
-          void refreshData(selectedRootId());
-        }, 120);
+        const activeUUID = appState().activeLibrary.uuid;
+        if (activeUUID && batch.libraryUuid && batch.libraryUuid !== activeUUID) {
+          return;
+        }
+        const incoming = batch.assets ?? [];
+        const missingIds = batch.missingIds ?? [];
+        setAssets((prev) => mergeScanBatchAssets(prev, incoming, missingIds, selectedRootId()));
+        setAppState((prev) => {
+          const countsByRoot = new Map((batch.roots ?? []).map((r) => [r.rootId, r]));
+          const prevRoots = prev.roots ?? [];
+          let rootsChanged = false;
+          const mappedRoots = prevRoots.map((r) => {
+            const snap = countsByRoot.get(r.id);
+            if (
+              !snap ||
+              (r.status === snap.status &&
+                r.onlineCount === snap.onlineCount &&
+                r.missingCount === snap.missingCount)
+            ) {
+              return r;
+            }
+            rootsChanged = true;
+            return {
+              ...r,
+              status: snap.status,
+              onlineCount: snap.onlineCount,
+              missingCount: snap.missingCount,
+            };
+          });
+          return {
+            ...prev,
+            roots: rootsChanged ? mappedRoots : prevRoots,
+            totalOnline: batch.totalOnline,
+            totalMissing: batch.totalMissing,
+            scanning: true,
+            scanProgress: {
+              active: true,
+              scanned: batch.scanned,
+              total: batch.total,
+            },
+          };
+        });
       },
       onScanCompleted: (summary) => {
-        setThumbEpoch((n) => n + 1);
-        if (summary?.errors && summary.errors.length > 0) {
+        const activeUUID = appState().activeLibrary.uuid;
+        if (activeUUID && summary?.libraryUuid && summary.libraryUuid !== activeUUID) {
+          return;
+        }
+        if (!summary?.canceled && summary?.errors && summary.errors.length > 0) {
           setErrorNotice(summary.errors[0]);
         }
         void refreshData(selectedRootId());
+      },
+      onPrewarmChanged: (st) => {
+        if (!st) {
+          return;
+        }
+        const activeUUID = appState().activeLibrary.uuid;
+        if (activeUUID && st.libraryUuid && st.libraryUuid !== activeUUID) {
+          return;
+        }
+        const activeIds = new Set(st.rootIds ?? []);
+        setAppState((prev) => {
+          const prevRoots = prev.roots ?? [];
+          let rootsChanged = false;
+          const mappedRoots = prevRoots.map((r) => {
+            const nextPrewarming = st.active && activeIds.has(r.id);
+            if (r.prewarming === nextPrewarming) {
+              return r;
+            }
+            rootsChanged = true;
+            return {
+              ...r,
+              prewarming: nextPrewarming,
+            };
+          });
+          return {
+            ...prev,
+            roots: rootsChanged ? mappedRoots : prevRoots,
+            prewarm: {
+              active: st.active,
+              completed: st.completed,
+              total: st.total,
+            },
+          };
+        });
       },
     });
 
@@ -188,9 +291,6 @@ export default function App() {
     window.addEventListener("keydown", handleKeyDown);
 
     return () => {
-      if (thumbRefreshTimer !== undefined) {
-        clearTimeout(thumbRefreshTimer);
-      }
       mediaQuery.removeEventListener("change", handleMediaChange);
       unsubChrome();
       unsubEvents();
@@ -230,67 +330,103 @@ export default function App() {
   const handleSwitchLibrary = (dir: string) => {
     void runAction(async () => {
       const next = await switchLibrary(dir);
+      const seq = ++refreshSeq;
       setAppState(next);
       setSelectedRootId(0);
       setSelectedAssetId(null);
       setWarningsDismissed(false);
-      setAssets(await listAssets(0));
+      const nextAssets = await listAssets(0);
+      if (seq === refreshSeq) {
+        setAssets(nextAssets);
+      }
     });
   };
 
   const handleCreateLibrary = async (name: string, useCustomDir: boolean) => {
     await runAction(async () => {
       const next = await createLibrary(name, useCustomDir);
+      const seq = ++refreshSeq;
       setAppState(next);
       setSelectedRootId(0);
       setSelectedAssetId(null);
       setWarningsDismissed(false);
       setCreateLibOpen(false);
-      setAssets(await listAssets(0));
+      const nextAssets = await listAssets(0);
+      if (seq === refreshSeq) {
+        setAssets(nextAssets);
+      }
     });
   };
 
   const handleOpenLibraryDialog = () => {
     void runAction(async () => {
       const next = await openLibraryDialog();
+      const seq = ++refreshSeq;
       setAppState(next);
       setSelectedRootId(0);
       setSelectedAssetId(null);
       setWarningsDismissed(false);
-      setAssets(await listAssets(0));
+      const nextAssets = await listAssets(0);
+      if (seq === refreshSeq) {
+        setAssets(nextAssets);
+      }
     });
   };
 
   const handleAddRoot = () => {
     void runAction(async () => {
       const next = await addRootDialog();
+      const seq = ++refreshSeq;
       setAppState(next);
-      setAssets(await listAssets(selectedRootId()));
+      const nextAssets = await listAssets(selectedRootId());
+      if (seq === refreshSeq) {
+        setAssets(nextAssets);
+      }
     });
   };
 
   const handleRelocateRoot = (rootID: number) => {
     void runAction(async () => {
       const next = await relocateRootDialog(rootID);
+      const seq = ++refreshSeq;
       setAppState(next);
-      setAssets(await listAssets(selectedRootId()));
+      const nextAssets = await listAssets(selectedRootId());
+      if (seq === refreshSeq) {
+        setAssets(nextAssets);
+      }
     });
   };
 
   const handleRemoveRoot = async (rootID: number) => {
     await runAction(async () => {
       const next = await removeRoot(rootID);
+      const seq = ++refreshSeq;
       const nextRoot = selectedRootId() === rootID ? 0 : selectedRootId();
       setSelectedRootId(nextRoot);
       setSelectedAssetId(null);
       setAppState(next);
-      setAssets(await listAssets(nextRoot));
+      const nextAssets = await listAssets(nextRoot);
+      if (seq === refreshSeq) {
+        setAssets(nextAssets);
+      }
     });
   };
 
   const handleRescan = (rootIDs: number[] = []) => {
     void runAction(async () => {
       await triggerScan(rootIDs);
+    });
+  };
+
+  const handlePrewarmRoot = (rootID: number) => {
+    void runAction(async () => {
+      await prewarmRootThumbs(rootID);
+    });
+  };
+
+  const handleCancelPrewarm = () => {
+    void runAction(async () => {
+      await cancelPrewarm();
     });
   };
 
@@ -345,6 +481,7 @@ export default function App() {
           onSelectRoot={handleSelectRoot}
           onAddRoot={handleAddRoot}
           onRescanRoot={(id) => handleRescan([id])}
+          onPrewarmRoot={handlePrewarmRoot}
           onRelocateRoot={handleRelocateRoot}
           onRemoveRoot={handleRemoveRoot}
         />
@@ -363,6 +500,8 @@ export default function App() {
             viewTitle={currentViewTitle()}
             photoCount={assets().length}
             scanning={appState().scanning}
+            scanProgress={appState().scanProgress}
+            prewarm={appState().prewarm}
             hasRoots={activeRoots().length > 0}
             wailsConnected={wailsConnected()}
             targetRowHeight={targetRowHeight()}
@@ -372,6 +511,7 @@ export default function App() {
             windowFocused={windowFocused()}
             onToggleSidebar={handleToggleSidebar}
             onRescanAll={() => handleRescan([])}
+            onCancelPrewarm={handleCancelPrewarm}
             onChangeRowHeight={setTargetRowHeight}
             onToggleMode={toggleMode}
           />
@@ -410,7 +550,7 @@ export default function App() {
                   })}
                 >
                   <p class={css({ textStyle: "body", color: "fg.muted" })}>
-                    {appState().scanning
+                    {currentViewScanning()
                       ? "Scanning folder contents…"
                       : "No indexed photos in this view yet."}
                   </p>

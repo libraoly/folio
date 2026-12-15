@@ -1,14 +1,17 @@
 import * as Slider from "@kobalte/core/slider";
-import { Image, Moon, PanelLeft, RefreshCw, Sun } from "@lucide/solid";
+import { Image, Moon, PanelLeft, RefreshCw, Sun, X } from "@lucide/solid";
 import { Show } from "solid-js";
 import { css, cx } from "styled-system/css";
 import { button, slider } from "styled-system/recipes";
+import type { PrewarmProgressDTO, ScanProgressDTO } from "../api/folio";
 import type { AppearanceMode } from "../design-system/TokenGallery";
 
 interface TopBarProps {
   viewTitle: string;
   photoCount: number;
   scanning: boolean;
+  scanProgress: ScanProgressDTO;
+  prewarm: PrewarmProgressDTO;
   hasRoots: boolean;
   wailsConnected: boolean;
   targetRowHeight: number;
@@ -18,6 +21,7 @@ interface TopBarProps {
   windowFocused: boolean;
   onToggleSidebar: () => void;
   onRescanAll: () => void;
+  onCancelPrewarm: () => void;
   onChangeRowHeight: (height: number) => void;
   onToggleMode: () => void;
 }
@@ -140,11 +144,67 @@ export function TopBar(props: TopBarProps) {
                 borderRadius: "badge",
                 bg: "bg.fill",
                 textStyle: "badge",
+                fontVariantNumeric: "tabular-nums",
                 color: "fg.secondary",
                 whiteSpace: "nowrap",
               })}
             >
-              Indexing…
+              {props.scanProgress.total > 0
+                ? `Scanning ${props.scanProgress.scanned}/${props.scanProgress.total}`
+                : "Scanning…"}
+            </span>
+          </Show>
+          <Show when={props.prewarm.active}>
+            <span
+              style={{ "--wails-draggable": "no-drag" }}
+              class={css({
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "1",
+                pl: "1.5",
+                pr: "1",
+                py: "0.5",
+                borderRadius: "badge",
+                bg: "bg.fill",
+                textStyle: "badge",
+                fontVariantNumeric: "tabular-nums",
+                color: "fg.secondary",
+                whiteSpace: "nowrap",
+              })}
+            >
+              <span>{`Thumbnails ${props.prewarm.completed}/${props.prewarm.total}`}</span>
+              <button
+                type="button"
+                aria-label="Cancel thumbnail generation"
+                title="Cancel thumbnail generation"
+                onClick={props.onCancelPrewarm}
+                class={css({
+                  w: "icon",
+                  h: "icon",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  borderRadius: "badge",
+                  border: "none",
+                  bg: "transparent",
+                  color: "fg.muted",
+                  cursor: "pointer",
+                  p: "0",
+                  transitionProperty: "background-color, color",
+                  transitionDuration: "instant",
+                  _hover: {
+                    bg: "bg.raised",
+                    color: "fg.default",
+                  },
+                  _focusVisible: {
+                    outlineStyle: "solid",
+                    outlineWidth: "selection",
+                    outlineColor: "accent.default",
+                  },
+                })}
+              >
+                <X size={11} />
+              </button>
             </span>
           </Show>
         </div>

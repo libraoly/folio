@@ -1,10 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"image"
+	"image/jpeg"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"folio/internal/library"
 	"folio/internal/media"
@@ -14,7 +19,7 @@ func TestFolioServiceLibraryLifecycleScanListAndPurge(t *testing.T) {
 	ctx := context.Background()
 	appDir := filepath.Join(t.TempDir(), "folio-app")
 
-	mgr, err := library.NewManager(ctx, appDir)
+	mgr, err := library.NewManager(ctx, appDir, library.WithMediaBackend(media.NewBackend()))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -24,7 +29,7 @@ func TestFolioServiceLibraryLifecycleScanListAndPurge(t *testing.T) {
 		}
 	}()
 
-	svc := NewFolioService(mgr, media.NewBackend())
+	svc := NewFolioService(mgr)
 
 	state, err := svc.GetAppState()
 	if err != nil {
@@ -57,12 +62,11 @@ func TestFolioServiceLibraryLifecycleScanListAndPurge(t *testing.T) {
 		t.Fatalf("AddRoot: %v", err)
 	}
 
-	summary, err := svc.runScanSync(ctx, sess, []int64{root.ID})
-	if err != nil {
-		t.Fatalf("runScanSync: %v", err)
+	if err := sess.EnqueueScan([]int64{root.ID}); err != nil {
+		t.Fatalf("EnqueueScan: %v", err)
 	}
-	if summary.NewAssets != 2 || summary.ThumbsGenerated != 2 || len(summary.Errors) != 0 {
-		t.Fatalf("unexpected scan summary: %+v", summary)
+	if err := sess.WaitIdle(ctx); err != nil {
+		t.Fatalf("WaitIdle: %v", err)
 	}
 
 	stateAfterScan, err := svc.GetAppState()
@@ -126,5 +130,109 @@ func TestFolioServiceLibraryLifecycleScanListAndPurge(t *testing.T) {
 	}
 	if switched.ActiveLibrary.Name != "Default Library" {
 		t.Fatalf("expected switched to Default Library, got %+v", switched.ActiveLibrary)
+	}
+}
+
+type blockingServiceBackend struct {
+	started chan struct{}
+	once    sync.Once
+}
+
+func (b *blockingServiceBackend) SupportedFormats() []media.Format {
+	return []media.Format{media.FormatJPEG, media.FormatPNG}
+}
+
+func (b *blockingServiceBackend) ReadMetadata(ctx context.Context, _ string) (media.Metadata, error) {
+	b.once.Do(func() { close(b.started) })
+	<-ctx.Done()
+	return media.Metadata{}, ctx.Err()
+}
+
+func (b *blockingServiceBackend) Decode(ctx context.Context, _ string, _ media.DecodeOptions) (media.DecodedImage, error) {
+	<-ctx.Done()
+	return media.DecodedImage{}, ctx.Err()
+}
+
+func (b *blockingServiceBackend) Encode(img image.Image, _ media.EncodeOptions) ([]byte, error) {
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 85}); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func TestFolioServiceRemoveRootCancelsActiveIndexing(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	backend := &blockingServiceBackend{started: make(chan struct{})}
+	appDir := filepath.Join(t.TempDir(), "folio-app")
+	mgr, err := library.NewManager(ctx, appDir, library.WithMediaBackend(backend))
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() {
+		if closeErr := mgr.Close(ctx); closeErr != nil {
+			t.Errorf("Manager.Close: %v", closeErr)
+		}
+	}()
+
+	svc := NewFolioService(mgr)
+	sess := mgr.ActiveSession()
+
+	root1Dir := filepath.Join(t.TempDir(), "Root1")
+	root2Dir := filepath.Join(t.TempDir(), "Root2")
+	if err := os.MkdirAll(root1Dir, 0o750); err != nil {
+		t.Fatalf("MkdirAll 1: %v", err)
+	}
+	if err := os.MkdirAll(root2Dir, 0o750); err != nil {
+		t.Fatalf("MkdirAll 2: %v", err)
+	}
+	writeTestPNGFile(t, filepath.Join(root1Dir, "a.png"), false)
+
+	root1, err := sess.AddRoot(ctx, root1Dir, "Root1")
+	if err != nil {
+		t.Fatalf("AddRoot 1: %v", err)
+	}
+	root2, err := sess.AddRoot(ctx, root2Dir, "Root2")
+	if err != nil {
+		t.Fatalf("AddRoot 2: %v", err)
+	}
+
+	if err := svc.TriggerScan([]int64{root1.ID}); err != nil {
+		t.Fatalf("TriggerScan: %v", err)
+	}
+
+	select {
+	case <-backend.started:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for scan start")
+	}
+
+	stateWhileScanning, err := svc.GetAppState()
+	if err != nil {
+		t.Fatalf("GetAppState while scanning: %v", err)
+	}
+	if !stateWhileScanning.Scanning || len(stateWhileScanning.Roots) != 2 {
+		t.Fatalf("expected Scanning=true with 2 roots, got %+v", stateWhileScanning)
+	}
+	for _, r := range stateWhileScanning.Roots {
+		if r.ID == root1.ID && !r.Scanning {
+			t.Fatalf("expected root1 Scanning=true, got %+v", r)
+		}
+		if r.ID == root2.ID && r.Scanning {
+			t.Fatalf("expected root2 Scanning=false, got %+v", r)
+		}
+	}
+
+	afterRemove, err := svc.RemoveRoot(root1.ID)
+	if err != nil {
+		t.Fatalf("RemoveRoot: %v", err)
+	}
+	if afterRemove.Scanning {
+		t.Fatalf("expected Scanning=false after removing only indexing root, got %+v", afterRemove)
+	}
+	if len(afterRemove.Roots) != 1 || afterRemove.Roots[0].ID != root2.ID {
+		t.Fatalf("expected only root2 remaining, got %+v", afterRemove.Roots)
 	}
 }

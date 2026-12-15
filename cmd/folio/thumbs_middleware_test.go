@@ -11,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"folio/internal/library"
 	"folio/internal/media"
@@ -67,7 +69,7 @@ func TestThumbMiddlewareRoutesCacheHeadersAndRegeneration(t *testing.T) {
 		nextCalled = true
 		w.WriteHeader(http.StatusTeapot)
 	})
-	handler := newThumbHandler(mgr, backend, nil, next)
+	handler := newThumbHandler(mgr, nil, next)
 
 	// 1. Non-/thumbs/ route passes through to next handler.
 	reqOther := httptest.NewRequest(http.MethodGet, "/index.html", nil)
@@ -174,5 +176,124 @@ func writeTestPNGFile(t *testing.T, path string, withAlpha bool) {
 	}
 	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
 		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+type blockingThumbBackend struct {
+	started  chan struct{}
+	once     sync.Once
+	canceled bool
+	mu       sync.Mutex
+}
+
+func (b *blockingThumbBackend) SupportedFormats() []media.Format {
+	return []media.Format{media.FormatJPEG, media.FormatPNG}
+}
+
+func (b *blockingThumbBackend) ReadMetadata(_ context.Context, _ string) (media.Metadata, error) {
+	return media.Metadata{Width: 120, Height: 80, Orientation: 1}, nil
+}
+
+func (b *blockingThumbBackend) Decode(ctx context.Context, _ string, _ media.DecodeOptions) (media.DecodedImage, error) {
+	b.once.Do(func() { close(b.started) })
+	<-ctx.Done()
+	b.mu.Lock()
+	b.canceled = true
+	b.mu.Unlock()
+	return media.DecodedImage{}, ctx.Err()
+}
+
+func (b *blockingThumbBackend) Encode(img image.Image, _ media.EncodeOptions) ([]byte, error) {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func TestThumbMiddlewareCanceledByRemoveRootLeavesNoOrphanThumb(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	backend := &blockingThumbBackend{started: make(chan struct{})}
+	appDir := filepath.Join(t.TempDir(), "app")
+	mgr, err := library.NewManager(
+		ctx,
+		appDir,
+		library.WithMediaBackend(backend),
+		library.WithAutoPrewarmBudget(0),
+	)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() {
+		if closeErr := mgr.Close(ctx); closeErr != nil {
+			t.Errorf("Manager.Close: %v", closeErr)
+		}
+	}()
+
+	sess := mgr.ActiveSession()
+	rootDir := filepath.Join(t.TempDir(), "Photos")
+	if err := os.MkdirAll(rootDir, 0o750); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	root, err := sess.AddRoot(ctx, rootDir, "Photos")
+	if err != nil {
+		t.Fatalf("AddRoot: %v", err)
+	}
+	writeTestPNGFile(t, filepath.Join(rootDir, "sample.png"), false)
+
+	if _, err := sess.Scan(ctx, library.NewMediaProber(media.NewBackend()), library.ScanOptions{}); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	assets, err := sess.Store.Queries().ListAssets(ctx)
+	if err != nil || len(assets) != 1 {
+		t.Fatalf("ListAssets: got %d err=%v", len(assets), err)
+	}
+
+	handler := newThumbHandler(mgr, nil, nil)
+
+	rec := httptest.NewRecorder()
+	httpDone := make(chan struct{})
+	go func() {
+		defer close(httpDone)
+		url := "/thumbs/" + sess.Meta.UUID + "/" + assets[0].Uuid + "/1/grid"
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, url, nil))
+	}()
+
+	select {
+	case <-backend.started:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for thumb decode to start")
+	}
+
+	if err := sess.RemoveRoot(ctx, root.ID); err != nil {
+		t.Fatalf("RemoveRoot: %v", err)
+	}
+	if err := sess.WaitIdle(ctx); err != nil {
+		t.Fatalf("WaitIdle: %v", err)
+	}
+
+	select {
+	case <-httpDone:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for HTTP handler to return")
+	}
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 after RemoveRoot canceled decode, got %d", rec.Code)
+	}
+	backend.mu.Lock()
+	canceled := backend.canceled
+	backend.mu.Unlock()
+	if !canceled {
+		t.Fatal("expected HTTP thumb decode context to be canceled")
+	}
+	entries, err := os.ReadDir(sess.ThumbsDir)
+	if err != nil {
+		t.Fatalf("ReadDir ThumbsDir: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("expected 0 orphan files in ThumbsDir, got %d", len(entries))
 	}
 }

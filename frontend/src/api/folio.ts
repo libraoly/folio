@@ -4,10 +4,38 @@ import type {
   AppStateDTO,
   AssetDTO,
   LibraryDTO,
+  PrewarmProgressDTO,
   RootDTO,
+  ScanProgressDTO,
 } from "../../bindings/folio/cmd/folio/models";
 
-export type { AppStateDTO, AssetDTO, LibraryDTO, RootDTO };
+export type { AppStateDTO, AssetDTO, LibraryDTO, PrewarmProgressDTO, RootDTO, ScanProgressDTO };
+
+export interface RootCountDTO {
+  rootId: number;
+  status: string;
+  onlineCount: number;
+  missingCount: number;
+}
+
+export interface ScanBatchDTO {
+  libraryUuid: string;
+  assets: AssetDTO[] | null;
+  missingIds: number[] | null;
+  scanned: number;
+  total: number;
+  roots: RootCountDTO[] | null;
+  totalOnline: number;
+  totalMissing: number;
+}
+
+export interface PrewarmStateDTO {
+  libraryUuid: string;
+  active: boolean;
+  completed: number;
+  total: number;
+  rootIds: number[] | null;
+}
 
 export interface ScanSummaryDTO {
   libraryUuid: string;
@@ -18,7 +46,7 @@ export interface ScanSummaryDTO {
   updated: number;
   touched: number;
   missing: number;
-  thumbsGenerated: number;
+  canceled: boolean;
   errors: string[] | null;
 }
 
@@ -67,28 +95,41 @@ export async function triggerScan(rootIDs: number[] = []): Promise<void> {
   await FolioBindings.TriggerScan(rootIDs);
 }
 
+export async function prewarmRootThumbs(rootID: number): Promise<void> {
+  await FolioBindings.PrewarmRootThumbs(rootID);
+}
+
+export async function cancelPrewarm(): Promise<void> {
+  await FolioBindings.CancelPrewarm();
+}
+
 export async function purgeThumbCache(): Promise<void> {
   await FolioBindings.PurgeThumbCache();
 }
 
 export function subscribeFolioEvents(handlers: {
   onStateChanged: (libraryUUID?: string) => void;
-  onThumbsUpdated: (libraryUUID?: string) => void;
+  onScanBatch: (batch?: ScanBatchDTO) => void;
   onScanCompleted: (summary?: ScanSummaryDTO) => void;
+  onPrewarmChanged: (state?: PrewarmStateDTO) => void;
 }): () => void {
   const unsubState = Events.On("folio:state-changed", (ev) => {
     handlers.onStateChanged(typeof ev.data === "string" ? ev.data : undefined);
   });
-  const unsubThumbs = Events.On("folio:thumbs-updated", (ev) => {
-    handlers.onThumbsUpdated(typeof ev.data === "string" ? ev.data : undefined);
+  const unsubBatch = Events.On("folio:scan-batch", (ev) => {
+    handlers.onScanBatch((ev.data as ScanBatchDTO | undefined) ?? undefined);
   });
   const unsubScan = Events.On("folio:scan-completed", (ev) => {
     handlers.onScanCompleted((ev.data as ScanSummaryDTO | undefined) ?? undefined);
   });
+  const unsubPrewarm = Events.On("folio:prewarm-changed", (ev) => {
+    handlers.onPrewarmChanged((ev.data as PrewarmStateDTO | undefined) ?? undefined);
+  });
 
   return () => {
     unsubState();
-    unsubThumbs();
+    unsubBatch();
     unsubScan();
+    unsubPrewarm();
   };
 }

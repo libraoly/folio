@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -76,7 +77,7 @@ func TestEncodeThumbHashRoundTrip(t *testing.T) {
 	}
 }
 
-func TestThumbCachePoolLRUAndPurge(t *testing.T) {
+func TestThumbCacheGenerateLRUAndPurge(t *testing.T) {
 	ctx := context.Background()
 	srcDir := t.TempDir()
 	thumbsDir := filepath.Join(t.TempDir(), "thumbs")
@@ -91,69 +92,79 @@ func TestThumbCachePoolLRUAndPurge(t *testing.T) {
 
 	backend := media.NewBackend()
 	cache := media.NewThumbCache(thumbsDir)
-	pool := media.NewThumbPool(backend, cache, 2)
 
-	jobs := []media.ThumbJob{
-		{AssetID: 1, SourcePath: srcA, UUID: "01950000-0000-7000-8000-000000000001", Rev: 1},
-		{AssetID: 2, SourcePath: srcB, UUID: "01950000-0000-7000-8000-000000000002", Rev: 1},
-	}
-	results, err := pool.Generate(ctx, jobs)
+	uuidA := "01950000-0000-7000-8000-000000000001"
+	uuidB := "01950000-0000-7000-8000-000000000002"
+	resA, err := cache.GenerateGridThumb(ctx, backend, srcA, uuidA, 1)
 	if err != nil {
-		t.Fatalf("ThumbPool.Generate: %v", err)
+		t.Fatalf("GenerateGridThumb A: %v", err)
 	}
-	if len(results) != 2 {
-		t.Fatalf("expected 2 results, got %d", len(results))
-	}
-	for _, r := range results {
-		if r.Err != nil {
-			t.Fatalf("job %d failed: %v", r.Job.AssetID, r.Err)
-		}
-		if r.Thumb.Thumbhash == "" {
-			t.Fatalf("job %d missing thumbhash", r.Job.AssetID)
-		}
-		if max(r.Thumb.Width, r.Thumb.Height) != media.GridThumbMaxEdge {
-			t.Fatalf("job %d expected long edge %d, got %dx%d", r.Job.AssetID, media.GridThumbMaxEdge, r.Thumb.Width, r.Thumb.Height)
-		}
-	}
-	if results[0].Thumb.Format != media.FormatJPEG {
-		t.Fatalf("expected opaque source to cache as JPEG, got %s", results[0].Thumb.Format)
-	}
-	if results[1].Thumb.Format != media.FormatPNG {
-		t.Fatalf("expected translucent source to cache as PNG, got %s", results[1].Thumb.Format)
+	resB, err := cache.GenerateGridThumb(ctx, backend, srcB, uuidB, 1)
+	if err != nil {
+		t.Fatalf("GenerateGridThumb B: %v", err)
 	}
 
-	// Make job 1 newer than job 2, then enforce cap so only job 1 survives.
+	for _, r := range []media.ThumbResult{resA, resB} {
+		if r.Thumbhash == "" {
+			t.Fatalf("missing thumbhash on %+v", r)
+		}
+		if max(r.Width, r.Height) != media.GridThumbMaxEdge {
+			t.Fatalf("expected long edge %d, got %dx%d", media.GridThumbMaxEdge, r.Width, r.Height)
+		}
+	}
+	if resA.Format != media.FormatJPEG {
+		t.Fatalf("expected opaque source to cache as JPEG, got %s", resA.Format)
+	}
+	if resB.Format != media.FormatPNG {
+		t.Fatalf("expected translucent source to cache as PNG, got %s", resB.Format)
+	}
+
+	totalSize, err := cache.TotalSize(ctx)
+	if err != nil {
+		t.Fatalf("TotalSize: %v", err)
+	}
+	if totalSize != resA.SizeBytes+resB.SizeBytes {
+		t.Fatalf("expected TotalSize %d, got %d", resA.SizeBytes+resB.SizeBytes, totalSize)
+	}
+
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := cache.EnforceCap(canceledCtx, 0); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled from EnforceCap, got %v", err)
+	}
+
+	// Make A newer than B, then enforce cap so only A survives.
 	oldTime := time.Now().Add(-time.Hour)
-	if err := os.Chtimes(results[1].Thumb.Path, oldTime, oldTime); err != nil {
+	if err := os.Chtimes(resB.Path, oldTime, oldTime); err != nil {
 		t.Fatalf("Chtimes old: %v", err)
 	}
-	if err := cache.Touch(results[0].Thumb.Path); err != nil {
+	if err := cache.Touch(resA.Path); err != nil {
 		t.Fatalf("Touch newer: %v", err)
 	}
 
-	evicted, err := cache.EnforceCap(results[0].Thumb.SizeBytes)
+	evicted, err := cache.EnforceCap(ctx, resA.SizeBytes)
 	if err != nil {
 		t.Fatalf("EnforceCap: %v", err)
 	}
 	if evicted.RemovedFiles != 1 {
 		t.Fatalf("expected 1 evicted file, got %+v", evicted)
 	}
-	if _, err := os.Stat(results[0].Thumb.Path); err != nil {
+	if _, err := os.Stat(resA.Path); err != nil {
 		t.Fatalf("expected newer thumb to remain: %v", err)
 	}
-	if _, err := os.Stat(results[1].Thumb.Path); !os.IsNotExist(err) {
+	if _, err := os.Stat(resB.Path); !os.IsNotExist(err) {
 		t.Fatalf("expected older thumb to be evicted, err=%v", err)
 	}
 
-	if err := cache.InvalidateAsset(jobs[0].UUID); err != nil {
+	if err := cache.InvalidateAsset(uuidA); err != nil {
 		t.Fatalf("InvalidateAsset: %v", err)
 	}
-	if _, err := os.Stat(results[0].Thumb.Path); !os.IsNotExist(err) {
+	if _, err := os.Stat(resA.Path); !os.IsNotExist(err) {
 		t.Fatalf("expected invalidated thumb removed, err=%v", err)
 	}
 
 	// Regenerate and verify Purge removes children while keeping thumbsDir itself.
-	if _, err := cache.GenerateGridThumb(ctx, backend, srcA, jobs[0].UUID, 2); err != nil {
+	if _, err := cache.GenerateGridThumb(ctx, backend, srcA, uuidA, 2); err != nil {
 		t.Fatalf("GenerateGridThumb: %v", err)
 	}
 	if err := cache.Purge(); err != nil {

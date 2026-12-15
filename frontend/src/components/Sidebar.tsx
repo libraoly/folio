@@ -45,6 +45,7 @@ interface SidebarProps {
   onSelectRoot: (rootID: number) => void;
   onAddRoot: () => void;
   onRescanRoot: (rootID: number) => void;
+  onPrewarmRoot: (rootID: number) => void;
   onRelocateRoot: (rootID: number) => void;
   onRemoveRoot: (rootID: number) => Promise<void>;
 }
@@ -58,6 +59,14 @@ export function Sidebar(props: SidebarProps) {
   const drawerStyles = drawer();
 
   const isVisible = () => (props.isCompact ? props.open : !props.collapsed);
+
+  const activeConfirmRoot = () => {
+    const current = confirmRoot();
+    if (!current) {
+      return null;
+    }
+    return props.roots.find((r) => r.id === current.id) ?? current;
+  };
 
   const handleConfirmRemove = async () => {
     const target = confirmRoot();
@@ -73,22 +82,30 @@ export function Sidebar(props: SidebarProps) {
     }
   };
 
-  const renderRootMenuItems = (root: RootDTO) => (
+  const renderRootMenuItems = (root: () => RootDTO) => (
     <>
       <DropdownMenu.Item
         class={menuStyles.item}
-        disabled={props.scanning}
-        onSelect={() => props.onRescanRoot(root.id)}
+        disabled={root().scanning}
+        onSelect={() => props.onRescanRoot(root().id)}
       >
         <RefreshCw size={14} />
         Rescan Folder
       </DropdownMenu.Item>
-      <DropdownMenu.Item class={menuStyles.item} onSelect={() => props.onRelocateRoot(root.id)}>
+      <DropdownMenu.Item
+        class={menuStyles.item}
+        disabled={root().status === "offline" || root().scanning || root().prewarming}
+        onSelect={() => props.onPrewarmRoot(root().id)}
+      >
+        <Images size={14} />
+        Pre-generate Thumbnails
+      </DropdownMenu.Item>
+      <DropdownMenu.Item class={menuStyles.item} onSelect={() => props.onRelocateRoot(root().id)}>
         <HardDrive size={14} />
         Relocate Folder…
       </DropdownMenu.Item>
       <DropdownMenu.Separator class={menuStyles.separator} />
-      <DropdownMenu.Item class={dangerMenuItemClass} onSelect={() => setConfirmRoot(root)}>
+      <DropdownMenu.Item class={dangerMenuItemClass} onSelect={() => setConfirmRoot(root())}>
         <Trash2 size={14} />
         Remove Folder…
       </DropdownMenu.Item>
@@ -296,11 +313,11 @@ export function Sidebar(props: SidebarProps) {
                 <div
                   class={css({ display: "flex", flexDirection: "column", gap: "0.5", minW: "0" })}
                 >
-                  <For each={props.roots}>
+                  <For each={props.roots} keyed={(root) => root.id}>
                     {(root) => {
                       const [menuOpen, setMenuOpen] = createSignal(false);
-                      const isOffline = () => root.status === "offline";
-                      const isActive = () => props.selectedRootId === root.id;
+                      const isOffline = () => root().status === "offline";
+                      const isActive = () => props.selectedRootId === root().id;
                       return (
                         <ContextMenu.Root>
                           <ContextMenu.Trigger
@@ -317,9 +334,9 @@ export function Sidebar(props: SidebarProps) {
                               data-active={isActive() ? "true" : "false"}
                               aria-current={isActive() ? "page" : undefined}
                               data-offline={isOffline() ? "true" : "false"}
-                              title={root.absPath}
+                              title={root().absPath}
                               onClick={() => {
-                                props.onSelectRoot(root.id);
+                                props.onSelectRoot(root().id);
                                 props.onClose();
                               }}
                               class={css({
@@ -349,10 +366,25 @@ export function Sidebar(props: SidebarProps) {
                               })}
                             >
                               <Show
-                                when={isOffline()}
-                                fallback={<Folder size={15} class={css({ flexShrink: 0 })} />}
+                                when={!isOffline() && root().scanning}
+                                fallback={
+                                  <Show
+                                    when={isOffline()}
+                                    fallback={<Folder size={15} class={css({ flexShrink: 0 })} />}
+                                  >
+                                    <HardDrive size={15} class={css({ flexShrink: 0 })} />
+                                  </Show>
+                                }
                               >
-                                <HardDrive size={15} class={css({ flexShrink: 0 })} />
+                                <RefreshCw
+                                  size={15}
+                                  aria-label={`Scanning ${root().label}`}
+                                  class={css({
+                                    flexShrink: 0,
+                                    animation: "spin",
+                                    _motionReduce: { animation: "none" },
+                                  })}
+                                />
                               </Show>
                               <span
                                 class={css({
@@ -362,7 +394,7 @@ export function Sidebar(props: SidebarProps) {
                                   minW: "0",
                                 })}
                               >
-                                {middleTruncate(root.label || root.absPath, 18)}
+                                {middleTruncate(root().label || root().absPath, 18)}
                               </span>
                             </button>
 
@@ -387,7 +419,7 @@ export function Sidebar(props: SidebarProps) {
                                   Offline
                                 </span>
                               </Show>
-                              <Show when={root.missingCount > 0}>
+                              <Show when={root().missingCount > 0}>
                                 <span
                                   class={css({
                                     px: "1",
@@ -397,9 +429,9 @@ export function Sidebar(props: SidebarProps) {
                                     textStyle: "badge",
                                     fontVariantNumeric: "tabular-nums",
                                   })}
-                                  title={`${root.missingCount} missing photos in this folder`}
+                                  title={`${root().missingCount} missing photos in this folder`}
                                 >
-                                  {root.missingCount}
+                                  {root().missingCount}
                                 </span>
                               </Show>
 
@@ -435,7 +467,7 @@ export function Sidebar(props: SidebarProps) {
                                     },
                                   })}
                                 >
-                                  {root.onlineCount}
+                                  {root().onlineCount}
                                 </span>
 
                                 <span
@@ -467,7 +499,7 @@ export function Sidebar(props: SidebarProps) {
                                 >
                                   <DropdownMenu.Root open={menuOpen()} onOpenChange={setMenuOpen}>
                                     <DropdownMenu.Trigger
-                                      aria-label={`Actions for ${root.label}`}
+                                      aria-label={`Actions for ${root().label}`}
                                       class={button({ variant: "ghost", size: "iconXs" })}
                                     >
                                       <Ellipsis size={13} />
@@ -589,13 +621,13 @@ export function Sidebar(props: SidebarProps) {
                     <DropdownMenu.GroupLabel class={menuStyles.groupLabel}>
                       Libraries
                     </DropdownMenu.GroupLabel>
-                    <For each={props.libraries}>
+                    <For each={props.libraries} keyed={(lib) => lib.dir}>
                       {(lib) => (
                         <DropdownMenu.Item
                           class={menuStyles.item}
                           onSelect={() => {
-                            if (!lib.active) {
-                              props.onSwitchLibrary(lib.dir);
+                            if (!lib().active) {
+                              props.onSwitchLibrary(lib().dir);
                             }
                           }}
                         >
@@ -607,11 +639,11 @@ export function Sidebar(props: SidebarProps) {
                               textOverflow: "ellipsis",
                               whiteSpace: "nowrap",
                             })}
-                            title={lib.dir}
+                            title={lib().dir}
                           >
-                            {lib.name}
+                            {lib().name}
                           </span>
-                          <Show when={lib.active}>
+                          <Show when={lib().active}>
                             <span class={css({ color: "accent.default", flexShrink: 0 })}>
                               <Check size={14} />
                             </span>
@@ -661,8 +693,11 @@ export function Sidebar(props: SidebarProps) {
                 Remove Folder from Library?
               </AlertDialog.Title>
               <AlertDialog.Description class={dialogStyles.description}>
-                Removing “{confirmRoot()?.label}” deletes its catalog records, ratings, tags, and
-                collection entries from Folio. Your original files on disk remain untouched.
+                <Show when={activeConfirmRoot()?.scanning || activeConfirmRoot()?.prewarming}>
+                  {"Active indexing for this folder will be canceled. "}
+                </Show>
+                Removing “{activeConfirmRoot()?.label}” deletes its catalog records, ratings, tags,
+                and collection entries from Folio. Your original files on disk remain untouched.
               </AlertDialog.Description>
               <p
                 class={css({
@@ -677,9 +712,9 @@ export function Sidebar(props: SidebarProps) {
                   textOverflow: "ellipsis",
                   whiteSpace: "nowrap",
                 })}
-                title={confirmRoot()?.absPath}
+                title={activeConfirmRoot()?.absPath}
               >
-                {confirmRoot()?.absPath}
+                {activeConfirmRoot()?.absPath}
               </p>
 
               <div class={dialogStyles.footer}>

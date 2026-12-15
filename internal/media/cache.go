@@ -83,8 +83,14 @@ func (c *ThumbCache) variantPath(uuid string, rev int64, variant string, hasAlph
 // GenerateGridThumb decodes sourcePath to at most 800px sRGB, encodes a native
 // JPEG (or PNG when source has transparency), writes atomically, and computes ThumbHash.
 func (c *ThumbCache) GenerateGridThumb(ctx context.Context, backend Backend, sourcePath, uuid string, rev int64) (ThumbResult, error) {
+	if err := ctx.Err(); err != nil {
+		return ThumbResult{}, err
+	}
 	decoded, err := backend.Decode(ctx, sourcePath, DecodeOptions{MaxEdge: GridThumbMaxEdge})
 	if err != nil {
+		return ThumbResult{}, err
+	}
+	if err := ctx.Err(); err != nil {
 		return ThumbResult{}, err
 	}
 	if decoded.Image == nil {
@@ -101,6 +107,9 @@ func (c *ThumbCache) GenerateGridThumb(ctx context.Context, backend Backend, sou
 		Quality: GridThumbJPEGQuality,
 	})
 	if err != nil {
+		return ThumbResult{}, err
+	}
+	if err := ctx.Err(); err != nil {
 		return ThumbResult{}, err
 	}
 
@@ -125,19 +134,16 @@ func (c *ThumbCache) Touch(path string) error {
 	return os.Chtimes(path, now, now)
 }
 
-// EnforceCap evicts oldest cached thumbnails by modification time until total
-// cache size is at or below maxBytes.
-func (c *ThumbCache) EnforceCap(maxBytes int64) (EvictReport, error) {
-	type entry struct {
-		path    string
-		size    int64
-		modTime time.Time
+// TotalSize returns the total bytes currently stored in the thumbnail cache.
+func (c *ThumbCache) TotalSize(ctx context.Context) (int64, error) {
+	if ctx == nil {
+		ctx = context.Background()
 	}
-
-	var entries []entry
 	var total int64
-
 	err := filepath.WalkDir(c.dir, func(p string, d fs.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if walkErr != nil {
 			if errors.Is(walkErr, os.ErrNotExist) && p == c.dir {
 				return nil
@@ -149,6 +155,57 @@ func (c *ThumbCache) EnforceCap(maxBytes int64) (EvictReport, error) {
 		}
 		info, err := d.Info()
 		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		total += info.Size()
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("walk thumbs cache size: %w", err)
+	}
+	return total, nil
+}
+
+// EnforceCap evicts oldest cached thumbnails by modification time until total
+// cache size is at or below maxBytes.
+func (c *ThumbCache) EnforceCap(ctx context.Context, maxBytes int64) (EvictReport, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return EvictReport{}, err
+	}
+
+	type entry struct {
+		path    string
+		size    int64
+		modTime time.Time
+	}
+
+	var entries []entry
+	var total int64
+
+	err := filepath.WalkDir(c.dir, func(p string, d fs.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if walkErr != nil {
+			if errors.Is(walkErr, os.ErrNotExist) && p == c.dir {
+				return nil
+			}
+			return walkErr
+		}
+		if d.IsDir() || strings.HasPrefix(d.Name(), ".tmp-") {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
 			return err
 		}
 		entries = append(entries, entry{
@@ -176,6 +233,9 @@ func (c *ThumbCache) EnforceCap(maxBytes int64) (EvictReport, error) {
 	})
 
 	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return report, err
+		}
 		if total <= maxBytes {
 			break
 		}

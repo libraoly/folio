@@ -8,27 +8,22 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"folio/internal/library"
-	"folio/internal/media"
 	"folio/internal/store/sqlcgen"
 
 	"github.com/google/uuid"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-const (
-	defaultThumbCapBytes int64 = 2 << 30 // 2 GiB local thumbnail cache cap
-	thumbBatchSize             = 24
-	shutdownWaitTimeout        = 10 * time.Second
-)
+const shutdownWaitTimeout = 10 * time.Second
 
 const (
-	eventStateChanged  = "folio:state-changed"
-	eventThumbsUpdated = "folio:thumbs-updated"
-	eventScanCompleted = "folio:scan-completed"
+	eventStateChanged   = "folio:state-changed"
+	eventScanBatch      = "folio:scan-batch"
+	eventScanCompleted  = "folio:scan-completed"
+	eventPrewarmChanged = "folio:prewarm-changed"
 )
 
 // LibraryDTO describes a registered library shown in the library switcher.
@@ -49,17 +44,64 @@ type RootDTO struct {
 	OnlineCount  int64  `json:"onlineCount"`
 	MissingCount int64  `json:"missingCount"`
 	LastScanAt   int64  `json:"lastScanAt"`
+	Scanning     bool   `json:"scanning"`
+	Prewarming   bool   `json:"prewarming"`
+}
+
+// ScanProgressDTO describes active catalog scanning progress.
+type ScanProgressDTO struct {
+	Active  bool `json:"active"`
+	Scanned int  `json:"scanned"`
+	Total   int  `json:"total"`
+}
+
+// PrewarmProgressDTO describes background thumbnail prewarming progress.
+type PrewarmProgressDTO struct {
+	Active    bool `json:"active"`
+	Completed int  `json:"completed"`
+	Total     int  `json:"total"`
 }
 
 // AppStateDTO captures active library state, registered folders, and warnings.
 type AppStateDTO struct {
-	ActiveLibrary LibraryDTO   `json:"activeLibrary"`
-	Libraries     []LibraryDTO `json:"libraries"`
-	Roots         []RootDTO    `json:"roots"`
-	TotalOnline   int64        `json:"totalOnline"`
-	TotalMissing  int64        `json:"totalMissing"`
-	Warnings      []string     `json:"warnings"`
-	Scanning      bool         `json:"scanning"`
+	ActiveLibrary LibraryDTO         `json:"activeLibrary"`
+	Libraries     []LibraryDTO       `json:"libraries"`
+	Roots         []RootDTO          `json:"roots"`
+	TotalOnline   int64              `json:"totalOnline"`
+	TotalMissing  int64              `json:"totalMissing"`
+	Warnings      []string           `json:"warnings"`
+	Scanning      bool               `json:"scanning"`
+	ScanProgress  ScanProgressDTO    `json:"scanProgress"`
+	Prewarm       PrewarmProgressDTO `json:"prewarm"`
+}
+
+// RootCountDTO carries updated counts for a folder after a streaming scan commit.
+type RootCountDTO struct {
+	RootID       int64  `json:"rootId"`
+	Status       string `json:"status"`
+	OnlineCount  int64  `json:"onlineCount"`
+	MissingCount int64  `json:"missingCount"`
+}
+
+// ScanBatchDTO carries an incremental batch committed during streaming scan.
+type ScanBatchDTO struct {
+	LibraryUUID  string         `json:"libraryUuid"`
+	Assets       []AssetDTO     `json:"assets"`
+	MissingIDs   []int64        `json:"missingIds"`
+	Scanned      int            `json:"scanned"`
+	Total        int            `json:"total"`
+	Roots        []RootCountDTO `json:"roots"`
+	TotalOnline  int64          `json:"totalOnline"`
+	TotalMissing int64          `json:"totalMissing"`
+}
+
+// PrewarmStateDTO describes active low-priority background thumbnail prewarming.
+type PrewarmStateDTO struct {
+	LibraryUUID string  `json:"libraryUuid"`
+	Active      bool    `json:"active"`
+	Completed   int     `json:"completed"`
+	Total       int     `json:"total"`
+	RootIDs     []int64 `json:"rootIds"`
 }
 
 // AssetDTO represents an indexed photo row rendered in the browse grid.
@@ -81,39 +123,97 @@ type AssetDTO struct {
 	ThumbURL   string `json:"thumbUrl"`
 }
 
-// ScanSummaryDTO summarizes a completed scan and thumbnail generation pass.
+// ScanSummaryDTO summarizes a completed or canceled catalog scan pass.
 type ScanSummaryDTO struct {
-	LibraryUUID     string   `json:"libraryUuid"`
-	OnlineRoots     int      `json:"onlineRoots"`
-	OfflineRoots    int      `json:"offlineRoots"`
-	NewAssets       int      `json:"newAssets"`
-	Relinked        int      `json:"relinked"`
-	Updated         int      `json:"updated"`
-	Touched         int      `json:"touched"`
-	Missing         int      `json:"missing"`
-	ThumbsGenerated int      `json:"thumbsGenerated"`
-	Errors          []string `json:"errors"`
+	LibraryUUID  string   `json:"libraryUuid"`
+	OnlineRoots  int      `json:"onlineRoots"`
+	OfflineRoots int      `json:"offlineRoots"`
+	NewAssets    int      `json:"newAssets"`
+	Relinked     int      `json:"relinked"`
+	Updated      int      `json:"updated"`
+	Touched      int      `json:"touched"`
+	Missing      int      `json:"missing"`
+	Canceled     bool     `json:"canceled"`
+	Errors       []string `json:"errors"`
 }
 
 // FolioService exposes library management, folder roots, scanning, and asset browsing to the UI.
 type FolioService struct {
-	mgr           *library.Manager
-	backend       media.Backend
-	app           *application.App
-	runCtx        context.Context
-	thumbCapBytes int64
-
-	scanMu   sync.Mutex
-	scanning map[string]bool
+	mgr    *library.Manager
+	app    *application.App
+	runCtx context.Context
 }
 
-// NewFolioService constructs a desktop service wired to mgr and backend.
-func NewFolioService(mgr *library.Manager, backend media.Backend) *FolioService {
-	return &FolioService{
-		mgr:           mgr,
-		backend:       backend,
-		thumbCapBytes: defaultThumbCapBytes,
-		scanning:      make(map[string]bool),
+// NewFolioService constructs a desktop service wired to mgr.
+func NewFolioService(mgr *library.Manager) *FolioService {
+	s := &FolioService{mgr: mgr}
+	if mgr != nil {
+		mgr.SetSessionHooks(library.SessionHooks{
+			OnStateChanged: func(libraryUUID string) {
+				s.emitEvent(eventStateChanged, libraryUUID)
+			},
+			OnScanBatch: func(batch library.ScanBatchEvent) {
+				s.emitEvent(eventScanBatch, toScanBatchDTO(batch))
+			},
+			OnScanCompleted: func(summary library.ScanSummary) {
+				s.emitEvent(eventScanCompleted, toScanSummaryDTO(summary))
+			},
+			OnPrewarmChanged: func(st library.ThumbPrewarmState) {
+				s.emitEvent(eventPrewarmChanged, toPrewarmStateDTO(st))
+			},
+		})
+	}
+	return s
+}
+
+func toScanBatchDTO(batch library.ScanBatchEvent) ScanBatchDTO {
+	assets := make([]AssetDTO, 0, len(batch.Assets))
+	for _, a := range batch.Assets {
+		assets = append(assets, assetToDTO(batch.LibraryUUID, a))
+	}
+	roots := make([]RootCountDTO, 0, len(batch.Roots))
+	for _, r := range batch.Roots {
+		roots = append(roots, RootCountDTO{
+			RootID:       r.RootID,
+			Status:       r.Status,
+			OnlineCount:  r.OnlineCount,
+			MissingCount: r.MissingCount,
+		})
+	}
+	return ScanBatchDTO{
+		LibraryUUID:  batch.LibraryUUID,
+		Assets:       assets,
+		MissingIDs:   batch.MissingIDs,
+		Scanned:      batch.Scanned,
+		Total:        batch.Total,
+		Roots:        roots,
+		TotalOnline:  batch.TotalOnline,
+		TotalMissing: batch.TotalMissing,
+	}
+}
+
+func toPrewarmStateDTO(st library.ThumbPrewarmState) PrewarmStateDTO {
+	return PrewarmStateDTO{
+		LibraryUUID: st.LibraryUUID,
+		Active:      st.Active,
+		Completed:   st.Completed,
+		Total:       st.Total,
+		RootIDs:     st.RootIDs,
+	}
+}
+
+func toScanSummaryDTO(summary library.ScanSummary) ScanSummaryDTO {
+	return ScanSummaryDTO{
+		LibraryUUID:  summary.LibraryUUID,
+		OnlineRoots:  summary.OnlineRoots,
+		OfflineRoots: summary.OfflineRoots,
+		NewAssets:    summary.NewAssets,
+		Relinked:     summary.Relinked,
+		Updated:      summary.Updated,
+		Touched:      summary.Touched,
+		Missing:      summary.Missing,
+		Canceled:     summary.Canceled,
+		Errors:       summary.Errors,
 	}
 }
 
@@ -193,8 +293,13 @@ func (s *FolioService) GetAppState() (AppStateDTO, error) {
 		}
 	}
 
+	scanState := sess.ScanState()
+	prewarmState := sess.PrewarmState()
+
 	roots := make([]RootDTO, 0, len(rootRows))
 	for _, row := range rootRows {
+		isScanning := scanState.Active && (scanState.All || slices.Contains(scanState.RootIDs, row.ID))
+		isPrewarming := prewarmState.Active && slices.Contains(prewarmState.RootIDs, row.ID)
 		roots = append(roots, RootDTO{
 			ID:           row.ID,
 			AbsPath:      row.AbsPath,
@@ -203,14 +308,12 @@ func (s *FolioService) GetAppState() (AppStateDTO, error) {
 			OnlineCount:  row.OnlineCount,
 			MissingCount: row.MissingCount,
 			LastScanAt:   row.LastScanAt.Int64,
+			Scanning:     isScanning,
+			Prewarming:   isPrewarming,
 		})
 	}
 
 	warnings := mergeWarnings(s.mgr.AppWarnings(), sess.Warnings)
-
-	s.scanMu.Lock()
-	isScanning := s.scanning[sess.Meta.UUID]
-	s.scanMu.Unlock()
 
 	return AppStateDTO{
 		ActiveLibrary: activeLib,
@@ -219,7 +322,17 @@ func (s *FolioService) GetAppState() (AppStateDTO, error) {
 		TotalOnline:   totalOnline,
 		TotalMissing:  totalMissing,
 		Warnings:      warnings,
-		Scanning:      isScanning,
+		Scanning:      scanState.Active,
+		ScanProgress: ScanProgressDTO{
+			Active:  scanState.Active,
+			Scanned: scanState.Scanned,
+			Total:   scanState.Total,
+		},
+		Prewarm: PrewarmProgressDTO{
+			Active:    prewarmState.Active,
+			Completed: prewarmState.Completed,
+			Total:     prewarmState.Total,
+		},
 	}, nil
 }
 
@@ -249,25 +362,29 @@ func (s *FolioService) ListAssets(rootID int64) ([]AssetDTO, error) {
 
 	out := make([]AssetDTO, 0, len(rows))
 	for _, a := range rows {
-		out = append(out, AssetDTO{
-			ID:         a.ID,
-			UUID:       a.Uuid,
-			Rev:        a.Rev,
-			RootID:     a.RootID,
-			RelPath:    a.RelPath,
-			Filename:   a.Filename,
-			Status:     a.Status,
-			Format:     a.Format,
-			Width:      a.Width,
-			Height:     a.Height,
-			Thumbhash:  a.Thumbhash,
-			Rating:     a.Rating,
-			PickStatus: a.PickStatus,
-			CapturedAt: a.CapturedAt.Int64,
-			ThumbURL:   fmt.Sprintf("/thumbs/%s/%s/%d/grid", sess.Meta.UUID, a.Uuid, a.Rev),
-		})
+		out = append(out, assetToDTO(sess.Meta.UUID, a))
 	}
 	return out, nil
+}
+
+func assetToDTO(libUUID string, a sqlcgen.Asset) AssetDTO {
+	return AssetDTO{
+		ID:         a.ID,
+		UUID:       a.Uuid,
+		Rev:        a.Rev,
+		RootID:     a.RootID,
+		RelPath:    a.RelPath,
+		Filename:   a.Filename,
+		Status:     a.Status,
+		Format:     a.Format,
+		Width:      a.Width,
+		Height:     a.Height,
+		Thumbhash:  a.Thumbhash,
+		Rating:     a.Rating,
+		PickStatus: a.PickStatus,
+		CapturedAt: a.CapturedAt.Int64,
+		ThumbURL:   fmt.Sprintf("/thumbs/%s/%s/%d/grid", libUUID, a.Uuid, a.Rev),
+	}
 }
 
 // SwitchLibrary switches the active UI session to the library at dir.
@@ -344,7 +461,7 @@ func (s *FolioService) AddRootDialog() (AppStateDTO, error) {
 	}
 	s.emitEvent(eventStateChanged, sess.Meta.UUID)
 
-	if err := s.startScan(sess, []int64{root.ID}); err != nil {
+	if err := sess.EnqueueScan([]int64{root.ID}); err != nil {
 		return AppStateDTO{}, err
 	}
 	return s.GetAppState()
@@ -370,13 +487,14 @@ func (s *FolioService) RelocateRootDialog(rootID int64) (AppStateDTO, error) {
 	}
 	s.emitEvent(eventStateChanged, sess.Meta.UUID)
 
-	if err := s.startScan(sess, []int64{rootID}); err != nil {
+	if err := sess.EnqueueScan([]int64{rootID}); err != nil {
 		return AppStateDTO{}, err
 	}
 	return s.GetAppState()
 }
 
-// RemoveRoot deletes rootID and its catalog entries from SQLite without touching files on disk.
+// RemoveRoot cancels any active scanning and thumbnail generation covering rootID
+// and deletes rootID and its catalog entries from SQLite without touching files on disk.
 func (s *FolioService) RemoveRoot(rootID int64) (AppStateDTO, error) {
 	sess := s.mgr.ActiveSession()
 	if sess == nil {
@@ -389,13 +507,33 @@ func (s *FolioService) RemoveRoot(rootID int64) (AppStateDTO, error) {
 	return s.GetAppState()
 }
 
-// TriggerScan starts an asynchronous scan and thumbnail pass for rootIDs (or all roots when empty).
+// TriggerScan starts an asynchronous catalog scan for rootIDs (or all roots when empty).
 func (s *FolioService) TriggerScan(rootIDs []int64) error {
 	sess := s.mgr.ActiveSession()
 	if sess == nil {
 		return errors.New("no active library session")
 	}
-	return s.startScan(sess, rootIDs)
+	return sess.EnqueueScan(rootIDs)
+}
+
+// PrewarmRootThumbs queues low-priority background thumbnail generation for all
+// online photos in rootID.
+func (s *FolioService) PrewarmRootThumbs(rootID int64) error {
+	sess := s.mgr.ActiveSession()
+	if sess == nil {
+		return errors.New("no active library session")
+	}
+	return sess.PrewarmRootThumbs(s.opCtx(), rootID)
+}
+
+// CancelPrewarm cancels pending low-priority background thumbnail generation.
+func (s *FolioService) CancelPrewarm() error {
+	sess := s.mgr.ActiveSession()
+	if sess == nil {
+		return errors.New("no active library session")
+	}
+	sess.CancelPrewarm()
+	return nil
 }
 
 // PurgeThumbCache deletes cached thumbnails for the active library while preserving Time Machine exclusions.
@@ -404,181 +542,11 @@ func (s *FolioService) PurgeThumbCache() error {
 	if sess == nil {
 		return errors.New("no active library session")
 	}
-	if err := sess.AcquireJob(); err != nil {
-		return err
-	}
-	defer sess.ReleaseJob()
-
-	if err := media.NewThumbCache(sess.ThumbsDir).Purge(); err != nil {
+	if err := sess.PurgeThumbCache(s.opCtx()); err != nil {
 		return err
 	}
 	s.emitEvent(eventStateChanged, sess.Meta.UUID)
 	return nil
-}
-
-func (s *FolioService) startScan(sess *library.Session, rootIDs []int64) error {
-	s.scanMu.Lock()
-	if s.scanning[sess.Meta.UUID] {
-		s.scanMu.Unlock()
-		return nil
-	}
-	if err := sess.AcquireJob(); err != nil {
-		s.scanMu.Unlock()
-		return err
-	}
-	s.scanning[sess.Meta.UUID] = true
-	s.scanMu.Unlock()
-
-	copiedIDs := slices.Clone(rootIDs)
-	s.emitEvent(eventStateChanged, sess.Meta.UUID)
-
-	go func() {
-		defer func() {
-			s.scanMu.Lock()
-			delete(s.scanning, sess.Meta.UUID)
-			s.scanMu.Unlock()
-			sess.ReleaseJob()
-			s.emitEvent(eventStateChanged, sess.Meta.UUID)
-		}()
-
-		summary, err := s.runScanSync(s.opCtx(), sess, copiedIDs)
-		if err != nil {
-			summary.LibraryUUID = sess.Meta.UUID
-			summary.Errors = append(summary.Errors, err.Error())
-		}
-		s.emitEvent(eventScanCompleted, summary)
-	}()
-
-	return nil
-}
-
-func (s *FolioService) runScanSync(ctx context.Context, sess *library.Session, rootIDs []int64) (ScanSummaryDTO, error) {
-	report, err := sess.Scan(ctx, library.NewMediaProber(s.backend), library.ScanOptions{RootIDs: rootIDs})
-	if err != nil {
-		return ScanSummaryDTO{LibraryUUID: sess.Meta.UUID}, err
-	}
-	s.emitEvent(eventStateChanged, sess.Meta.UUID)
-
-	cache := media.NewThumbCache(sess.ThumbsDir)
-	for _, updatedUUID := range report.UpdatedUUIDs {
-		if invErr := cache.InvalidateAsset(updatedUUID); invErr != nil {
-			report.Errors = append(report.Errors, fmt.Sprintf("invalidate thumb %s: %v", updatedUUID, invErr))
-		}
-	}
-
-	rows, err := sess.Store.Queries().ListOnlineAssetsWithRootPath(ctx)
-	if err != nil {
-		return ScanSummaryDTO{LibraryUUID: sess.Meta.UUID}, fmt.Errorf("list thumb candidates: %w", err)
-	}
-
-	var scopeSet map[int64]struct{}
-	if len(rootIDs) > 0 {
-		scopeSet = make(map[int64]struct{}, len(rootIDs))
-		for _, id := range rootIDs {
-			scopeSet[id] = struct{}{}
-		}
-	}
-
-	jobs := make([]media.ThumbJob, 0, len(rows))
-	for _, row := range rows {
-		if scopeSet != nil {
-			if _, ok := scopeSet[row.RootID]; !ok {
-				continue
-			}
-		}
-		relNative := filepath.FromSlash(row.RelPath)
-		if !filepath.IsLocal(relNative) || relNative == "." {
-			continue
-		}
-		if row.Thumbhash != "" && hasCachedGridThumb(cache, row.Uuid, row.Rev) {
-			continue
-		}
-		jobs = append(jobs, media.ThumbJob{
-			AssetID:    row.ID,
-			SourcePath: filepath.Join(row.RootAbsPath, relNative),
-			UUID:       row.Uuid,
-			Rev:        row.Rev,
-		})
-	}
-
-	pool := media.NewThumbPool(s.backend, cache, 0)
-	generated := 0
-	for start := 0; start < len(jobs); start += thumbBatchSize {
-		if ctx.Err() != nil {
-			break
-		}
-		end := min(start+thumbBatchSize, len(jobs))
-		results, genErr := pool.Generate(ctx, jobs[start:end])
-		if genErr != nil {
-			report.Errors = append(report.Errors, genErr.Error())
-		}
-
-		now := time.Now().UnixNano()
-		type hashUpdate struct {
-			id   int64
-			hash string
-		}
-		var hashUpdates []hashUpdate
-		for _, res := range results {
-			if res.Err != nil {
-				report.Errors = append(report.Errors, fmt.Sprintf("thumb %s: %v", res.Job.UUID, res.Err))
-				continue
-			}
-			generated++
-			if res.Thumb.Thumbhash != "" {
-				hashUpdates = append(hashUpdates, hashUpdate{id: res.Job.AssetID, hash: res.Thumb.Thumbhash})
-			}
-		}
-
-		if len(hashUpdates) > 0 {
-			if txErr := sess.Store.WithWriteTx(ctx, func(txCtx context.Context, q *sqlcgen.Queries) error {
-				for _, u := range hashUpdates {
-					if err := q.UpdateAssetThumbhash(txCtx, sqlcgen.UpdateAssetThumbhashParams{
-						Thumbhash: u.hash,
-						UpdatedAt: now,
-						ID:        u.id,
-					}); err != nil {
-						return err
-					}
-				}
-				return nil
-			}); txErr != nil {
-				report.Errors = append(report.Errors, fmt.Sprintf("persist thumbhashes: %v", txErr))
-			} else {
-				s.emitEvent(eventThumbsUpdated, sess.Meta.UUID)
-			}
-		}
-	}
-
-	if _, capErr := cache.EnforceCap(s.thumbCapBytes); capErr != nil {
-		report.Errors = append(report.Errors, fmt.Sprintf("enforce thumb cap: %v", capErr))
-	}
-
-	return ScanSummaryDTO{
-		LibraryUUID:     sess.Meta.UUID,
-		OnlineRoots:     report.OnlineRoots,
-		OfflineRoots:    report.OfflineRoots,
-		NewAssets:       report.NewAssets,
-		Relinked:        report.Relinked,
-		Updated:         report.Updated,
-		Touched:         report.Touched,
-		Missing:         report.Missing,
-		ThumbsGenerated: generated,
-		Errors:          report.Errors,
-	}, nil
-}
-
-func hasCachedGridThumb(cache *media.ThumbCache, uuid string, rev int64) bool {
-	for _, alpha := range []bool{false, true} {
-		p, _, err := cache.GridPath(uuid, rev, alpha)
-		if err != nil {
-			continue
-		}
-		if info, err := os.Stat(p); err == nil && !info.IsDir() {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *FolioService) pickDirectory(title string) (string, error) {

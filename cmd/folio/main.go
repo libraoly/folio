@@ -30,13 +30,13 @@ func run() error {
 	}
 
 	ctx := context.Background()
-	mgr, err := library.NewManager(ctx, appDir)
+	backend := media.NewBackend()
+	mgr, err := library.NewManager(ctx, appDir, library.WithMediaBackend(backend))
 	if err != nil {
 		return err
 	}
 
-	backend := media.NewBackend()
-	svc := NewFolioService(mgr, backend)
+	svc := NewFolioService(mgr)
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 	app := application.New(application.Options{
@@ -47,7 +47,7 @@ func run() error {
 		},
 		Assets: application.AssetOptions{
 			Handler:    application.AssetFileServerFS(frontend.FS()),
-			Middleware: newThumbMiddleware(mgr, backend, logger),
+			Middleware: newThumbMiddleware(mgr, logger),
 		},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,

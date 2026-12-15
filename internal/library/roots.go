@@ -19,6 +19,14 @@ var ErrOverlappingRoot = errors.New("root path overlaps with an existing root")
 // AddRoot registers a watched photo folder after validating it exists and does
 // not overlap any existing root in the library.
 func (s *Session) AddRoot(ctx context.Context, absPath string, label string) (sqlcgen.Root, error) {
+	s.rootOpMu.Lock()
+	defer s.rootOpMu.Unlock()
+
+	if err := s.AcquireJob(); err != nil {
+		return sqlcgen.Root{}, err
+	}
+	defer s.ReleaseJob()
+
 	canonPath, err := canonicalExistingDir(absPath)
 	if err != nil {
 		return sqlcgen.Root{}, err
@@ -55,14 +63,44 @@ func (s *Session) AddRoot(ctx context.Context, absPath string, label string) (sq
 }
 
 // RelocateRoot updates a root's abs_path (for example when an external drive
-// remounts) while preserving all assets and curation metadata.
+// remounts) while preserving all assets and curation metadata. Any active scan
+// work covering rootID is excluded and in-flight media decodes for the old path
+// are invalidated before updating the root path.
 func (s *Session) RelocateRoot(ctx context.Context, rootID int64, newAbsPath string) (sqlcgen.Root, error) {
+	s.rootOpMu.Lock()
+	defer s.rootOpMu.Unlock()
+
+	if err := s.AcquireJob(); err != nil {
+		return sqlcgen.Root{}, err
+	}
+	defer s.ReleaseJob()
+
 	canonPath, err := canonicalExistingDir(newAbsPath)
 	if err != nil {
 		return sqlcgen.Root{}, err
 	}
 
+	if _, err := s.Store.Queries().GetRoot(ctx, rootID); err != nil {
+		return sqlcgen.Root{}, fmt.Errorf("get root %d: %w", rootID, err)
+	}
+	existing, err := s.Store.Queries().ListRoots(ctx)
+	if err != nil {
+		return sqlcgen.Root{}, fmt.Errorf("list roots: %w", err)
+	}
+	for _, r := range existing {
+		if r.ID == rootID {
+			continue
+		}
+		if pathsOverlap(r.AbsPath, canonPath) {
+			return sqlcgen.Root{}, fmt.Errorf("%w: %s conflicts with %s", ErrOverlappingRoot, canonPath, r.AbsPath)
+		}
+	}
+
+	s.scans.excludeRoot(rootID)
+	s.media.invalidateRoot(rootID)
+
 	var updated sqlcgen.Root
+	s.scanCommitMu.Lock()
 	err = s.Store.WithWriteTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
 		if _, err := q.GetRoot(ctx, rootID); err != nil {
 			return fmt.Errorf("get root %d: %w", rootID, err)
@@ -90,18 +128,61 @@ func (s *Session) RelocateRoot(ctx context.Context, rootID int64, newAbsPath str
 		}
 		return nil
 	})
-	return updated, err
+	s.scanCommitMu.Unlock()
+	if err != nil {
+		return sqlcgen.Root{}, err
+	}
+	return updated, nil
 }
 
-// RemoveRoot deletes a root and cascades to its indexed assets, tag links, and
-// collection items without touching original files on disk.
+// RemoveRoot dynamically excludes rootID from active scans, invalidates its
+// MediaScheduler generation, deletes the root and its catalog entries from
+// SQLite, and schedules asynchronous thumbnail cleanup after any in-flight
+// decode drains. Original files on disk remain untouched.
 func (s *Session) RemoveRoot(ctx context.Context, rootID int64) error {
-	return s.Store.WithWriteTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
-		if _, err := q.GetRoot(ctx, rootID); err != nil {
-			return fmt.Errorf("get root %d: %w", rootID, err)
+	s.rootOpMu.Lock()
+	defer s.rootOpMu.Unlock()
+
+	if err := s.AcquireJob(); err != nil {
+		return err
+	}
+	defer s.ReleaseJob()
+
+	s.scans.excludeRoot(rootID)
+	waitDrained := s.media.invalidateRoot(rootID)
+
+	var uuids []string
+	var remainingRoots []sqlcgen.Root
+	s.scanCommitMu.Lock()
+	err := s.Store.WithWriteTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
+		if _, getErr := q.GetRoot(ctx, rootID); getErr != nil {
+			return fmt.Errorf("get root %d: %w", rootID, getErr)
 		}
-		return q.DeleteRoot(ctx, rootID)
+		var listErr error
+		uuids, listErr = q.ListAssetUUIDsByRoot(ctx, rootID)
+		if listErr != nil {
+			return fmt.Errorf("list asset uuids for root %d: %w", rootID, listErr)
+		}
+		if delErr := q.DeleteRoot(ctx, rootID); delErr != nil {
+			return delErr
+		}
+		var remErr error
+		remainingRoots, remErr = q.ListRoots(ctx)
+		if remErr != nil {
+			return fmt.Errorf("list remaining roots: %w", remErr)
+		}
+		return nil
 	})
+	s.scanCommitMu.Unlock()
+	if err != nil {
+		return err
+	}
+
+	if len(remainingRoots) == 0 {
+		s.scans.clearAllPending()
+	}
+	s.media.scheduleOrphanCleanup(waitDrained, uuids)
+	return nil
 }
 
 // ListRoots returns all registered roots for this library.

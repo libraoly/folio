@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { LibraryDTO, RootDTO } from "../api/folio";
 import { Sidebar } from "./Sidebar";
@@ -30,6 +31,8 @@ const ROOTS: readonly RootDTO[] = [
     onlineCount: 4,
     missingCount: 0,
     lastScanAt: 100,
+    scanning: false,
+    prewarming: false,
   },
 ];
 
@@ -44,6 +47,8 @@ describe("TopBar minimal browse chrome", () => {
         viewTitle="Wallpaper"
         photoCount={4}
         scanning={false}
+        scanProgress={{ active: false, scanned: 0, total: 0 }}
+        prewarm={{ active: false, completed: 0, total: 0 }}
         hasRoots={true}
         wailsConnected={true}
         targetRowHeight={220}
@@ -53,6 +58,7 @@ describe("TopBar minimal browse chrome", () => {
         windowFocused={true}
         onToggleSidebar={vi.fn()}
         onRescanAll={vi.fn()}
+        onCancelPrewarm={vi.fn()}
         onChangeRowHeight={vi.fn()}
         onToggleMode={vi.fn()}
       />
@@ -75,6 +81,8 @@ describe("TopBar minimal browse chrome", () => {
         viewTitle="Wallpaper"
         photoCount={4}
         scanning={false}
+        scanProgress={{ active: false, scanned: 0, total: 0 }}
+        prewarm={{ active: false, completed: 0, total: 0 }}
         hasRoots={true}
         wailsConnected={true}
         targetRowHeight={220}
@@ -84,6 +92,7 @@ describe("TopBar minimal browse chrome", () => {
         windowFocused={true}
         onToggleSidebar={vi.fn()}
         onRescanAll={vi.fn()}
+        onCancelPrewarm={vi.fn()}
         onChangeRowHeight={vi.fn()}
         onToggleMode={vi.fn()}
       />
@@ -97,6 +106,8 @@ describe("TopBar minimal browse chrome", () => {
         viewTitle="Wallpaper"
         photoCount={4}
         scanning={false}
+        scanProgress={{ active: false, scanned: 0, total: 0 }}
+        prewarm={{ active: false, completed: 0, total: 0 }}
         hasRoots={true}
         wailsConnected={true}
         targetRowHeight={220}
@@ -106,6 +117,7 @@ describe("TopBar minimal browse chrome", () => {
         windowFocused={true}
         onToggleSidebar={vi.fn()}
         onRescanAll={vi.fn()}
+        onCancelPrewarm={vi.fn()}
         onChangeRowHeight={vi.fn()}
         onToggleMode={vi.fn()}
       />
@@ -121,6 +133,8 @@ describe("TopBar minimal browse chrome", () => {
         viewTitle="Wallpaper"
         photoCount={4}
         scanning={false}
+        scanProgress={{ active: false, scanned: 0, total: 0 }}
+        prewarm={{ active: false, completed: 0, total: 0 }}
         hasRoots={true}
         wailsConnected={true}
         targetRowHeight={220}
@@ -130,6 +144,7 @@ describe("TopBar minimal browse chrome", () => {
         windowFocused={true}
         onToggleSidebar={vi.fn()}
         onRescanAll={vi.fn()}
+        onCancelPrewarm={vi.fn()}
         onChangeRowHeight={vi.fn()}
         onToggleMode={vi.fn()}
       />
@@ -146,13 +161,16 @@ describe("TopBar minimal browse chrome", () => {
     ).toContain("folio-btn");
   });
 
-  it("keeps Rescan button enabled with aria-busy during active scan and ignores duplicate clicks", () => {
+  it("keeps Rescan button enabled with aria-busy during active scan and shows scan/prewarm pills", () => {
     const onRescanAll = vi.fn();
+    const onCancelPrewarm = vi.fn();
     const view = render(() => (
       <TopBar
         viewTitle="Wallpaper"
         photoCount={4}
         scanning={true}
+        scanProgress={{ active: true, scanned: 12, total: 50 }}
+        prewarm={{ active: true, completed: 3, total: 10 }}
         hasRoots={true}
         wailsConnected={true}
         targetRowHeight={220}
@@ -162,10 +180,16 @@ describe("TopBar minimal browse chrome", () => {
         windowFocused={true}
         onToggleSidebar={vi.fn()}
         onRescanAll={onRescanAll}
+        onCancelPrewarm={onCancelPrewarm}
         onChangeRowHeight={vi.fn()}
         onToggleMode={vi.fn()}
       />
     ));
+
+    expect(view.getByText("Scanning 12/50")).toBeTruthy();
+    expect(view.getByText("Thumbnails 3/10")).toBeTruthy();
+    fireEvent.click(view.getByLabelText("Cancel thumbnail generation"));
+    expect(onCancelPrewarm).toHaveBeenCalledTimes(1);
 
     const rescanBtn = view.getByLabelText("Rescan folders");
     expect(rescanBtn.hasAttribute("disabled")).toBe(false);
@@ -173,6 +197,35 @@ describe("TopBar minimal browse chrome", () => {
     expect(rescanBtn.getAttribute("data-scanning")).toBe("true");
     fireEvent.click(rescanBtn);
     expect(onRescanAll).not.toHaveBeenCalled();
+
+    cleanup();
+
+    const onRescanDuringPrewarm = vi.fn();
+    const prewarmOnly = render(() => (
+      <TopBar
+        viewTitle="Wallpaper"
+        photoCount={4}
+        scanning={false}
+        scanProgress={{ active: false, scanned: 0, total: 0 }}
+        prewarm={{ active: true, completed: 3, total: 10 }}
+        hasRoots={true}
+        wailsConnected={true}
+        targetRowHeight={220}
+        mode="dark"
+        showSidebarToggle={false}
+        showTrafficLightInset={true}
+        windowFocused={true}
+        onToggleSidebar={vi.fn()}
+        onRescanAll={onRescanDuringPrewarm}
+        onCancelPrewarm={vi.fn()}
+        onChangeRowHeight={vi.fn()}
+        onToggleMode={vi.fn()}
+      />
+    ));
+    const rescanPrewarm = prewarmOnly.getByLabelText("Rescan folders");
+    expect(rescanPrewarm.getAttribute("data-scanning")).toBe("false");
+    fireEvent.click(rescanPrewarm);
+    expect(onRescanDuringPrewarm).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -203,6 +256,7 @@ describe("Sidebar split header and bottom library switcher", () => {
         onSelectRoot={vi.fn()}
         onAddRoot={vi.fn()}
         onRescanRoot={vi.fn()}
+        onPrewarmRoot={vi.fn()}
         onRelocateRoot={vi.fn()}
         onRemoveRoot={vi.fn(async () => {})}
       />
@@ -276,6 +330,7 @@ describe("Sidebar split header and bottom library switcher", () => {
         onSelectRoot={vi.fn()}
         onAddRoot={vi.fn()}
         onRescanRoot={vi.fn()}
+        onPrewarmRoot={vi.fn()}
         onRelocateRoot={vi.fn()}
         onRemoveRoot={vi.fn(async () => {})}
       />
@@ -311,6 +366,7 @@ describe("Sidebar split header and bottom library switcher", () => {
         onSelectRoot={vi.fn()}
         onAddRoot={vi.fn()}
         onRescanRoot={vi.fn()}
+        onPrewarmRoot={vi.fn()}
         onRelocateRoot={vi.fn()}
         onRemoveRoot={vi.fn(async () => {})}
       />
@@ -350,6 +406,7 @@ describe("Sidebar split header and bottom library switcher", () => {
         onSelectRoot={vi.fn()}
         onAddRoot={vi.fn()}
         onRescanRoot={vi.fn()}
+        onPrewarmRoot={vi.fn()}
         onRelocateRoot={vi.fn()}
         onRemoveRoot={vi.fn(async () => {})}
       />
@@ -392,6 +449,7 @@ describe("Sidebar split header and bottom library switcher", () => {
         onSelectRoot={vi.fn()}
         onAddRoot={vi.fn()}
         onRescanRoot={vi.fn()}
+        onPrewarmRoot={vi.fn()}
         onRelocateRoot={vi.fn()}
         onRemoveRoot={vi.fn(async () => {})}
       />
@@ -433,6 +491,7 @@ describe("Sidebar split header and bottom library switcher", () => {
         onSelectRoot={vi.fn()}
         onAddRoot={vi.fn()}
         onRescanRoot={onRescanRoot}
+        onPrewarmRoot={vi.fn()}
         onRelocateRoot={vi.fn()}
         onRemoveRoot={vi.fn(async () => {})}
       />
@@ -444,6 +503,7 @@ describe("Sidebar split header and bottom library switcher", () => {
 
     await waitFor(() => {
       expect(screen.getByRole("menuitem", { name: "Rescan Folder" })).toBeTruthy();
+      expect(screen.getByRole("menuitem", { name: "Pre-generate Thumbnails" })).toBeTruthy();
       expect(screen.getByRole("menuitem", { name: "Relocate Folder…" })).toBeTruthy();
       expect(screen.getByRole("menuitem", { name: "Remove Folder…" })).toBeTruthy();
     });
@@ -452,5 +512,192 @@ describe("Sidebar split header and bottom library switcher", () => {
     fireEvent.pointerDown(rescanItem, { button: 0, pointerType: "mouse" });
     fireEvent.pointerUp(rescanItem, { button: 0, pointerType: "mouse" });
     expect(onRescanRoot).toHaveBeenCalledWith(1);
+  });
+
+  it("shows scanning indicator per root, keeps rescan enabled during prewarm, and warns on remove", async () => {
+    const onPrewarmRoot = vi.fn();
+    const stateRoots: readonly RootDTO[] = [
+      {
+        id: 1,
+        absPath: "/Users/test/Pictures/Wallpaper",
+        label: "Wallpaper",
+        status: "online",
+        onlineCount: 4,
+        missingCount: 0,
+        lastScanAt: 100,
+        scanning: true,
+        prewarming: false,
+      },
+      {
+        id: 2,
+        absPath: "/Users/test/Pictures/Portraits",
+        label: "Portraits",
+        status: "online",
+        onlineCount: 2,
+        missingCount: 0,
+        lastScanAt: 100,
+        scanning: false,
+        prewarming: true,
+      },
+    ];
+
+    const view = render(() => (
+      <Sidebar
+        open={false}
+        isCompact={false}
+        collapsed={false}
+        showTrafficLightInset={true}
+        windowFocused={true}
+        activeLibrary={LIBRARIES[0]}
+        libraries={LIBRARIES}
+        roots={stateRoots}
+        totalOnline={6}
+        totalMissing={0}
+        selectedRootId={1}
+        wailsConnected={true}
+        scanning={true}
+        onClose={vi.fn()}
+        onToggleCollapse={vi.fn()}
+        onSwitchLibrary={vi.fn()}
+        onOpenCreateLibrary={vi.fn()}
+        onOpenLibraryDialog={vi.fn()}
+        onPurgeCache={vi.fn()}
+        onSelectRoot={vi.fn()}
+        onAddRoot={vi.fn()}
+        onRescanRoot={vi.fn()}
+        onPrewarmRoot={onPrewarmRoot}
+        onRelocateRoot={vi.fn()}
+        onRemoveRoot={vi.fn(async () => {})}
+      />
+    ));
+
+    expect(view.getByLabelText("Scanning Wallpaper")).toBeTruthy();
+    expect(view.queryByLabelText("Scanning Portraits")).toBeNull();
+
+    const portraitsRow = view.getByTitle("/Users/test/Pictures/Portraits").parentElement!;
+    fireEvent.contextMenu(portraitsRow);
+    await waitFor(() => {
+      const rescanPortraits = screen.getByRole("menuitem", { name: "Rescan Folder" });
+      expect(rescanPortraits.getAttribute("aria-disabled")).not.toBe("true");
+      const prewarmPortraits = screen.getByRole("menuitem", { name: "Pre-generate Thumbnails" });
+      expect(prewarmPortraits.getAttribute("aria-disabled")).toBe("true");
+    });
+
+    const wallpaperRow = view.getByTitle("/Users/test/Pictures/Wallpaper").parentElement!;
+    fireEvent.contextMenu(wallpaperRow);
+    await waitFor(() => {
+      const rescanWallpaper = screen.getByRole("menuitem", { name: "Rescan Folder" });
+      expect(rescanWallpaper.getAttribute("aria-disabled")).toBe("true");
+    });
+
+    const removeItem = screen.getByRole("menuitem", { name: "Remove Folder…" });
+    fireEvent.pointerDown(removeItem, { button: 0, pointerType: "mouse" });
+    fireEvent.pointerUp(removeItem, { button: 0, pointerType: "mouse" });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Active indexing for this folder will be canceled\./)).toBeTruthy();
+    });
+  });
+
+  it("keeps folder dropdown menu open and row DOM stable when streaming updates replace RootDTO objects", async () => {
+    const [roots, setRoots] = createSignal<readonly RootDTO[]>([
+      {
+        id: 1,
+        absPath: "/Users/test/Pictures/Wallpaper",
+        label: "Wallpaper",
+        status: "online",
+        onlineCount: 4,
+        missingCount: 0,
+        lastScanAt: 100,
+        scanning: true,
+        prewarming: false,
+      },
+    ]);
+
+    const view = render(() => (
+      <Sidebar
+        open={false}
+        isCompact={false}
+        collapsed={false}
+        showTrafficLightInset={true}
+        windowFocused={true}
+        activeLibrary={LIBRARIES[0]}
+        libraries={LIBRARIES}
+        roots={roots()}
+        totalOnline={roots()[0].onlineCount}
+        totalMissing={0}
+        selectedRootId={1}
+        wailsConnected={true}
+        scanning={true}
+        onClose={vi.fn()}
+        onToggleCollapse={vi.fn()}
+        onSwitchLibrary={vi.fn()}
+        onOpenCreateLibrary={vi.fn()}
+        onOpenLibraryDialog={vi.fn()}
+        onPurgeCache={vi.fn()}
+        onSelectRoot={vi.fn()}
+        onAddRoot={vi.fn()}
+        onRescanRoot={vi.fn()}
+        onPrewarmRoot={vi.fn()}
+        onRelocateRoot={vi.fn()}
+        onRemoveRoot={vi.fn(async () => {})}
+      />
+    ));
+
+    const initialRow = view.getByTitle("/Users/test/Pictures/Wallpaper").parentElement!;
+    const actionsBtn = view.getByLabelText("Actions for Wallpaper");
+    fireEvent.keyDown(actionsBtn, { key: "Enter" });
+
+    let removeItem: HTMLElement | null = null;
+    await waitFor(() => {
+      removeItem = screen.getByRole("menuitem", { name: "Remove Folder…" });
+      expect(removeItem).toBeTruthy();
+    });
+
+    // Simulate repeated streaming scan batches and prewarm ticks allocating fresh RootDTO objects.
+    setRoots([
+      {
+        id: 1,
+        absPath: "/Users/test/Pictures/Wallpaper",
+        label: "Wallpaper",
+        status: "online",
+        onlineCount: 54,
+        missingCount: 0,
+        lastScanAt: 100,
+        scanning: true,
+        prewarming: false,
+      },
+    ]);
+    setRoots([
+      {
+        id: 1,
+        absPath: "/Users/test/Pictures/Wallpaper",
+        label: "Wallpaper",
+        status: "online",
+        onlineCount: 104,
+        missingCount: 0,
+        lastScanAt: 100,
+        scanning: false,
+        prewarming: true,
+      },
+    ]);
+
+    await waitFor(() => {
+      expect(view.getAllByText("104")).toHaveLength(2);
+    });
+
+    const currentRow = view.getByTitle("/Users/test/Pictures/Wallpaper").parentElement!;
+    expect(currentRow).toBe(initialRow);
+
+    const persistedRemoveItem = screen.getByRole("menuitem", { name: "Remove Folder…" });
+    expect(persistedRemoveItem).toBe(removeItem);
+
+    fireEvent.pointerDown(persistedRemoveItem, { button: 0, pointerType: "mouse" });
+    fireEvent.pointerUp(persistedRemoveItem, { button: 0, pointerType: "mouse" });
+
+    await waitFor(() => {
+      expect(screen.getByText("Remove Folder from Library?")).toBeTruthy();
+      expect(screen.getByText(/Active indexing for this folder will be canceled\./)).toBeTruthy();
+    });
   });
 });

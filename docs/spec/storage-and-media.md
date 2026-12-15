@@ -31,10 +31,10 @@ Users may create or open libraries under `~/.folio/libraries/` or at any chosen 
 ```
 
 ### Switching Libraries & Filesystem Policy
-- **Switching**: Background jobs (scan, thumbnail generation, export) operate at the application level alongside library sessions rather than being tied to the active UI view. Switching the UI to another library opens the target `<libraryDir>` without cancelling in-flight jobs on the previous library; each library session owns its own SQLite pool and workers, stays open until its background jobs finish, and closes when idle or on application shutdown.
+- **Switching**: Background jobs (catalog scan, media/thumbnail scheduler, export) operate at the application level alongside library sessions rather than being tied to the active UI view. Switching the UI to another library opens the target `<libraryDir>` without cancelling in-flight jobs on the previous library; each library session owns its own SQLite pool, decoupled catalog scan queue, and unified media/thumbnail scheduler, stays open until its background jobs and async cleanup finish, and closes when idle or on application shutdown. Switching back to a still-retiring library reuses its open session rather than opening a duplicate pool, and application shutdown cancels in-flight jobs before closing sessions.
 - **Local filesystem advisory**: On startup or library open, check whether `~/.folio` or `<libraryDir>` resides on SMB, NFS, or cloud-synced storage (such as iCloud Drive). Display a non-blocking warning in UI and logs without refusing startup.
 - **macOS Time Machine exclusion**: When creating `thumbs/` (and future default `derivatives/`), `folio` applies a non-root macOS Time Machine exclusion (`tmutil addexclusion` without `-p`, or `com.apple.metadata:com_apple_backup_excludeItem` xattr via `golang.org/x/sys/unix.Setxattr`). Database backup policy belongs to the user (see [docs/product.md](../product.md)).
-- **Thumbnail cache eviction**: Enforce a configurable disk cap on `<libraryDir>/thumbs/` (LRU eviction by access/mtime) plus a manual cache-clear action. Missing thumbnails regenerate on demand from original files.
+- **Thumbnail cache eviction**: Enforce a configurable disk cap on `<libraryDir>/thumbs/` (context-aware asynchronous LRU eviction triggered by write-byte thresholds, plus a manual cache-clear action). Missing thumbnails regenerate on demand from original files.
 
 ---
 
@@ -48,27 +48,25 @@ Users may create or open libraries under `~/.folio/libraries/` or at any chosen 
 
 ### Root & Recovery Guards
 - **No nested or overlapping roots**: Reject adding a root path that is identical to, an ancestor of, or a descendant of an existing root in the same library.
-- **Relocate root**: Provide an explicit action to update `roots.abs_path` when an external drive remounts at a different path (for example `/Volumes/Photos` → `/Volumes/Photos 1`), preserving all assets and curation metadata. Enforce the same non-overlapping root guard against all other roots in the library before applying the change.
+- **Relocate root**: Provide an explicit action to update `roots.abs_path` when an external drive remounts at a different path (for example `/Volumes/Photos` → `/Volumes/Photos 1`), preserving all assets and curation metadata. Enforce the same non-overlapping root guard against all other roots in the library before applying the change. Relocating a root dynamically excludes and cancels any active scan work for that root and bumps its `MediaScheduler` generation (discarding stale-path in-flight decodes without deleting valid cached thumbnails) before updating its path and queuing a fresh scan.
 - **Rebind missing asset**: Provide an explicit action to rebind a `missing` asset to a new file path when a file was both moved and re-exported between scans (which changes `xxhash`).
-- **Remove root confirmation**: Removing a root cascades to delete its `assets`, tags links, and collection entries. The UI must present a clear confirmation prompt stating that library metadata for that folder will be deleted (while original files on disk remain untouched).
+- **Remove root confirmation**: Removing a root dynamically excludes that root from any in-flight scan (cancelling only that root's probe context without restarting unaffected roots during a full-library scan), invalidates its `MediaScheduler` generation (dropping queued jobs and cancelling in-flight decode contexts immediately), deletes its `roots`/`assets`/tag/collection rows in SQLite, and returns immediately while asynchronously removing orphaned cached thumbnails once any non-interruptible in-flight FFI decode drains (discarding stale decode outputs). The UI must present a clear confirmation prompt stating that library metadata for that folder will be deleted (while original files on disk remain untouched), and indicate when active scanning or thumbnail generation for that folder will be canceled.
 
-### Two-Phase Scan Transitions (Lightroom Model)
+### Streaming Two-Phase Scan Transitions (Lightroom Model)
 1. **Root availability check (all roots in scope)**:
-   - For each scanned root, if `roots.abs_path` does not exist or fails `stat` (external drive unplugged or permission revoked), mark `roots.status = 'offline'`, skip its missing sweep, and keep all indexed records and caches intact.
+   - For each non-excluded scanned root, if `roots.abs_path` does not exist or fails `stat` (external drive unplugged or permission revoked), mark `roots.status = 'offline'`, skip its missing sweep, and keep all indexed records and caches intact.
    - Otherwise mark `roots.status = 'online'`.
-2. **Walk all `online` roots (collect and hash outside write lock)**:
-   - Visit all non-ignored supported image files under every `online` root in scope, tracking visited `(root_id, rel_path)` entries and collecting unseen `(root_id, rel_path)` candidates (computing `xxhash` outside the SQLite write transaction).
-   - For an existing `(root_id, rel_path)` with matching `size_bytes` and `mtime_ns`: ensure `status = 'online'` and `missing_since = NULL`.
-   - For an existing `(root_id, rel_path)` with changed `size_bytes` or `mtime_ns`, recompute `xxhash`:
-     - `xxhash` unchanged: restore `status = 'online'`, clear `missing_since = NULL`, and update `mtime_ns` (no `rev` bump).
-     - `xxhash` changed (in-place edit / re-export): restore `status = 'online'`, clear `missing_since = NULL`, update `size_bytes`, `mtime_ns`, `xxhash`, `width`, `height`, `orientation`, `thumbhash`, and extracted `asset_exif` (preserving `uuid`, curation metadata, tags, collections, and `asset_exif_overrides`); recompute effective `assets.captured_at`; increment `rev`; invalidate cached local thumbnail and preview.
-3. **Missing sweep across all cleanly walked `online` roots (must run before Step 4)**:
-   - Inside a `BEGIN IMMEDIATE` transaction, for every `online` root whose walk in Step 2 completed without I/O errors, mark every `online` DB asset under that `root_id` not visited during Step 2 as `status = 'missing'`, `missing_since = now`. Never auto-delete missing records.
-4. **New path resolution across all collected candidates (same transaction, strictly after Step 3)**:
-   - Because Step 3 finishes across all scanned `online` roots first, cross-root moves are matched reliably regardless of root scan order.
-   - For each new `(root_id, rel_path)` candidate collected in Step 2, query `assets` where `xxhash = ? AND status = 'missing'`.
-   - If matching `missing` rows exist, select deterministically by `same root_id DESC, same filename DESC, missing_since DESC, id ASC` and relink: update `(root_id, rel_path, filename, mtime_ns)`, restore `status = 'online'`, clear `missing_since = NULL`, preserving `uuid`, `rev`, metadata, tags, and collections.
-   - If `xxhash` only matches already-`online` rows or matches none, insert a new asset with a fresh `uuid`.
+2. **Discovery walk & early missing sweep (before hashing/probing)**:
+   - Walk all non-excluded `online` roots in scope (`stat` only), tracking visited `(root_id, rel_path)` entries, collecting unchanged `(size_bytes, mtime_ns)` rows to touch back `online`, and collecting new or modified `(root_id, rel_path)` files into a work list.
+   - Immediately commit a short `BEGIN IMMEDIATE` transaction restoring unchanged `online` rows and running the **missing sweep** across every cleanly walked, non-excluded `online` root: mark every `online` DB asset under that `root_id` not visited during the walk as `status = 'missing'`, `missing_since = now`. Never auto-delete missing records. Running the missing sweep right after discovery preserves reliable cross-root move relinking regardless of scan order while providing the exact total work count upfront.
+3. **Sorted concurrent hash/probe & streaming micro-batch commits**:
+   - Sort the pending work list by `mtime_ns DESC, root_id ASC, rel_path ASC` (newest files first, matching the default grid sort order so incremental results appear cleanly without shifting the top of the viewport).
+   - Compute `xxhash` and extract metadata concurrently outside the SQLite write lock, respecting per-root exclusion and cancellation.
+   - Commit prepared batches incrementally (every 50 items or 200ms) inside short `BEGIN IMMEDIATE` transactions serialized against root mutations, emitting incremental `ScanBatch` events to the UI:
+     - Existing `(root_id, rel_path)` with unchanged `xxhash`: restore `status = 'online'`, clear `missing_since = NULL`, and update `mtime_ns` (no `rev` bump).
+     - Existing `(root_id, rel_path)` with changed `xxhash` (in-place edit / re-export): restore `status = 'online'`, clear `missing_since = NULL`, update `size_bytes`, `mtime_ns`, `xxhash`, `width`, `height`, `orientation`, `thumbhash`, and extracted `asset_exif` (preserving `uuid`, curation metadata, tags, collections, and `asset_exif_overrides`); recompute effective `assets.captured_at`; increment `rev`; immediately invalidate cached local thumbnail and preview.
+     - New `(root_id, rel_path)` candidate: query `assets` where `xxhash = ? AND status = 'missing'`. If matching `missing` rows exist, select deterministically by `same root_id DESC, same filename DESC, missing_since DESC, id ASC` and relink: update `(root_id, rel_path, filename, mtime_ns)`, restore `status = 'online'`, clear `missing_since = NULL`, preserving `uuid`, `rev`, metadata, tags, and collections. Otherwise insert a new asset with a fresh `uuid`.
+   - Record `last_scan_at` for cleanly walked non-excluded roots after all batches finish.
 
 ---
 
@@ -98,7 +96,7 @@ Core application logic (scanning, SQLite, tags, collections, export orchestratio
 
 ### Local Thumbnail & Lightbox Preview Cache (`thumbs/`)
 - **On-disk format (S1–S4 zero-WASM)**: Store local cached thumbnails and Lightbox previews as native **JPEG** (or native **PNG** when the source image contains an alpha channel). This keeps S1–S4 free of `gen2brain/webp` (`wazero` WASM) overhead; `gen2brain/webp` enters only in S5 for WebP export.
-- **Grid thumbnails**: ~`800px` long edge, sRGB, generated by a bounded worker pool on ingest or in-place update.
+- **Unified `MediaScheduler` & grid thumbnails**: A single per-session bounded worker pool (`MediaScheduler`) owns all thumbnail and preview decoding across both high-priority on-demand HTTP requests (automatically promoting matching queued low-priority jobs and dropping unstarted canceled requests) and low-priority background prewarming, deduplicating concurrent requests by `(uuid, rev, variant)` (singleflight) and isolating work per `(root_id, generation)`. After a scan completes, `MediaScheduler` automatically prewarms ~`800px` sRGB grid thumbnails (and populates `thumbhash`) for the newest 200 assets per scanned root, stopping early when disk cache usage reaches 90% of the configured cap; users can also trigger full-folder pre-generation (`PrewarmRootThumbs`) or cancel active background prewarming (`CancelPrewarm`) at any time.
 - **Lightbox previews**: All Lightbox images are served strictly from `<libraryDir>/thumbs/`. In-threshold sRGB JPEG/WebP files are copied into `thumbs/` without re-encoding; large or wide-gamut PNG (such as 30–100MB 16-bit LR/PS exports), HEIC, RAW, TIFF, or oversized/non-sRGB images generate cached ~`2560px` sRGB previews in `thumbs/`. Missing entries regenerate (or re-copy) on demand from the original file after cache eviction or purge. Wails `AssetOptions.Middleware` serves `thumbs/` via `http.ServeContent` (`Range`, `ETag`) with path-jail validation restricted solely to `<libraryDir>/thumbs/` of open libraries.
 - **Placeholders**: Pure-Go ThumbHash computed during ingest and stored base64-encoded in SQLite.
 

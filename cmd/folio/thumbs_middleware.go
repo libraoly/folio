@@ -15,20 +15,19 @@ import (
 	"folio/internal/library"
 	"folio/internal/media"
 	"folio/internal/store"
-	"folio/internal/store/sqlcgen"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 const thumbURLPrefix = "/thumbs/"
 
-func newThumbMiddleware(mgr *library.Manager, backend media.Backend, logger *slog.Logger) application.Middleware {
+func newThumbMiddleware(mgr *library.Manager, logger *slog.Logger) application.Middleware {
 	return func(next http.Handler) http.Handler {
-		return newThumbHandler(mgr, backend, logger, next)
+		return newThumbHandler(mgr, logger, next)
 	}
 }
 
-func newThumbHandler(mgr *library.Manager, backend media.Backend, logger *slog.Logger, next http.Handler) http.Handler {
+func newThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handler) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -82,7 +81,7 @@ func newThumbHandler(mgr *library.Manager, backend media.Backend, logger *slog.L
 		}()
 
 		cache := media.NewThumbCache(sess.ThumbsDir)
-		relPath, contentType, statusCode, err := resolveOrRegenerateGridThumb(r.Context(), sess, thumbsRoot, backend, cache, assetUUID, rev)
+		relPath, contentType, statusCode, err := resolveOrRegenerateGridThumb(r.Context(), sess, thumbsRoot, cache, assetUUID, rev)
 		if err != nil {
 			if statusCode >= http.StatusInternalServerError {
 				logger.Error("serve thumbnail failed", "asset_uuid", assetUUID, "rev", rev, "err", err)
@@ -167,11 +166,29 @@ func isSafeHexUUID(v string) bool {
 	return true
 }
 
+type thumbCandidate struct {
+	path string
+	mime string
+}
+
+func findCachedGridThumb(thumbsRoot *os.Root, thumbsDir string, candidates []thumbCandidate) (string, string, bool) {
+	for _, cand := range candidates {
+		rel, relErr := relativeWithinDir(thumbsDir, cand.path)
+		if relErr != nil {
+			continue
+		}
+		info, statErr := thumbsRoot.Stat(rel)
+		if statErr == nil && !info.IsDir() {
+			return rel, cand.mime, true
+		}
+	}
+	return "", "", false
+}
+
 func resolveOrRegenerateGridThumb(
 	ctx context.Context,
 	sess *library.Session,
 	thumbsRoot *os.Root,
-	backend media.Backend,
 	cache *media.ThumbCache,
 	assetUUID string,
 	rev int64,
@@ -185,22 +202,12 @@ func resolveOrRegenerateGridThumb(
 		return "", "", http.StatusNotFound, err
 	}
 
-	candidates := []struct {
-		path string
-		mime string
-	}{
+	candidates := []thumbCandidate{
 		{path: jpgPath, mime: "image/jpeg"},
 		{path: pngPath, mime: "image/png"},
 	}
-	for _, cand := range candidates {
-		rel, relErr := relativeWithinDir(sess.ThumbsDir, cand.path)
-		if relErr != nil {
-			continue
-		}
-		info, statErr := thumbsRoot.Stat(rel)
-		if statErr == nil && !info.IsDir() {
-			return rel, cand.mime, http.StatusOK, nil
-		}
+	if rel, mime, ok := findCachedGridThumb(thumbsRoot, sess.ThumbsDir, candidates); ok {
+		return rel, mime, http.StatusOK, nil
 	}
 
 	asset, err := sess.Store.Queries().GetAssetByUUID(ctx, assetUUID)
@@ -231,22 +238,19 @@ func resolveOrRegenerateGridThumb(
 	}
 	srcPath := filepath.Join(root.AbsPath, relNative)
 
-	res, err := cache.GenerateGridThumb(ctx, backend, srcPath, asset.Uuid, asset.Rev)
+	res, err := sess.EnsureGridThumb(ctx, library.ThumbRequest{
+		RootID:     asset.RootID,
+		AssetID:    asset.ID,
+		SourcePath: srcPath,
+		UUID:       asset.Uuid,
+		Rev:        asset.Rev,
+		Variant:    "grid",
+	})
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, library.ErrRootUnavailable) || errors.Is(err, context.Canceled) || errors.Is(err, os.ErrNotExist) {
 			return "", "", http.StatusNotFound, err
 		}
 		return "", "", http.StatusInternalServerError, fmt.Errorf("regenerate thumb: %w", err)
-	}
-
-	if asset.Thumbhash == "" && res.Thumbhash != "" {
-		_ = sess.Store.WithWriteTx(ctx, func(txCtx context.Context, q *sqlcgen.Queries) error {
-			return q.UpdateAssetThumbhash(txCtx, sqlcgen.UpdateAssetThumbhashParams{
-				Thumbhash: res.Thumbhash,
-				UpdatedAt: time.Now().UnixNano(),
-				ID:        asset.ID,
-			})
-		})
 	}
 
 	rel, err := relativeWithinDir(sess.ThumbsDir, res.Path)
