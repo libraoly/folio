@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { LibraryDTO, RootDTO } from "../api/folio";
 import { Sidebar } from "./Sidebar";
@@ -37,6 +37,7 @@ const ROOTS: readonly RootDTO[] = [
 ];
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
 });
 
@@ -248,6 +249,115 @@ describe("TopBar minimal browse chrome", () => {
     expect(rescanPrewarm.getAttribute("data-scanning")).toBe("false");
     fireEvent.click(rescanPrewarm);
     expect(onRescanDuringPrewarm).toHaveBeenCalledTimes(1);
+  });
+
+  it("completes the current Rescan spin turn on animationiteration when scanning ends", () => {
+    const [scanning, setScanning] = createSignal(false);
+    const onRescanAll = vi.fn();
+
+    const view = render(() => (
+      <TopBar
+        viewTitle="Wallpaper"
+        photoCount={4}
+        scanning={scanning()}
+        scanProgress={{ active: false, scanned: 0, total: 0 }}
+        prewarm={{ active: false, completed: 0, total: 0 }}
+        hasRoots={true}
+        wailsConnected={true}
+        mode="dark"
+        showSidebarToggle={false}
+        showTrafficLightInset={true}
+        windowFocused={true}
+        onToggleSidebar={vi.fn()}
+        onRescanAll={onRescanAll}
+        onCancelPrewarm={vi.fn()}
+        onToggleMode={vi.fn()}
+      />
+    ));
+
+    const rescanBtn = view.getByLabelText("Rescan folders");
+    const spinner = rescanBtn.querySelector("[data-rescan-spinner='true']") as HTMLElement;
+    expect(spinner).not.toBeNull();
+    expect(spinner.getAttribute("data-spinning")).toBe("false");
+
+    // Clicking Rescan starts spinning immediately even before scanning turns true.
+    fireEvent.click(rescanBtn);
+    flush();
+    expect(onRescanAll).toHaveBeenCalledTimes(1);
+    expect(spinner.getAttribute("data-spinning")).toBe("true");
+
+    // While scanning is true, animationiteration keeps spinning active.
+    setScanning(true);
+    flush();
+    fireEvent(spinner, new Event("animationiteration"));
+    flush();
+    expect(spinner.getAttribute("data-spinning")).toBe("true");
+
+    // Once scanning finishes, spinning stays active until animationiteration completes the turn.
+    setScanning(false);
+    flush();
+    expect(spinner.getAttribute("data-spinning")).toBe("true");
+
+    fireEvent(spinner, new Event("animationiteration"));
+    flush();
+    expect(spinner.getAttribute("data-spinning")).toBe("false");
+  });
+
+  it("delays indeterminate scan chrome by 180ms and suppresses it for shorter scans", () => {
+    vi.useFakeTimers();
+
+    const [scanning, setScanning] = createSignal(true);
+    const view = render(() => (
+      <TopBar
+        viewTitle="Wallpaper"
+        photoCount={4}
+        scanning={scanning()}
+        scanProgress={{ active: true, scanned: 0, total: 0 }}
+        prewarm={{ active: false, completed: 0, total: 0 }}
+        hasRoots={true}
+        wailsConnected={true}
+        mode="dark"
+        showSidebarToggle={false}
+        showTrafficLightInset={true}
+        windowFocused={true}
+        onToggleSidebar={vi.fn()}
+        onRescanAll={vi.fn()}
+        onCancelPrewarm={vi.fn()}
+        onToggleMode={vi.fn()}
+      />
+    ));
+
+    // Before 180ms, indeterminate scan pill and progress bar stay hidden.
+    expect(view.queryByText("Scanning…")).toBeNull();
+    expect(view.container.querySelector("[data-scan-progress-bar='true']")).toBeNull();
+
+    vi.advanceTimersByTime(179);
+    flush();
+    expect(view.queryByText("Scanning…")).toBeNull();
+    expect(view.container.querySelector("[data-scan-progress-bar='true']")).toBeNull();
+
+    // At 180ms, both appear.
+    vi.advanceTimersByTime(1);
+    flush();
+    expect(view.getByText("Scanning…")).toBeTruthy();
+    expect(view.container.querySelector("[data-scan-progress-bar='true']")).not.toBeNull();
+
+    // Ending scanning before 180ms prevents the indeterminate chrome from ever flashing.
+    setScanning(false);
+    flush();
+    expect(view.queryByText("Scanning…")).toBeNull();
+    expect(view.container.querySelector("[data-scan-progress-bar='true']")).toBeNull();
+
+    setScanning(true);
+    flush();
+    vi.advanceTimersByTime(100);
+    flush();
+    setScanning(false);
+    flush();
+    vi.advanceTimersByTime(100);
+    flush();
+    expect(view.queryByText("Scanning…")).toBeNull();
+    expect(view.container.querySelector("[data-scan-progress-bar='true']")).toBeNull();
   });
 });
 

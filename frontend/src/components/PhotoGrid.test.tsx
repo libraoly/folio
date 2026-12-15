@@ -629,4 +629,35 @@ describe("PhotoGrid sidebar reflow and view swap transitions", () => {
     expect(imgs[0].getAttribute("data-loaded")).toBe("true");
     expect(imgs[0].getAttribute("decoding")).toBe("sync");
   });
+
+  it("renders all four optical corner ticks only on the selected tile", () => {
+    const [selectedId, setSelectedId] = createSignal<number | null>(1);
+    const view = render(() => (
+      <div style={{ width: "1120px", height: "720px" }}>
+        <div style={{ width: "900px", height: "720px" }}>
+          <PhotoGrid
+            assets={[makeAsset(1), makeAsset(2)]}
+            targetRowHeight={220}
+            selectedAssetId={selectedId()}
+            showBadges={true}
+            thumbEpoch={0}
+            sidebarOpenOnDesktop={true}
+            viewKey="lib-1:0"
+            onSelectAsset={setSelectedId}
+          />
+        </div>
+      </div>
+    ));
+
+    const selectedTile = view.getByLabelText("IMG_1.JPG");
+    const unselectedTile = view.getByLabelText("IMG_2.JPG");
+
+    const overlay = selectedTile.querySelector("[data-selection-overlay='true']");
+    expect(overlay).not.toBeNull();
+    const ticks = Array.from(overlay!.querySelectorAll("[data-corner-tick]")).map((el) =>
+      el.getAttribute("data-corner-tick"),
+    );
+    expect(ticks).toEqual(["top-left", "top-right", "bottom-left", "bottom-right"]);
+    expect(unselectedTile.querySelector("[data-selection-overlay='true']")).toBeNull();
+  });
 });

@@ -827,7 +827,7 @@ export default defineConfig({
         exit: { value: "140ms" },
         popover: { value: "160ms" },
         panel: { value: "220ms" },
-        spin: { value: "1400ms" },
+        spin: { value: "800ms" },
       },
       easings: {
         out: { value: "cubic-bezier(0.23, 1, 0.32, 1)" },
@@ -837,7 +837,7 @@ export default defineConfig({
       },
       animations: {
         none: { value: "none" },
-        spin: { value: "spin 1400ms linear infinite" },
+        spin: { value: "spin 800ms linear infinite" },
         scanSweep: { value: "scanSweep 1400ms cubic-bezier(0.77, 0, 0.175, 1) infinite" },
         pulseQuiet: { value: "pulseQuiet 1400ms ease-in-out infinite" },
         stageLead: { value: "stageRise 360ms cubic-bezier(0.23, 1, 0.32, 1) both" },

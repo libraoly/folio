@@ -166,6 +166,20 @@ const topLeftTickClass = css({
   opacity: 0.88,
 });
 
+const topRightTickClass = css({
+  position: "absolute",
+  top: "1.5",
+  right: "1.5",
+  w: "cornerTick",
+  h: "cornerTick",
+  borderTopWidth: "hairline",
+  borderTopStyle: "solid",
+  borderRightWidth: "hairline",
+  borderRightStyle: "solid",
+  borderColor: "accent.default",
+  opacity: 0.88,
+});
+
 const bottomLeftTickClass = css({
   position: "absolute",
   bottom: "1.5",
@@ -176,6 +190,20 @@ const bottomLeftTickClass = css({
   borderBottomStyle: "solid",
   borderLeftWidth: "hairline",
   borderLeftStyle: "solid",
+  borderColor: "accent.default",
+  opacity: 0.88,
+});
+
+const bottomRightTickClass = css({
+  position: "absolute",
+  bottom: "1.5",
+  right: "1.5",
+  w: "cornerTick",
+  h: "cornerTick",
+  borderBottomWidth: "hairline",
+  borderBottomStyle: "solid",
+  borderRightWidth: "hairline",
+  borderRightStyle: "solid",
   borderColor: "accent.default",
   opacity: 0.88,
 });
@@ -424,9 +452,11 @@ export function PhotoTile(props: PhotoTileProps) {
 
         {/* Single-selected 2px inner accent outline with optical viewfinder corner ticks */}
         <Show when={props.selected}>
-          <div aria-hidden="true" class={selectionOverlayClass}>
-            <span class={topLeftTickClass} />
-            <span class={bottomLeftTickClass} />
+          <div aria-hidden="true" data-selection-overlay="true" class={selectionOverlayClass}>
+            <span data-corner-tick="top-left" class={topLeftTickClass} />
+            <span data-corner-tick="top-right" class={topRightTickClass} />
+            <span data-corner-tick="bottom-left" class={bottomLeftTickClass} />
+            <span data-corner-tick="bottom-right" class={bottomRightTickClass} />
           </div>
         </Show>
 

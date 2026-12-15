@@ -1,9 +1,19 @@
 import { Moon, PanelLeft, RefreshCw, Sun, X } from "@lucide/solid";
-import { Show } from "solid-js";
+import { createEffect, createSignal, Show, untrack } from "solid-js";
 import { css, cx } from "styled-system/css";
 import { button } from "styled-system/recipes";
 import type { PrewarmProgressDTO, ScanProgressDTO } from "../api/folio";
 import type { AppearanceMode } from "../design-system/TokenGallery";
+
+const SCAN_CHROME_DELAY_MS = 180;
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
 
 interface TopBarProps {
   viewTitle: string;
@@ -25,6 +35,47 @@ interface TopBarProps {
 }
 
 export function TopBar(props: TopBarProps) {
+  const [spinning, setSpinning] = createSignal(
+    untrack(() => props.scanning && !prefersReducedMotion()),
+  );
+  const [scanIndicatorReady, setScanIndicatorReady] = createSignal(false);
+
+  createEffect(
+    () => props.scanning,
+    (scanning) => {
+      if (scanning) {
+        if (!prefersReducedMotion()) {
+          setSpinning(true);
+        }
+        return;
+      }
+      if (prefersReducedMotion()) {
+        setSpinning(false);
+      }
+    },
+  );
+
+  createEffect(
+    () => ({ scanning: props.scanning, total: props.scanProgress.total }),
+    ({ scanning, total }) => {
+      if (!scanning) {
+        setScanIndicatorReady(false);
+        return;
+      }
+      if (total > 0) {
+        setScanIndicatorReady(true);
+        return;
+      }
+      const timer = setTimeout(() => {
+        setScanIndicatorReady(true);
+      }, SCAN_CHROME_DELAY_MS);
+      return () => clearTimeout(timer);
+    },
+  );
+
+  const showScanChrome = () =>
+    props.scanning && (props.scanProgress.total > 0 || scanIndicatorReady());
+
   const scanRatio = () => {
     const total = props.scanProgress.total;
     if (total <= 0) {
@@ -157,7 +208,7 @@ export function TopBar(props: TopBarProps) {
           >
             {props.photoCount}
           </span>
-          <Show when={props.scanning}>
+          <Show when={showScanChrome()}>
             <span
               class={css({
                 display: "inline-flex",
@@ -273,20 +324,40 @@ export function TopBar(props: TopBarProps) {
           data-scanning={props.scanning ? "true" : "false"}
           onClick={() => {
             if (!props.scanning) {
+              if (!prefersReducedMotion()) {
+                setSpinning(true);
+              }
               props.onRescanAll();
             }
           }}
           aria-label="Rescan folders"
           title={props.scanning ? "Scanning folders…" : "Rescan folders"}
         >
-          <RefreshCw
-            size={14}
-            class={
-              props.scanning
-                ? css({ animation: "spin", _motionReduce: { animation: "none" } })
-                : undefined
-            }
-          />
+          <span
+            data-rescan-spinner="true"
+            data-spinning={spinning() ? "true" : "false"}
+            onAnimationIteration={() => {
+              if (!props.scanning) {
+                setSpinning(false);
+              }
+            }}
+            onAnimationCancel={() => {
+              if (!props.scanning) {
+                setSpinning(false);
+              }
+            }}
+            class={css({
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              "&[data-spinning='true']": {
+                animation: "spin",
+                _motionReduce: { animation: "none" },
+              },
+            })}
+          >
+            <RefreshCw size={14} />
+          </span>
         </button>
 
         <button
@@ -376,7 +447,7 @@ export function TopBar(props: TopBarProps) {
         </button>
       </div>
 
-      <Show when={props.scanning}>
+      <Show when={showScanChrome()}>
         <div
           aria-hidden="true"
           data-scan-progress-bar="true"

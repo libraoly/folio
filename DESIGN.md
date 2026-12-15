@@ -90,12 +90,12 @@ Font families: `fonts.sans` (`-apple-system, BlinkMacSystemFont, "PingFang SC", 
 | `durations.exit` | `140ms` | `140ms` | Overlay and popover exit transition |
 | `durations.popover` | `160ms` | `160ms` | Origin-aware popover transition (`scale(0.95)` to `1`) and thumbnail fade-in |
 | `durations.panel` | `220ms` | `220ms` | Drawer slide, modal fade-scale, toast entrance and offset shift |
-| `durations.spin` | `1400ms` | `1400ms` | Background scan indicator rotation cycle |
+| `durations.spin` | `800ms` | `800ms` | Background scan indicator rotation cycle |
 | `easings.out` | `cubic-bezier(0.23, 1, 0.32, 1)` | `cubic-bezier(0.23, 1, 0.32, 1)` | Standard UI enter, exit, and tactile press curve |
 | `easings.inOut` | `cubic-bezier(0.77, 0, 0.175, 1)` | `cubic-bezier(0.77, 0, 0.175, 1)` | On-screen movement and layout transitions |
 | `easings.drawer` | `cubic-bezier(0.32, 0.72, 0, 1)` | `cubic-bezier(0.32, 0.72, 0, 1)` | Compact sidebar drawer slide curve |
 | `easings.linear` | `linear` | `linear` | Continuous progress and spinner rotation |
-| `animations.spin` | `spin 1400ms linear infinite` | `spin 1400ms linear infinite` | Continuous scan indicator rotation |
+| `animations.spin` | `spin 800ms linear infinite` | `spin 800ms linear infinite` | Continuous scan indicator rotation |
 | `animations.scanSweep` | `scanSweep 1400ms easings.inOut infinite` | Same | Indeterminate hairline scan progress sweep along top bar bottom edge |
 | `animations.pulseQuiet` | `pulseQuiet 1400ms ease-in-out infinite` | Same | Subtle darkroom safelight dot pulse during indexing |
 | `zIndex` | `base: 0`, `sticky: 10`, `batch: 20`, `drawer: 30`, `popover: 40`, `modal: 50`, `command: 60`, `toast: 70` | Same | Overlay stacking order |

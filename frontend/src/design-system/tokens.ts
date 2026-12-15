@@ -226,7 +226,7 @@ export const DESIGN_TOKENS: readonly TokenEntry[] = [
     key: "animations.spin",
     cssVar: "--animations-spin",
     group: "motion",
-    use: "Continuous 1400ms linear scan indicator rotation",
+    use: "Continuous 800ms linear scan indicator rotation",
   },
 ];
 
