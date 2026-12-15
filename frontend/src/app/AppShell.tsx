@@ -6,7 +6,7 @@ import { CreateLibraryDialog } from "@/features/library/CreateLibraryDialog";
 import { EmptyLibraryState } from "@/features/library/EmptyLibraryState";
 import { Sidebar } from "@/features/library/Sidebar";
 import { useLibraryStore, useWorkspaceStore } from "@/stores";
-import { Banner, Toast } from "@/ui";
+import { Banner, Toast, ToastRegion } from "@/ui";
 
 export function AppShell() {
   const library = useLibraryStore();
@@ -140,6 +140,7 @@ export function AppShell() {
 
       <CreateLibraryDialog />
 
+      <ToastRegion topInset={workspace.topChromeHeight()} />
       <Toast
         tone="error"
         message={library.errorNotice()}

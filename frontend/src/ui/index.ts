@@ -33,4 +33,10 @@ export {
   type TextFieldLabelProps,
   type TextFieldProps,
 } from "./TextField";
-export { Toast, type ToastProps, type ToastTone } from "./Toast";
+export {
+  Toast,
+  ToastRegion,
+  type ToastProps,
+  type ToastRegionProps,
+  type ToastTone,
+} from "./Toast";

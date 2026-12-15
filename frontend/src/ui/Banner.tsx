@@ -1,3 +1,4 @@
+import * as KobalteAlert from "@kobalte/core/alert";
 import { AlertTriangle, X } from "@lucide/solid";
 import { For, Show } from "solid-js";
 import { css } from "styled-system/css";
@@ -26,8 +27,7 @@ export function Banner(props: BannerProps) {
           },
         })}
       >
-        <div
-          role="status"
+        <KobalteAlert.Root
           class={css({
             px: "4",
             py: "2",
@@ -85,7 +85,7 @@ export function Banner(props: BannerProps) {
           >
             <X size={14} />
           </Button>
-        </div>
+        </KobalteAlert.Root>
       </div>
     </Show>
   );

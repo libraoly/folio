@@ -89,7 +89,7 @@ Font families: `fonts.sans` (`-apple-system, BlinkMacSystemFont, "PingFang SC", 
 | `durations.press` | `120ms` | `120ms` | Button active press (`scale(0.97)`), window focus fade |
 | `durations.exit` | `140ms` | `140ms` | Overlay and popover exit transition |
 | `durations.popover` | `160ms` | `160ms` | Origin-aware popover transition (`scale(0.95)` to `1`) and thumbnail fade-in |
-| `durations.panel` | `220ms` | `220ms` | Drawer slide, modal fade-scale, toast entrance and offset shift |
+| `durations.panel` | `220ms` | `220ms` | Drawer slide, modal fade-scale, toast entrance |
 | `durations.spin` | `800ms` | `800ms` | Background scan indicator rotation cycle |
 | `easings.out` | `cubic-bezier(0.23, 1, 0.32, 1)` | `cubic-bezier(0.23, 1, 0.32, 1)` | Standard UI enter, exit, and tactile press curve |
 | `easings.inOut` | `cubic-bezier(0.77, 0, 0.175, 1)` | `cubic-bezier(0.77, 0, 0.175, 1)` | On-screen movement and layout transitions |
@@ -132,7 +132,7 @@ All views maintain zero horizontal overflow at or below `1024px` and `860px` bre
 
 ### 4.5 Popovers, Modals, ⌘K, and Toast
 - Motion separation: `⌘K` palette opens at `0ms` with first row focused; Popovers scale from `0.95` to `1` at `160ms` from trigger origin; Modals appear at `220ms` with focus lock and top-layer-first `Esc` dismissal.
-- Single-instance Toast host: culling shortcuts (`P`, `X`, `U`, `1`–`5`) never emit toasts. Toasts fire only for batch mutations (with Undo), incremental scan summaries, determinate export progress (with Cancel), and storage/permission errors (persistent until dismissed). Anchored bottom-right and shifts to `bottom: 66px` when the `44px` batch bar is visible.
+- Single-instance Toast host: culling shortcuts (`P`, `X`, `U`, `1`–`5`) never emit toasts. Toasts fire only for batch mutations (with Undo), incremental scan summaries, determinate export progress (with Cancel), and storage/permission errors (persistent until dismissed). Anchored top-right, `16px` below the top chrome, inside a Kobalte toast region (`Alt+T` moves focus to it); toasts close from their close button, `Esc`, or a rightward swipe.
 
 ## 5. Craft and Engineering Guardrails
 
