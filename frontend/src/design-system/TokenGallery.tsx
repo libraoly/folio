@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createSignal } from "solid-js";
 import { css } from "styled-system/css";
 import { button, filterChip, navRow } from "styled-system/recipes";
+import { FolioMark } from "../components/FolioMark";
 import { DESIGN_TOKENS, LAYOUT_SIZES, type TokenEntry } from "./tokens";
 
 export type AppearanceMode = "dark" | "light";
@@ -67,7 +68,10 @@ export function TokenGallery(props: TokenGalleryProps) {
         })}
       >
         <div class={css({ display: "flex", flexDirection: "column", gap: "1" })}>
-          <h1 class={css({ textStyle: "title", color: "fg.default" })}>Folio Design System</h1>
+          <div class={css({ display: "flex", alignItems: "center", gap: "2" })}>
+            <FolioMark size={18} class={css({ color: "fg.default", flexShrink: 0 })} />
+            <h1 class={css({ textStyle: "title", color: "fg.default" })}>Folio Design System</h1>
+          </div>
           <p class={css({ textStyle: "meta", color: "fg.secondary" })}>
             Runtime Panda CSS semantic tokens and component recipes (strictTokens: true)
           </p>

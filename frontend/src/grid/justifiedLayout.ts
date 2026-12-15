@@ -24,6 +24,7 @@ export interface JustifiedLayoutOptions {
   targetRowHeight: number;
   gap?: number;
   padding?: number;
+  paddingTop?: number;
 }
 
 export interface JustifiedLayoutResult {
@@ -48,16 +49,17 @@ export function computeJustifiedLayout(
   options: JustifiedLayoutOptions,
 ): JustifiedLayoutResult {
   const padding = options.padding ?? 12;
+  const paddingTop = options.paddingTop ?? padding;
   const gap = options.gap ?? 6;
   const innerWidth = Math.max(120, options.containerWidth - padding * 2);
   const targetH = Math.max(80, options.targetRowHeight);
 
   if (items.length === 0) {
-    return { rows: [], totalHeight: padding * 2 };
+    return { rows: [], totalHeight: paddingTop + padding };
   }
 
   const rows: LayoutRow[] = [];
-  let cursorY = padding;
+  let cursorY = paddingTop;
   let pending: Array<{ itemIndex: number; id: number; aspect: number }> = [];
   let aspectSum = 0;
 
@@ -146,7 +148,7 @@ export function computeJustifiedLayout(
 
   commitRow(false);
 
-  const totalHeight = Math.max(padding * 2, cursorY - gap + padding);
+  const totalHeight = Math.max(paddingTop + padding, cursorY - gap + padding);
   return { rows, totalHeight };
 }
 

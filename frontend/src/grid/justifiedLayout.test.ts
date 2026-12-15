@@ -17,6 +17,26 @@ describe("computeJustifiedLayout", () => {
     expect(res.totalHeight).toBe(24);
   });
 
+  it("offsets top row and totalHeight when paddingTop differs from padding", () => {
+    const empty = computeJustifiedLayout([], {
+      containerWidth: 960,
+      targetRowHeight: 220,
+      padding: 12,
+      paddingTop: 56,
+    });
+    expect(empty.totalHeight).toBe(68);
+
+    const res = computeJustifiedLayout([{ id: 1, width: 4000, height: 3000 }], {
+      containerWidth: 1000,
+      targetRowHeight: 210,
+      gap: 6,
+      padding: 12,
+      paddingTop: 56,
+    });
+    expect(res.rows[0].top).toBe(56);
+    expect(res.totalHeight).toBe(56 + 210 + 12);
+  });
+
   it("keeps a single photo left-aligned at target height without full-width stretching", () => {
     const res = computeJustifiedLayout([{ id: 1, width: 4000, height: 3000 }], {
       containerWidth: 1000,

@@ -125,6 +125,7 @@ const navRow = defineRecipe({
   className: "folio-nav-row",
   description: "Single-column 30px sidebar row with 15px icon box and tabular count",
   base: {
+    position: "relative",
     height: "row",
     px: "2",
     borderRadius: "control",
@@ -157,6 +158,18 @@ const navRow = defineRecipe({
       bg: "bg.raised",
       color: "fg.default",
       fontWeight: "medium",
+      _before: {
+        content: '""',
+        position: "absolute",
+        left: "0.5",
+        top: "50%",
+        transform: "translateY(-50%)",
+        w: "accentBarW",
+        h: "accentBarH",
+        borderRadius: "full",
+        bg: "accent.default",
+        pointerEvents: "none",
+      },
       _hover: {
         bg: "bg.raised",
         color: "fg.default",
@@ -422,72 +435,6 @@ const menu = defineSlotRecipe({
   },
 });
 
-const slider = defineSlotRecipe({
-  className: "folio-slider",
-  description: "Compact row-height slider with tactile thumb hover and press feedback",
-  slots: ["root", "track", "range", "thumb"],
-  base: {
-    root: {
-      position: "relative",
-      display: "flex",
-      alignItems: "center",
-      w: "sliderWidth",
-      h: "controlSm",
-      userSelect: "none",
-      touchAction: "none",
-    },
-    track: {
-      position: "relative",
-      display: "flex",
-      alignItems: "center",
-      w: "full",
-      h: "sliderTrack",
-      borderRadius: "full",
-      bg: "bg.raised",
-    },
-    range: {
-      position: "absolute",
-      top: "0",
-      h: "full",
-      borderRadius: "full",
-      bg: "fg.secondary",
-    },
-    thumb: {
-      display: "block",
-      w: "sliderThumb",
-      h: "sliderThumb",
-      borderRadius: "full",
-      bg: "fg.default",
-      border: "hairline",
-      cursor: "pointer",
-      transitionProperty: "transform, background-color",
-      transitionDuration: "press",
-      transitionTimingFunction: "out",
-      _hover: {
-        transform: "scale(1.12)",
-      },
-      _active: {
-        transform: "scale(1.06)",
-      },
-      _focusVisible: {
-        outlineStyle: "solid",
-        outlineWidth: "selection",
-        outlineColor: "accent.default",
-        outlineOffset: "0.5",
-      },
-      _motionReduce: {
-        transitionProperty: "background-color",
-        _hover: {
-          transform: "none",
-        },
-        _active: {
-          transform: "none",
-        },
-      },
-    },
-  },
-});
-
 const drawer = defineSlotRecipe({
   className: "folio-drawer",
   description: "Interruptible sidebar shell and compact overlay drawer using 220ms drawer easing",
@@ -663,6 +610,8 @@ export default defineConfig({
       },
       canHover: "@media (hover: hover) and (pointer: fine)",
       compactSidebar: "@media (max-width: 860px)",
+      reducedTransparency: "@media (prefers-reduced-transparency: reduce)",
+      moreContrast: "@media (prefers-contrast: more)",
       dark: '[data-theme="dark"] &, .dark &',
       light: '[data-theme="light"] &, .light &',
     },
@@ -674,6 +623,7 @@ export default defineConfig({
       bg: "bg.canvas",
       color: "fg.default",
       fontFamily: "sans",
+      fontOpticalSizing: "auto",
       WebkitFontSmoothing: "antialiased",
       overscrollBehavior: "none",
     },
@@ -681,10 +631,20 @@ export default defineConfig({
       userSelect: "none",
       WebkitTapHighlightColor: "transparent",
     },
+    "html[data-theme-transitioning='true'], html[data-theme-transitioning='true'] body, html[data-theme-transitioning='true'] aside, html[data-theme-transitioning='true'] header, html[data-theme-transitioning='true'] main, html[data-theme-transitioning='true'] [data-theme-surface='true']":
+      {
+        transitionProperty: "background-color, color, border-color",
+        transitionDuration: "popover",
+        transitionTimingFunction: "out",
+      },
     "@media (prefers-reduced-motion: reduce)": {
       "*, *::before, *::after": {
         scrollBehavior: "auto",
       },
+      "html[data-theme-transitioning='true'], html[data-theme-transitioning='true'] body, html[data-theme-transitioning='true'] aside, html[data-theme-transitioning='true'] header, html[data-theme-transitioning='true'] main, html[data-theme-transitioning='true'] [data-theme-surface='true']":
+        {
+          transitionDuration: "instant",
+        },
     },
   },
   theme: {
@@ -693,6 +653,7 @@ export default defineConfig({
         paper: {
           canvas: { value: "#F5F5F5" },
           surface: { value: "#FFFFFF" },
+          chrome: { value: "rgba(245, 245, 245, 0.80)" },
           raised: { value: "#EAEAEA" },
           ink: { value: "#141414" },
           secondary: { value: "#525252" },
@@ -705,6 +666,7 @@ export default defineConfig({
         graphite: {
           canvas: { value: "#111111" },
           surface: { value: "#181818" },
+          chrome: { value: "rgba(17, 17, 17, 0.78)" },
           float: { value: "#222222" },
           raised: { value: "#2A2A2A" },
           ink: { value: "#ECECEC" },
@@ -744,7 +706,10 @@ export default defineConfig({
         transparent: { value: "transparent" },
       },
       blurs: {
+        none: { value: "0px" },
+        icon: { value: "2px" },
         badge: { value: "6px" },
+        chrome: { value: "20px" },
       },
       fonts: {
         sans: {
@@ -780,6 +745,7 @@ export default defineConfig({
       },
       letterSpacings: {
         normal: { value: "0" },
+        meta: { value: "0.01em" },
         title: { value: "-0.015em" },
         lightboxTitle: { value: "-0.018em" },
         kicker: { value: "0.04em" },
@@ -811,10 +777,15 @@ export default defineConfig({
         radioDot: { value: "7px" },
         swatch: { value: "24px" },
         tileCheck: { value: "20px" },
+        accentBarW: { value: "2px" },
+        accentBarH: { value: "14px" },
+        scanBarH: { value: "2px" },
+        scanSweepW: { value: "36%" },
+        dotSm: { value: "6px" },
+        cornerTick: { value: "8px" },
+        emptyStageW: { value: "220px" },
+        emptyStageH: { value: "140px" },
         trafficLights: { value: "76px" },
-        sliderWidth: { value: "112px" },
-        sliderTrack: { value: "3px" },
-        sliderThumb: { value: "12px" },
         menuMin: { value: "220px" },
         menuMaxH: { value: "320px" },
         toastMax: { value: "360px" },
@@ -867,6 +838,13 @@ export default defineConfig({
       animations: {
         none: { value: "none" },
         spin: { value: "spin 1400ms linear infinite" },
+        scanSweep: { value: "scanSweep 1400ms cubic-bezier(0.77, 0, 0.175, 1) infinite" },
+        pulseQuiet: { value: "pulseQuiet 1400ms ease-in-out infinite" },
+        stageLead: { value: "stageRise 360ms cubic-bezier(0.23, 1, 0.32, 1) both" },
+        stageSupport: { value: "stageRise 300ms cubic-bezier(0.23, 1, 0.32, 1) 60ms both" },
+        stageAction: { value: "stageRise 260ms cubic-bezier(0.23, 1, 0.32, 1) 110ms both" },
+        stageDecor: { value: "stageFade 240ms cubic-bezier(0.23, 1, 0.32, 1) 140ms both" },
+        stageFadeReduced: { value: "stageFade 180ms cubic-bezier(0.23, 1, 0.32, 1) both" },
       },
       zIndex: {
         base: { value: 0 },
@@ -890,6 +868,22 @@ export default defineConfig({
         from: { transform: "rotate(0deg)" },
         to: { transform: "rotate(360deg)" },
       },
+      scanSweep: {
+        from: { transform: "translateX(-100%)" },
+        to: { transform: "translateX(350%)" },
+      },
+      pulseQuiet: {
+        "0%, 100%": { opacity: 0.4 },
+        "50%": { opacity: 1 },
+      },
+      stageRise: {
+        from: { opacity: 0, transform: "translateY(8px) scale(0.985)" },
+        to: { opacity: 1, transform: "translateY(0) scale(1)" },
+      },
+      stageFade: {
+        from: { opacity: 0 },
+        to: { opacity: 1 },
+      },
     },
     semanticTokens: {
       colors: {
@@ -908,6 +902,14 @@ export default defineConfig({
               _osDark: "{colors.graphite.surface}",
               _dark: "{colors.graphite.surface}",
               _light: "{colors.paper.surface}",
+            },
+          },
+          chrome: {
+            value: {
+              base: "{colors.paper.chrome}",
+              _osDark: "{colors.graphite.chrome}",
+              _dark: "{colors.graphite.chrome}",
+              _light: "{colors.paper.chrome}",
             },
           },
           raised: {
@@ -1142,6 +1144,7 @@ export default defineConfig({
           fontSize: "meta",
           lineHeight: "meta",
           fontWeight: "normal",
+          letterSpacing: "meta",
         },
       },
       badge: {
@@ -1150,6 +1153,7 @@ export default defineConfig({
           fontSize: "badge",
           lineHeight: "badge",
           fontWeight: "medium",
+          letterSpacing: "meta",
         },
       },
     },
@@ -1161,7 +1165,6 @@ export default defineConfig({
     slotRecipes: {
       dialog,
       menu,
-      slider,
       drawer,
       toast,
     },

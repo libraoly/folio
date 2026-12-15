@@ -10,7 +10,6 @@ import {
   FolderPlus,
   HardDrive,
   Images,
-  Library,
   PanelLeft,
   Plus,
   RefreshCw,
@@ -21,6 +20,7 @@ import { css, cx } from "styled-system/css";
 import { button, dialog, drawer, menu, navRow } from "styled-system/recipes";
 import type { LibraryDTO, RootDTO } from "../api/folio";
 import { middleTruncate } from "../grid/justifiedLayout";
+import { FolioMark } from "./FolioMark";
 
 interface SidebarProps {
   open: boolean;
@@ -153,7 +153,21 @@ export function Sidebar(props: SidebarProps) {
             <Show
               when={props.showTrafficLightInset}
               fallback={
-                <span class={css({ textStyle: "control", color: "fg.muted", pl: "1" })}>Folio</span>
+                <span
+                  class={css({
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "1.5",
+                    pl: "1",
+                    textStyle: "control",
+                    fontWeight: "semibold",
+                    letterSpacing: "title",
+                    color: "fg.default",
+                  })}
+                >
+                  <FolioMark size={14} />
+                  <span>Folio</span>
+                </span>
               }
             >
               <div
@@ -258,9 +272,8 @@ export function Sidebar(props: SidebarProps) {
                   </Show>
                   <span
                     class={css({
-                      textStyle: "meta",
+                      textStyle: "mono",
                       color: "fg.muted",
-                      fontVariantNumeric: "tabular-nums",
                     })}
                   >
                     {props.totalOnline}
@@ -448,9 +461,8 @@ export function Sidebar(props: SidebarProps) {
                               >
                                 <span
                                   class={css({
-                                    textStyle: "meta",
+                                    textStyle: "mono",
                                     color: "fg.muted",
-                                    fontVariantNumeric: "tabular-nums",
                                     opacity: 1,
                                     transitionProperty: "opacity",
                                     transitionDuration: "instant",
@@ -600,7 +612,7 @@ export function Sidebar(props: SidebarProps) {
                     minW: "0",
                   })}
                 >
-                  <Library size={14} class={css({ color: "fg.secondary", flexShrink: 0 })} />
+                  <FolioMark size={14} class={css({ color: "fg.secondary", flexShrink: 0 })} />
                   <span
                     class={css({
                       textStyle: "control",

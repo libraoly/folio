@@ -20,6 +20,7 @@ Application code in `frontend/src/` references semantic tokens from `styled-syst
 | --- | --- | --- | --- |
 | `bg.canvas` | `#F5F5F5` | `#111111` | App backdrop, photo grid, and lightbox stage |
 | `bg.surface` | `#FFFFFF` | `#181818` | Sidebar, inspector, top bar, and standard panels |
+| `bg.chrome` | `rgba(245, 245, 245, 0.80)` | `rgba(17, 17, 17, 0.78)` | Translucent scroll-under top bar (`20px` blur, solid under reduced transparency) |
 | `bg.raised` | `#EAEAEA` | `#2A2A2A` | Active nav rows, secondary buttons, segmented wells |
 | `bg.float` | `#FFFFFF` | `#222222` | Popovers, ⌘K palette, batch bar, toasts, and modals |
 | `bg.fill` | `rgba(20, 20, 20, 0.035)` | `rgba(255, 255, 255, 0.045)` | Row hover fill, keycap badges, quiet pill surface |
@@ -85,7 +86,7 @@ Font families: `fonts.sans` (`-apple-system, BlinkMacSystemFont, "PingFang SC", 
 | `shadows.subtle` | `0 1px 2px rgba(0, 0, 0, 0.05)` | `none` | Light mode raised control shadow |
 | `shadows.float` | `0 8px 24px rgba(0, 0, 0, 0.08)` | `0 12px 32px rgba(0, 0, 0, 0.45)` | Popovers, modals, ⌘K palette, batch bar, toasts |
 | `durations.instant` | `0ms` | `0ms` | Culling keys (`P/X/U/1–5`), badge toggle (`J`), `⌘K`, selection |
-| `durations.press` | `120ms` | `120ms` | Button active press (`scale(0.97)`), slider thumb feedback, window focus fade |
+| `durations.press` | `120ms` | `120ms` | Button active press (`scale(0.97)`), window focus fade |
 | `durations.exit` | `140ms` | `140ms` | Overlay and popover exit transition |
 | `durations.popover` | `160ms` | `160ms` | Origin-aware popover transition (`scale(0.95)` to `1`) and thumbnail fade-in |
 | `durations.panel` | `220ms` | `220ms` | Drawer slide, modal fade-scale, toast entrance and offset shift |
@@ -95,6 +96,8 @@ Font families: `fonts.sans` (`-apple-system, BlinkMacSystemFont, "PingFang SC", 
 | `easings.drawer` | `cubic-bezier(0.32, 0.72, 0, 1)` | `cubic-bezier(0.32, 0.72, 0, 1)` | Compact sidebar drawer slide curve |
 | `easings.linear` | `linear` | `linear` | Continuous progress and spinner rotation |
 | `animations.spin` | `spin 1400ms linear infinite` | `spin 1400ms linear infinite` | Continuous scan indicator rotation |
+| `animations.scanSweep` | `scanSweep 1400ms easings.inOut infinite` | Same | Indeterminate hairline scan progress sweep along top bar bottom edge |
+| `animations.pulseQuiet` | `pulseQuiet 1400ms ease-in-out infinite` | Same | Subtle darkroom safelight dot pulse during indexing |
 | `zIndex` | `base: 0`, `sticky: 10`, `batch: 20`, `drawer: 30`, `popover: 40`, `modal: 50`, `command: 60`, `toast: 70` | Same | Overlay stacking order |
 
 ## 3. Layout Rules
@@ -103,10 +106,10 @@ All views maintain zero horizontal overflow at or below `1024px` and `860px` bre
 
 | View | Header and Navigation | Content Width and Density | Responsive Behavior |
 | --- | --- | --- | --- |
-| Browse and Collection | Full-height `220px` sidebar (`44px` top window strip, bottom library switcher), split `44px` top bar (`⌘K` search, Export), collapsible `40px` filter bar | Fluid justified photo grid `>=560px` (`6px` gap, `12px` padding), `280px` docked right inspector | `<1024px`: inspector collapses into `280px` overlay drawer; `<=860px`: sidebar collapses (`⌘\`); multi-select mounts `44px` floating bottom batch bar |
+| Browse and Collection | Full-height `220px` sidebar (`44px` top window strip, bottom library switcher), translucent scroll-under `44px` top bar (`⌘K` search, `[` / `]` density, Export), collapsible `40px` filter bar | Fluid justified photo grid `>=560px` (`6px` gap, `12px` padding plus top chrome clearance), `280px` docked right inspector | `<1024px`: inspector collapses into `280px` overlay drawer; `<=860px`: sidebar collapses (`⌘\`); top bar reveals hairline divider after scrolling past `2px`; multi-select mounts `44px` floating bottom batch bar |
 | Lightbox | `44px` top bar (Back to Grid, middle-truncated filename, `2560px sRGB` indicator, `Tab` chrome toggle, Export) | Centered `2560px sRGB` preview canvas, `68px` bottom filmstrip, `300px` right inspector | `Tab` toggles all chrome and filmstrip visibility in `0ms` |
 | Export Modal | `960x640` split modal with pinned `56px` destination and action footer | `56%` live watermark and EXIF frame preview pane, `44%` three-tab control form | Tab switches and EXIF field toggles never resize the modal container |
-| Empty Library and Relocate | Shared full-height `220px` sidebar and split `44px` top bar, non-blocking top iCloud WAL warning banner | Centered `440px` onboarding card (`Add Photo Folder...`); `440px` relocate confirmation dialog | Relocate updates `roots.path` only, preserving ratings, tags, collections, and EXIF overrides |
+| Empty Library and Relocate | Shared full-height `220px` sidebar and split `44px` top bar, non-blocking top iCloud WAL warning banner | Open darkroom light-table stage (`Add Photo Folder...`); `440px` relocate confirmation dialog | Relocate updates `roots.path` only, preserving ratings, tags, collections, and EXIF overrides |
 
 ## 4. Component Rules
 
@@ -119,7 +122,7 @@ All views maintain zero horizontal overflow at or below `1024px` and `860px` bre
 - Resting badge toggle: lightweight frosted corner badges (`RAW`/`PNG`/`JPG`, star rating, `Pick`/`Reject`) render by default so paired RAW and processed exports are distinct (`JPG` sits at `72%` opacity at rest and `100%` on pointer hover); pressing `J` hides or restores all badges in `0ms` without cluttering the top bar.
 
 ### 4.3 Sidebar Nav Row and Filter Chips
-- Single-column `30px` rows: Library views, Roots, Collections, and flat Tags share `30px` height, `15px` icon column, sentence-case section headers (`Catalog`, `Folders`), and right-aligned `tabular-nums` counts (`30+` tags collapse after the top 6 with an expand control). Rows stay transparent at rest, show a subtle `bg.fill` rounded pill on hover, and show a borderless `bg.raised` rounded rectangle when selected (unchanged on hover). Folder rows reveal `...` over the right-aligned count slot on hover/focus and support right-click context menus.
+- Single-column `30px` rows: Library views, Roots, Collections, and flat Tags share `30px` height, `15px` icon column, sentence-case section headers (`Catalog`, `Folders`), and right-aligned `fonts.mono` (`tabular-nums`) counts (`30+` tags collapse after the top 6 with an expand control). Rows stay transparent at rest, show a subtle `bg.fill` rounded pill on hover, and show a borderless `bg.raised` rounded rectangle with a `2px × 14px` left `accent.default` index bar when selected (unchanged on hover). Folder rows reveal `...` over the right-aligned count slot on hover/focus and support right-click context menus.
 - Status pills: offline roots show muted `Offline` pill, missing items show `status.warnSoft` count pill, the `B` quick-collection target shows `accent.soft` `B` pill. Long paths truncate in the middle so right-side pills are never clipped.
 - Filter chips: `40px` filter bar chips mark active state with `1px accent.default` border and `fg.default` text without solid background fills.
 
@@ -135,7 +138,7 @@ All views maintain zero horizontal overflow at or below `1024px` and `860px` bre
 
 1. Composite-only transitions: animate only `transform`, `opacity`, `background-color`, `border-color`, and `bottom`. Never transition `width`, `height`, `top`, `left`, or `font-weight` (`CLS = 0`), except the docked sidebar outer shell `width` (`220px` ↔ `0px`) paired with the fixed-width inner `transform` slide, and virtualized photo tiles transitioning `transform`, `width`, and `height` over `durations.panel` (`220ms`, `easings.drawer`) during sidebar collapse/expand and folder switches (disabled during scroll/window resize and under `prefers-reduced-motion: reduce`).
 2. Broken-data resilience: middle-truncate filenames (`L1040892…Final.PNG`), single-line end-truncate long lens names (`min-width: 0`) with full-value tooltips, and never fall back to `mtime_ns` or output `undefined`/`NaN` when EXIF timestamps or fields are missing or cleared.
-3. macOS WKWebView alignment: set `overscroll-behavior: none` on `html, body`, `user-select: none` on interactive chrome, pointer-gated hover rules via Panda's `hover` condition (`@media (hover: hover) and (pointer: fine)` combined with `:hover`), and `@media (prefers-reduced-motion: reduce)` suppressing transform/position movement and continuous spin while retaining subtle opacity transitions.
+3. macOS WKWebView alignment: set `overscroll-behavior: none` on `html, body`, `user-select: none` on interactive chrome, pointer-gated hover rules via Panda's `hover` condition (`@media (hover: hover) and (pointer: fine)` combined with `:hover`), `@media (prefers-reduced-transparency: reduce)` falling back translucent surfaces (`bg.chrome`, `bg.badge`) to solid surfaces without blur, and `@media (prefers-reduced-motion: reduce)` suppressing transform/position movement and continuous spin while retaining subtle opacity transitions and softening dark↔light theme transitions only on explicit manual toggle.
 
 ## 6. Prohibitions
 

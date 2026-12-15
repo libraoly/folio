@@ -22,11 +22,13 @@ import {
 } from "./api/folio";
 import {
   detectIsMacDesktop,
+  getDensityShortcutDelta,
   isBadgeToggleShortcut,
   isSidebarToggleShortcut,
   shouldReserveTrafficLights,
   subscribeWindowChrome,
   syncWindowBackground,
+  triggerThemeTransition,
 } from "./api/windowChrome";
 import { CreateLibraryDialog } from "./components/CreateLibraryDialog";
 import { EmptyLibraryState } from "./components/EmptyLibraryState";
@@ -82,8 +84,11 @@ export default function App() {
   const [windowFocused, setWindowFocused] = createSignal(true);
   const [createLibOpen, setCreateLibOpen] = createSignal(false);
   const [warningsDismissed, setWarningsDismissed] = createSignal(false);
+  const [gridScrolled, setGridScrolled] = createSignal(false);
+  const [topChromeHeight, setTopChromeHeight] = createSignal(44);
   const [errorNotice, setErrorNotice] = createSignal<string | null>(null);
   const errorToast = toast({ tone: "error" });
+  let topChromeEl: HTMLDivElement | undefined;
 
   createEffect(
     () => mode(),
@@ -93,7 +98,10 @@ export default function App() {
     },
   );
 
-  const toggleMode = () => setMode((current) => (current === "dark" ? "light" : "dark"));
+  const toggleMode = () => {
+    triggerThemeTransition();
+    setMode((current) => (current === "dark" ? "light" : "dark"));
+  };
 
   const activeRoots = createMemo(() => appState().roots ?? []);
   const registeredLibraries = createMemo(() => appState().libraries ?? []);
@@ -286,15 +294,43 @@ export default function App() {
       if (isBadgeToggleShortcut(e)) {
         e.preventDefault();
         setShowBadges((prev) => !prev);
+        return;
+      }
+      const densityDelta = getDensityShortcutDelta(e);
+      if (densityDelta !== 0) {
+        if (document.querySelector("[role='dialog'], [role='alertdialog'], [role='menu']")) {
+          return;
+        }
+        e.preventDefault();
+        setTargetRowHeight((prev) => Math.max(140, Math.min(360, prev + densityDelta)));
       }
     };
     window.addEventListener("keydown", handleKeyDown);
+
+    let topChromeObserver: ResizeObserver | undefined;
+    if (topChromeEl) {
+      if (topChromeEl.offsetHeight > 0) {
+        setTopChromeHeight(topChromeEl.offsetHeight);
+      }
+      if (typeof ResizeObserver !== "undefined") {
+        topChromeObserver = new ResizeObserver((entries) => {
+          for (const entry of entries) {
+            const nextH = Math.round(entry.contentRect.height);
+            if (nextH > 0) {
+              setTopChromeHeight(nextH);
+            }
+          }
+        });
+        topChromeObserver.observe(topChromeEl);
+      }
+    }
 
     return () => {
       mediaQuery.removeEventListener("change", handleMediaChange);
       unsubChrome();
       unsubEvents();
       window.removeEventListener("keydown", handleKeyDown);
+      topChromeObserver?.disconnect();
     };
   });
 
@@ -324,6 +360,7 @@ export default function App() {
   const handleSelectRoot = (rootID: number) => {
     setSelectedRootId(rootID);
     setSelectedAssetId(null);
+    setGridScrolled(false);
     void refreshData(rootID);
   };
 
@@ -494,29 +531,48 @@ export default function App() {
             display: "flex",
             flexDirection: "column",
             position: "relative",
+            overflow: "hidden",
           })}
         >
-          <TopBar
-            viewTitle={currentViewTitle()}
-            photoCount={assets().length}
-            scanning={appState().scanning}
-            scanProgress={appState().scanProgress}
-            prewarm={appState().prewarm}
-            hasRoots={activeRoots().length > 0}
-            wailsConnected={wailsConnected()}
-            targetRowHeight={targetRowHeight()}
-            mode={mode()}
-            showSidebarToggle={showTopBarSidebarToggle()}
-            showTrafficLightInset={showTrafficLightInset()}
-            windowFocused={windowFocused()}
-            onToggleSidebar={handleToggleSidebar}
-            onRescanAll={() => handleRescan([])}
-            onCancelPrewarm={handleCancelPrewarm}
-            onChangeRowHeight={setTargetRowHeight}
-            onToggleMode={toggleMode}
-          />
+          <div
+            ref={(el) => {
+              topChromeEl = el;
+            }}
+            class={css({
+              position: "absolute",
+              top: "0",
+              left: "0",
+              right: "0",
+              zIndex: "sticky",
+              display: "flex",
+              flexDirection: "column",
+              pointerEvents: "none",
+            })}
+          >
+            <TopBar
+              viewTitle={currentViewTitle()}
+              photoCount={assets().length}
+              scanning={appState().scanning}
+              scanProgress={appState().scanProgress}
+              prewarm={appState().prewarm}
+              hasRoots={activeRoots().length > 0}
+              wailsConnected={wailsConnected()}
+              mode={mode()}
+              scrolled={assets().length > 0 && gridScrolled()}
+              showSidebarToggle={showTopBarSidebarToggle()}
+              showTrafficLightInset={showTrafficLightInset()}
+              windowFocused={windowFocused()}
+              onToggleSidebar={handleToggleSidebar}
+              onRescanAll={() => handleRescan([])}
+              onCancelPrewarm={handleCancelPrewarm}
+              onToggleMode={toggleMode}
+            />
 
-          <WarningBanner warnings={activeWarnings()} onDismiss={() => setWarningsDismissed(true)} />
+            <WarningBanner
+              warnings={activeWarnings()}
+              onDismiss={() => setWarningsDismissed(true)}
+            />
+          </div>
 
           <Show
             when={activeRoots().length > 0 || assets().length > 0}
@@ -525,6 +581,7 @@ export default function App() {
                 libraryName={appState().activeLibrary.name}
                 wailsConnected={wailsConnected()}
                 busy={busy()}
+                topInset={topChromeHeight()}
                 onAddFolder={handleAddRoot}
               />
             }
@@ -533,6 +590,8 @@ export default function App() {
               when={assets().length > 0}
               fallback={
                 <div
+                  data-theme-surface="true"
+                  style={{ "padding-top": `${topChromeHeight() + 24}px` }}
                   class={css({
                     flex: "1",
                     display: "flex",
@@ -565,6 +624,8 @@ export default function App() {
                 thumbEpoch={thumbEpoch()}
                 sidebarOpenOnDesktop={!isCompact() && !sidebarCollapsed()}
                 viewKey={`${appState().activeLibrary.uuid}:${selectedRootId()}`}
+                topInset={topChromeHeight()}
+                onScrolledChange={setGridScrolled}
                 onSelectAsset={setSelectedAssetId}
               />
             </Show>

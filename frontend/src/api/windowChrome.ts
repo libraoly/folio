@@ -100,6 +100,42 @@ export function isBadgeToggleShortcut(e: KeyboardEvent): boolean {
   return !isEditableTarget(e.target);
 }
 
+export function getDensityShortcutDelta(e: KeyboardEvent): -20 | 20 | 0 {
+  if (e.metaKey || e.ctrlKey || e.altKey) {
+    return 0;
+  }
+  if (isEditableTarget(e.target)) {
+    return 0;
+  }
+  if (e.key === "[") {
+    return -20;
+  }
+  if (e.key === "]") {
+    return 20;
+  }
+  return 0;
+}
+
+let themeTransitionTimer: ReturnType<typeof setTimeout> | undefined;
+
+export function triggerThemeTransition(): void {
+  if (typeof document === "undefined" || typeof window === "undefined") {
+    return;
+  }
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    return;
+  }
+  const root = document.documentElement;
+  root.dataset.themeTransitioning = "true";
+  if (themeTransitionTimer !== undefined) {
+    clearTimeout(themeTransitionTimer);
+  }
+  themeTransitionTimer = setTimeout(() => {
+    themeTransitionTimer = undefined;
+    delete root.dataset.themeTransitioning;
+  }, 200);
+}
+
 export function detectIsMacDesktop(): boolean {
   if (typeof window === "undefined") {
     return false;

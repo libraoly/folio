@@ -189,4 +189,76 @@ describe("PhotoGrid sidebar reflow and view swap transitions", () => {
     flush();
     expect(selectedId()).toBeNull();
   });
+
+  it("offsets rows by topInset, clears top chrome on ArrowUp, and cancels reflow on user scroll", () => {
+    vi.useFakeTimers();
+
+    const assets = Array.from({ length: 12 }, (_, i) => makeAsset(i + 1));
+    const [sidebarOpen, setSidebarOpen] = createSignal(true);
+    const [viewKey, setViewKey] = createSignal("lib-1:0");
+    const onScrolledChange = vi.fn();
+
+    const view = render(() => (
+      <div style={{ width: "1120px", height: "720px" }}>
+        <div style={{ width: "900px", height: "720px" }}>
+          <PhotoGrid
+            assets={assets}
+            targetRowHeight={220}
+            selectedAssetId={4}
+            showBadges={true}
+            thumbEpoch={0}
+            sidebarOpenOnDesktop={sidebarOpen()}
+            viewKey={viewKey()}
+            topInset={44}
+            onScrolledChange={onScrolledChange}
+            onSelectAsset={vi.fn()}
+          />
+        </div>
+      </div>
+    ));
+
+    const rootEl = view.container.firstElementChild as HTMLDivElement;
+    const gridOuter = rootEl.firstElementChild as HTMLDivElement;
+    const scrollEl = gridOuter.firstElementChild as HTMLDivElement;
+    Object.defineProperty(rootEl, "clientWidth", { configurable: true, value: 1120 });
+    Object.defineProperty(scrollEl, "clientWidth", { configurable: true, value: 900 });
+    Object.defineProperty(scrollEl, "offsetWidth", { configurable: true, value: 900 });
+    Object.defineProperty(scrollEl, "clientHeight", { configurable: true, value: 420 });
+    fireEvent(window, new Event("resize"));
+    flush();
+
+    const firstTile = view.getByLabelText("IMG_1.JPG");
+    expect(firstTile.style.transform).toContain("56px");
+
+    scrollEl.scrollTop = 180;
+    fireEvent.scroll(scrollEl);
+    flush();
+    expect(onScrolledChange).toHaveBeenLastCalledWith(true);
+
+    // ArrowUp into row 0 must scroll enough to clear topInset (44) + 12 = 56
+    fireEvent.keyDown(window, { key: "ArrowUp" });
+    flush();
+    expect(scrollEl.scrollTop).toBe(0);
+    expect(onScrolledChange).toHaveBeenLastCalledWith(false);
+
+    // Trigger sidebar reflow, then interrupt immediately with user scroll
+    setSidebarOpen(false);
+    flush();
+    expect(firstTile.getAttribute("data-reflow")).toBe("true");
+
+    scrollEl.scrollTop = 64;
+    fireEvent.scroll(scrollEl);
+    flush();
+    expect(firstTile.getAttribute("data-reflow")).toBe("false");
+    expect(onScrolledChange).toHaveBeenLastCalledWith(true);
+
+    // View swap resets scrolled state to false
+    setViewKey("lib-1:1");
+    flush();
+    // Next assets update triggers pendingViewSwap
+    scrollEl.scrollTop = 0;
+    fireEvent.scroll(scrollEl);
+    flush();
+    expect(onScrolledChange).toHaveBeenLastCalledWith(false);
+  });
 });

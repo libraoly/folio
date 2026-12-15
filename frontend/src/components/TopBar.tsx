@@ -1,8 +1,7 @@
-import * as Slider from "@kobalte/core/slider";
-import { Image, Moon, PanelLeft, RefreshCw, Sun, X } from "@lucide/solid";
+import { Moon, PanelLeft, RefreshCw, Sun, X } from "@lucide/solid";
 import { Show } from "solid-js";
 import { css, cx } from "styled-system/css";
-import { button, slider } from "styled-system/recipes";
+import { button } from "styled-system/recipes";
 import type { PrewarmProgressDTO, ScanProgressDTO } from "../api/folio";
 import type { AppearanceMode } from "../design-system/TokenGallery";
 
@@ -14,36 +13,62 @@ interface TopBarProps {
   prewarm: PrewarmProgressDTO;
   hasRoots: boolean;
   wailsConnected: boolean;
-  targetRowHeight: number;
   mode: AppearanceMode;
+  scrolled?: boolean;
   showSidebarToggle: boolean;
   showTrafficLightInset: boolean;
   windowFocused: boolean;
   onToggleSidebar: () => void;
   onRescanAll: () => void;
   onCancelPrewarm: () => void;
-  onChangeRowHeight: (height: number) => void;
   onToggleMode: () => void;
 }
 
 export function TopBar(props: TopBarProps) {
-  const sliderStyles = slider();
+  const scanRatio = () => {
+    const total = props.scanProgress.total;
+    if (total <= 0) {
+      return 0;
+    }
+    return Math.min(1, Math.max(0.04, props.scanProgress.scanned / total));
+  };
+
   return (
     <header
       style={{ "--wails-draggable": "drag" }}
       data-window-focused={props.windowFocused ? "true" : "false"}
+      data-scrolled={props.scrolled ? "true" : "false"}
+      data-theme-surface="true"
       class={css({
+        position: "relative",
+        w: "full",
         h: "topbar",
         flexShrink: 0,
-        bg: "bg.surface",
-        borderBottom: "hairline",
+        bg: "bg.chrome",
+        backdropFilter: "auto",
+        backdropBlur: "chrome",
+        backdropSaturate: "140%",
+        borderBottomWidth: "hairline",
+        borderBottomStyle: "solid",
+        borderBottomColor: "transparent",
         px: "3",
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
         gap: "3",
         zIndex: "sticky",
+        pointerEvents: "auto",
         userSelect: "none",
+        transitionProperty: "border-color, background-color",
+        transitionDuration: "popover",
+        transitionTimingFunction: "out",
+        "&[data-scrolled='true']": {
+          borderBottomColor: "border.hairline",
+        },
+        _reducedTransparency: {
+          bg: "bg.surface",
+          backdropBlur: "none",
+        },
         "& > *": {
           transitionProperty: "opacity",
           transitionDuration: "press",
@@ -125,8 +150,7 @@ export function TopBar(props: TopBarProps) {
           </span>
           <span
             class={css({
-              textStyle: "meta",
-              fontVariantNumeric: "tabular-nums",
+              textStyle: "mono",
               color: "fg.muted",
               whiteSpace: "nowrap",
             })}
@@ -138,20 +162,35 @@ export function TopBar(props: TopBarProps) {
               class={css({
                 display: "inline-flex",
                 alignItems: "center",
-                gap: "1",
+                gap: "1.5",
                 px: "1.5",
                 py: "0.5",
                 borderRadius: "badge",
                 bg: "bg.fill",
-                textStyle: "badge",
-                fontVariantNumeric: "tabular-nums",
+                textStyle: "mono",
                 color: "fg.secondary",
                 whiteSpace: "nowrap",
               })}
             >
-              {props.scanProgress.total > 0
-                ? `Scanning ${props.scanProgress.scanned}/${props.scanProgress.total}`
-                : "Scanning…"}
+              <span
+                aria-hidden="true"
+                class={css({
+                  w: "dotSm",
+                  h: "dotSm",
+                  borderRadius: "full",
+                  bg: "accent.default",
+                  flexShrink: 0,
+                  animation: "pulseQuiet",
+                  _motionReduce: {
+                    animation: "none",
+                  },
+                })}
+              />
+              <span>
+                {props.scanProgress.total > 0
+                  ? `Scanning ${props.scanProgress.scanned}/${props.scanProgress.total}`
+                  : "Scanning…"}
+              </span>
             </span>
           </Show>
           <Show when={props.prewarm.active}>
@@ -166,8 +205,7 @@ export function TopBar(props: TopBarProps) {
                 py: "0.5",
                 borderRadius: "badge",
                 bg: "bg.fill",
-                textStyle: "badge",
-                fontVariantNumeric: "tabular-nums",
+                textStyle: "mono",
                 color: "fg.secondary",
                 whiteSpace: "nowrap",
               })}
@@ -219,49 +257,6 @@ export function TopBar(props: TopBarProps) {
           flexShrink: 0,
         })}
       >
-        <div
-          class={css({
-            display: { base: "flex", _compactSidebar: "none" },
-            alignItems: "center",
-            gap: "2",
-            px: "2",
-          })}
-          title={`Row height ${props.targetRowHeight}px`}
-        >
-          <Image size={12} aria-hidden="true" class={css({ color: "fg.muted", flexShrink: 0 })} />
-          <Slider.Root
-            value={[props.targetRowHeight]}
-            onChange={(values) => {
-              if (values.length > 0) {
-                props.onChangeRowHeight(values[0]);
-              }
-            }}
-            minValue={140}
-            maxValue={360}
-            step={10}
-            aria-label="Grid thumbnail size"
-            class={sliderStyles.root}
-          >
-            <Slider.Track class={sliderStyles.track}>
-              <Slider.Fill class={sliderStyles.range} />
-              <Slider.Thumb class={sliderStyles.thumb}>
-                <Slider.Input />
-              </Slider.Thumb>
-            </Slider.Track>
-          </Slider.Root>
-          <Image size={15} aria-hidden="true" class={css({ color: "fg.muted", flexShrink: 0 })} />
-        </div>
-
-        <span
-          aria-hidden="true"
-          class={css({
-            display: { base: "block", _compactSidebar: "none" },
-            h: "icon",
-            borderLeft: "hairline",
-            flexShrink: 0,
-          })}
-        />
-
         <button
           type="button"
           class={cx(
@@ -301,11 +296,136 @@ export function TopBar(props: TopBarProps) {
           aria-label="Toggle Darkroom / Paper Light theme"
           title={props.mode === "dark" ? "Switch to Paper Light" : "Switch to Darkroom"}
         >
-          <Show when={props.mode === "dark"} fallback={<Moon size={14} />}>
-            <Sun size={14} />
-          </Show>
+          <span
+            class={css({
+              position: "relative",
+              w: "icon",
+              h: "icon",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+            })}
+          >
+            <span
+              aria-hidden={props.mode === "dark" ? undefined : "true"}
+              data-active={props.mode === "dark" ? "true" : "false"}
+              class={css({
+                position: "absolute",
+                inset: "0",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: 0,
+                transform: "scale(0.82)",
+                filter: "auto",
+                blur: "icon",
+                transitionProperty: "opacity, transform, filter",
+                transitionDuration: "popover",
+                transitionTimingFunction: "out",
+                "&[data-active='true']": {
+                  opacity: 1,
+                  transform: "scale(1)",
+                  blur: "none",
+                },
+                _motionReduce: {
+                  transitionProperty: "opacity",
+                  transform: "none",
+                  blur: "none",
+                  "&[data-active='true']": {
+                    transform: "none",
+                  },
+                },
+              })}
+            >
+              <Sun size={14} />
+            </span>
+            <span
+              aria-hidden={props.mode === "light" ? undefined : "true"}
+              data-active={props.mode === "light" ? "true" : "false"}
+              class={css({
+                position: "absolute",
+                inset: "0",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: 0,
+                transform: "scale(0.82)",
+                filter: "auto",
+                blur: "icon",
+                transitionProperty: "opacity, transform, filter",
+                transitionDuration: "popover",
+                transitionTimingFunction: "out",
+                "&[data-active='true']": {
+                  opacity: 1,
+                  transform: "scale(1)",
+                  blur: "none",
+                },
+                _motionReduce: {
+                  transitionProperty: "opacity",
+                  transform: "none",
+                  blur: "none",
+                  "&[data-active='true']": {
+                    transform: "none",
+                  },
+                },
+              })}
+            >
+              <Moon size={14} />
+            </span>
+          </span>
         </button>
       </div>
+
+      <Show when={props.scanning}>
+        <div
+          aria-hidden="true"
+          data-scan-progress-bar="true"
+          class={css({
+            position: "absolute",
+            left: "0",
+            right: "0",
+            bottom: "0",
+            h: "scanBarH",
+            overflow: "hidden",
+            pointerEvents: "none",
+          })}
+        >
+          <Show
+            when={props.scanProgress.total > 0}
+            fallback={
+              <div
+                class={css({
+                  w: "scanSweepW",
+                  h: "full",
+                  bg: "accent.default",
+                  animation: "scanSweep",
+                  _motionReduce: {
+                    animation: "none",
+                    w: "full",
+                    opacity: 0.45,
+                  },
+                })}
+              />
+            }
+          >
+            <div
+              style={{ transform: `scaleX(${scanRatio()})` }}
+              class={css({
+                w: "full",
+                h: "full",
+                bg: "accent.default",
+                transformOrigin: "left",
+                transitionProperty: "transform",
+                transitionDuration: "popover",
+                transitionTimingFunction: "out",
+                _motionReduce: {
+                  transitionDuration: "instant",
+                },
+              })}
+            />
+          </Show>
+        </div>
+      </Show>
     </header>
   );
 }

@@ -19,6 +19,12 @@ export const DESIGN_TOKENS: readonly TokenEntry[] = [
     use: "Sidebar, inspector, top bar, and standard panels",
   },
   {
+    key: "bg.chrome",
+    cssVar: "--colors-bg-chrome",
+    group: "surface",
+    use: "Translucent scroll-under top bar surface (solid bg.surface under reduced transparency)",
+  },
+  {
     key: "bg.raised",
     cssVar: "--colors-bg-raised",
     group: "surface",

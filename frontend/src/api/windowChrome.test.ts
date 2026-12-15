@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   detectIsMacDesktop,
+  getDensityShortcutDelta,
   isBadgeToggleShortcut,
   isSidebarToggleShortcut,
   shouldReserveTrafficLights,
   subscribeWindowChrome,
+  triggerThemeTransition,
   windowBackgroundRGBA,
 } from "./windowChrome";
 
@@ -145,5 +147,40 @@ describe("windowChrome helpers", () => {
     expect(isBadgeToggleShortcut(makeKeyEvent("j", { altKey: true }))).toBe(false);
     expect(isBadgeToggleShortcut(makeKeyEvent("j", { target: input }))).toBe(false);
     expect(isBadgeToggleShortcut(makeKeyEvent("J", { target: textarea }))).toBe(false);
+  });
+
+  it("matches [ and ] density shortcuts and ignores modifiers or editable targets", () => {
+    const input = document.createElement("input");
+    const textarea = document.createElement("textarea");
+
+    expect(getDensityShortcutDelta(makeKeyEvent("["))).toBe(-20);
+    expect(getDensityShortcutDelta(makeKeyEvent("]"))).toBe(20);
+    expect(getDensityShortcutDelta(makeKeyEvent("p"))).toBe(0);
+    expect(getDensityShortcutDelta(makeKeyEvent("[", { metaKey: true }))).toBe(0);
+    expect(getDensityShortcutDelta(makeKeyEvent("]", { ctrlKey: true }))).toBe(0);
+    expect(getDensityShortcutDelta(makeKeyEvent("[", { altKey: true }))).toBe(0);
+    expect(getDensityShortcutDelta(makeKeyEvent("[", { target: input }))).toBe(0);
+    expect(getDensityShortcutDelta(makeKeyEvent("]", { target: textarea }))).toBe(0);
+  });
+
+  it("sets and clears data-theme-transitioning during manual theme toggles", () => {
+    vi.useFakeTimers();
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockReturnValue({ matches: false }) as typeof window.matchMedia;
+
+    try {
+      delete document.documentElement.dataset.themeTransitioning;
+      triggerThemeTransition();
+      expect(document.documentElement.dataset.themeTransitioning).toBe("true");
+
+      vi.advanceTimersByTime(199);
+      expect(document.documentElement.dataset.themeTransitioning).toBe("true");
+
+      vi.advanceTimersByTime(1);
+      expect(document.documentElement.dataset.themeTransitioning).toBeUndefined();
+    } finally {
+      window.matchMedia = originalMatchMedia;
+      vi.useRealTimers();
+    }
   });
 });

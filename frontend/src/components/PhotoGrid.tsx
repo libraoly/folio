@@ -26,6 +26,8 @@ interface PhotoGridProps {
   thumbEpoch: number;
   sidebarOpenOnDesktop: boolean;
   viewKey: string;
+  topInset?: number;
+  onScrolledChange?: (scrolled: boolean) => void;
   onSelectAsset: (id: number | null) => void;
 }
 
@@ -40,7 +42,17 @@ export function PhotoGrid(props: PhotoGridProps) {
   let sidebarAnimating = false;
   let lockedRootWidth = 0;
   let pendingViewSwap = false;
+  let lastScrollTop = 0;
+  let lastScrolled = false;
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const syncScrolledState = (nextTop: number) => {
+    const nextScrolled = nextTop > 2;
+    if (nextScrolled !== lastScrolled) {
+      lastScrolled = nextScrolled;
+      props.onScrolledChange?.(nextScrolled);
+    }
+  };
 
   const scheduleIdleReset = () => {
     if (settleTimer !== undefined) {
@@ -62,10 +74,26 @@ export function PhotoGrid(props: PhotoGridProps) {
     if (!scrollEl) {
       return;
     }
-    setScrollTop(scrollEl.scrollTop);
+    const currentTop = scrollEl.scrollTop;
+    lastScrollTop = currentTop;
+    setScrollTop(currentTop);
+    syncScrolledState(currentTop);
   };
 
   const handleScroll = () => {
+    if (scrollEl) {
+      const currentTop = scrollEl.scrollTop;
+      if (layoutMode() !== "idle" && Math.abs(currentTop - lastScrollTop) > 2) {
+        if (settleTimer !== undefined) {
+          clearTimeout(settleTimer);
+          settleTimer = undefined;
+        }
+        sidebarAnimating = false;
+        setLayoutMode("idle");
+      }
+      lastScrollTop = currentTop;
+      syncScrolledState(currentTop);
+    }
     if (rafPending) {
       return;
     }
@@ -116,7 +144,9 @@ export function PhotoGrid(props: PhotoGridProps) {
         pendingViewSwap = false;
         if (scrollEl) {
           scrollEl.scrollTop = 0;
+          lastScrollTop = 0;
           setScrollTop(0);
+          syncScrolledState(0);
         }
         setLayoutMode("swap");
         scheduleIdleReset();
@@ -157,18 +187,23 @@ export function PhotoGrid(props: PhotoGridProps) {
       if (!targetRow) {
         return;
       }
-      const padding = 12;
+      const topClearance = (props.topInset ?? 0) + 12;
+      const bottomClearance = 12;
       const viewTop = scrollEl.scrollTop;
       const viewHeight = scrollEl.clientHeight;
       if (viewHeight <= 0) {
         return;
       }
-      if (targetRow.top - padding < viewTop) {
-        scrollEl.scrollTop = Math.max(0, targetRow.top - padding);
+      if (targetRow.top - topClearance < viewTop) {
+        scrollEl.scrollTop = Math.max(0, targetRow.top - topClearance);
+        lastScrollTop = scrollEl.scrollTop;
         setScrollTop(scrollEl.scrollTop);
-      } else if (targetRow.top + targetRow.height + padding > viewTop + viewHeight) {
-        scrollEl.scrollTop = targetRow.top + targetRow.height + padding - viewHeight;
+        syncScrolledState(scrollEl.scrollTop);
+      } else if (targetRow.top + targetRow.height + bottomClearance > viewTop + viewHeight) {
+        scrollEl.scrollTop = targetRow.top + targetRow.height + bottomClearance - viewHeight;
+        lastScrollTop = scrollEl.scrollTop;
         setScrollTop(scrollEl.scrollTop);
+        syncScrolledState(scrollEl.scrollTop);
       }
     };
 
@@ -286,6 +321,7 @@ export function PhotoGrid(props: PhotoGridProps) {
       targetRowHeight: props.targetRowHeight,
       gap: 6,
       padding: 12,
+      paddingTop: 12 + (props.topInset ?? 0),
     }),
   );
 

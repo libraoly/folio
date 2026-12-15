@@ -51,7 +51,6 @@ describe("TopBar minimal browse chrome", () => {
         prewarm={{ active: false, completed: 0, total: 0 }}
         hasRoots={true}
         wailsConnected={true}
-        targetRowHeight={220}
         mode="dark"
         showSidebarToggle={false}
         showTrafficLightInset={true}
@@ -59,7 +58,6 @@ describe("TopBar minimal browse chrome", () => {
         onToggleSidebar={vi.fn()}
         onRescanAll={vi.fn()}
         onCancelPrewarm={vi.fn()}
-        onChangeRowHeight={vi.fn()}
         onToggleMode={vi.fn()}
       />
     ));
@@ -68,11 +66,45 @@ describe("TopBar minimal browse chrome", () => {
     expect(view.queryByText("Add Folder")).toBeNull();
     expect(view.queryByText("Rescan")).toBeNull();
     expect(view.queryByLabelText("Open Design System Gallery")).toBeNull();
+    expect(view.queryByLabelText("Grid thumbnail size")).toBeNull();
     expect(view.getByText("Wallpaper")).toBeTruthy();
     expect(view.getByText("4")).toBeTruthy();
-    expect(view.getByLabelText("Grid thumbnail size")).toBeTruthy();
     expect(view.getByLabelText("Rescan folders")).toBeTruthy();
     expect(view.getByLabelText("Toggle Darkroom / Paper Light theme")).toBeTruthy();
+
+    const header = view.container.querySelector("header");
+    expect(header?.getAttribute("data-scrolled")).toBe("false");
+    expect(view.container.querySelector("[data-scan-progress-bar='true']")).toBeNull();
+  });
+
+  it("marks header data-scrolled when canvas scrolls and renders bottom scan progress bar while scanning", () => {
+    const view = render(() => (
+      <TopBar
+        viewTitle="Wallpaper"
+        photoCount={4}
+        scanning={true}
+        scanProgress={{ active: true, scanned: 10, total: 40 }}
+        prewarm={{ active: false, completed: 0, total: 0 }}
+        hasRoots={true}
+        wailsConnected={true}
+        mode="light"
+        scrolled={true}
+        showSidebarToggle={false}
+        showTrafficLightInset={true}
+        windowFocused={true}
+        onToggleSidebar={vi.fn()}
+        onRescanAll={vi.fn()}
+        onCancelPrewarm={vi.fn()}
+        onToggleMode={vi.fn()}
+      />
+    ));
+
+    const header = view.container.querySelector("header");
+    expect(header?.getAttribute("data-scrolled")).toBe("true");
+    const progressBar = view.container.querySelector("[data-scan-progress-bar='true']");
+    expect(progressBar).not.toBeNull();
+    const fill = progressBar?.firstElementChild as HTMLElement | null;
+    expect(fill?.style.transform).toBe("scaleX(0.25)");
   });
 
   it("renders traffic-light spacer and sidebar toggle only when sidebar is collapsed or compact", () => {
@@ -85,7 +117,6 @@ describe("TopBar minimal browse chrome", () => {
         prewarm={{ active: false, completed: 0, total: 0 }}
         hasRoots={true}
         wailsConnected={true}
-        targetRowHeight={220}
         mode="dark"
         showSidebarToggle={false}
         showTrafficLightInset={true}
@@ -93,7 +124,6 @@ describe("TopBar minimal browse chrome", () => {
         onToggleSidebar={vi.fn()}
         onRescanAll={vi.fn()}
         onCancelPrewarm={vi.fn()}
-        onChangeRowHeight={vi.fn()}
         onToggleMode={vi.fn()}
       />
     ));
@@ -110,7 +140,6 @@ describe("TopBar minimal browse chrome", () => {
         prewarm={{ active: false, completed: 0, total: 0 }}
         hasRoots={true}
         wailsConnected={true}
-        targetRowHeight={220}
         mode="dark"
         showSidebarToggle={true}
         showTrafficLightInset={true}
@@ -118,7 +147,6 @@ describe("TopBar minimal browse chrome", () => {
         onToggleSidebar={vi.fn()}
         onRescanAll={vi.fn()}
         onCancelPrewarm={vi.fn()}
-        onChangeRowHeight={vi.fn()}
         onToggleMode={vi.fn()}
       />
     ));
@@ -137,7 +165,6 @@ describe("TopBar minimal browse chrome", () => {
         prewarm={{ active: false, completed: 0, total: 0 }}
         hasRoots={true}
         wailsConnected={true}
-        targetRowHeight={220}
         mode="dark"
         showSidebarToggle={true}
         showTrafficLightInset={false}
@@ -145,7 +172,6 @@ describe("TopBar minimal browse chrome", () => {
         onToggleSidebar={vi.fn()}
         onRescanAll={vi.fn()}
         onCancelPrewarm={vi.fn()}
-        onChangeRowHeight={vi.fn()}
         onToggleMode={vi.fn()}
       />
     ));
@@ -173,7 +199,6 @@ describe("TopBar minimal browse chrome", () => {
         prewarm={{ active: true, completed: 3, total: 10 }}
         hasRoots={true}
         wailsConnected={true}
-        targetRowHeight={220}
         mode="dark"
         showSidebarToggle={false}
         showTrafficLightInset={true}
@@ -181,7 +206,6 @@ describe("TopBar minimal browse chrome", () => {
         onToggleSidebar={vi.fn()}
         onRescanAll={onRescanAll}
         onCancelPrewarm={onCancelPrewarm}
-        onChangeRowHeight={vi.fn()}
         onToggleMode={vi.fn()}
       />
     ));
@@ -210,7 +234,6 @@ describe("TopBar minimal browse chrome", () => {
         prewarm={{ active: true, completed: 3, total: 10 }}
         hasRoots={true}
         wailsConnected={true}
-        targetRowHeight={220}
         mode="dark"
         showSidebarToggle={false}
         showTrafficLightInset={true}
@@ -218,7 +241,6 @@ describe("TopBar minimal browse chrome", () => {
         onToggleSidebar={vi.fn()}
         onRescanAll={onRescanDuringPrewarm}
         onCancelPrewarm={vi.fn()}
-        onChangeRowHeight={vi.fn()}
         onToggleMode={vi.fn()}
       />
     ));
@@ -271,6 +293,7 @@ describe("Sidebar split header and bottom library switcher", () => {
 
     const trigger = view.getByTitle("/Users/test/.folio/libraries/default");
     expect(footer?.contains(trigger)).toBe(true);
+    expect(trigger.querySelector("svg")).not.toBeNull();
     expect(view.getByText("Default Library")).toBeTruthy();
     expect(view.getByLabelText("Toggle sidebar").className).toContain("folio-btn");
     expect(view.getByLabelText("Add photo folder").className).toContain("folio-btn");
