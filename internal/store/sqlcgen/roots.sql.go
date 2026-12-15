@@ -178,6 +178,56 @@ func (q *Queries) ListRootsWithCounts(ctx context.Context) ([]ListRootsWithCount
 	return items, nil
 }
 
+const listRootsWithScanWatermark = `-- name: ListRootsWithScanWatermark :many
+SELECT
+    r.id,
+    r.status,
+    r.last_scan_at,
+    CAST(COALESCE(MAX(a.created_at), 0) AS INTEGER) AS max_created_at,
+    CAST(COALESCE(MAX(a.missing_since), 0) AS INTEGER) AS max_missing_since
+FROM roots r
+LEFT JOIN assets a ON a.root_id = r.id
+GROUP BY r.id
+ORDER BY r.id ASC
+`
+
+type ListRootsWithScanWatermarkRow struct {
+	ID              int64         `json:"id"`
+	Status          string        `json:"status"`
+	LastScanAt      sql.NullInt64 `json:"last_scan_at"`
+	MaxCreatedAt    int64         `json:"max_created_at"`
+	MaxMissingSince int64         `json:"max_missing_since"`
+}
+
+func (q *Queries) ListRootsWithScanWatermark(ctx context.Context) ([]ListRootsWithScanWatermarkRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRootsWithScanWatermark)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRootsWithScanWatermarkRow{}
+	for rows.Next() {
+		var i ListRootsWithScanWatermarkRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Status,
+			&i.LastScanAt,
+			&i.MaxCreatedAt,
+			&i.MaxMissingSince,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateRootPath = `-- name: UpdateRootPath :one
 UPDATE roots
 SET abs_path = ?, status = 'online'

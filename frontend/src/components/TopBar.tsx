@@ -1,5 +1,5 @@
 import { Moon, PanelLeft, RefreshCw, Sun, X } from "@lucide/solid";
-import { createEffect, createSignal, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, Show, untrack } from "solid-js";
 import { css, cx } from "styled-system/css";
 import { button } from "styled-system/recipes";
 import type { PrewarmProgressDTO, ScanProgressDTO } from "../api/folio";
@@ -40,8 +40,16 @@ export function TopBar(props: TopBarProps) {
   );
   const [scanIndicatorReady, setScanIndicatorReady] = createSignal(false);
 
+  const isScanning = createMemo(() => props.scanning);
+  const scanChromeTrigger = createMemo(
+    () => ({ scanning: props.scanning, total: props.scanProgress.total }),
+    {
+      equals: (a, b) => a.scanning === b.scanning && a.total === b.total,
+    },
+  );
+
   createEffect(
-    () => props.scanning,
+    () => isScanning(),
     (scanning) => {
       if (scanning) {
         if (!prefersReducedMotion()) {
@@ -56,7 +64,7 @@ export function TopBar(props: TopBarProps) {
   );
 
   createEffect(
-    () => ({ scanning: props.scanning, total: props.scanProgress.total }),
+    () => scanChromeTrigger(),
     ({ scanning, total }) => {
       if (!scanning) {
         setScanIndicatorReady(false);

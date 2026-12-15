@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { LayoutRow } from "./justifiedLayout";
-import { buildThumbUrl, collectPredecodeUrls, createThumbCache } from "./thumbCache";
+import {
+  buildThumbUrl,
+  CANCEL_IMAGE_SRC,
+  collectPredecodeUrls,
+  createThumbCache,
+} from "./thumbCache";
 
 interface FakeImageControl {
   img: HTMLImageElement;
+  removedSrc: () => boolean;
   resolve: (width?: number) => void;
   reject: (err?: unknown) => void;
 }
@@ -14,6 +20,7 @@ function makeFakeImageFactory(autoComplete = true) {
     let complete = false;
     let naturalWidth = 0;
     let srcValue = "";
+    let srcRemoved = false;
     let resolveDecode!: () => void;
     let rejectDecode!: (err?: unknown) => void;
 
@@ -35,9 +42,16 @@ function makeFakeImageFactory(autoComplete = true) {
       },
       set src(next: string) {
         srcValue = next;
+        srcRemoved = false;
         if (autoComplete && next) {
           complete = true;
           naturalWidth = 800;
+        }
+      },
+      removeAttribute(name: string) {
+        if (name === "src") {
+          srcRemoved = true;
+          srcValue = "";
         }
       },
       onload: null,
@@ -47,6 +61,7 @@ function makeFakeImageFactory(autoComplete = true) {
 
     created.push({
       img,
+      removedSrc: () => srcRemoved,
       resolve: (width = 800) => {
         complete = true;
         naturalWidth = width;
@@ -98,7 +113,7 @@ describe("thumbCache", () => {
     expect(cache.size()).toBe(1);
   });
 
-  it("limits predecode concurrency, replaces pending queue, and skips broken images", async () => {
+  it("limits predecode concurrency, aborts dropped in-flight loads, and skips broken images", async () => {
     const { created, createImage } = makeFakeImageFactory(false);
     const cache = createThumbCache({ maxEntries: 10, maxConcurrency: 2, createImage });
 
@@ -107,37 +122,46 @@ describe("thumbCache", () => {
     expect(created[0].img.src).toBe("/thumbs/1.jpg");
     expect(created[1].img.src).toBe("/thumbs/2.jpg");
 
-    // Replace queued tail while 1 and 2 are in flight.
+    // Replacing targets drops #2 immediately, aborts its image load, and starts #5 right away.
     cache.setPredecodeTargets(["/thumbs/1.jpg", "/thumbs/5.jpg"]);
+    expect(created[1].removedSrc()).toBe(true);
+    expect(created).toHaveLength(3);
+    expect(created[2].img.src).toBe("/thumbs/5.jpg");
 
-    // Reject #1 and resolve #2 with naturalWidth = 0 (like happy-dom stub); neither should enter pool.
+    // Reject #1 and resolve aborted #2; neither should enter decoded pool.
     created[0].reject();
-    created[1].resolve(0);
+    created[1].resolve(800);
     await flushPromises();
 
     expect(cache.isDecoded("/thumbs/1.jpg")).toBe(false);
     expect(cache.isDecoded("/thumbs/2.jpg")).toBe(false);
-    expect(created).toHaveLength(3);
-    expect(created[2].img.src).toBe("/thumbs/5.jpg");
 
     created[2].resolve(800);
     await flushPromises();
     expect(cache.isDecoded("/thumbs/5.jpg")).toBe(true);
   });
 
-  it("ignores stale in-flight decodes settled after clear()", async () => {
+  it("aborts in-flight image on evict() and clear() and ignores stale settlements", async () => {
     const { created, createImage } = makeFakeImageFactory(false);
     const cache = createThumbCache({ maxEntries: 10, maxConcurrency: 2, createImage });
 
-    cache.setPredecodeTargets(["/thumbs/1.jpg"]);
-    expect(created).toHaveLength(1);
+    cache.setPredecodeTargets(["/thumbs/1.jpg", "/thumbs/2.jpg"]);
+    expect(created).toHaveLength(2);
 
-    cache.clear();
+    cache.evict("/thumbs/1.jpg");
+    expect(created[0].removedSrc()).toBe(true);
     created[0].resolve(800);
     await flushPromises();
-
     expect(cache.isDecoded("/thumbs/1.jpg")).toBe(false);
+
+    cache.clear();
+    expect(created[1].removedSrc()).toBe(true);
+    created[1].resolve(800);
+    await flushPromises();
+
+    expect(cache.isDecoded("/thumbs/2.jpg")).toBe(false);
     expect(cache.size()).toBe(0);
+    expect(CANCEL_IMAGE_SRC).toMatch(/^data:image\/gif;base64,/);
   });
 });
 

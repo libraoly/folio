@@ -23,6 +23,7 @@ const (
 	prewarmCapStopRatio                   = 0.90
 	defaultCapWriteThreshold              = int64(32 << 20) // 32 MiB between background LRU passes
 	prewarmEmitInterval                   = 120 * time.Millisecond
+	highBurstWindow                       = 30 * time.Millisecond
 	thumbhashFlushBatchSize               = 16
 	thumbhashFlushMaxDelay                = 400 * time.Millisecond
 	variantGrid              ThumbVariant = "grid"
@@ -50,12 +51,13 @@ type ThumbhashBatchEvent struct {
 
 // ThumbRequest describes a thumbnail or preview generation task.
 type ThumbRequest struct {
-	RootID     int64
-	AssetID    int64
-	SourcePath string
-	UUID       string
-	Rev        int64
-	Variant    ThumbVariant
+	RootID              int64
+	AssetID             int64
+	SourcePath          string
+	UUID                string
+	Rev                 int64
+	Variant             ThumbVariant
+	ExpectedMutationSeq uint64
 }
 
 // ThumbPrewarmState reports low-priority background thumbnail prewarming progress.
@@ -86,7 +88,9 @@ type thumbCall struct {
 	req               ThumbRequest
 	gen               uint64
 	priority          thumbPriority
+	enqueuedAt        time.Time
 	fromPrewarm       bool
+	inLowQueue        bool
 	prewarmCountedOut bool
 	waiters           int
 	started           bool
@@ -124,6 +128,7 @@ type mediaScheduler struct {
 	thumbCapBytes     int64
 	autoPrewarmBudget int
 	maxWorkers        int
+	maxBgWorkers      int
 	maxIdleWorkers    int
 	getHooks          func() SessionHooks
 	shutdownCh        chan struct{}
@@ -133,14 +138,19 @@ type mediaScheduler struct {
 	purging              bool
 	hasJobToken          bool
 	workersRunning       int
-	inFlightHighLow      int
+	highInFlight         int
+	lowInFlight          int
 	idleInFlight         int
 	cleanupInFlight      int
+	flushInFlight        int
 	capRunning           bool
 	capCancel            context.CancelFunc
 	capDoneCh            chan struct{}
 	idleCh               chan struct{}
 	nextExecID           uint64
+	rootMutationSeq      uint64
+	purgeSeq             uint64
+	rootInvalidatedAt    map[int64]uint64
 	highQueue            []*thumbCall
 	lowQueue             []*thumbCall
 	idleQueue            []*thumbCall
@@ -174,7 +184,12 @@ func newMediaScheduler(
 		autoPrewarmBudget = DefaultAutoPrewarmBudget
 	}
 	maxWorkers := max(2, min(runtime.GOMAXPROCS(0), 6))
-	maxIdleWorkers := max(1, min(2, maxWorkers/2))
+	reservedHigh := 1
+	if maxWorkers >= 4 {
+		reservedHigh = 2
+	}
+	maxBgWorkers := max(1, maxWorkers-reservedHigh)
+	maxIdleWorkers := max(1, min(2, maxBgWorkers))
 	idleCh := make(chan struct{})
 	close(idleCh)
 	return &mediaScheduler{
@@ -184,10 +199,13 @@ func newMediaScheduler(
 		thumbCapBytes:      thumbCapBytes,
 		autoPrewarmBudget:  autoPrewarmBudget,
 		maxWorkers:         maxWorkers,
+		maxBgWorkers:       maxBgWorkers,
 		maxIdleWorkers:     maxIdleWorkers,
 		getHooks:           getHooks,
 		shutdownCh:         make(chan struct{}),
 		idleCh:             idleCh,
+		rootMutationSeq:    1,
+		rootInvalidatedAt:  make(map[int64]uint64),
 		calls:              make(map[thumbKey]*thumbCall),
 		roots:              make(map[int64]*rootMediaState),
 		prewarmRootPending: make(map[int64]int),
@@ -276,11 +294,17 @@ func (m *mediaScheduler) isCurrentGenLocked(rootID int64, gen uint64) bool {
 	return rs.generation == gen
 }
 
+func (m *mediaScheduler) mutationSeq() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.rootMutationSeq
+}
+
 func (m *mediaScheduler) acquireActivityTokenLocked() bool {
 	if m.hasJobToken {
 		return true
 	}
-	if err := m.sess.AcquireJob(); err != nil {
+	if err := m.sess.acquireFollowOnJob(); err != nil {
 		return false
 	}
 	m.hasJobToken = true
@@ -292,7 +316,7 @@ func (m *mediaScheduler) releaseActivityTokenIfIdleLocked() bool {
 	if !m.hasJobToken {
 		return false
 	}
-	if m.workersRunning > 0 || m.cleanupInFlight > 0 || m.capRunning {
+	if m.workersRunning > 0 || m.cleanupInFlight > 0 || m.capRunning || m.flushInFlight > 0 {
 		return false
 	}
 	m.hasJobToken = false
@@ -304,9 +328,10 @@ func (m *mediaScheduler) ensureWorkersLocked() {
 	if m.stopping || m.purging {
 		return
 	}
-	urgentTarget := m.inFlightHighLow + len(m.highQueue) + len(m.lowQueue)
-	idleTarget := min(m.maxIdleWorkers, m.idleInFlight+len(m.idleQueue))
-	target := min(m.maxWorkers, urgentTarget+idleTarget)
+	highTarget := m.highInFlight + len(m.highQueue)
+	bgWanted := m.lowInFlight + len(m.lowQueue) + min(m.maxIdleWorkers, m.idleInFlight+len(m.idleQueue))
+	bgTarget := min(m.maxBgWorkers, bgWanted)
+	target := min(m.maxWorkers, highTarget+bgTarget)
 	for m.workersRunning < target {
 		if !m.acquireActivityTokenLocked() {
 			return
@@ -314,6 +339,25 @@ func (m *mediaScheduler) ensureWorkersLocked() {
 		m.workersRunning++
 		go m.workerLoop()
 	}
+}
+
+func (m *mediaScheduler) resumeWorkers() {
+	m.mu.Lock()
+	if !m.stopping && !m.purging && (len(m.highQueue) > 0 || len(m.lowQueue) > 0 || len(m.idleQueue) > 0) {
+		m.ensureWorkersLocked()
+	}
+	m.mu.Unlock()
+}
+
+func removeFromCallQueueLocked(queue []*thumbCall, target *thumbCall) []*thumbCall {
+	kept := queue[:0]
+	for _, c := range queue {
+		if c != target {
+			kept = append(kept, c)
+		}
+	}
+	clear(queue[len(kept):])
+	return kept
 }
 
 func (m *mediaScheduler) supersedeIdleThumbhashLocked(uuid string, rev, rootID int64, gen uint64) {
@@ -360,6 +404,10 @@ func (m *mediaScheduler) ensureGridThumb(ctx context.Context, req ThumbRequest) 
 		m.mu.Unlock()
 		return media.ThumbResult{}, ErrRootUnavailable
 	}
+	if req.ExpectedMutationSeq != 0 && (m.purgeSeq > req.ExpectedMutationSeq || m.rootInvalidatedAt[req.RootID] > req.ExpectedMutationSeq) {
+		m.mu.Unlock()
+		return media.ThumbResult{}, ErrRootUnavailable
+	}
 	gen := m.currentGenLocked(req.RootID)
 	m.supersedeIdleThumbhashLocked(req.UUID, req.Rev, req.RootID, gen)
 	call, exists := m.calls[key]
@@ -368,19 +416,28 @@ func (m *mediaScheduler) ensureGridThumb(ctx context.Context, req ThumbRequest) 
 	}
 	if exists {
 		call.waiters++
-		if !call.started && call.priority == prioLow {
+		if !call.started {
 			call.priority = prioHigh
+			call.enqueuedAt = time.Now()
+			m.highQueue = removeFromCallQueueLocked(m.highQueue, call)
 			m.highQueue = append(m.highQueue, call)
 			m.ensureWorkersLocked()
+		} else if call.priority == prioLow {
+			call.priority = prioHigh
 		}
 	} else {
+		if !m.acquireActivityTokenLocked() {
+			m.mu.Unlock()
+			return media.ThumbResult{}, ErrRootUnavailable
+		}
 		call = &thumbCall{
-			key:      key,
-			req:      req,
-			gen:      gen,
-			priority: prioHigh,
-			waiters:  1,
-			done:     make(chan struct{}),
+			key:        key,
+			req:        req,
+			gen:        gen,
+			priority:   prioHigh,
+			enqueuedAt: time.Now(),
+			waiters:    1,
+			done:       make(chan struct{}),
 		}
 		m.calls[key] = call
 		m.highQueue = append(m.highQueue, call)
@@ -396,15 +453,29 @@ func (m *mediaScheduler) ensureGridThumb(ctx context.Context, req ThumbRequest) 
 		if call.waiters > 0 {
 			call.waiters--
 		}
-		if call.waiters == 0 && !call.fromPrewarm {
-			if !call.started {
-				call.dropped = true
-				if cur := m.calls[key]; cur == call {
-					delete(m.calls, key)
+		if call.waiters == 0 {
+			if call.fromPrewarm && !call.prewarmCountedOut {
+				if !call.started && call.priority == prioHigh {
+					call.priority = prioLow
+					m.highQueue = removeFromCallQueueLocked(m.highQueue, call)
+					if !call.inLowQueue {
+						call.inLowQueue = true
+						m.lowQueue = append(m.lowQueue, call)
+					}
+					m.ensureWorkersLocked()
 				}
-				close(call.done)
-			} else if call.cancel != nil {
-				call.cancel()
+			} else {
+				if !call.started && !call.dropped {
+					call.dropped = true
+					call.err = ctx.Err()
+					if cur := m.calls[key]; cur == call {
+						delete(m.calls, key)
+					}
+					m.highQueue = removeFromCallQueueLocked(m.highQueue, call)
+					close(call.done)
+				} else if call.cancel != nil {
+					call.cancel()
+				}
 			}
 		}
 		m.mu.Unlock()
@@ -420,10 +491,21 @@ func (m *mediaScheduler) enqueueAutoPrewarm(ctx context.Context, rootID int64) e
 	if m.autoPrewarmBudget == 0 {
 		return nil
 	}
-	return m.enqueuePrewarm(ctx, rootID, m.autoPrewarmBudget)
+	return m.enqueuePrewarmWithOptions(ctx, rootID, m.autoPrewarmBudget, false)
+}
+
+func (m *mediaScheduler) enqueueResumeAutoPrewarm(ctx context.Context, rootID int64) error {
+	if m.autoPrewarmBudget == 0 {
+		return nil
+	}
+	return m.enqueuePrewarmWithOptions(ctx, rootID, m.autoPrewarmBudget, true)
 }
 
 func (m *mediaScheduler) enqueuePrewarm(ctx context.Context, rootID int64, limit int) error {
+	return m.enqueuePrewarmWithOptions(ctx, rootID, limit, false)
+}
+
+func (m *mediaScheduler) enqueuePrewarmWithOptions(ctx context.Context, rootID int64, limit int, onlyMissingThumbhash bool) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -521,7 +603,11 @@ func (m *mediaScheduler) enqueuePrewarm(ctx context.Context, rootID int64, limit
 		if !filepath.IsLocal(relNative) || relNative == "." {
 			continue
 		}
-		if c.thumbhash != "" && hasCachedGridThumb(m.cache, c.uuid, c.rev) {
+		if onlyMissingThumbhash {
+			if c.thumbhash != "" || hasCachedGridThumb(m.cache, c.uuid, c.rev) {
+				continue
+			}
+		} else if c.thumbhash != "" && hasCachedGridThumb(m.cache, c.uuid, c.rev) {
 			continue
 		}
 		requests = append(requests, ThumbRequest{
@@ -549,12 +635,16 @@ func (m *mediaScheduler) enqueuePrewarm(ctx context.Context, rootID int64, limit
 		if existing, ok := m.calls[key]; ok && !existing.dropped && existing.gen == startGen && existing.rootID() == rootID {
 			continue
 		}
+		if added == 0 && !m.acquireActivityTokenLocked() {
+			break
+		}
 		call := &thumbCall{
 			key:         key,
 			req:         req,
 			gen:         startGen,
 			priority:    prioLow,
 			fromPrewarm: true,
+			inLowQueue:  true,
 			done:        make(chan struct{}),
 		}
 		m.calls[key] = call
@@ -570,38 +660,6 @@ func (m *mediaScheduler) enqueuePrewarm(ctx context.Context, rootID int64, limit
 
 	if added > 0 {
 		m.emitPrewarmChanged(true)
-	}
-	return nil
-}
-
-func (m *mediaScheduler) enqueueLibraryThumbhashBackfill(ctx context.Context) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	m.mu.Lock()
-	if m.stopping || m.purging {
-		m.mu.Unlock()
-		return nil
-	}
-	m.mu.Unlock()
-
-	roots, err := m.sess.Store.Queries().ListRoots(ctx)
-	if err != nil {
-		return err
-	}
-	for _, r := range roots {
-		if r.Status != "online" {
-			continue
-		}
-		if err := m.enqueueThumbhashBackfill(ctx, r.ID); err != nil {
-			if errors.Is(err, context.Canceled) {
-				return err
-			}
-			continue
-		}
 	}
 	return nil
 }
@@ -667,6 +725,9 @@ func (m *mediaScheduler) enqueueThumbhashBackfill(ctx context.Context, rootID in
 		if existingIdle, ok := m.calls[idleKey]; ok && !existingIdle.dropped && existingIdle.gen == startGen && existingIdle.rootID() == rootID {
 			continue
 		}
+		if added == 0 && !m.acquireActivityTokenLocked() {
+			break
+		}
 		call := &thumbCall{
 			key:      idleKey,
 			req:      req,
@@ -699,13 +760,15 @@ func (m *mediaScheduler) cancelPrewarm() {
 	if len(m.lowQueue) > 0 {
 		kept := m.lowQueue[:0]
 		for _, call := range m.lowQueue {
-			if call.started {
+			if call.started || call.dropped {
+				call.inLowQueue = false
 				continue
 			}
 			if call.waiters > 0 {
 				kept = append(kept, call)
 				continue
 			}
+			call.inLowQueue = false
 			call.dropped = true
 			if cur := m.calls[call.key]; cur == call {
 				delete(m.calls, call.key)
@@ -713,6 +776,7 @@ func (m *mediaScheduler) cancelPrewarm() {
 			close(call.done)
 			changed = true
 		}
+		clear(m.lowQueue[len(kept):])
 		m.lowQueue = kept
 	}
 	for _, call := range m.calls {
@@ -742,6 +806,8 @@ func (m *mediaScheduler) invalidateRoot(rootID int64) <-chan struct{} {
 	var waitChs []<-chan struct{}
 
 	m.mu.Lock()
+	m.rootMutationSeq++
+	m.rootInvalidatedAt[rootID] = m.rootMutationSeq
 	rs := m.roots[rootID]
 	if rs == nil {
 		m.roots[rootID] = &rootMediaState{
@@ -807,6 +873,7 @@ func (m *mediaScheduler) filterDropQueueLocked(queue []*thumbCall, rootID int64,
 	kept := queue[:0]
 	for _, call := range queue {
 		if call.rootID() == rootID && call.gen <= maxGen {
+			call.inLowQueue = false
 			if !call.started && !call.dropped {
 				call.dropped = true
 				call.err = ErrRootUnavailable
@@ -819,6 +886,7 @@ func (m *mediaScheduler) filterDropQueueLocked(queue []*thumbCall, rootID int64,
 		}
 		kept = append(kept, call)
 	}
+	clear(queue[len(kept):])
 	return kept
 }
 
@@ -909,6 +977,8 @@ func (m *mediaScheduler) purge(ctx context.Context) error {
 		return errors.New("library session is closing")
 	}
 	m.purging = true
+	m.rootMutationSeq++
+	m.purgeSeq = m.rootMutationSeq
 
 	m.highQueue = m.dropAllUnstartedLocked(m.highQueue, ErrRootUnavailable)
 	m.lowQueue = m.dropAllUnstartedLocked(m.lowQueue, ErrRootUnavailable)
@@ -968,6 +1038,7 @@ func (m *mediaScheduler) purge(ctx context.Context) error {
 
 func (m *mediaScheduler) dropAllUnstartedLocked(queue []*thumbCall, dropErr error) []*thumbCall {
 	for _, call := range queue {
+		call.inLowQueue = false
 		if call.started || call.dropped {
 			continue
 		}
@@ -978,53 +1049,110 @@ func (m *mediaScheduler) dropAllUnstartedLocked(queue []*thumbCall, dropErr erro
 		}
 		close(call.done)
 	}
+	clear(queue)
 	return queue[:0]
 }
 
-func (m *mediaScheduler) popNextLocked() (*thumbCall, bool) {
-	for len(m.highQueue) > 0 {
-		call := m.highQueue[0]
-		m.highQueue[0] = nil
-		m.highQueue = m.highQueue[1:]
-		if call.dropped || call.started || !m.isCurrentGenLocked(call.rootID(), call.gen) {
+func (m *mediaScheduler) isValidQueuedCallLocked(call *thumbCall, wantPrio thumbPriority) bool {
+	if call == nil || call.dropped || call.started || call.priority != wantPrio {
+		return false
+	}
+	return m.isCurrentGenLocked(call.rootID(), call.gen)
+}
+
+func (m *mediaScheduler) popHighLocked() *thumbCall {
+	newestIdx := -1
+	for i := len(m.highQueue) - 1; i >= 0; i-- {
+		if m.isValidQueuedCallLocked(m.highQueue[i], prioHigh) {
+			newestIdx = i
+			break
+		}
+	}
+	if newestIdx < 0 {
+		clear(m.highQueue)
+		m.highQueue = nil
+		return nil
+	}
+
+	// Trim any invalid suffix beyond newestIdx.
+	for i := newestIdx + 1; i < len(m.highQueue); i++ {
+		m.highQueue[i] = nil
+	}
+	m.highQueue = m.highQueue[:newestIdx+1]
+
+	newestTime := m.highQueue[newestIdx].enqueuedAt
+	pickIdx := newestIdx
+	for i := newestIdx; i >= 0; i-- {
+		c := m.highQueue[i]
+		if !m.isValidQueuedCallLocked(c, prioHigh) {
 			continue
 		}
+		if newestTime.Sub(c.enqueuedAt) > highBurstWindow {
+			break
+		}
+		pickIdx = i
+	}
+
+	picked := m.highQueue[pickIdx]
+	copy(m.highQueue[pickIdx:], m.highQueue[pickIdx+1:])
+	m.highQueue[len(m.highQueue)-1] = nil
+	m.highQueue = m.highQueue[:len(m.highQueue)-1]
+
+	// Trim any leading invalid entries.
+	trimStart := 0
+	for trimStart < len(m.highQueue) && !m.isValidQueuedCallLocked(m.highQueue[trimStart], prioHigh) {
+		m.highQueue[trimStart] = nil
+		trimStart++
+	}
+	if trimStart > 0 {
+		m.highQueue = m.highQueue[trimStart:]
+	}
+	if len(m.highQueue) == 0 {
+		m.highQueue = nil
+	}
+	return picked
+}
+
+func (m *mediaScheduler) popNextLocked() (*thumbCall, bool) {
+	if call := m.popHighLocked(); call != nil {
 		return call, false
 	}
-	m.highQueue = nil
 
 	prewarmDropped := false
-	for len(m.lowQueue) > 0 {
-		call := m.lowQueue[0]
-		m.lowQueue[0] = nil
-		m.lowQueue = m.lowQueue[1:]
-		if call.dropped || call.started || call.priority != prioLow || !m.isCurrentGenLocked(call.rootID(), call.gen) {
-			continue
-		}
-		if call.fromPrewarm && (call.prewarmCountedOut || m.isOverPrewarmCapLocked()) {
-			call.dropped = true
-			if cur := m.calls[call.key]; cur == call {
-				delete(m.calls, call.key)
+	if m.lowInFlight+m.idleInFlight < m.maxBgWorkers {
+		for len(m.lowQueue) > 0 {
+			call := m.lowQueue[0]
+			m.lowQueue[0] = nil
+			m.lowQueue = m.lowQueue[1:]
+			call.inLowQueue = false
+			if call.dropped || call.started || call.priority != prioLow || !m.isCurrentGenLocked(call.rootID(), call.gen) {
+				continue
 			}
-			m.finishPrewarmCallLocked(call)
-			close(call.done)
-			prewarmDropped = true
-			continue
-		}
-		return call, prewarmDropped
-	}
-	m.lowQueue = nil
-	if m.idleInFlight < m.maxIdleWorkers {
-		for len(m.idleQueue) > 0 {
-			call := m.idleQueue[0]
-			m.idleQueue[0] = nil
-			m.idleQueue = m.idleQueue[1:]
-			if call.dropped || call.started || call.priority != prioIdle || !m.isCurrentGenLocked(call.rootID(), call.gen) {
+			if call.fromPrewarm && (call.prewarmCountedOut || m.isOverPrewarmCapLocked()) {
+				call.dropped = true
+				if cur := m.calls[call.key]; cur == call {
+					delete(m.calls, call.key)
+				}
+				m.finishPrewarmCallLocked(call)
+				close(call.done)
+				prewarmDropped = true
 				continue
 			}
 			return call, prewarmDropped
 		}
-		m.idleQueue = nil
+		m.lowQueue = nil
+		if m.idleInFlight < m.maxIdleWorkers {
+			for len(m.idleQueue) > 0 {
+				call := m.idleQueue[0]
+				m.idleQueue[0] = nil
+				m.idleQueue = m.idleQueue[1:]
+				if call.dropped || call.started || call.priority != prioIdle || !m.isCurrentGenLocked(call.rootID(), call.gen) {
+					continue
+				}
+				return call, prewarmDropped
+			}
+			m.idleQueue = nil
+		}
 	}
 	return nil, prewarmDropped
 }
@@ -1047,35 +1175,52 @@ func (m *mediaScheduler) finishPrewarmCallLocked(call *thumbCall) {
 	}
 }
 
-func (m *mediaScheduler) workerLoop() {
-	defer func() {
+// Caller must hold m.mu; exitWorkerLocked releases m.mu before returning.
+func (m *mediaScheduler) exitWorkerLocked(prewarmDropped, prewarmDone bool) {
+	if m.workersRunning > 0 {
+		m.workersRunning--
+	}
+	needFlush := !m.stopping && !m.purging && len(m.pendingHashes) > 0
+	if needFlush {
+		m.flushInFlight++
+	}
+	shouldRelease := m.releaseActivityTokenIfIdleLocked()
+	m.mu.Unlock()
+
+	if prewarmDropped {
+		m.emitPrewarmChanged(prewarmDone)
+	}
+	if needFlush {
 		m.flushPendingThumbhashes()
-
 		m.mu.Lock()
-		if m.workersRunning > 0 {
-			m.workersRunning--
+		if m.flushInFlight > 0 {
+			m.flushInFlight--
 		}
-		shouldRelease := m.releaseActivityTokenIfIdleLocked()
+		shouldRelease = m.releaseActivityTokenIfIdleLocked()
 		m.mu.Unlock()
+	}
+	if shouldRelease {
+		m.sess.ReleaseJob()
+	}
+}
 
-		if shouldRelease {
-			m.sess.ReleaseJob()
-		}
-	}()
+func (m *mediaScheduler) isCallHighPriority(call *thumbCall) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return call.priority == prioHigh
+}
 
+func (m *mediaScheduler) workerLoop() {
 	for {
 		m.mu.Lock()
 		if m.stopping || m.purging {
-			m.mu.Unlock()
+			m.exitWorkerLocked(false, false)
 			return
 		}
 		call, prewarmDropped := m.popNextLocked()
 		if call == nil {
 			prewarmDone := len(m.prewarmRootPending) == 0
-			m.mu.Unlock()
-			if prewarmDropped {
-				m.emitPrewarmChanged(prewarmDone)
-			}
+			m.exitWorkerLocked(prewarmDropped, prewarmDone)
 			return
 		}
 
@@ -1083,14 +1228,20 @@ func (m *mediaScheduler) workerLoop() {
 		gen := call.gen
 		rs := m.roots[rootID]
 		if rs == nil || rs.generation != gen {
-			call.dropped = true
-			call.err = ErrRootUnavailable
-			if cur := m.calls[call.key]; cur == call {
-				delete(m.calls, call.key)
+			if !call.dropped {
+				call.dropped = true
+				call.err = ErrRootUnavailable
+				if cur := m.calls[call.key]; cur == call {
+					delete(m.calls, call.key)
+				}
+				m.finishPrewarmCallLocked(call)
+				close(call.done)
 			}
-			m.finishPrewarmCallLocked(call)
-			close(call.done)
+			prewarmDone := len(m.prewarmRootPending) == 0
 			m.mu.Unlock()
+			if prewarmDropped {
+				m.emitPrewarmChanged(prewarmDone)
+			}
 			continue
 		}
 
@@ -1106,20 +1257,23 @@ func (m *mediaScheduler) workerLoop() {
 		execID := m.nextExecID
 		workCtx, workCancel := context.WithCancel(context.Background())
 
-		isIdle := call.priority == prioIdle
+		execPrio := call.priority
 		call.started = true
 		call.execID = execID
 		call.cancel = workCancel
 		slot.inFlight++
 		slot.cancels[execID] = workCancel
-		if isIdle {
+		switch execPrio {
+		case prioHigh:
+			m.highInFlight++
+		case prioLow:
+			m.lowInFlight++
+		case prioIdle:
 			m.idleInFlight++
-		} else {
-			m.inFlightHighLow++
 		}
 		m.mu.Unlock()
 
-		res, err := m.executeCall(workCtx, call)
+		res, persistedHash, err := m.executeCall(workCtx, call)
 
 		workCancel()
 
@@ -1127,20 +1281,25 @@ func (m *mediaScheduler) workerLoop() {
 		var prewarmDone bool
 
 		m.mu.Lock()
-		if isIdle {
+		switch execPrio {
+		case prioHigh:
+			if m.highInFlight > 0 {
+				m.highInFlight--
+			}
+		case prioLow:
+			if m.lowInFlight > 0 {
+				m.lowInFlight--
+			}
+		case prioIdle:
 			if m.idleInFlight > 0 {
 				m.idleInFlight--
 			}
-		} else if m.inFlightHighLow > 0 {
-			m.inFlightHighLow--
 		}
 		slot.inFlight--
 		delete(slot.cancels, execID)
 		if slot.inFlight == 0 {
 			close(slot.drainedCh)
-			if curRS := m.roots[rootID]; curRS != nil && curRS.slots[gen] == slot && (curRS.generation != gen || m.stopping || m.purging) {
-				delete(curRS.slots, gen)
-			} else if curRS != nil && curRS.slots[gen] == slot {
+			if curRS := m.roots[rootID]; curRS != nil && curRS.slots[gen] == slot {
 				delete(curRS.slots, gen)
 			}
 		}
@@ -1161,10 +1320,10 @@ func (m *mediaScheduler) workerLoop() {
 		if call.fromPrewarm && !call.prewarmCountedOut {
 			m.finishPrewarmCallLocked(call)
 			notifyPrewarm = true
-			prewarmDone = len(m.prewarmRootPending) == 0
 		}
+		prewarmDone = len(m.prewarmRootPending) == 0
 
-		if !stale && err == nil && res.Thumbhash != "" && call.priority != prioHigh {
+		if !stale && err == nil && res.Thumbhash != "" && !persistedHash {
 			m.pendingHashes = append(m.pendingHashes, pendingThumbhash{
 				assetID:     call.req.AssetID,
 				rootID:      rootID,
@@ -1183,7 +1342,7 @@ func (m *mediaScheduler) workerLoop() {
 		if !stale {
 			m.maybeEnforceCapLocked()
 		}
-		if !m.stopping && !m.purging && len(m.idleQueue) > 0 {
+		if !m.stopping && !m.purging && (len(m.highQueue) > 0 || len(m.lowQueue) > 0 || len(m.idleQueue) > 0) {
 			m.ensureWorkersLocked()
 		}
 		m.mu.Unlock()
@@ -1192,51 +1351,53 @@ func (m *mediaScheduler) workerLoop() {
 			m.flushPendingThumbhashes()
 		}
 		if notifyPrewarm || prewarmDropped {
-			m.emitPrewarmChanged(prewarmDone || len(m.prewarmRootPending) == 0)
+			m.emitPrewarmChanged(prewarmDone)
 		}
 	}
 }
 
-func (m *mediaScheduler) executeCall(workCtx context.Context, call *thumbCall) (media.ThumbResult, error) {
+func (m *mediaScheduler) executeCall(workCtx context.Context, call *thumbCall) (media.ThumbResult, bool, error) {
 	if err := workCtx.Err(); err != nil {
-		return media.ThumbResult{}, err
+		return media.ThumbResult{}, false, err
 	}
 
 	if call.req.Variant == variantThumbhash {
 		hash, err := media.GenerateThumbHash(workCtx, m.backend, call.req.SourcePath)
 		if workCtx.Err() != nil {
-			return media.ThumbResult{}, workCtx.Err()
+			return media.ThumbResult{}, false, workCtx.Err()
 		}
 		if err != nil {
-			return media.ThumbResult{}, err
+			return media.ThumbResult{}, false, err
 		}
 		if !m.isCurrentGen(call.req.RootID, call.gen) {
-			return media.ThumbResult{}, ErrRootUnavailable
+			return media.ThumbResult{}, false, ErrRootUnavailable
 		}
-		return media.ThumbResult{Thumbhash: hash}, nil
+		return media.ThumbResult{Thumbhash: hash}, false, nil
 	}
 
 	res, err := m.cache.GenerateGridThumb(workCtx, m.backend, call.req.SourcePath, call.req.UUID, call.req.Rev)
 	if workCtx.Err() != nil {
-		return media.ThumbResult{}, workCtx.Err()
+		return media.ThumbResult{}, false, workCtx.Err()
 	}
 	if err != nil {
-		return media.ThumbResult{}, err
+		return media.ThumbResult{}, false, err
 	}
 
 	if !m.isCurrentGen(call.req.RootID, call.gen) {
-		return media.ThumbResult{}, ErrRootUnavailable
+		return media.ThumbResult{}, false, ErrRootUnavailable
 	}
 
-	if call.priority == prioHigh && res.Thumbhash != "" {
+	persistedHash := false
+	if m.isCallHighPriority(call) && res.Thumbhash != "" {
 		if err := m.persistThumbhashIfCurrent(workCtx, call.req.AssetID, call.req.RootID, call.gen, res.Thumbhash); err == nil {
+			persistedHash = true
 			m.emitThumbhashesUpdated([]ThumbhashUpdate{{
 				AssetID:   call.req.AssetID,
 				Thumbhash: res.Thumbhash,
 			}})
 		}
 	}
-	return res, nil
+	return res, persistedHash, nil
 }
 
 func (m *mediaScheduler) persistThumbhashIfCurrent(ctx context.Context, assetID, rootID int64, gen uint64, hash string) error {
@@ -1457,7 +1618,7 @@ func (m *mediaScheduler) shutdown() {
 
 func (m *mediaScheduler) waitIdle(ctx context.Context) error {
 	m.mu.Lock()
-	if !m.hasJobToken && m.workersRunning == 0 && m.cleanupInFlight == 0 && !m.capRunning {
+	if !m.hasJobToken && m.workersRunning == 0 && m.cleanupInFlight == 0 && !m.capRunning && m.flushInFlight == 0 {
 		m.mu.Unlock()
 		return nil
 	}

@@ -1,8 +1,9 @@
 import { FolderX } from "@lucide/solid";
-import { createEffect, createMemo, createSignal, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from "solid-js";
 import { css } from "styled-system/css";
 import type { AssetDTO } from "../api/folio";
 import {
+  abortImageLoad,
   buildThumbUrl,
   evictThumbDecoded,
   isThumbDecoded,
@@ -22,6 +23,9 @@ interface PhotoTileProps {
   showBadges: boolean;
   thumbEpoch: number;
   deferColdLoad?: boolean;
+  fastScrolling?: boolean;
+  retryFailedEpoch?: number;
+  onThumbSettled?: (url: string, ok: boolean) => void;
   onSelect: (id: number) => void;
 }
 
@@ -278,20 +282,74 @@ function formatBadgeLabel(format: string): string {
   return lower.toUpperCase() || "IMG";
 }
 
-function resolveInitialState(src: string, deferColdLoad: boolean): ThumbLoadState {
+function resolveInitialState(baseUrl: string, src: string, deferColdLoad: boolean): ThumbLoadState {
   if (!src) {
     return "failed";
   }
-  if (isThumbDecoded(src)) {
+  if (isThumbDecoded(baseUrl) || (src !== baseUrl && isThumbDecoded(src))) {
     return "instant";
   }
   return deferColdLoad ? "placeholder" : "pending";
 }
 
+function ThumbImg(props: {
+  src: string;
+  alt: string;
+  decoding: "sync" | "async";
+  loaded: boolean;
+  fade: boolean;
+  onRef: (el: HTMLImageElement | undefined) => void;
+  onLoad: (e: Event & { currentTarget: HTMLImageElement }) => void;
+  onError: (e: Event & { currentTarget: HTMLImageElement }) => void;
+}) {
+  let el: HTMLImageElement | undefined;
+  onCleanup(() => {
+    abortImageLoad(el);
+    if (el) {
+      props.onRef(undefined);
+      el = undefined;
+    }
+  });
+  return (
+    <img
+      ref={(node) => {
+        el = node;
+        props.onRef(node);
+      }}
+      src={props.src}
+      alt={props.alt}
+      loading="eager"
+      decoding={props.decoding}
+      data-loaded={props.loaded ? "true" : "false"}
+      data-fade={props.fade ? "true" : "false"}
+      onLoad={props.onLoad}
+      onError={props.onError}
+      class={thumbImgClass}
+    />
+  );
+}
+
 export function PhotoTile(props: PhotoTileProps) {
-  const thumbSrc = createMemo(() => buildThumbUrl(props.asset.thumbUrl, props.thumbEpoch));
+  const baseThumbSrc = createMemo(() => buildThumbUrl(props.asset.thumbUrl, props.thumbEpoch));
+  const [retryState, setRetryState] = createSignal<{ base: string; count: number }>({
+    base: "",
+    count: 0,
+  });
+  const activeRetryCount = () => {
+    const base = baseThumbSrc();
+    const state = retryState();
+    return state.base === base ? state.count : 0;
+  };
+  const thumbSrc = createMemo(() => {
+    const base = baseThumbSrc();
+    const retry = activeRetryCount();
+    if (!base || retry <= 0) {
+      return base;
+    }
+    return base.includes("?") ? `${base}&r=${retry}` : `${base}?r=${retry}`;
+  });
   const [loadState, setLoadState] = createSignal<ThumbLoadState>(
-    untrack(() => resolveInitialState(thumbSrc(), Boolean(props.deferColdLoad))),
+    untrack(() => resolveInitialState(baseThumbSrc(), thumbSrc(), Boolean(props.deferColdLoad))),
   );
 
   const isImgLoaded = () => loadState() === "instant" || loadState() === "fading";
@@ -301,6 +359,7 @@ export function PhotoTile(props: PhotoTileProps) {
     loadState() === "placeholder" || loadState() === "fading" || loadState() === "failed";
   const shouldRenderImg = () =>
     Boolean(!isImgFailed() && thumbSrc() && (isImgLoaded() || !props.deferColdLoad));
+  const isFastScrolling = () => props.fastScrolling ?? Boolean(props.deferColdLoad);
 
   const placeholderUrl = createMemo(() =>
     showPlaceholder() ? decodeThumbHashDataURL(props.asset.thumbhash) : null,
@@ -314,50 +373,105 @@ export function PhotoTile(props: PhotoTileProps) {
   let placeholderTimer: ReturnType<typeof setTimeout> | undefined;
   let settleFadeTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const clearTimers = () => {
+  const clearPlaceholderTimer = () => {
     if (placeholderTimer !== undefined) {
       clearTimeout(placeholderTimer);
       placeholderTimer = undefined;
     }
+  };
+
+  const clearSettleFadeTimer = () => {
     if (settleFadeTimer !== undefined) {
       clearTimeout(settleFadeTimer);
       settleFadeTimer = undefined;
     }
   };
 
+  const clearTimers = () => {
+    clearPlaceholderTimer();
+    clearSettleFadeTimer();
+  };
+
+  onCleanup(clearTimers);
+
+  const assetStatus = createMemo(() => props.asset.status);
+  const retryFailedEpoch = createMemo(() => props.retryFailedEpoch ?? 0);
+  const loadInput = createMemo(
+    () => ({ base: baseThumbSrc(), src: thumbSrc(), defer: Boolean(props.deferColdLoad) }),
+    {
+      equals: (a, b) => a.base === b.base && a.src === b.src && a.defer === b.defer,
+    },
+  );
+
+  const bumpRetryIfFailed = () => {
+    if (untrack(loadState) !== "failed") {
+      return;
+    }
+    const base = untrack(baseThumbSrc);
+    if (!base) {
+      return;
+    }
+    setRetryState((prev) => ({
+      base,
+      count: (prev.base === base ? prev.count : 0) + 1,
+    }));
+  };
+
   createEffect(
-    () => ({ src: thumbSrc(), defer: Boolean(props.deferColdLoad) }),
-    ({ src, defer }, prev) => {
-      clearTimers();
+    () => assetStatus(),
+    (status) => {
+      if (status === "online") {
+        bumpRetryIfFailed();
+      }
+    },
+    { defer: true },
+  );
+
+  createEffect(
+    () => retryFailedEpoch(),
+    () => {
+      bumpRetryIfFailed();
+    },
+    { defer: true },
+  );
+
+  createEffect(
+    () => loadInput(),
+    ({ base, src, defer }, prev) => {
+      clearPlaceholderTimer();
       if (!src) {
+        clearSettleFadeTimer();
         setLoadState("failed");
-        return clearTimers;
+        return clearPlaceholderTimer;
       }
       if (prev !== undefined && prev.src !== src) {
-        setLoadState(resolveInitialState(src, defer));
+        clearSettleFadeTimer();
+        setLoadState(resolveInitialState(base, src, defer));
       }
       const currentState = untrack(loadState);
+      if (currentState === "instant" || currentState === "fading") {
+        return clearPlaceholderTimer;
+      }
       if (defer && currentState === "pending") {
         setLoadState("placeholder");
-        return clearTimers;
+        return clearPlaceholderTimer;
       }
-      if (defer && currentState !== "instant" && currentState !== "fading") {
-        return clearTimers;
+      if (defer) {
+        return clearPlaceholderTimer;
       }
-      if (!defer && currentState !== "instant" && isThumbDecoded(src)) {
+      if (isThumbDecoded(base) || isThumbDecoded(src)) {
         setLoadState("instant");
-        return clearTimers;
+        props.onThumbSettled?.(base, true);
+        return clearPlaceholderTimer;
       }
-      if (
-        currentState !== "instant" &&
-        imgEl &&
-        imgEl.getAttribute("src") === src &&
-        imgEl.complete &&
-        imgEl.naturalWidth > 0
-      ) {
-        markThumbDecoded(src);
+      if (imgEl && imgEl.getAttribute("src") === src && imgEl.complete && imgEl.naturalWidth > 0) {
+        markThumbDecoded(base);
+        if (src !== base) {
+          markThumbDecoded(src);
+        }
         setLoadState("instant");
-        return clearTimers;
+        props.onThumbSettled?.(base, true);
+        return clearPlaceholderTimer;
       }
       if (currentState === "pending") {
         placeholderTimer = setTimeout(() => {
@@ -367,7 +481,7 @@ export function PhotoTile(props: PhotoTileProps) {
           }
         }, PLACEHOLDER_REVEAL_MS);
       }
-      return clearTimers;
+      return clearPlaceholderTimer;
     },
   );
 
@@ -406,23 +520,26 @@ export function PhotoTile(props: PhotoTileProps) {
         </Show>
 
         <Show when={shouldRenderImg()}>
-          <img
-            ref={(el) => {
-              imgEl = el;
-            }}
+          <ThumbImg
             src={thumbSrc()}
             alt={props.asset.filename}
-            loading="eager"
             decoding={loadState() === "instant" ? "sync" : "async"}
-            data-loaded={isImgLoaded() ? "true" : "false"}
-            data-fade={shouldFade() ? "true" : "false"}
+            loaded={isImgLoaded()}
+            fade={shouldFade()}
+            onRef={(el) => {
+              imgEl = el;
+            }}
             onLoad={(e) => {
               const src = thumbSrc();
+              const base = baseThumbSrc();
               if (e.currentTarget.getAttribute("src") !== src) {
                 return;
               }
               clearTimers();
-              markThumbDecoded(src);
+              markThumbDecoded(base);
+              if (src !== base) {
+                markThumbDecoded(src);
+              }
               const current = untrack(loadState);
               if (current === "placeholder") {
                 setLoadState("fading");
@@ -435,18 +552,23 @@ export function PhotoTile(props: PhotoTileProps) {
               } else if (current !== "instant") {
                 setLoadState("instant");
               }
+              props.onThumbSettled?.(base, true);
             }}
             onError={(e) => {
               const src = thumbSrc();
+              const base = baseThumbSrc();
               if (e.currentTarget.getAttribute("src") !== src) {
                 return;
               }
               clearTimers();
               imgEl = undefined;
-              evictThumbDecoded(src);
+              evictThumbDecoded(base);
+              if (src !== base) {
+                evictThumbDecoded(src);
+              }
               setLoadState("failed");
+              props.onThumbSettled?.(base, false);
             }}
-            class={thumbImgClass}
           />
         </Show>
 
@@ -461,7 +583,7 @@ export function PhotoTile(props: PhotoTileProps) {
         </Show>
 
         {/* Missing file indicator */}
-        <Show when={isMissing() && !props.deferColdLoad}>
+        <Show when={isMissing() && !isFastScrolling()}>
           <>
             <div aria-hidden="true" class={missingBorderClass} />
             <span class={missingBadgeClass} title="Original file missing on disk">
@@ -472,7 +594,7 @@ export function PhotoTile(props: PhotoTileProps) {
         </Show>
 
         {/* Resting format corner badge toggled in 0ms via J */}
-        <Show when={props.showBadges && !props.deferColdLoad}>
+        <Show when={props.showBadges && !isFastScrolling()}>
           <span data-routine={isRoutineJpg() ? "true" : "false"} class={formatBadgeClass}>
             {badgeLabel()}
           </span>

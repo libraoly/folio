@@ -374,3 +374,85 @@ func TestThumbMiddlewareThrottlesMtimeTouch(t *testing.T) {
 		t.Fatalf("expected stale mtime to be refreshed near %v, got %v", beforeServe, infoStale.ModTime())
 	}
 }
+
+func TestThumbMiddlewareRetiringSessionServesCachedButSkipsUncachedDecode(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	appDir := filepath.Join(t.TempDir(), "app")
+	mgr, err := library.NewManager(
+		ctx,
+		appDir,
+		library.WithMediaBackend(media.NewBackend()),
+		library.WithAutoPrewarmBudget(0),
+	)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() {
+		if closeErr := mgr.Close(ctx); closeErr != nil {
+			t.Errorf("Manager.Close: %v", closeErr)
+		}
+	}()
+
+	sessA := mgr.ActiveSession()
+	rootDir := filepath.Join(t.TempDir(), "Photos")
+	if err := os.MkdirAll(rootDir, 0o750); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if _, err := sessA.AddRoot(ctx, rootDir, "Photos"); err != nil {
+		t.Fatalf("AddRoot: %v", err)
+	}
+	writeTestPNGFile(t, filepath.Join(rootDir, "cached.png"), false)
+	writeTestPNGFile(t, filepath.Join(rootDir, "uncached.png"), false)
+
+	backend := media.NewBackend()
+	if _, err := sessA.Scan(ctx, library.NewMediaProber(backend), library.ScanOptions{}); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	assets, err := sessA.Store.Queries().ListAssets(ctx)
+	if err != nil || len(assets) != 2 {
+		t.Fatalf("ListAssets: got %d err=%v", len(assets), err)
+	}
+	byName := make(map[string]string, len(assets))
+	for _, a := range assets {
+		byName[a.Filename] = a.Uuid
+	}
+
+	// Pre-populate only cached.png on disk.
+	cache := media.NewThumbCache(sessA.ThumbsDir)
+	if _, err := cache.GenerateGridThumb(ctx, backend, filepath.Join(rootDir, "cached.png"), byName["cached.png"], 1); err != nil {
+		t.Fatalf("GenerateGridThumb: %v", err)
+	}
+
+	// Hold an active job on sessA, then switch to Library B so sessA stays retiring.
+	if err := sessA.AcquireJob(); err != nil {
+		t.Fatalf("AcquireJob: %v", err)
+	}
+	defer sessA.ReleaseJob()
+
+	if _, err := mgr.CreateLibrary(ctx, filepath.Join(t.TempDir(), "LibB"), "LibB"); err != nil {
+		t.Fatalf("CreateLibrary B: %v", err)
+	}
+	if sessA.IsClosed() {
+		t.Fatal("expected sessA to remain open while retiring with active job")
+	}
+
+	handler := newThumbHandler(mgr, nil, nil)
+
+	// Cached file on retiring session A must still serve 200.
+	cachedURL := "/thumbs/" + sessA.Meta.UUID + "/" + byName["cached.png"] + "/1/grid"
+	recCached := httptest.NewRecorder()
+	handler.ServeHTTP(recCached, httptest.NewRequest(http.MethodGet, cachedURL, nil))
+	if recCached.Code != http.StatusOK || recCached.Body.Len() == 0 {
+		t.Fatalf("expected 200 for cached thumb on retiring session, got %d len=%d", recCached.Code, recCached.Body.Len())
+	}
+
+	// Uncached file on retiring session A must return 404 without decoding.
+	uncachedURL := "/thumbs/" + sessA.Meta.UUID + "/" + byName["uncached.png"] + "/1/grid"
+	recUncached := httptest.NewRecorder()
+	handler.ServeHTTP(recUncached, httptest.NewRequest(http.MethodGet, uncachedURL, nil))
+	if recUncached.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for uncached thumb on retiring session, got %d", recUncached.Code)
+	}
+}

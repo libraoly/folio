@@ -1,7 +1,7 @@
 import * as Dialog from "@kobalte/core/dialog";
 import * as RadioGroup from "@kobalte/core/radio-group";
 import { X } from "@lucide/solid";
-import { createEffect, createSignal, For } from "solid-js";
+import { createEffect, createMemo, createSignal, For } from "solid-js";
 import { css } from "styled-system/css";
 import { button, dialog } from "styled-system/recipes";
 
@@ -16,11 +16,12 @@ export function CreateLibraryDialog(props: CreateLibraryDialogProps) {
   const [name, setName] = createSignal("");
   const [useCustomDir, setUseCustomDir] = createSignal(false);
   const dialogStyles = dialog();
+  const isOpen = createMemo(() => props.open);
 
   createEffect(
-    () => props.open,
-    (isOpen) => {
-      if (isOpen) {
+    () => isOpen(),
+    (open) => {
+      if (open) {
         setName("");
         setUseCustomDir(false);
       }

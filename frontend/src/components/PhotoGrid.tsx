@@ -1,8 +1,14 @@
-import { createEffect, createMemo, createSignal, For, onSettled } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onSettled, untrack } from "solid-js";
 import { css } from "styled-system/css";
 import type { AssetDTO } from "../api/folio";
 import { computeJustifiedLayout, getVisibleRowRange } from "../grid/justifiedLayout";
-import { clearThumbCache, collectPredecodeUrls, setPredecodeTargets } from "../grid/thumbCache";
+import {
+  buildThumbUrl,
+  clearThumbCache,
+  collectPredecodeUrls,
+  isThumbDecoded,
+  setPredecodeTargets,
+} from "../grid/thumbCache";
 import { PhotoTile } from "./PhotoTile";
 
 const SIDEBAR_WIDTH = 220;
@@ -14,7 +20,7 @@ const RENDER_OVERSCAN_FAST_LEADING_PX = 250;
 const RENDER_OVERSCAN_FAST_TRAILING_PX = 150;
 const MEDIUM_SCROLL_VELOCITY_PX_S = 800;
 const FAST_SCROLL_ENTER_PX_S = 3500;
-const FAST_SCROLL_EXIT_PX_S = 1200;
+const FAST_SCROLL_EXIT_PX_S = 450;
 const SCROLL_SETTLE_MS = 100;
 const PREDECODE_AHEAD_PX = 1600;
 const PREDECODE_BEHIND_PX = 800;
@@ -23,6 +29,7 @@ type LayoutTransitionMode = "idle" | "reflow" | "swap";
 
 interface PositionedTile {
   id: number;
+  rowIndex: number;
   asset: AssetDTO;
   left: number;
   top: number;
@@ -36,6 +43,7 @@ interface PhotoGridProps {
   selectedAssetId: number | null;
   showBadges: boolean;
   thumbEpoch: number;
+  retryFailedEpoch?: number;
   sidebarOpenOnDesktop: boolean;
   viewKey: string;
   topInset?: number;
@@ -67,6 +75,21 @@ function rowRangeEquals(
   return a.start === b.start && a.end === b.end;
 }
 
+function sameLayoutGeometry(a: readonly AssetDTO[], b: readonly AssetDTO[]): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i].id !== b[i].id || a[i].width !== b[i].width || a[i].height !== b[i].height) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function PhotoGrid(props: PhotoGridProps) {
   let scrollEl: HTMLDivElement | undefined;
   const [containerWidth, setContainerWidth] = createSignal(900);
@@ -77,16 +100,26 @@ export function PhotoGrid(props: PhotoGridProps) {
   const [isFastScrolling, setIsFastScrolling] = createSignal(false);
   const [leadingOverscan, setLeadingOverscan] = createSignal(RENDER_OVERSCAN_IDLE_PX);
   const [layoutMode, setLayoutMode] = createSignal<LayoutTransitionMode>("idle");
+  const [settledVersion, setSettledVersion] = createSignal(0);
 
   let sidebarAnimating = false;
   let lockedRootWidth = 0;
   let pendingViewSwap = false;
+  let viewportPendingCached = false;
+  const failedUrls = new Set<string>();
   let lastScrollTop = 0;
   let lastScrollTime = 0;
   let prevCommittedScrollTop = 0;
   let lastScrolled = false;
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
   let scrollSettleTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const sidebarOpen = createMemo(() => props.sidebarOpenOnDesktop);
+  const currentViewKey = createMemo(() => props.viewKey);
+  const currentAssets = createMemo(() => props.assets);
+  const layoutAssets = createMemo(() => props.assets, { equals: sameLayoutGeometry });
+  const currentThumbEpoch = createMemo(() => props.thumbEpoch);
+  const currentRetryFailedEpoch = createMemo(() => props.retryFailedEpoch ?? 0);
 
   const syncScrolledState = (nextTop: number) => {
     const nextScrolled = nextTop > 2;
@@ -170,7 +203,7 @@ export function PhotoGrid(props: PhotoGridProps) {
       if (velocity >= FAST_SCROLL_ENTER_PX_S || isJump) {
         setIsFastScrolling(true);
         setLeadingOverscan(RENDER_OVERSCAN_FAST_LEADING_PX);
-      } else if (isFastScrolling() && velocity <= FAST_SCROLL_EXIT_PX_S && absDelta < 120) {
+      } else if (isFastScrolling() && velocity <= FAST_SCROLL_EXIT_PX_S && absDelta < 48) {
         setIsFastScrolling(false);
         setLeadingOverscan(
           velocity >= MEDIUM_SCROLL_VELOCITY_PX_S
@@ -188,7 +221,7 @@ export function PhotoGrid(props: PhotoGridProps) {
   };
 
   createEffect(
-    () => props.sidebarOpenOnDesktop,
+    () => sidebarOpen(),
     (open) => {
       if (!scrollEl) {
         return;
@@ -211,16 +244,23 @@ export function PhotoGrid(props: PhotoGridProps) {
     { defer: true },
   );
 
+  let lastViewKey = untrack(currentViewKey);
   createEffect(
-    () => props.viewKey,
-    () => {
+    () => currentViewKey(),
+    (nextKey) => {
+      if (nextKey === lastViewKey) {
+        return;
+      }
+      lastViewKey = nextKey;
       pendingViewSwap = true;
+      setPredecodeTargets([]);
+      failedUrls.clear();
     },
     { defer: true },
   );
 
   createEffect(
-    () => props.assets,
+    () => currentAssets(),
     () => {
       if (scrollEl && scrollEl.clientWidth > 0 && !sidebarAnimating) {
         setContainerWidth(Math.max(320, scrollEl.clientWidth));
@@ -406,15 +446,26 @@ export function PhotoGrid(props: PhotoGridProps) {
   });
 
   createEffect(
-    () => props.thumbEpoch,
+    () => currentThumbEpoch(),
     () => {
       clearThumbCache();
+      failedUrls.clear();
+      setSettledVersion((v) => v + 1);
+    },
+    { defer: true },
+  );
+
+  createEffect(
+    () => currentRetryFailedEpoch(),
+    () => {
+      failedUrls.clear();
+      setSettledVersion((v) => v + 1);
     },
     { defer: true },
   );
 
   const layout = createMemo(() =>
-    computeJustifiedLayout(props.assets, {
+    computeJustifiedLayout(layoutAssets(), {
       containerWidth: containerWidth(),
       targetRowHeight: props.targetRowHeight,
       gap: 6,
@@ -424,7 +475,7 @@ export function PhotoGrid(props: PhotoGridProps) {
   );
 
   const positionedRowCache = createMemo(() => ({
-    assets: props.assets,
+    assets: currentAssets(),
     cache: Array.from<PositionedTile[] | undefined>({ length: layout().rows.length }),
   }));
 
@@ -442,6 +493,7 @@ export function PhotoGrid(props: PhotoGridProps) {
         if (asset) {
           built.push({
             id: tile.id,
+            rowIndex,
             asset,
             left: tile.left,
             top: row.top,
@@ -453,6 +505,59 @@ export function PhotoGrid(props: PhotoGridProps) {
     }
     cache[rowIndex] = built;
     return built;
+  };
+
+  const viewportRowRange = createMemo(
+    () => getVisibleRowRange(layout().rows, scrollTop(), viewportHeight(), 0, 0),
+    { equals: rowRangeEquals },
+  );
+
+  const viewportHasColdPending = createMemo(() => {
+    settledVersion();
+    if (isFastScrolling()) {
+      viewportPendingCached = true;
+      return true;
+    }
+    const vp = viewportRowRange();
+    const rows = layout().rows;
+    const assets = currentAssets();
+    const epoch = currentThumbEpoch();
+    for (let r = vp.start; r < vp.end; r += 1) {
+      const row = rows[r];
+      if (!row) {
+        continue;
+      }
+      for (const tile of row.items) {
+        const asset = assets[tile.itemIndex];
+        if (!asset) {
+          continue;
+        }
+        const url = buildThumbUrl(asset.thumbUrl, epoch);
+        if (!url) {
+          continue;
+        }
+        if (!isThumbDecoded(url) && !failedUrls.has(url)) {
+          viewportPendingCached = true;
+          return true;
+        }
+      }
+    }
+    viewportPendingCached = false;
+    return false;
+  });
+
+  const handleThumbSettled = (url: string, ok: boolean) => {
+    if (!url) {
+      return;
+    }
+    if (ok) {
+      failedUrls.delete(url);
+    } else {
+      failedUrls.add(url);
+    }
+    if (viewportPendingCached) {
+      setSettledVersion((v) => v + 1);
+    }
   };
 
   const renderedRowRange = createMemo(
@@ -508,15 +613,16 @@ export function PhotoGrid(props: PhotoGridProps) {
   createEffect(
     () => ({
       rows: layout().rows,
-      assets: props.assets,
+      assets: currentAssets(),
       renderedRange: renderedRowRange(),
       preRange: predecodeRowRange(),
       dir: scrollDir(),
-      epoch: props.thumbEpoch,
+      epoch: currentThumbEpoch(),
       fast: isFastScrolling(),
+      viewportPending: viewportHasColdPending(),
     }),
-    ({ rows, assets, renderedRange, preRange, dir, epoch, fast }) => {
-      if (fast) {
+    ({ rows, assets, renderedRange, preRange, dir, epoch, fast, viewportPending }) => {
+      if (fast || viewportPending) {
         setPredecodeTargets([]);
         return;
       }
@@ -547,23 +653,36 @@ export function PhotoGrid(props: PhotoGridProps) {
         style={{ height: `${layout().totalHeight}px` }}
         class={gridSurfaceClass}
       >
-        <For each={visibleTiles()} keyed={(tile) => tile.id}>
-          {(tile) => (
-            <PhotoTile
-              asset={tile().asset}
-              left={tile().left}
-              top={tile().top}
-              width={tile().width}
-              height={tile().height}
-              animateReflow={layoutMode() !== "idle"}
-              animateEnter={layoutMode() === "swap"}
-              selected={props.selectedAssetId === tile().id}
-              showBadges={props.showBadges}
-              thumbEpoch={props.thumbEpoch}
-              deferColdLoad={isFastScrolling()}
-              onSelect={props.onSelectAsset}
-            />
-          )}
+        <For each={visibleTiles()} keyed={(tile) => tile.asset.uuid}>
+          {(tile) => {
+            const isInViewport = createMemo(() => {
+              const vp = viewportRowRange();
+              const r = tile().rowIndex;
+              return r >= vp.start && r < vp.end;
+            });
+            const deferColdLoad = createMemo(
+              () => isFastScrolling() || (!isInViewport() && viewportHasColdPending()),
+            );
+            return (
+              <PhotoTile
+                asset={tile().asset}
+                left={tile().left}
+                top={tile().top}
+                width={tile().width}
+                height={tile().height}
+                animateReflow={layoutMode() !== "idle"}
+                animateEnter={layoutMode() === "swap"}
+                selected={props.selectedAssetId === tile().id}
+                showBadges={props.showBadges}
+                thumbEpoch={currentThumbEpoch()}
+                deferColdLoad={deferColdLoad()}
+                fastScrolling={isFastScrolling()}
+                retryFailedEpoch={currentRetryFailedEpoch()}
+                onThumbSettled={handleThumbSettled}
+                onSelect={props.onSelectAsset}
+              />
+            );
+          }}
         </For>
       </div>
     </div>

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -38,7 +39,8 @@ type Session struct {
 	media        *mediaScheduler
 	mu           sync.Mutex
 	activeJobs   int
-	closing      bool
+	retiring     bool
+	shuttingDown bool
 	closed       bool
 	doneCh       chan struct{}
 	onClosed     func()
@@ -49,11 +51,36 @@ type Session struct {
 func (s *Session) AcquireJob() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closing || s.closed {
+	if s.closed || s.shuttingDown || s.retiring {
 		return errors.New("library session is closing")
 	}
 	s.activeJobs++
 	return nil
+}
+
+// acquireFollowOnJob registers work spawned by an already-running session job
+// (such as queued scans or post-scan media scheduling) while retiring.
+func (s *Session) acquireFollowOnJob() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.shuttingDown || (s.retiring && s.activeJobs == 0) {
+		return errors.New("library session is closing")
+	}
+	s.activeJobs++
+	return nil
+}
+
+// AcquireThumbServeJob registers an HTTP thumbnail serve request, allowing
+// retiring sessions with active background work to keep serving cached files
+// without starting new background decodes.
+func (s *Session) AcquireThumbServeJob() (retiring bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.shuttingDown || (s.retiring && s.activeJobs == 0) {
+		return false, errors.New("library session is closing")
+	}
+	s.activeJobs++
+	return s.retiring, nil
 }
 
 // ReleaseJob marks one background job as finished and closes the session's
@@ -64,7 +91,7 @@ func (s *Session) ReleaseJob() {
 	if s.activeJobs > 0 {
 		s.activeJobs--
 	}
-	if s.activeJobs == 0 && s.closing && !s.closed {
+	if s.activeJobs == 0 && (s.retiring || s.shuttingDown) && !s.closed {
 		s.closed = true
 		shouldClose = true
 	}
@@ -102,7 +129,7 @@ func (s *Session) Retire() error {
 		s.mu.Unlock()
 		return nil
 	}
-	s.closing = true
+	s.retiring = true
 	if s.activeJobs == 0 {
 		s.closed = true
 		closeNow = true
@@ -120,19 +147,28 @@ func (s *Session) Retire() error {
 	return nil
 }
 
-// Unretire cancels a pending retirement if the session has not yet closed.
+// Unretire cancels a pending retirement if the session has not yet closed or started shutting down.
 func (s *Session) Unretire() bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
+	if s.closed || s.shuttingDown {
+		s.mu.Unlock()
 		return false
 	}
-	s.closing = false
+	s.retiring = false
+	s.mu.Unlock()
+	if s.media != nil {
+		s.media.resumeWorkers()
+	}
 	return true
 }
 
 // Shutdown cancels in-flight scanning and media work and retires the session for closing.
 func (s *Session) Shutdown() error {
+	s.mu.Lock()
+	s.shuttingDown = true
+	s.retiring = true
+	s.mu.Unlock()
+
 	if s.scans != nil {
 		s.scans.shutdown()
 	}
@@ -140,6 +176,64 @@ func (s *Session) Shutdown() error {
 		s.media.shutdown()
 	}
 	return s.Retire()
+}
+
+// MediaMutationSeq returns the current root-mutation sequence for TOCTOU checks.
+func (s *Session) MediaMutationSeq() uint64 {
+	if s.media == nil {
+		return 0
+	}
+	return s.media.mutationSeq()
+}
+
+func (s *Session) resumeBackgroundWork(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return
+	}
+	if err := s.acquireFollowOnJob(); err != nil {
+		return
+	}
+	defer s.ReleaseJob()
+
+	watermarks, err := s.Store.Queries().ListRootsWithScanWatermark(ctx)
+	if err != nil {
+		return
+	}
+
+	scanState := s.ScanState()
+	var incompleteScanIDs []int64
+	var scannedOnlineIDs []int64
+	for _, w := range watermarks {
+		if w.Status != "online" {
+			continue
+		}
+		alreadyScanning := scanState.Active && (scanState.All || slices.Contains(scanState.RootIDs, w.ID))
+		if alreadyScanning {
+			continue
+		}
+		if !w.LastScanAt.Valid || w.MaxCreatedAt > w.LastScanAt.Int64 || w.MaxMissingSince > w.LastScanAt.Int64 {
+			incompleteScanIDs = append(incompleteScanIDs, w.ID)
+		} else {
+			scannedOnlineIDs = append(scannedOnlineIDs, w.ID)
+		}
+	}
+
+	if len(incompleteScanIDs) > 0 && s.scans != nil {
+		_ = s.scans.enqueue(incompleteScanIDs)
+	}
+	if s.media != nil {
+		for _, rootID := range scannedOnlineIDs {
+			if err := s.media.enqueueResumeAutoPrewarm(ctx, rootID); err != nil && errors.Is(err, context.Canceled) {
+				return
+			}
+			if err := s.media.enqueueThumbhashBackfill(ctx, rootID); err != nil && errors.Is(err, context.Canceled) {
+				return
+			}
+		}
+	}
 }
 
 // PurgeThumbCache drains in-flight thumbnail work and deletes all cached
@@ -452,6 +546,7 @@ func (m *Manager) openOrSwitch(ctx context.Context, dir string, makeActive bool)
 
 	var retirePrev *Session
 	var waitClosing *Session
+	wasRetiring := false
 	m.mu.Lock()
 	existing := m.sessions[canonDir]
 	if existing != nil && existing.IsClosed() {
@@ -466,6 +561,7 @@ func (m *Manager) openOrSwitch(ctx context.Context, dir string, makeActive bool)
 				delete(m.retiring, s)
 				m.sessions[canonDir] = s
 				existing = s
+				wasRetiring = true
 			} else {
 				waitClosing = s
 			}
@@ -494,6 +590,9 @@ func (m *Manager) openOrSwitch(ctx context.Context, dir string, makeActive bool)
 		m.mu.Unlock()
 		if retirePrev != nil {
 			_ = retirePrev.Retire()
+		}
+		if wasRetiring {
+			existing.resumeBackgroundWork(ctx)
 		}
 		return existing, nil
 	}
@@ -551,12 +650,7 @@ func (m *Manager) openOrSwitch(ctx context.Context, dir string, makeActive bool)
 		_ = retirePrev.Retire()
 	}
 
-	if sess.media != nil {
-		if err := sess.media.enqueueLibraryThumbhashBackfill(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			// Best-effort startup backfill; unfinished assets resume on next scan or open.
-			_ = err
-		}
-	}
+	sess.resumeBackgroundWork(ctx)
 
 	return sess, nil
 }

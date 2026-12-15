@@ -49,3 +49,15 @@ RETURNING *;
 -- name: DeleteRoot :exec
 DELETE FROM roots
 WHERE id = ?;
+
+-- name: ListRootsWithScanWatermark :many
+SELECT
+    r.id,
+    r.status,
+    r.last_scan_at,
+    CAST(COALESCE(MAX(a.created_at), 0) AS INTEGER) AS max_created_at,
+    CAST(COALESCE(MAX(a.missing_since), 0) AS INTEGER) AS max_missing_since
+FROM roots r
+LEFT JOIN assets a ON a.root_id = r.id
+GROUP BY r.id
+ORDER BY r.id ASC;

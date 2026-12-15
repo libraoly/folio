@@ -19,6 +19,9 @@ import {
   triggerScan,
   type AppStateDTO,
   type AssetDTO,
+  type PrewarmProgressDTO,
+  type ScanProgressDTO,
+  type ThumbhashUpdateDTO,
 } from "./api/folio";
 import {
   detectIsMacDesktop,
@@ -38,8 +41,12 @@ import { TopBar } from "./components/TopBar";
 import { WarningBanner } from "./components/WarningBanner";
 import { TokenGallery, type AppearanceMode } from "./design-system/TokenGallery";
 import { mergeScanBatchAssets, patchAssetThumbhashes } from "./grid/assetMerge";
+import { setPredecodeTargets } from "./grid/thumbCache";
 
 const COMPACT_SIDEBAR_QUERY = "(max-width: 860px)";
+
+const EMPTY_SCAN_PROGRESS: ScanProgressDTO = { active: false, scanned: 0, total: 0 };
+const EMPTY_PREWARM: PrewarmProgressDTO = { active: false, completed: 0, total: 0 };
 
 const EMPTY_STATE: AppStateDTO = {
   activeLibrary: { uuid: "", name: "Folio", dir: "", lastOpened: 0, active: true },
@@ -49,8 +56,8 @@ const EMPTY_STATE: AppStateDTO = {
   totalMissing: 0,
   warnings: [],
   scanning: false,
-  scanProgress: { active: false, scanned: 0, total: 0 },
-  prewarm: { active: false, completed: 0, total: 0 },
+  scanProgress: EMPTY_SCAN_PROGRESS,
+  prewarm: EMPTY_PREWARM,
 };
 
 function errorMessage(err: unknown): string {
@@ -67,12 +74,19 @@ export default function App() {
   );
   const [wailsConnected, setWailsConnected] = createSignal(isWailsRuntime());
   const [appState, setAppState] = createSignal<AppStateDTO>(EMPTY_STATE);
+  const [scanProgress, setScanProgress] = createSignal<ScanProgressDTO>(EMPTY_SCAN_PROGRESS, {
+    equals: (a, b) => a.active === b.active && a.scanned === b.scanned && a.total === b.total,
+  });
+  const [prewarm, setPrewarm] = createSignal<PrewarmProgressDTO>(EMPTY_PREWARM, {
+    equals: (a, b) => a.active === b.active && a.completed === b.completed && a.total === b.total,
+  });
   const [assets, setAssets] = createSignal<AssetDTO[]>([]);
   const [selectedRootId, setSelectedRootId] = createSignal(0);
   const [selectedAssetId, setSelectedAssetId] = createSignal<number | null>(null);
   const [targetRowHeight, setTargetRowHeight] = createSignal(220);
   const [showBadges, setShowBadges] = createSignal(false);
   const [thumbEpoch, setThumbEpoch] = createSignal(0);
+  const [retryFailedEpoch, setRetryFailedEpoch] = createSignal(0);
   const [busy, setBusy] = createSignal(false);
   const [sidebarCollapsed, setSidebarCollapsed] = createSignal(false);
   const [drawerOpen, setDrawerOpen] = createSignal(false);
@@ -103,7 +117,19 @@ export default function App() {
     setMode((current) => (current === "dark" ? "light" : "dark"));
   };
 
+  const activeLibrary = createMemo(() => appState().activeLibrary, {
+    equals: (a, b) =>
+      a.uuid === b.uuid && a.name === b.name && a.dir === b.dir && a.active === b.active,
+  });
+  const activeLibraryUUID = createMemo(() => activeLibrary().uuid);
+  const viewKey = createMemo(() => `${activeLibraryUUID()}:${selectedRootId()}`);
+  const sidebarOpenOnDesktop = createMemo(() => !isCompact() && !sidebarCollapsed());
+  const isScanning = createMemo(() => appState().scanning);
+  const totalOnline = createMemo(() => appState().totalOnline);
+  const totalMissing = createMemo(() => appState().totalMissing);
   const activeRoots = createMemo(() => appState().roots ?? []);
+  const hasRoots = createMemo(() => activeRoots().length > 0);
+  const isScrolled = createMemo(() => assets().length > 0 && gridScrolled());
   const registeredLibraries = createMemo(() => appState().libraries ?? []);
   const activeWarnings = createMemo(() => (warningsDismissed() ? [] : (appState().warnings ?? [])));
   const showTrafficLightInset = createMemo(() =>
@@ -123,33 +149,159 @@ export default function App() {
   const currentViewScanning = createMemo(() => {
     const rid = selectedRootId();
     if (rid === 0) {
-      return appState().scanning;
+      return isScanning();
     }
     return activeRoots().some((r) => r.id === rid && r.scanning);
   });
 
   let refreshSeq = 0;
-  let viewSwitchInFlight = false;
+  let snapshotInFlight = false;
+  let pendingSnapshotLibUUID = "";
+  let bufferedScanBatches: Array<{
+    libraryUuid: string;
+    assets: AssetDTO[];
+    missingIds: number[];
+  }> = [];
+  let bufferedThumbhashes: Array<{
+    libraryUuid: string;
+    updates: ThumbhashUpdateDTO[];
+  }> = [];
+  let bufferedPrewarm: {
+    libraryUuid: string;
+    active: boolean;
+    completed: number;
+    total: number;
+    rootIds: number[];
+  } | null = null;
+
+  const beginSnapshot = (libUUID = appState().activeLibrary.uuid) => {
+    const seq = ++refreshSeq;
+    snapshotInFlight = true;
+    pendingSnapshotLibUUID = libUUID;
+    bufferedScanBatches = [];
+    bufferedThumbhashes = [];
+    bufferedPrewarm = null;
+    return seq;
+  };
+
+  const applyBufferedUpdates = (
+    initialAssets: AssetDTO[],
+    libUUID: string,
+    rootID: number,
+  ): AssetDTO[] => {
+    let merged = initialAssets;
+    for (const batch of bufferedScanBatches) {
+      if (libUUID && batch.libraryUuid && batch.libraryUuid !== libUUID) {
+        continue;
+      }
+      merged = mergeScanBatchAssets(merged, batch.assets, batch.missingIds, rootID);
+    }
+    for (const batch of bufferedThumbhashes) {
+      if (libUUID && batch.libraryUuid && batch.libraryUuid !== libUUID) {
+        continue;
+      }
+      merged = patchAssetThumbhashes(merged, batch.updates);
+    }
+    return merged;
+  };
+
+  const finishSnapshot = (seq: number) => {
+    if (seq === refreshSeq) {
+      snapshotInFlight = false;
+      pendingSnapshotLibUUID = "";
+      bufferedScanBatches = [];
+      bufferedThumbhashes = [];
+      bufferedPrewarm = null;
+    }
+  };
+
+  const applyPrewarmUpdate = (
+    active: boolean,
+    completed: number,
+    total: number,
+    rootIds: readonly number[],
+  ) => {
+    setPrewarm({ active, completed, total });
+    const activeIds = new Set(rootIds);
+    setAppState((prev) => {
+      const prevRoots = prev.roots ?? [];
+      let rootsChanged = false;
+      const mappedRoots = prevRoots.map((r) => {
+        const nextPrewarming = active && activeIds.has(r.id);
+        if (r.prewarming === nextPrewarming) {
+          return r;
+        }
+        rootsChanged = true;
+        return {
+          ...r,
+          prewarming: nextPrewarming,
+        };
+      });
+      return rootsChanged ? { ...prev, roots: mappedRoots } : prev;
+    });
+  };
+
+  const applyAppStateSnapshot = (next: AppStateDTO) => {
+    let resolvedState = next;
+    let resolvedPrewarm = next.prewarm ?? EMPTY_PREWARM;
+    if (
+      bufferedPrewarm &&
+      (!next.activeLibrary.uuid ||
+        !bufferedPrewarm.libraryUuid ||
+        bufferedPrewarm.libraryUuid === next.activeLibrary.uuid)
+    ) {
+      const activeIds = new Set(bufferedPrewarm.rootIds);
+      const prevRoots = next.roots ?? [];
+      let rootsChanged = false;
+      const mappedRoots = prevRoots.map((r) => {
+        const nextPrewarming = bufferedPrewarm!.active && activeIds.has(r.id);
+        if (r.prewarming === nextPrewarming) {
+          return r;
+        }
+        rootsChanged = true;
+        return { ...r, prewarming: nextPrewarming };
+      });
+      resolvedPrewarm = {
+        active: bufferedPrewarm.active,
+        completed: bufferedPrewarm.completed,
+        total: bufferedPrewarm.total,
+      };
+      resolvedState = {
+        ...next,
+        roots: rootsChanged ? mappedRoots : prevRoots,
+        prewarm: resolvedPrewarm,
+      };
+    }
+    setAppState(resolvedState);
+    setScanProgress(resolvedState.scanProgress ?? EMPTY_SCAN_PROGRESS);
+    setPrewarm(resolvedPrewarm);
+  };
 
   const refreshData = async (rootID = selectedRootId()) => {
-    const seq = ++refreshSeq;
+    const seq = beginSnapshot();
     try {
       const nextState = await getAppState();
       if (seq !== refreshSeq) {
         return;
       }
+      pendingSnapshotLibUUID = nextState.activeLibrary.uuid;
       setWailsConnected(true);
       const nextRoots = nextState.roots ?? [];
       const resolvedRoot = rootID !== 0 && !nextRoots.some((r) => r.id === rootID) ? 0 : rootID;
-      if (resolvedRoot !== selectedRootId()) {
-        setSelectedRootId(resolvedRoot);
-      }
-      setAppState(nextState);
       const nextAssets = await listAssets(resolvedRoot);
       if (seq !== refreshSeq) {
         return;
       }
-      setAssets(nextAssets);
+      const mergedAssets = applyBufferedUpdates(
+        nextAssets,
+        nextState.activeLibrary.uuid,
+        resolvedRoot,
+      );
+      if (resolvedRoot !== selectedRootId()) {
+        setSelectedRootId(resolvedRoot);
+      }
+      applyAppStateSnapshot(nextState);
+      setAssets(mergedAssets);
     } catch (err) {
       if (seq !== refreshSeq) {
         return;
@@ -160,9 +312,7 @@ export default function App() {
       }
       setErrorNotice(errorMessage(err));
     } finally {
-      if (seq === refreshSeq) {
-        viewSwitchInFlight = false;
-      }
+      finishSnapshot(seq);
     }
   };
 
@@ -197,13 +347,28 @@ export default function App() {
         if (!batch) {
           return;
         }
+        const incoming = batch.assets ?? [];
+        const missingIds = batch.missingIds ?? [];
+        if (snapshotInFlight) {
+          if (
+            !pendingSnapshotLibUUID ||
+            !batch.libraryUuid ||
+            batch.libraryUuid === pendingSnapshotLibUUID
+          ) {
+            bufferedScanBatches.push({
+              libraryUuid: batch.libraryUuid,
+              assets: incoming,
+              missingIds,
+            });
+          }
+          return;
+        }
         const activeUUID = appState().activeLibrary.uuid;
         if (activeUUID && batch.libraryUuid && batch.libraryUuid !== activeUUID) {
           return;
         }
-        const incoming = batch.assets ?? [];
-        const missingIds = batch.missingIds ?? [];
         setAssets((prev) => mergeScanBatchAssets(prev, incoming, missingIds, selectedRootId()));
+        setScanProgress({ active: true, scanned: batch.scanned, total: batch.total });
         setAppState((prev) => {
           const countsByRoot = new Map((batch.roots ?? []).map((r) => [r.rootId, r]));
           const prevRoots = prev.roots ?? [];
@@ -226,17 +391,20 @@ export default function App() {
               missingCount: snap.missingCount,
             };
           });
+          if (
+            !rootsChanged &&
+            prev.totalOnline === batch.totalOnline &&
+            prev.totalMissing === batch.totalMissing &&
+            prev.scanning
+          ) {
+            return prev;
+          }
           return {
             ...prev,
             roots: rootsChanged ? mappedRoots : prevRoots,
             totalOnline: batch.totalOnline,
             totalMissing: batch.totalMissing,
             scanning: true,
-            scanProgress: {
-              active: true,
-              scanned: batch.scanned,
-              total: batch.total,
-            },
           };
         });
       },
@@ -248,44 +416,57 @@ export default function App() {
         if (!summary?.canceled && summary?.errors && summary.errors.length > 0) {
           setErrorNotice(summary.errors[0]);
         }
+        if (
+          !summary?.canceled &&
+          ((summary?.touched ?? 0) > 0 ||
+            (summary?.relinked ?? 0) > 0 ||
+            (summary?.onlineRoots ?? 0) > 0)
+        ) {
+          setRetryFailedEpoch((n) => n + 1);
+        }
         void refreshData(selectedRootId());
       },
       onPrewarmChanged: (st) => {
         if (!st) {
           return;
         }
+        if (snapshotInFlight) {
+          if (
+            !pendingSnapshotLibUUID ||
+            !st.libraryUuid ||
+            st.libraryUuid === pendingSnapshotLibUUID
+          ) {
+            bufferedPrewarm = {
+              libraryUuid: st.libraryUuid,
+              active: st.active,
+              completed: st.completed,
+              total: st.total,
+              rootIds: st.rootIds ?? [],
+            };
+          }
+          return;
+        }
         const activeUUID = appState().activeLibrary.uuid;
         if (activeUUID && st.libraryUuid && st.libraryUuid !== activeUUID) {
           return;
         }
-        const activeIds = new Set(st.rootIds ?? []);
-        setAppState((prev) => {
-          const prevRoots = prev.roots ?? [];
-          let rootsChanged = false;
-          const mappedRoots = prevRoots.map((r) => {
-            const nextPrewarming = st.active && activeIds.has(r.id);
-            if (r.prewarming === nextPrewarming) {
-              return r;
-            }
-            rootsChanged = true;
-            return {
-              ...r,
-              prewarming: nextPrewarming,
-            };
-          });
-          return {
-            ...prev,
-            roots: rootsChanged ? mappedRoots : prevRoots,
-            prewarm: {
-              active: st.active,
-              completed: st.completed,
-              total: st.total,
-            },
-          };
-        });
+        applyPrewarmUpdate(st.active, st.completed, st.total, st.rootIds ?? []);
       },
       onThumbhashesUpdated: (batch) => {
-        if (!batch?.updates || batch.updates.length === 0 || viewSwitchInFlight) {
+        if (!batch?.updates || batch.updates.length === 0) {
+          return;
+        }
+        if (snapshotInFlight) {
+          if (
+            !pendingSnapshotLibUUID ||
+            !batch.libraryUuid ||
+            batch.libraryUuid === pendingSnapshotLibUUID
+          ) {
+            bufferedThumbhashes.push({
+              libraryUuid: batch.libraryUuid,
+              updates: batch.updates,
+            });
+          }
           return;
         }
         const activeUUID = appState().activeLibrary.uuid;
@@ -374,94 +555,133 @@ export default function App() {
   };
 
   const handleSelectRoot = (rootID: number) => {
-    viewSwitchInFlight = true;
+    if (rootID === selectedRootId()) {
+      return;
+    }
+    setPredecodeTargets([]);
     setSelectedRootId(rootID);
     setSelectedAssetId(null);
     setGridScrolled(false);
     void refreshData(rootID);
   };
 
-  const handleSwitchLibrary = (dir: string) => {
-    void runAction(async () => {
-      const next = await switchLibrary(dir);
-      const seq = ++refreshSeq;
-      setAppState(next);
+  const applyLibrarySwitchSnapshot = async (
+    fetchState: () => Promise<AppStateDTO>,
+    onBeforeAssets?: () => void,
+  ) => {
+    setPredecodeTargets([]);
+    const seq = beginSnapshot("");
+    try {
+      const next = await fetchState();
+      if (seq !== refreshSeq) {
+        return;
+      }
+      pendingSnapshotLibUUID = next.activeLibrary.uuid;
+      const nextAssets = await listAssets(0);
+      if (seq !== refreshSeq) {
+        return;
+      }
+      const mergedAssets = applyBufferedUpdates(nextAssets, next.activeLibrary.uuid, 0);
+      onBeforeAssets?.();
+      applyAppStateSnapshot(next);
       setSelectedRootId(0);
       setSelectedAssetId(null);
       setWarningsDismissed(false);
-      const nextAssets = await listAssets(0);
-      if (seq === refreshSeq) {
-        setAssets(nextAssets);
-      }
+      setGridScrolled(false);
+      setAssets(mergedAssets);
+    } finally {
+      finishSnapshot(seq);
+    }
+  };
+
+  const handleSwitchLibrary = (dir: string) => {
+    void runAction(async () => {
+      await applyLibrarySwitchSnapshot(() => switchLibrary(dir));
     });
   };
 
   const handleCreateLibrary = async (name: string, useCustomDir: boolean) => {
     await runAction(async () => {
-      const next = await createLibrary(name, useCustomDir);
-      const seq = ++refreshSeq;
-      setAppState(next);
-      setSelectedRootId(0);
-      setSelectedAssetId(null);
-      setWarningsDismissed(false);
-      setCreateLibOpen(false);
-      const nextAssets = await listAssets(0);
-      if (seq === refreshSeq) {
-        setAssets(nextAssets);
-      }
+      await applyLibrarySwitchSnapshot(
+        () => createLibrary(name, useCustomDir),
+        () => setCreateLibOpen(false),
+      );
     });
   };
 
   const handleOpenLibraryDialog = () => {
     void runAction(async () => {
-      const next = await openLibraryDialog();
-      const seq = ++refreshSeq;
-      setAppState(next);
-      setSelectedRootId(0);
-      setSelectedAssetId(null);
-      setWarningsDismissed(false);
-      const nextAssets = await listAssets(0);
-      if (seq === refreshSeq) {
-        setAssets(nextAssets);
-      }
+      await applyLibrarySwitchSnapshot(() => openLibraryDialog());
     });
   };
 
   const handleAddRoot = () => {
     void runAction(async () => {
-      const next = await addRootDialog();
-      const seq = ++refreshSeq;
-      setAppState(next);
-      const nextAssets = await listAssets(selectedRootId());
-      if (seq === refreshSeq) {
-        setAssets(nextAssets);
+      const targetRoot = selectedRootId();
+      const seq = beginSnapshot();
+      try {
+        const next = await addRootDialog();
+        if (seq !== refreshSeq) {
+          return;
+        }
+        pendingSnapshotLibUUID = next.activeLibrary.uuid;
+        const nextAssets = await listAssets(targetRoot);
+        if (seq !== refreshSeq) {
+          return;
+        }
+        const mergedAssets = applyBufferedUpdates(nextAssets, next.activeLibrary.uuid, targetRoot);
+        applyAppStateSnapshot(next);
+        setAssets(mergedAssets);
+      } finally {
+        finishSnapshot(seq);
       }
     });
   };
 
   const handleRelocateRoot = (rootID: number) => {
     void runAction(async () => {
-      const next = await relocateRootDialog(rootID);
-      const seq = ++refreshSeq;
-      setAppState(next);
-      const nextAssets = await listAssets(selectedRootId());
-      if (seq === refreshSeq) {
-        setAssets(nextAssets);
+      const targetRoot = selectedRootId();
+      const seq = beginSnapshot();
+      try {
+        const next = await relocateRootDialog(rootID);
+        if (seq !== refreshSeq) {
+          return;
+        }
+        pendingSnapshotLibUUID = next.activeLibrary.uuid;
+        const nextAssets = await listAssets(targetRoot);
+        if (seq !== refreshSeq) {
+          return;
+        }
+        const mergedAssets = applyBufferedUpdates(nextAssets, next.activeLibrary.uuid, targetRoot);
+        applyAppStateSnapshot(next);
+        setAssets(mergedAssets);
+      } finally {
+        finishSnapshot(seq);
       }
     });
   };
 
   const handleRemoveRoot = async (rootID: number) => {
     await runAction(async () => {
-      const next = await removeRoot(rootID);
-      const seq = ++refreshSeq;
       const nextRoot = selectedRootId() === rootID ? 0 : selectedRootId();
-      setSelectedRootId(nextRoot);
-      setSelectedAssetId(null);
-      setAppState(next);
-      const nextAssets = await listAssets(nextRoot);
-      if (seq === refreshSeq) {
-        setAssets(nextAssets);
+      const seq = beginSnapshot();
+      try {
+        const next = await removeRoot(rootID);
+        if (seq !== refreshSeq) {
+          return;
+        }
+        pendingSnapshotLibUUID = next.activeLibrary.uuid;
+        const nextAssets = await listAssets(nextRoot);
+        if (seq !== refreshSeq) {
+          return;
+        }
+        const mergedAssets = applyBufferedUpdates(nextAssets, next.activeLibrary.uuid, nextRoot);
+        setSelectedRootId(nextRoot);
+        setSelectedAssetId(null);
+        applyAppStateSnapshot(next);
+        setAssets(mergedAssets);
+      } finally {
+        finishSnapshot(seq);
       }
     });
   };
@@ -518,14 +738,14 @@ export default function App() {
           collapsed={sidebarCollapsed()}
           showTrafficLightInset={showTrafficLightInset()}
           windowFocused={windowFocused()}
-          activeLibrary={appState().activeLibrary}
+          activeLibrary={activeLibrary()}
           libraries={registeredLibraries()}
           roots={activeRoots()}
-          totalOnline={appState().totalOnline}
-          totalMissing={appState().totalMissing}
+          totalOnline={totalOnline()}
+          totalMissing={totalMissing()}
           selectedRootId={selectedRootId()}
           wailsConnected={wailsConnected()}
-          scanning={appState().scanning}
+          scanning={isScanning()}
           onClose={() => setDrawerOpen(false)}
           onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
           onSwitchLibrary={handleSwitchLibrary}
@@ -569,13 +789,13 @@ export default function App() {
             <TopBar
               viewTitle={currentViewTitle()}
               photoCount={assets().length}
-              scanning={appState().scanning}
-              scanProgress={appState().scanProgress}
-              prewarm={appState().prewarm}
-              hasRoots={activeRoots().length > 0}
+              scanning={isScanning()}
+              scanProgress={scanProgress()}
+              prewarm={prewarm()}
+              hasRoots={hasRoots()}
               wailsConnected={wailsConnected()}
               mode={mode()}
-              scrolled={assets().length > 0 && gridScrolled()}
+              scrolled={isScrolled()}
               showSidebarToggle={showTopBarSidebarToggle()}
               showTrafficLightInset={showTrafficLightInset()}
               windowFocused={windowFocused()}
@@ -592,10 +812,10 @@ export default function App() {
           </div>
 
           <Show
-            when={activeRoots().length > 0 || assets().length > 0}
+            when={hasRoots() || assets().length > 0}
             fallback={
               <EmptyLibraryState
-                libraryName={appState().activeLibrary.name}
+                libraryName={activeLibrary().name}
                 wailsConnected={wailsConnected()}
                 busy={busy()}
                 topInset={topChromeHeight()}
@@ -639,8 +859,9 @@ export default function App() {
                 selectedAssetId={selectedAssetId()}
                 showBadges={showBadges()}
                 thumbEpoch={thumbEpoch()}
-                sidebarOpenOnDesktop={!isCompact() && !sidebarCollapsed()}
-                viewKey={`${appState().activeLibrary.uuid}:${selectedRootId()}`}
+                retryFailedEpoch={retryFailedEpoch()}
+                sidebarOpenOnDesktop={sidebarOpenOnDesktop()}
+                viewKey={viewKey()}
                 topInset={topChromeHeight()}
                 onScrolledChange={setGridScrolled}
                 onSelectAsset={setSelectedAssetId}

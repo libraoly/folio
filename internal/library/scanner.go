@@ -114,7 +114,7 @@ func (s *Session) Scan(ctx context.Context, prober FileProber, opts ScanOptions)
 	if prober == nil {
 		prober = BasicImageProber{}
 	}
-	if err := s.AcquireJob(); err != nil {
+	if err := s.acquireFollowOnJob(); err != nil {
 		return ScanReport{}, err
 	}
 	defer s.ReleaseJob()
@@ -385,6 +385,7 @@ func (s *Session) Scan(ctx context.Context, prober FileProber, opts ScanOptions)
 	// while allowing subsequent new/changed candidates to stream in micro-batches.
 	var initialBatch *ScanBatch
 	now := time.Now().UnixNano()
+	maxCommitTime := now
 	if err := withCommitGate(func() error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -637,6 +638,9 @@ func (s *Session) Scan(ctx context.Context, prober FileProber, opts ScanOptions)
 			var counts []RootCountSnapshot
 			var totalOnline, totalMissing int64
 			commitNow := time.Now().UnixNano()
+			if commitNow > maxCommitTime {
+				maxCommitTime = commitNow
+			}
 
 			err := withCommitGate(func() error {
 				if err := ctx.Err(); err != nil {
@@ -844,7 +848,7 @@ func (s *Session) Scan(ctx context.Context, prober FileProber, opts ScanOptions)
 	}
 
 	// Step 2d: Update last_scan_at only after all streaming batches complete cleanly.
-	finishNow := time.Now().UnixNano()
+	finishNow := max(time.Now().UnixNano(), maxCommitTime)
 	if err := withCommitGate(func() error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -854,7 +858,11 @@ func (s *Session) Scan(ctx context.Context, prober FileProber, opts ScanOptions)
 				reportMu.Lock()
 				clean := wr.walkClean
 				reportMu.Unlock()
-				if !clean || isExcluded(wr.root.ID) {
+				if isExcluded(wr.root.ID) {
+					continue
+				}
+				report.ScannedRootIDs = append(report.ScannedRootIDs, wr.root.ID)
+				if !clean {
 					continue
 				}
 				if err := q.UpdateRootScanTime(txCtx, sqlcgen.UpdateRootScanTimeParams{
@@ -863,7 +871,6 @@ func (s *Session) Scan(ctx context.Context, prober FileProber, opts ScanOptions)
 				}); err != nil {
 					return fmt.Errorf("update root scan time %d: %w", wr.root.ID, err)
 				}
-				report.ScannedRootIDs = append(report.ScannedRootIDs, wr.root.ID)
 			}
 			return nil
 		})

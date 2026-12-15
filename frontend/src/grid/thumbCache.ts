@@ -2,6 +2,20 @@ import type { LayoutRow } from "./justifiedLayout";
 
 export const MAX_DECODED_THUMBS = 256;
 export const MAX_PREDECODE_CONCURRENCY = 4;
+export const CANCEL_IMAGE_SRC =
+  "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+export function abortImageLoad(img: HTMLImageElement | undefined): void {
+  if (!img) {
+    return;
+  }
+  img.onload = null;
+  img.onerror = null;
+  if (!img.complete || img.naturalWidth === 0) {
+    img.src = CANCEL_IMAGE_SRC;
+    img.removeAttribute?.("src");
+  }
+}
 
 export interface ThumbCacheOptions {
   maxEntries?: number;
@@ -74,12 +88,13 @@ export function createThumbCache(options: ThumbCacheOptions = {}): ThumbCache {
       inFlight.set(url, img);
 
       const finish = (ok: boolean) => {
-        if (inFlight.get(url) === img) {
+        const active = inFlight.get(url) === img;
+        if (active) {
           inFlight.delete(url);
         }
         img.onload = null;
         img.onerror = null;
-        if (ok && gen === generation && img.complete && img.naturalWidth > 0) {
+        if (active && ok && gen === generation && img.complete && img.naturalWidth > 0) {
           putDecoded(url, img);
         }
         if (gen === generation) {
@@ -138,10 +153,22 @@ export function createThumbCache(options: ThumbCacheOptions = {}): ThumbCache {
         return;
       }
       decodedPool.delete(url);
+      const img = inFlight.get(url);
+      if (img) {
+        inFlight.delete(url);
+        abortImageLoad(img);
+      }
       pendingQueue = pendingQueue.filter((item) => item !== url);
     },
 
     setPredecodeTargets(urls: readonly string[]): void {
+      const wanted = new Set(urls);
+      for (const [url, img] of inFlight) {
+        if (!wanted.has(url)) {
+          inFlight.delete(url);
+          abortImageLoad(img);
+        }
+      }
       const seen = new Set<string>();
       const next: string[] = [];
       for (const url of urls) {
@@ -158,6 +185,9 @@ export function createThumbCache(options: ThumbCacheOptions = {}): ThumbCache {
     clear(): void {
       generation += 1;
       pendingQueue = [];
+      for (const img of inFlight.values()) {
+        abortImageLoad(img);
+      }
       inFlight.clear();
       decodedPool.clear();
     },

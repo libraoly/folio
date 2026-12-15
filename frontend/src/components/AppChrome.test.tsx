@@ -359,6 +359,46 @@ describe("TopBar minimal browse chrome", () => {
     expect(view.queryByText("Scanning…")).toBeNull();
     expect(view.container.querySelector("[data-scan-progress-bar='true']")).toBeNull();
   });
+
+  it("keeps indeterminate 180ms scan delay timer intact across unrelated parent prewarm updates", () => {
+    vi.useFakeTimers();
+
+    const [prewarm, setPrewarm] = createSignal({ active: true, completed: 0, total: 10 });
+    const view = render(() => (
+      <TopBar
+        viewTitle="Wallpaper"
+        photoCount={4}
+        scanning={true}
+        scanProgress={{ active: true, scanned: 0, total: 0 }}
+        prewarm={prewarm()}
+        hasRoots={true}
+        wailsConnected={true}
+        mode="dark"
+        showSidebarToggle={false}
+        showTrafficLightInset={true}
+        windowFocused={true}
+        onToggleSidebar={vi.fn()}
+        onRescanAll={vi.fn()}
+        onCancelPrewarm={vi.fn()}
+        onToggleMode={vi.fn()}
+      />
+    ));
+
+    vi.advanceTimersByTime(100);
+    flush();
+    setPrewarm({ active: true, completed: 1, total: 10 });
+    flush();
+    vi.advanceTimersByTime(50);
+    flush();
+    setPrewarm({ active: true, completed: 2, total: 10 });
+    flush();
+    expect(view.queryByText("Scanning…")).toBeNull();
+
+    vi.advanceTimersByTime(30);
+    flush();
+    expect(view.getByText("Scanning…")).toBeTruthy();
+    expect(view.container.querySelector("[data-scan-progress-bar='true']")).not.toBeNull();
+  });
 });
 
 describe("Sidebar split header and bottom library switcher", () => {

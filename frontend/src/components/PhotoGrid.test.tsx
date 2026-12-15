@@ -5,6 +5,7 @@ import type { AssetDTO } from "../api/folio";
 import { patchAssetThumbhashes } from "../grid/assetMerge";
 import { clearThumbCache, markThumbDecoded } from "../grid/thumbCache";
 import { PhotoGrid } from "./PhotoGrid";
+import { PhotoTile } from "./PhotoTile";
 
 function makeAsset(id: number, width = 3000, height = 2000): AssetDTO {
   return {
@@ -659,5 +660,390 @@ describe("PhotoGrid sidebar reflow and view swap transitions", () => {
     );
     expect(ticks).toEqual(["top-left", "top-right", "bottom-left", "bottom-right"]);
     expect(unselectedTile.querySelector("[data-selection-overlay='true']")).toBeNull();
+  });
+
+  it("prioritizes in-viewport cold loads after fast scroll stop before activating overscan tiles", () => {
+    vi.useFakeTimers();
+
+    const assets = Array.from({ length: 120 }, (_, i) => ({
+      ...makeAsset(i + 1),
+      thumbhash: "1QcSHQRnh493V4dIh4eHh1h4eA==",
+    }));
+
+    const view = render(() => (
+      <div style={{ width: "1120px", height: "420px" }}>
+        <div style={{ width: "900px", height: "420px" }}>
+          <PhotoGrid
+            assets={assets}
+            targetRowHeight={200}
+            selectedAssetId={null}
+            showBadges={true}
+            thumbEpoch={0}
+            sidebarOpenOnDesktop={true}
+            viewKey="lib-1:0"
+            onSelectAsset={vi.fn()}
+          />
+        </div>
+      </div>
+    ));
+
+    const rootEl = view.container.firstElementChild as HTMLDivElement;
+    const gridOuter = rootEl.firstElementChild as HTMLDivElement;
+    const scrollEl = gridOuter.firstElementChild as HTMLDivElement;
+    Object.defineProperty(scrollEl, "clientWidth", { configurable: true, value: 900 });
+    Object.defineProperty(scrollEl, "offsetWidth", { configurable: true, value: 900 });
+    Object.defineProperty(scrollEl, "clientHeight", { configurable: true, value: 420 });
+    fireEvent(window, new Event("resize"));
+    flush();
+
+    scrollEl.scrollTop = 3000;
+    fireEvent.scroll(scrollEl);
+    flush();
+
+    vi.advanceTimersByTime(100);
+    flush();
+
+    const surface = scrollEl.querySelector("[data-grid-surface='true']") as HTMLDivElement;
+    const tiles = Array.from(surface.querySelectorAll("button[aria-label]")) as HTMLButtonElement[];
+    const tileY = (el: HTMLButtonElement) => {
+      const m = el.style.transform.match(/translate(?:3d)?\([^,]+,\s*([-\d.]+)px/);
+      return m ? Number(m[1]) : 0;
+    };
+
+    const viewportTiles = tiles.filter((el) => {
+      const y = tileY(el);
+      const h = Number.parseFloat(el.style.height) || 0;
+      return y + h >= 3000 && y <= 3720;
+    });
+    const overscanTiles = tiles.filter((el) => {
+      const y = tileY(el);
+      const h = Number.parseFloat(el.style.height) || 0;
+      return y + h < 3000 || y > 3720;
+    });
+
+    expect(viewportTiles.length).toBeGreaterThan(0);
+    expect(overscanTiles.length).toBeGreaterThan(0);
+
+    for (const el of viewportTiles) {
+      expect(el.querySelector("img[alt^='IMG_']")).not.toBeNull();
+    }
+    for (const el of overscanTiles) {
+      expect(el.querySelector("img[alt^='IMG_']")).toBeNull();
+    }
+
+    for (const el of viewportTiles) {
+      const img = el.querySelector("img[alt^='IMG_']") as HTMLImageElement;
+      fireEvent.load(img);
+    }
+    flush();
+
+    for (const el of overscanTiles) {
+      expect(el.querySelector("img[alt^='IMG_']")).not.toBeNull();
+    }
+  });
+
+  it("aborts pending cold image loads when tiles unmount during scroll", () => {
+    const assets = Array.from({ length: 120 }, (_, i) => makeAsset(i + 1));
+
+    const view = render(() => (
+      <div style={{ width: "1120px", height: "420px" }}>
+        <div style={{ width: "900px", height: "420px" }}>
+          <PhotoGrid
+            assets={assets}
+            targetRowHeight={200}
+            selectedAssetId={null}
+            showBadges={true}
+            thumbEpoch={0}
+            sidebarOpenOnDesktop={true}
+            viewKey="lib-1:0"
+            onSelectAsset={vi.fn()}
+          />
+        </div>
+      </div>
+    ));
+
+    const rootEl = view.container.firstElementChild as HTMLDivElement;
+    const gridOuter = rootEl.firstElementChild as HTMLDivElement;
+    const scrollEl = gridOuter.firstElementChild as HTMLDivElement;
+    Object.defineProperty(scrollEl, "clientWidth", { configurable: true, value: 900 });
+    Object.defineProperty(scrollEl, "offsetWidth", { configurable: true, value: 900 });
+    Object.defineProperty(scrollEl, "clientHeight", { configurable: true, value: 420 });
+    fireEvent(window, new Event("resize"));
+    flush();
+
+    const firstImg = view
+      .getByLabelText("IMG_1.JPG")
+      .querySelector("img[alt='IMG_1.JPG']") as HTMLImageElement;
+    expect(firstImg.getAttribute("src")).toBe("/thumbs/1.jpg");
+
+    scrollEl.scrollTop = 4500;
+    fireEvent.scroll(scrollEl);
+    flush();
+
+    expect(view.queryByLabelText("IMG_1.JPG")).toBeNull();
+    expect(firstImg.getAttribute("src")).toBeNull();
+  });
+
+  it("mounts fresh tile DOM nodes when switching libraries with overlapping numeric IDs", () => {
+    const [viewKey, setViewKey] = createSignal("lib-1:0");
+    const [assets, setAssets] = createSignal<readonly AssetDTO[]>([
+      { ...makeAsset(1), uuid: "lib1-uuid-1", thumbUrl: "/thumbs/lib1/1/1/grid" },
+    ]);
+
+    const view = render(() => (
+      <div style={{ width: "1120px", height: "720px" }}>
+        <div style={{ width: "900px", height: "720px" }}>
+          <PhotoGrid
+            assets={assets()}
+            targetRowHeight={220}
+            selectedAssetId={null}
+            showBadges={true}
+            thumbEpoch={0}
+            sidebarOpenOnDesktop={true}
+            viewKey={viewKey()}
+            onSelectAsset={vi.fn()}
+          />
+        </div>
+      </div>
+    ));
+
+    const beforeTile = view.getByLabelText("IMG_1.JPG");
+
+    setViewKey("lib-2:0");
+    setAssets([{ ...makeAsset(1), uuid: "lib2-uuid-1", thumbUrl: "/thumbs/lib2/1/1/grid" }]);
+    flush();
+
+    const afterTile = view.getByLabelText("IMG_1.JPG");
+    expect(afterTile).not.toBe(beforeTile);
+    const img = afterTile.querySelector("img[alt='IMG_1.JPG']") as HTMLImageElement;
+    expect(img.getAttribute("src")).toBe("/thumbs/lib2/1/1/grid");
+  });
+
+  it("retries failed tiles on retryFailedEpoch and missing-to-online transition without clearing healthy tiles", () => {
+    const [retryEpoch, setRetryEpoch] = createSignal(0);
+    const [assets, setAssets] = createSignal<readonly AssetDTO[]>([
+      makeAsset(1),
+      { ...makeAsset(2), status: "missing" },
+      makeAsset(3),
+    ]);
+
+    const view = render(() => (
+      <div style={{ width: "1120px", height: "720px" }}>
+        <div style={{ width: "900px", height: "720px" }}>
+          <PhotoGrid
+            assets={assets()}
+            targetRowHeight={220}
+            selectedAssetId={null}
+            showBadges={true}
+            thumbEpoch={0}
+            retryFailedEpoch={retryEpoch()}
+            sidebarOpenOnDesktop={true}
+            viewKey="lib-1:0"
+            onSelectAsset={vi.fn()}
+          />
+        </div>
+      </div>
+    ));
+
+    const img1 = view
+      .getByLabelText("IMG_1.JPG")
+      .querySelector("img[alt='IMG_1.JPG']") as HTMLImageElement;
+    const img2 = view
+      .getByLabelText("IMG_2.JPG")
+      .querySelector("img[alt='IMG_2.JPG']") as HTMLImageElement;
+    const img3 = view
+      .getByLabelText("IMG_3.JPG")
+      .querySelector("img[alt='IMG_3.JPG']") as HTMLImageElement;
+
+    fireEvent.load(img3);
+    fireEvent.error(img1);
+    fireEvent.error(img2);
+    flush();
+
+    expect(view.getByLabelText("IMG_1.JPG").querySelector("img[alt='IMG_1.JPG']")).toBeNull();
+    expect(view.getByLabelText("IMG_2.JPG").querySelector("img[alt='IMG_2.JPG']")).toBeNull();
+
+    // Missing -> online transition retries IMG_2 without touching IMG_1 or healthy IMG_3.
+    setAssets((prev) => prev.map((a) => (a.id === 2 ? { ...a, status: "online" } : a)));
+    flush();
+
+    const retriedImg2 = view
+      .getByLabelText("IMG_2.JPG")
+      .querySelector("img[alt='IMG_2.JPG']") as HTMLImageElement;
+    expect(retriedImg2).not.toBeNull();
+    expect(retriedImg2.getAttribute("src")).toBe("/thumbs/2.jpg?r=1");
+    expect(img3.getAttribute("src")).toBe("/thumbs/3.jpg");
+    expect(img3.getAttribute("data-loaded")).toBe("true");
+
+    // retryFailedEpoch bump retries remaining failed IMG_1 without touching healthy IMG_3.
+    setRetryEpoch(1);
+    flush();
+
+    const retriedImg1 = view
+      .getByLabelText("IMG_1.JPG")
+      .querySelector("img[alt='IMG_1.JPG']") as HTMLImageElement;
+    expect(retriedImg1).not.toBeNull();
+    expect(retriedImg1.getAttribute("src")).toBe("/thumbs/1.jpg?r=1");
+    expect(img3.getAttribute("src")).toBe("/thumbs/3.jpg");
+    expect(img3.getAttribute("data-loaded")).toBe("true");
+  });
+
+  it("preserves scrollTop when appState updates leave viewKey unchanged before thumbhash patches, while still resetting on real view changes", () => {
+    vi.useFakeTimers();
+
+    const initialAssets = Array.from({ length: 120 }, (_, i) => makeAsset(i + 1));
+    const [appState, setAppState] = createSignal({ libraryUuid: "lib-1", prewarmCompleted: 0 });
+    const [assets, setAssets] = createSignal<readonly AssetDTO[]>(initialAssets);
+    const onScrolledChange = vi.fn();
+
+    const view = render(() => (
+      <div style={{ width: "1120px", height: "420px" }}>
+        <div style={{ width: "900px", height: "420px" }}>
+          <PhotoGrid
+            assets={assets()}
+            targetRowHeight={200}
+            selectedAssetId={null}
+            showBadges={true}
+            thumbEpoch={0}
+            sidebarOpenOnDesktop={true}
+            viewKey={`${appState().libraryUuid}:0`}
+            onScrolledChange={onScrolledChange}
+            onSelectAsset={vi.fn()}
+          />
+        </div>
+      </div>
+    ));
+
+    const rootEl = view.container.firstElementChild as HTMLDivElement;
+    const gridOuter = rootEl.firstElementChild as HTMLDivElement;
+    const scrollEl = gridOuter.firstElementChild as HTMLDivElement;
+    Object.defineProperty(scrollEl, "clientWidth", { configurable: true, value: 900 });
+    Object.defineProperty(scrollEl, "offsetWidth", { configurable: true, value: 900 });
+    Object.defineProperty(scrollEl, "clientHeight", { configurable: true, value: 420 });
+    fireEvent(window, new Event("resize"));
+    flush();
+
+    scrollEl.scrollTop = 2400;
+    fireEvent.scroll(scrollEl);
+    flush();
+    vi.advanceTimersByTime(100);
+    flush();
+    expect(onScrolledChange).toHaveBeenLastCalledWith(true);
+
+    // Mimic onPrewarmChanged replacing appState without changing library UUID or selectedRootId.
+    setAppState({ libraryUuid: "lib-1", prewarmCompleted: 1 });
+    flush();
+
+    // Followed by folio:thumbhashes-updated patching assets in the current view.
+    setAssets((prev) =>
+      patchAssetThumbhashes(prev, [{ id: 45, thumbhash: "1QcSHQRnh493V4dIh4eHh1h4eA==" }]),
+    );
+    flush();
+
+    expect(scrollEl.scrollTop).toBe(2400);
+    expect(onScrolledChange).toHaveBeenLastCalledWith(true);
+    const midTile = view.getByLabelText("IMG_45.JPG");
+    expect(midTile.getAttribute("data-enter")).toBe("false");
+    expect(midTile.getAttribute("data-reflow")).toBe("false");
+
+    // Switching to another library still resets scrollTop to 0 and triggers swap entrance.
+    setAppState({ libraryUuid: "lib-2", prewarmCompleted: 1 });
+    setAssets([
+      { ...makeAsset(200), uuid: "lib2-uuid-200", thumbUrl: "/thumbs/lib2/200.jpg" },
+      ...initialAssets.slice(0, 5),
+    ]);
+    flush();
+
+    expect(scrollEl.scrollTop).toBe(0);
+    expect(onScrolledChange).toHaveBeenLastCalledWith(false);
+    expect(view.getByLabelText("IMG_200.JPG").getAttribute("data-enter")).toBe("true");
+  });
+
+  it("does not retry failed online tiles, reset placeholder timers, or cancel settle fade timers on thumbhash or defer updates", () => {
+    vi.useFakeTimers();
+
+    const [assets, setAssets] = createSignal<readonly AssetDTO[]>([makeAsset(1), makeAsset(2)]);
+
+    const view = render(() => (
+      <div style={{ width: "1120px", height: "720px" }}>
+        <div style={{ width: "900px", height: "720px" }}>
+          <PhotoGrid
+            assets={assets()}
+            targetRowHeight={220}
+            selectedAssetId={null}
+            showBadges={true}
+            thumbEpoch={0}
+            sidebarOpenOnDesktop={true}
+            viewKey="lib-1:0"
+            onSelectAsset={vi.fn()}
+          />
+        </div>
+      </div>
+    ));
+
+    const tile1 = view.getByLabelText("IMG_1.JPG");
+    const img1 = tile1.querySelector("img[alt='IMG_1.JPG']") as HTMLImageElement;
+    fireEvent.error(img1);
+    flush();
+    expect(tile1.querySelector("img[alt='IMG_1.JPG']")).toBeNull();
+
+    vi.advanceTimersByTime(20);
+    flush();
+
+    setAssets((prev) =>
+      patchAssetThumbhashes(prev, [
+        { id: 1, thumbhash: "1QcSHQRnh493V4dIh4eHh1h4eA==" },
+        { id: 2, thumbhash: "1QcSHQRnh493V4dIh4eHh1h4eA==" },
+      ]),
+    );
+    flush();
+
+    // Failed online tile 1 stays failed; pending tile 2 preserves its remaining 28ms grace timer.
+    expect(tile1.querySelector("img[alt='IMG_1.JPG']")).toBeNull();
+    vi.advanceTimersByTime(28);
+    flush();
+
+    const tile2 = view.getByLabelText("IMG_2.JPG");
+    const img2 = tile2.querySelector("img[alt='IMG_2.JPG']") as HTMLImageElement;
+    expect(img2.getAttribute("data-fade")).toBe("true");
+    expect(tile2.querySelectorAll("img")).toHaveLength(2);
+    cleanup();
+
+    const [defer, setDefer] = createSignal(false);
+    const tileView = render(() => (
+      <PhotoTile
+        asset={{ ...makeAsset(3), thumbhash: "1QcSHQRnh493V4dIh4eHh1h4eA==" }}
+        left={0}
+        top={0}
+        width={200}
+        height={150}
+        animateReflow={false}
+        animateEnter={false}
+        selected={false}
+        showBadges={false}
+        thumbEpoch={0}
+        deferColdLoad={defer()}
+        onSelect={vi.fn()}
+      />
+    ));
+
+    vi.advanceTimersByTime(48);
+    flush();
+    const fadeImg = tileView
+      .getByLabelText("IMG_3.JPG")
+      .querySelector("img[alt='IMG_3.JPG']") as HTMLImageElement;
+    fireEvent.load(fadeImg);
+    flush();
+    expect(fadeImg.getAttribute("data-fade")).toBe("true");
+    expect(tileView.getByLabelText("IMG_3.JPG").querySelectorAll("img")).toHaveLength(2);
+
+    // Toggling deferColdLoad mid-fade must not cancel the 180ms settleFadeTimer.
+    setDefer(true);
+    flush();
+    vi.advanceTimersByTime(180);
+    flush();
+
+    expect(fadeImg.getAttribute("data-fade")).toBe("false");
+    expect(tileView.getByLabelText("IMG_3.JPG").querySelectorAll("img")).toHaveLength(1);
   });
 });

@@ -62,13 +62,22 @@ func newThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handle
 			http.NotFound(w, r)
 			return
 		}
-		if err := sess.AcquireJob(); err != nil {
+		retiring, err := sess.AcquireThumbServeJob()
+		if err != nil {
 			http.NotFound(w, r)
 			return
 		}
 		defer sess.ReleaseJob()
 
 		thumbsRoot, err := os.OpenRoot(sess.ThumbsDir)
+		if err != nil && errors.Is(err, os.ErrNotExist) && !retiring {
+			if mkErr := os.MkdirAll(sess.ThumbsDir, 0o750); mkErr == nil {
+				if exErr := library.ExcludeFromBackup(sess.ThumbsDir); exErr != nil {
+					logger.Warn("exclude recreated thumbs dir from backup", "dir", sess.ThumbsDir, "err", exErr)
+				}
+				thumbsRoot, err = os.OpenRoot(sess.ThumbsDir)
+			}
+		}
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				http.NotFound(w, r)
@@ -103,8 +112,12 @@ func newThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handle
 
 		f, stat, relPath, contentType, ok := openCachedGridThumb(thumbsRoot, sess.ThumbsDir, candidates, logger)
 		if !ok {
+			if retiring {
+				http.NotFound(w, r)
+				return
+			}
 			var statusCode int
-			relPath, contentType, statusCode, err = regenerateGridThumb(r.Context(), sess, assetUUID, rev)
+			relPath, contentType, statusCode, err = regenerateGridThumb(r.Context(), sess, thumbsRoot, candidates, assetUUID, rev, logger)
 			if err != nil {
 				if statusCode >= http.StatusInternalServerError {
 					logger.Error("serve thumbnail failed", "asset_uuid", assetUUID, "rev", rev, "err", err)
@@ -232,9 +245,13 @@ func openCachedGridThumb(
 func regenerateGridThumb(
 	ctx context.Context,
 	sess *library.Session,
+	thumbsRoot *os.Root,
+	candidates []thumbCandidate,
 	assetUUID string,
 	rev int64,
+	logger *slog.Logger,
 ) (relPath string, contentType string, statusCode int, err error) {
+	mutationSeq := sess.MediaMutationSeq()
 
 	asset, err := sess.Store.Queries().GetAssetByUUID(ctx, assetUUID)
 	if err != nil {
@@ -245,6 +262,15 @@ func regenerateGridThumb(
 	}
 	if asset.Rev != rev || asset.Status != "online" {
 		return "", "", http.StatusNotFound, errors.New("asset revision mismatch or offline")
+	}
+
+	if asset.Thumbhash != "" {
+		if existingFile, _, existingRel, existingMime, found := openCachedGridThumb(thumbsRoot, sess.ThumbsDir, candidates, logger); found {
+			if closeErr := existingFile.Close(); closeErr != nil {
+				logger.Warn("close existing thumbnail file", "rel", existingRel, "err", closeErr)
+			}
+			return existingRel, existingMime, http.StatusOK, nil
+		}
 	}
 
 	root, err := sess.Store.Queries().GetRoot(ctx, asset.RootID)
@@ -265,12 +291,13 @@ func regenerateGridThumb(
 	srcPath := filepath.Join(root.AbsPath, relNative)
 
 	res, err := sess.EnsureGridThumb(ctx, library.ThumbRequest{
-		RootID:     asset.RootID,
-		AssetID:    asset.ID,
-		SourcePath: srcPath,
-		UUID:       asset.Uuid,
-		Rev:        asset.Rev,
-		Variant:    "grid",
+		RootID:              asset.RootID,
+		AssetID:             asset.ID,
+		SourcePath:          srcPath,
+		UUID:                asset.Uuid,
+		Rev:                 asset.Rev,
+		Variant:             "grid",
+		ExpectedMutationSeq: mutationSeq,
 	})
 	if err != nil {
 		if errors.Is(err, library.ErrRootUnavailable) || errors.Is(err, context.Canceled) || errors.Is(err, os.ErrNotExist) {
