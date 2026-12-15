@@ -25,6 +25,7 @@ interface PhotoTileProps {
   deferColdLoad?: boolean;
   fastScrolling?: boolean;
   retryFailedEpoch?: number;
+  onTileEl?: (uuid: string, el: HTMLButtonElement | null) => void;
   onThumbSettled?: (url: string, ok: boolean) => void;
   onSelect: (id: number) => void;
 }
@@ -39,6 +40,7 @@ const tileButtonClass = css({
   position: "absolute",
   top: "0",
   left: "0",
+  transformOrigin: "top left",
   p: "0",
   bg: "transparent",
   borderRadius: "photo",
@@ -48,15 +50,10 @@ const tileButtonClass = css({
   cursor: "pointer",
   userSelect: "none",
   opacity: 1,
-  "&[data-reflow='true']": {
-    transitionProperty: "transform, width, height, opacity",
-    transitionDuration: "panel",
-    transitionTimingFunction: "drawer",
-  },
   "&[data-enter='true']": {
-    transitionProperty: "transform, width, height, opacity",
-    transitionDuration: "panel",
-    transitionTimingFunction: "drawer",
+    transitionProperty: "opacity",
+    transitionDuration: "popover",
+    transitionTimingFunction: "out",
     _starting: {
       opacity: 0,
     },
@@ -70,9 +67,6 @@ const tileButtonClass = css({
     outlineColor: "accent.default",
   },
   _motionReduce: {
-    "&[data-reflow='true']": {
-      transitionDuration: "instant",
-    },
     "&[data-enter='true']": {
       transitionProperty: "opacity",
       transitionDuration: "press",
@@ -254,9 +248,10 @@ const formatBadgeClass = css({
   transitionProperty: "opacity",
   transitionDuration: "press",
   transitionTimingFunction: "out",
-  "[data-grid-surface='true'][data-scrolling='true'] &": {
-    backdropFilter: "none",
-  },
+  "[data-grid-surface='true'][data-scrolling='true'] &, [data-grid-surface='true'][data-reflowing='true'] &":
+    {
+      backdropFilter: "none",
+    },
   _reducedTransparency: {
     bg: "bg.float",
     backdropBlur: "none",
@@ -392,7 +387,12 @@ export function PhotoTile(props: PhotoTileProps) {
     clearSettleFadeTimer();
   };
 
-  onCleanup(clearTimers);
+  const tileUuid = untrack(() => props.asset.uuid);
+
+  onCleanup(() => {
+    clearTimers();
+    props.onTileEl?.(tileUuid, null);
+  });
 
   const assetStatus = createMemo(() => props.asset.status);
   const retryFailedEpoch = createMemo(() => props.retryFailedEpoch ?? 0);
@@ -487,6 +487,9 @@ export function PhotoTile(props: PhotoTileProps) {
 
   return (
     <button
+      ref={(el) => {
+        props.onTileEl?.(tileUuid, el);
+      }}
       type="button"
       data-selected={props.selected ? "true" : "false"}
       data-missing={isMissing() ? "true" : "false"}

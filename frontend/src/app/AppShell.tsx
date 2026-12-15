@@ -129,6 +129,8 @@ export function AppShell() {
               sidebarOpenOnDesktop={workspace.sidebarOpenOnDesktop()}
               viewKey={library.viewKey()}
               topInset={workspace.topChromeHeight()}
+              onTargetRowHeightChange={workspace.setTargetRowHeight}
+              onRegisterDensityStepper={workspace.registerDensityStepper}
               onScrolledChange={workspace.setGridScrolled}
               onSelectAsset={workspace.setSelectedAssetId}
             />

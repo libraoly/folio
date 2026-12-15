@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  clampTargetRowHeight,
   computeJustifiedLayout,
+  DEFAULT_TARGET_ROW_HEIGHT,
   getVisibleRowRange,
+  MAX_TARGET_ROW_HEIGHT,
+  MIN_TARGET_ROW_HEIGHT,
+  resolveNextTargetRowHeight,
+  stepTargetRowHeightFallback,
   type LayoutInputItem,
 } from "./justifiedLayout";
 
@@ -147,5 +153,193 @@ describe("computeJustifiedLayout", () => {
     expect(asymmetric.end).toBeGreaterThan(symmetric.end);
     const lastIncluded = layout.rows[asymmetric.end - 1];
     expect(lastIncluded.top).toBeLessThanOrEqual(scrollTop + viewportHeight + 900);
+  });
+});
+
+describe("resolveNextTargetRowHeight", () => {
+  const makeAspectItems = (aspects: readonly number[]): LayoutInputItem[] =>
+    aspects.map((aspect, i) => ({
+      id: i + 1,
+      width: Math.round(aspect * 1000),
+      height: 1000,
+    }));
+
+  const rowSig = (items: readonly LayoutInputItem[], containerWidth: number, targetH: number) => {
+    const res = computeJustifiedLayout(items, {
+      containerWidth,
+      targetRowHeight: targetH,
+      gap: 6,
+      padding: 12,
+    });
+    const slice =
+      res.rows.length > 1 ? res.rows.slice(0, Math.min(6, res.rows.length - 1)) : res.rows;
+    return slice.map((r) => `${r.items.length}:${r.height}`).join("|");
+  };
+
+  it("clamps target row height and falls back cleanly on empty lists", () => {
+    expect(DEFAULT_TARGET_ROW_HEIGHT).toBe(220);
+    expect(clampTargetRowHeight(10)).toBe(MIN_TARGET_ROW_HEIGHT);
+    expect(clampTargetRowHeight(999)).toBe(MAX_TARGET_ROW_HEIGHT);
+    expect(stepTargetRowHeightFallback(220, 1)).toBe(264);
+    expect(stepTargetRowHeightFallback(220, -1)).toBe(183);
+
+    expect(
+      resolveNextTargetRowHeight([], {
+        containerWidth: 1060,
+        currentTargetRowHeight: 220,
+        direction: 1,
+      }),
+    ).toBe(264);
+    expect(
+      resolveNextTargetRowHeight([], {
+        containerWidth: 1060,
+        currentTargetRowHeight: 220,
+        direction: -1,
+      }),
+    ).toBe(183);
+  });
+
+  it("eliminates dead-zone no-op steps and hidden boundary debt on 3:2 landscape grids", () => {
+    const items = makeAspectItems(Array(60).fill(1.5));
+
+    for (const containerWidth of [1060, 1600]) {
+      let current = DEFAULT_TARGET_ROW_HEIGHT;
+      const upSteps: number[] = [current];
+      for (let i = 0; i < 15; i += 1) {
+        const next = resolveNextTargetRowHeight(items, {
+          containerWidth,
+          currentTargetRowHeight: current,
+          direction: 1,
+        });
+        if (next === current) {
+          break;
+        }
+        expect(next).toBeGreaterThan(current);
+        expect(rowSig(items, containerWidth, next)).not.toBe(
+          rowSig(items, containerWidth, current),
+        );
+        current = next;
+        upSteps.push(current);
+      }
+
+      // Pressing +1 again at the visual ceiling must not accumulate hidden debt.
+      expect(
+        resolveNextTargetRowHeight(items, {
+          containerWidth,
+          currentTargetRowHeight: current,
+          direction: 1,
+        }),
+      ).toBe(current);
+
+      // Reversing direction responds on the very first step.
+      const reversed = resolveNextTargetRowHeight(items, {
+        containerWidth,
+        currentTargetRowHeight: current,
+        direction: -1,
+      });
+      expect(reversed).toBeLessThan(current);
+      expect(rowSig(items, containerWidth, reversed)).not.toBe(
+        rowSig(items, containerWidth, current),
+      );
+
+      let downCur = current;
+      const downSteps: number[] = [downCur];
+      for (let i = 0; i < 15; i += 1) {
+        const next = resolveNextTargetRowHeight(items, {
+          containerWidth,
+          currentTargetRowHeight: downCur,
+          direction: -1,
+        });
+        if (next === downCur) {
+          break;
+        }
+        expect(next).toBeLessThan(downCur);
+        expect(rowSig(items, containerWidth, next)).not.toBe(
+          rowSig(items, containerWidth, downCur),
+        );
+        downCur = next;
+        downSteps.push(downCur);
+      }
+
+      expect(upSteps.length).toBeGreaterThanOrEqual(2);
+      expect(downSteps.length).toBeGreaterThanOrEqual(5);
+    }
+  });
+
+  it("steps monotonically with visible layout changes for portrait and mixed aspect libraries", () => {
+    const portrait = makeAspectItems(Array(60).fill(2 / 3));
+    const mixed = makeAspectItems(
+      Array.from({ length: 60 }, (_, i) => [1.5, 2 / 3, 4 / 3, 1, 1.5, 2 / 3][i % 6]),
+    );
+
+    for (const items of [portrait, mixed]) {
+      let cur = DEFAULT_TARGET_ROW_HEIGHT;
+      for (let i = 0; i < 10; i += 1) {
+        const next = resolveNextTargetRowHeight(items, {
+          containerWidth: 1060,
+          currentTargetRowHeight: cur,
+          direction: 1,
+        });
+        if (next === cur) {
+          break;
+        }
+        expect(next).toBeGreaterThan(cur);
+        expect(rowSig(items, 1060, next)).not.toBe(rowSig(items, 1060, cur));
+        cur = next;
+      }
+
+      for (let i = 0; i < 12; i += 1) {
+        const next = resolveNextTargetRowHeight(items, {
+          containerWidth: 1060,
+          currentTargetRowHeight: cur,
+          direction: -1,
+        });
+        if (next === cur) {
+          break;
+        }
+        expect(next).toBeLessThan(cur);
+        expect(rowSig(items, 1060, next)).not.toBe(rowSig(items, 1060, cur));
+        cur = next;
+      }
+    }
+  });
+
+  it("handles 1-photo and 2-photo narrow width-capped rows cleanly", () => {
+    const onePhoto = makeAspectItems([1.5]);
+    const twoPhotos = makeAspectItems([1.5, 1.5]);
+
+    // At 400px width, a single 3:2 photo is width-capped at 251px tall.
+    const upOne = resolveNextTargetRowHeight(onePhoto, {
+      containerWidth: 400,
+      currentTargetRowHeight: 220,
+      direction: 1,
+    });
+    expect(upOne).toBe(251);
+    expect(
+      resolveNextTargetRowHeight(onePhoto, {
+        containerWidth: 400,
+        currentTargetRowHeight: upOne,
+        direction: 1,
+      }),
+    ).toBe(upOne);
+
+    const downTwo = resolveNextTargetRowHeight(twoPhotos, {
+      containerWidth: 400,
+      currentTargetRowHeight: 220,
+      direction: -1,
+    });
+    expect(downTwo).toBeLessThan(220);
+  });
+
+  it("samples around sampleStartIndex when scrolled midway into a large list", () => {
+    const items = makeAspectItems(Array.from({ length: 500 }, (_, i) => (i < 100 ? 1.5 : 2 / 3)));
+    const nextMid = resolveNextTargetRowHeight(items, {
+      containerWidth: 1060,
+      currentTargetRowHeight: 220,
+      direction: 1,
+      sampleStartIndex: 250,
+    });
+    expect(nextMid).toBeGreaterThan(220);
+    expect(nextMid).toBeLessThan(300);
   });
 });

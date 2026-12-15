@@ -6,6 +6,11 @@ import {
   useContext,
   type Accessor,
 } from "solid-js";
+import {
+  clampTargetRowHeight,
+  DEFAULT_TARGET_ROW_HEIGHT,
+  stepTargetRowHeightFallback,
+} from "@/lib/density";
 import { triggerThemeTransition, type AppearanceMode } from "@/lib/theme";
 import { detectIsMacDesktop } from "@/platform/runtime";
 import {
@@ -24,7 +29,9 @@ export interface WorkspaceStore {
   selectedAssetId: Accessor<number | null>;
   setSelectedAssetId: (id: number | null) => void;
   targetRowHeight: Accessor<number>;
-  adjustDensity: (delta: number) => void;
+  setTargetRowHeight: (height: number) => void;
+  stepDensity: (direction: -1 | 1) => void;
+  registerDensityStepper: (stepper: ((direction: -1 | 1) => void) | null) => void;
   showBadges: Accessor<boolean>;
   toggleBadges: () => void;
   sidebarCollapsed: Accessor<boolean>;
@@ -57,7 +64,8 @@ export function createWorkspaceStore(): WorkspaceStore {
       new URLSearchParams(window.location.search).get("gallery") === "1",
   );
   const [selectedAssetId, setSelectedAssetId] = createSignal<number | null>(null);
-  const [targetRowHeight, setTargetRowHeight] = createSignal(220);
+  const [targetRowHeight, setTargetRowHeightSignal] = createSignal(DEFAULT_TARGET_ROW_HEIGHT);
+  let densityStepper: ((direction: -1 | 1) => void) | null = null;
   const [showBadges, setShowBadges] = createSignal(false);
   const [sidebarCollapsed, setSidebarCollapsed] = createSignal(false);
   const [drawerOpen, setDrawerOpen] = createSignal(false);
@@ -128,8 +136,18 @@ export function createWorkspaceStore(): WorkspaceStore {
     selectedAssetId,
     setSelectedAssetId,
     targetRowHeight,
-    adjustDensity: (delta: number) => {
-      setTargetRowHeight((prev) => Math.max(140, Math.min(360, prev + delta)));
+    setTargetRowHeight: (height: number) => {
+      setTargetRowHeightSignal(clampTargetRowHeight(height));
+    },
+    stepDensity: (direction: -1 | 1) => {
+      if (densityStepper) {
+        densityStepper(direction);
+        return;
+      }
+      setTargetRowHeightSignal((prev) => stepTargetRowHeightFallback(prev, direction));
+    },
+    registerDensityStepper: (stepper: ((direction: -1 | 1) => void) | null) => {
+      densityStepper = stepper;
     },
     showBadges,
     toggleBadges: () => setShowBadges((prev) => !prev),

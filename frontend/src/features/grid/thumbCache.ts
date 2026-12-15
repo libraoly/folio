@@ -1,6 +1,6 @@
 import type { LayoutRow } from "./justifiedLayout";
 
-export const MAX_DECODED_THUMBS = 256;
+export const MAX_DECODED_THUMBS = 384;
 export const MAX_PREDECODE_CONCURRENCY = 4;
 export const CANCEL_IMAGE_SRC =
   "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";

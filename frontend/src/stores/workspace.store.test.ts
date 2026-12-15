@@ -1,5 +1,5 @@
 import { createRoot, flush } from "solid-js";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { createWorkspaceStore } from "./workspace.store";
 
 describe("createWorkspaceStore", () => {
@@ -12,7 +12,7 @@ describe("createWorkspaceStore", () => {
     delete document.documentElement.dataset.theme;
   });
 
-  it("clamps density and toggles theme and badges", () => {
+  it("clamps targetRowHeight, delegates stepDensity to registered stepper, and toggles theme and badges", () => {
     const { store, cleanup } = createRoot((dispose) => {
       const s = createWorkspaceStore();
       return { store: s, cleanup: dispose };
@@ -20,12 +20,32 @@ describe("createWorkspaceStore", () => {
     disposers.push(cleanup);
 
     expect(store.targetRowHeight()).toBe(220);
-    store.adjustDensity(-500);
+    store.setTargetRowHeight(20);
     flush();
-    expect(store.targetRowHeight()).toBe(140);
-    store.adjustDensity(500);
+    expect(store.targetRowHeight()).toBe(100);
+    store.setTargetRowHeight(900);
     flush();
-    expect(store.targetRowHeight()).toBe(360);
+    expect(store.targetRowHeight()).toBe(420);
+
+    store.setTargetRowHeight(220);
+    store.stepDensity(1);
+    flush();
+    expect(store.targetRowHeight()).toBe(264);
+
+    store.stepDensity(-1);
+    flush();
+    expect(store.targetRowHeight()).toBe(220);
+
+    const customStepper = vi.fn();
+    store.registerDensityStepper(customStepper);
+    store.stepDensity(1);
+    expect(customStepper).toHaveBeenCalledWith(1);
+    expect(store.targetRowHeight()).toBe(220);
+
+    store.registerDensityStepper(null);
+    store.stepDensity(-1);
+    flush();
+    expect(store.targetRowHeight()).toBe(183);
 
     expect(store.mode()).toBe("dark");
     store.toggleMode();

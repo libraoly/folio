@@ -32,9 +32,38 @@ export interface JustifiedLayoutResult {
   totalHeight: number;
 }
 
+import {
+  clampTargetRowHeight,
+  DEFAULT_TARGET_ROW_HEIGHT,
+  DENSITY_STEP_RATIO,
+  MAX_TARGET_ROW_HEIGHT,
+  MIN_TARGET_ROW_HEIGHT,
+  stepTargetRowHeightFallback,
+} from "@/lib/density";
+
+export {
+  clampTargetRowHeight,
+  DEFAULT_TARGET_ROW_HEIGHT,
+  DENSITY_STEP_RATIO,
+  MAX_TARGET_ROW_HEIGHT,
+  MIN_TARGET_ROW_HEIGHT,
+  stepTargetRowHeightFallback,
+};
+
 const DEFAULT_ASPECT = 4 / 3;
 const MIN_ASPECT = 0.35;
 const MAX_ASPECT = 3.5;
+
+export interface ResolveDensityStepOptions {
+  containerWidth: number;
+  currentTargetRowHeight: number;
+  direction: -1 | 1;
+  sampleStartIndex?: number;
+  gap?: number;
+  padding?: number;
+  minRowHeight?: number;
+  maxRowHeight?: number;
+}
 
 function normalizedAspect(item: LayoutInputItem): number {
   if (item.width <= 0 || item.height <= 0) {
@@ -199,4 +228,132 @@ export function getVisibleRowRange(
   }
 
   return { start, end };
+}
+
+interface RowSummary {
+  sig: string;
+  median: number;
+  singleRow: boolean;
+}
+
+function summarizeRows(rows: readonly LayoutRow[]): RowSummary {
+  if (rows.length === 0) {
+    return { sig: "", median: 0, singleRow: true };
+  }
+  if (rows.length === 1) {
+    return {
+      sig: `1:${rows[0].items.length}:${rows[0].height}`,
+      median: rows[0].height,
+      singleRow: true,
+    };
+  }
+  // Exclude the final row because an incomplete trailing row stays capped and distorts step checks.
+  const evaluated = rows.slice(0, Math.min(6, rows.length - 1));
+  const sig = evaluated.map((r) => `${r.items.length}:${r.height}`).join("|");
+  const heights = evaluated.map((r) => r.height).sort((a, b) => a - b);
+  return {
+    sig,
+    median: heights[Math.floor(heights.length / 2)] ?? 0,
+    singleRow: false,
+  };
+}
+
+export function resolveNextTargetRowHeight(
+  items: readonly LayoutInputItem[],
+  options: ResolveDensityStepOptions,
+): number {
+  const minH = options.minRowHeight ?? MIN_TARGET_ROW_HEIGHT;
+  const maxH = options.maxRowHeight ?? MAX_TARGET_ROW_HEIGHT;
+  const gap = options.gap ?? 6;
+  const padding = options.padding ?? 12;
+  const cur = clampTargetRowHeight(options.currentTargetRowHeight, minH, maxH);
+
+  if (items.length === 0) {
+    const next = options.direction > 0 ? cur * DENSITY_STEP_RATIO : cur / DENSITY_STEP_RATIO;
+    return clampTargetRowHeight(next, minH, maxH);
+  }
+
+  const startIdx = Math.max(0, Math.min(items.length - 1, options.sampleStartIndex ?? 0));
+  const sample = items.slice(startIdx, startIdx + 48);
+  const baseLayout = computeJustifiedLayout(sample, {
+    containerWidth: options.containerWidth,
+    targetRowHeight: cur,
+    gap,
+    padding,
+  });
+  const base = summarizeRows(baseLayout.rows);
+  const startH = base.singleRow ? cur : clampTargetRowHeight(base.median || cur, minH, maxH);
+  let probe = startH;
+
+  const isStrictlyMonotonic = (candidate: number): boolean =>
+    options.direction > 0 ? candidate > cur : candidate < cur;
+
+  for (let iter = 0; iter < 48; iter += 1) {
+    const prevProbe = probe;
+    const factor = iter === 0 ? DENSITY_STEP_RATIO : 1.06;
+    probe =
+      options.direction > 0
+        ? Math.min(maxH, Math.max(probe + 8, Math.round(probe * factor)))
+        : Math.max(minH, Math.min(probe - 8, Math.round(probe / factor)));
+
+    const candLayout = computeJustifiedLayout(sample, {
+      containerWidth: options.containerWidth,
+      targetRowHeight: probe,
+      gap,
+      padding,
+    });
+    const cand = summarizeRows(candLayout.rows);
+
+    if (cand.sig !== base.sig) {
+      if (cand.singleRow) {
+        if (cand.median > 0 && cand.median < probe) {
+          const snapped = clampTargetRowHeight(cand.median, minH, maxH);
+          if (isStrictlyMonotonic(snapped)) {
+            const check = summarizeRows(
+              computeJustifiedLayout(sample, {
+                containerWidth: options.containerWidth,
+                targetRowHeight: snapped,
+                gap,
+                padding,
+              }).rows,
+            );
+            if (check.sig === cand.sig) {
+              return snapped;
+            }
+          }
+        }
+        if (isStrictlyMonotonic(probe)) {
+          return probe;
+        }
+      } else {
+        const snapped = clampTargetRowHeight(cand.median || probe, minH, maxH);
+        if (isStrictlyMonotonic(snapped)) {
+          const check = summarizeRows(
+            computeJustifiedLayout(sample, {
+              containerWidth: options.containerWidth,
+              targetRowHeight: snapped,
+              gap,
+              padding,
+            }).rows,
+          );
+          if (check.sig === cand.sig) {
+            return snapped;
+          }
+        }
+        if (isStrictlyMonotonic(probe)) {
+          return probe;
+        }
+      }
+    }
+
+    if (
+      probe === prevProbe ||
+      (options.direction > 0 && probe >= maxH) ||
+      (options.direction < 0 && probe <= minH)
+    ) {
+      return cur;
+    }
+  }
+
+  return cur;
 }

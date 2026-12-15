@@ -1,7 +1,13 @@
 import { createEffect, createMemo, createSignal, For, onSettled, untrack } from "solid-js";
 import { css } from "styled-system/css";
+import { prefersReducedMotion } from "@/lib/media";
 import type { AssetDTO } from "@/stores";
-import { computeJustifiedLayout, getVisibleRowRange } from "./justifiedLayout";
+import {
+  computeJustifiedLayout,
+  getVisibleRowRange,
+  resolveNextTargetRowHeight,
+  type JustifiedLayoutResult,
+} from "./justifiedLayout";
 import {
   buildThumbUrl,
   clearThumbCache,
@@ -13,6 +19,11 @@ import { PhotoTile } from "./PhotoTile";
 
 const SIDEBAR_WIDTH = 220;
 const LAYOUT_SETTLE_MS = 260;
+const FLIP_DURATION_MS = 220;
+const FLIP_EASING = "cubic-bezier(0.32, 0.72, 0, 1)";
+const ENTER_DURATION_MS = 160;
+const ENTER_EASING = "cubic-bezier(0.23, 1, 0.32, 1)";
+const PROGRAMMATIC_SCROLL_GUARD_MS = 50;
 const RENDER_OVERSCAN_IDLE_PX = 600;
 const RENDER_OVERSCAN_TRAILING_PX = 300;
 const RENDER_OVERSCAN_MEDIUM_PX = 1100;
@@ -26,6 +37,30 @@ const PREDECODE_AHEAD_PX = 1600;
 const PREDECODE_BEHIND_PX = 800;
 
 type LayoutTransitionMode = "idle" | "reflow" | "swap";
+
+interface VisualTileRect {
+  relLeft: number;
+  relTop: number;
+  width: number;
+  height: number;
+}
+
+interface ScrollAnchor {
+  uuid: string;
+  viewportOffsetY: number;
+}
+
+interface ScrollAnchorState {
+  wasAtTop: boolean;
+  anchor: ScrollAnchor | null;
+}
+
+interface PendingFlip {
+  rects: Map<string, VisualTileRect>;
+  anchorState: ScrollAnchorState | null;
+  targetScrollTop: number;
+  fadeNewTiles: boolean;
+}
 
 interface PositionedTile {
   id: number;
@@ -47,6 +82,8 @@ interface PhotoGridProps {
   sidebarOpenOnDesktop: boolean;
   viewKey: string;
   topInset?: number;
+  onTargetRowHeightChange?: (height: number) => void;
+  onRegisterDensityStepper?: (stepper: ((direction: -1 | 1) => void) | null) => void;
   onScrolledChange?: (scrolled: boolean) => void;
   onSelectAsset: (id: number | null) => void;
 }
@@ -101,12 +138,27 @@ export function PhotoGrid(props: PhotoGridProps) {
   const [leadingOverscan, setLeadingOverscan] = createSignal(RENDER_OVERSCAN_IDLE_PX);
   const [layoutMode, setLayoutMode] = createSignal<LayoutTransitionMode>("idle");
   const [settledVersion, setSettledVersion] = createSignal(0);
+  const [flipSeq, setFlipSeq] = createSignal(0);
 
   let sidebarAnimating = false;
   let lockedRootWidth = 0;
   let pendingViewSwap = false;
   let viewportPendingCached = false;
   const failedUrls = new Set<string>();
+  const tileEls = new Map<string, HTMLButtonElement>();
+  const activeFlipAnims = new Map<string, Animation>();
+  let pendingFlip: PendingFlip | null = null;
+  let pendingSwapRects: Map<string, VisualTileRect> | null = null;
+  let pendingTargetRowHeight: number | null = null;
+  let cachedPrecomputedLayout: {
+    assets: readonly AssetDTO[];
+    containerWidth: number;
+    targetRowHeight: number;
+    paddingTop: number;
+    result: JustifiedLayoutResult;
+  } | null = null;
+  let programmaticScrollTop: number | null = null;
+  let programmaticScrollTimer: ReturnType<typeof setTimeout> | undefined;
   let lastScrollTop = 0;
   let lastScrollTime = 0;
   let prevCommittedScrollTop = 0;
@@ -118,8 +170,173 @@ export function PhotoGrid(props: PhotoGridProps) {
   const currentViewKey = createMemo(() => props.viewKey);
   const currentAssets = createMemo(() => props.assets);
   const layoutAssets = createMemo(() => props.assets, { equals: sameLayoutGeometry });
+  const currentTargetRowHeight = createMemo(() => props.targetRowHeight);
   const currentThumbEpoch = createMemo(() => props.thumbEpoch);
   const currentRetryFailedEpoch = createMemo(() => props.retryFailedEpoch ?? 0);
+
+  const cancelActiveFlip = () => {
+    for (const anim of activeFlipAnims.values()) {
+      anim.cancel();
+    }
+    activeFlipAnims.clear();
+  };
+
+  const trackFlipAnim = (uuid: string, anim: Animation) => {
+    const prev = activeFlipAnims.get(uuid);
+    if (prev && prev !== anim) {
+      prev.cancel();
+    }
+    activeFlipAnims.set(uuid, anim);
+    const clear = () => {
+      if (activeFlipAnims.get(uuid) === anim) {
+        activeFlipAnims.delete(uuid);
+      }
+    };
+    anim.onfinish = clear;
+    anim.oncancel = clear;
+    // WAAPI rejects anim.finished with AbortError when canceled.
+    void anim.finished?.catch((err: unknown) => {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
+      throw err;
+    });
+  };
+
+  const handleTileEl = (uuid: string, el: HTMLButtonElement | null) => {
+    if (el) {
+      tileEls.set(uuid, el);
+      return;
+    }
+    tileEls.delete(uuid);
+    const anim = activeFlipAnims.get(uuid);
+    if (anim) {
+      anim.cancel();
+      activeFlipAnims.delete(uuid);
+    }
+  };
+
+  const captureVisualRects = (): Map<string, VisualTileRect> => {
+    const rects = new Map<string, VisualTileRect>();
+    if (!scrollEl) {
+      return rects;
+    }
+    const scrollRect = scrollEl.getBoundingClientRect();
+    for (const [uuid, el] of tileEls) {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        rects.set(uuid, {
+          relLeft: r.left - scrollRect.left,
+          relTop: r.top - scrollRect.top,
+          width: r.width,
+          height: r.height,
+        });
+      }
+    }
+    return rects;
+  };
+
+  const precomputeLayout = (width: number, targetH: number): JustifiedLayoutResult => {
+    const assets = untrack(layoutAssets);
+    const paddingTop = 12 + (untrack(() => props.topInset) ?? 0);
+    const result = computeJustifiedLayout(assets, {
+      containerWidth: width,
+      targetRowHeight: targetH,
+      gap: 6,
+      padding: 12,
+      paddingTop,
+    });
+    cachedPrecomputedLayout = {
+      assets,
+      containerWidth: width,
+      targetRowHeight: targetH,
+      paddingTop,
+      result,
+    };
+    return result;
+  };
+
+  const captureScrollAnchor = (): ScrollAnchorState => {
+    const curScrollTop = scrollEl ? scrollEl.scrollTop : untrack(scrollTop);
+    const vpH = scrollEl?.clientHeight || untrack(viewportHeight);
+    const curLayout = untrack(layout);
+    const curAssets = untrack(currentAssets);
+    const topInset = untrack(() => props.topInset ?? 0);
+    const selectedId = untrack(() => props.selectedAssetId);
+
+    if (selectedId !== null) {
+      for (const row of curLayout.rows) {
+        const hit = row.items.find((item) => item.id === selectedId);
+        if (hit) {
+          if (row.top + row.height >= curScrollTop + topInset && row.top <= curScrollTop + vpH) {
+            const asset = curAssets[hit.itemIndex];
+            if (asset) {
+              return {
+                wasAtTop: false,
+                anchor: { uuid: asset.uuid, viewportOffsetY: row.top - curScrollTop },
+              };
+            }
+          }
+          break;
+        }
+      }
+    }
+
+    if (curScrollTop <= 2 || curLayout.rows.length === 0) {
+      return { wasAtTop: true, anchor: null };
+    }
+
+    const midY = curScrollTop + topInset + Math.max(0, vpH - topInset) / 2;
+    let targetRow = curLayout.rows[0];
+    for (const row of curLayout.rows) {
+      if (row.top + row.height >= midY) {
+        targetRow = row;
+        break;
+      }
+    }
+    const firstTile = targetRow?.items[0];
+    const asset = firstTile ? curAssets[firstTile.itemIndex] : undefined;
+    if (targetRow && asset) {
+      return {
+        wasAtTop: false,
+        anchor: { uuid: asset.uuid, viewportOffsetY: targetRow.top - curScrollTop },
+      };
+    }
+
+    return { wasAtTop: false, anchor: null };
+  };
+
+  const resolveAnchoredScrollTop = (
+    nextLayout: JustifiedLayoutResult,
+    anchorState: ScrollAnchorState,
+  ): number => {
+    const vpH = scrollEl?.clientHeight || untrack(viewportHeight);
+    const maxScrollTop = Math.max(0, nextLayout.totalHeight - vpH);
+    if (anchorState.wasAtTop || !anchorState.anchor) {
+      return 0;
+    }
+    const curAssets = untrack(currentAssets);
+    const targetUuid = anchorState.anchor.uuid;
+    for (const row of nextLayout.rows) {
+      for (const tile of row.items) {
+        if (curAssets[tile.itemIndex]?.uuid === targetUuid) {
+          return Math.max(
+            0,
+            Math.min(maxScrollTop, Math.round(row.top - anchorState.anchor.viewportOffsetY)),
+          );
+        }
+      }
+    }
+    return Math.max(0, Math.min(maxScrollTop, scrollEl?.scrollTop ?? untrack(scrollTop)));
+  };
+
+  const clearProgrammaticScrollGuard = () => {
+    if (programmaticScrollTimer !== undefined) {
+      clearTimeout(programmaticScrollTimer);
+      programmaticScrollTimer = undefined;
+    }
+    programmaticScrollTop = null;
+  };
 
   const syncScrolledState = (nextTop: number) => {
     const nextScrolled = nextTop > 2;
@@ -156,6 +373,9 @@ export function PhotoGrid(props: PhotoGridProps) {
     settleTimer = setTimeout(() => {
       settleTimer = undefined;
       sidebarAnimating = false;
+      pendingFlip = null;
+      pendingTargetRowHeight = null;
+      cachedPrecomputedLayout = null;
       setLayoutMode("idle");
       if (scrollEl && scrollEl.clientWidth > 0) {
         setContainerWidth(Math.max(320, scrollEl.clientWidth));
@@ -176,11 +396,36 @@ export function PhotoGrid(props: PhotoGridProps) {
     syncScrolledState(nextTop);
   };
 
+  const applyProgrammaticScroll = (targetTop: number): number => {
+    if (!scrollEl) {
+      commitScrollTop(targetTop);
+      return targetTop;
+    }
+    clearProgrammaticScrollGuard();
+    scrollEl.scrollTop = targetTop;
+    const actualTop = scrollEl.scrollTop;
+    programmaticScrollTop = actualTop;
+    commitScrollTop(actualTop);
+    programmaticScrollTimer = setTimeout(() => {
+      programmaticScrollTimer = undefined;
+      programmaticScrollTop = null;
+    }, PROGRAMMATIC_SCROLL_GUARD_MS);
+    return actualTop;
+  };
+
   const handleScroll = () => {
     if (!scrollEl) {
       return;
     }
     const currentTop = scrollEl.scrollTop;
+    if (programmaticScrollTop !== null && Math.abs(currentTop - programmaticScrollTop) <= 2) {
+      clearProgrammaticScrollGuard();
+      lastScrollTop = currentTop;
+      syncScrolledState(currentTop);
+      return;
+    }
+    clearProgrammaticScrollGuard();
+
     const now = performance.now();
     const absDelta = Math.abs(currentTop - lastScrollTop);
 
@@ -190,6 +435,10 @@ export function PhotoGrid(props: PhotoGridProps) {
         settleTimer = undefined;
       }
       sidebarAnimating = false;
+      pendingFlip = null;
+      pendingTargetRowHeight = null;
+      cachedPrecomputedLayout = null;
+      cancelActiveFlip();
       setLayoutMode("idle");
     }
 
@@ -220,6 +469,48 @@ export function PhotoGrid(props: PhotoGridProps) {
     commitScrollTop(currentTop);
   };
 
+  const handleDensityStep = (direction: -1 | 1) => {
+    const activeTargetH = pendingTargetRowHeight ?? untrack(currentTargetRowHeight);
+    const width = untrack(containerWidth);
+    const curLayout = untrack(layout);
+    const vp = untrack(viewportRowRange);
+    const sampleStartIndex = curLayout.rows[vp.start]?.items[0]?.itemIndex ?? 0;
+
+    const nextH = resolveNextTargetRowHeight(untrack(layoutAssets), {
+      containerWidth: width,
+      currentTargetRowHeight: activeTargetH,
+      direction,
+      sampleStartIndex,
+      gap: 6,
+      padding: 12,
+    });
+    if (nextH === activeTargetH) {
+      return;
+    }
+
+    const rects = pendingFlip ? pendingFlip.rects : captureVisualRects();
+    const anchorState = pendingFlip?.anchorState ?? captureScrollAnchor();
+    cancelActiveFlip();
+
+    const nextLayout = precomputeLayout(width, nextH);
+    const targetScrollTop = resolveAnchoredScrollTop(nextLayout, anchorState);
+
+    pendingTargetRowHeight = nextH;
+    pendingFlip = {
+      rects,
+      anchorState,
+      targetScrollTop,
+      fadeNewTiles: true,
+    };
+
+    resetScrollActivity();
+    commitScrollTop(targetScrollTop);
+    setLayoutMode("reflow");
+    scheduleIdleReset();
+    setFlipSeq((n) => n + 1);
+    props.onTargetRowHeightChange?.(nextH);
+  };
+
   createEffect(
     () => sidebarOpen(),
     (open) => {
@@ -234,9 +525,32 @@ export function PhotoGrid(props: PhotoGridProps) {
           320,
           Math.floor((open ? rootWidth - SIDEBAR_WIDTH : rootWidth) - scrollbarWidth),
         );
+        if (targetWidth !== untrack(containerWidth)) {
+          const rects = pendingFlip ? pendingFlip.rects : captureVisualRects();
+          const anchorState = pendingFlip?.anchorState ?? captureScrollAnchor();
+          cancelActiveFlip();
+
+          const activeTargetH = pendingTargetRowHeight ?? untrack(currentTargetRowHeight);
+          const nextLayout = precomputeLayout(targetWidth, activeTargetH);
+          const targetScrollTop = resolveAnchoredScrollTop(nextLayout, anchorState);
+
+          pendingFlip = {
+            rects,
+            anchorState,
+            targetScrollTop,
+            fadeNewTiles: true,
+          };
+          lockedRootWidth = rootWidth;
+          sidebarAnimating = true;
+          setContainerWidth(targetWidth);
+          commitScrollTop(targetScrollTop);
+          setLayoutMode("reflow");
+          scheduleIdleReset();
+          setFlipSeq((n) => n + 1);
+          return;
+        }
         lockedRootWidth = rootWidth;
         sidebarAnimating = true;
-        setContainerWidth(targetWidth);
       }
       setLayoutMode("reflow");
       scheduleIdleReset();
@@ -253,6 +567,8 @@ export function PhotoGrid(props: PhotoGridProps) {
       }
       lastViewKey = nextKey;
       pendingViewSwap = true;
+      pendingSwapRects = captureVisualRects();
+      cancelActiveFlip();
       setPredecodeTargets([]);
       failedUrls.clear();
     },
@@ -270,17 +586,34 @@ export function PhotoGrid(props: PhotoGridProps) {
         pendingViewSwap = false;
         resetScrollActivity();
         lastScrollTime = 0;
-        if (scrollEl) {
-          scrollEl.scrollTop = 0;
-          prevCommittedScrollTop = 0;
-          setScrollDir(1);
-          lastScrollTop = 0;
-          setScrollTop(0);
-          syncScrolledState(0);
-        }
+        const swapRects = pendingSwapRects ?? new Map<string, VisualTileRect>();
+        pendingSwapRects = null;
+        prevCommittedScrollTop = 0;
+        setScrollDir(1);
+        applyProgrammaticScroll(0);
+        pendingFlip = {
+          rects: swapRects,
+          anchorState: null,
+          targetScrollTop: 0,
+          fadeNewTiles: false,
+        };
         setLayoutMode("swap");
         scheduleIdleReset();
+        setFlipSeq((n) => n + 1);
       }
+    },
+    { defer: true },
+  );
+
+  createEffect(
+    () => currentTargetRowHeight(),
+    () => {
+      pendingTargetRowHeight = null;
+      if (pendingFlip !== null || untrack(layoutMode) !== "idle") {
+        return;
+      }
+      setLayoutMode("reflow");
+      scheduleIdleReset();
     },
     { defer: true },
   );
@@ -431,11 +764,19 @@ export function PhotoGrid(props: PhotoGridProps) {
       }
     };
 
+    props.onRegisterDensityStepper?.(handleDensityStep);
     window.addEventListener("keydown", handleKeyDown);
     return () => {
+      props.onRegisterDensityStepper?.(null);
       setPredecodeTargets([]);
       window.removeEventListener("keydown", handleKeyDown);
       observer.disconnect();
+      cancelActiveFlip();
+      pendingFlip = null;
+      pendingSwapRects = null;
+      pendingTargetRowHeight = null;
+      cachedPrecomputedLayout = null;
+      clearProgrammaticScrollGuard();
       if (settleTimer !== undefined) {
         clearTimeout(settleTimer);
       }
@@ -464,15 +805,30 @@ export function PhotoGrid(props: PhotoGridProps) {
     { defer: true },
   );
 
-  const layout = createMemo(() =>
-    computeJustifiedLayout(layoutAssets(), {
-      containerWidth: containerWidth(),
-      targetRowHeight: props.targetRowHeight,
+  const layout = createMemo(() => {
+    const assets = layoutAssets();
+    const width = containerWidth();
+    const targetH = props.targetRowHeight;
+    const paddingTop = 12 + (props.topInset ?? 0);
+    const cached = cachedPrecomputedLayout;
+    cachedPrecomputedLayout = null;
+    if (
+      cached &&
+      cached.assets === assets &&
+      cached.containerWidth === width &&
+      cached.targetRowHeight === targetH &&
+      cached.paddingTop === paddingTop
+    ) {
+      return cached.result;
+    }
+    return computeJustifiedLayout(assets, {
+      containerWidth: width,
+      targetRowHeight: targetH,
       gap: 6,
       padding: 12,
-      paddingTop: 12 + (props.topInset ?? 0),
-    }),
-  );
+      paddingTop,
+    });
+  });
 
   const positionedRowCache = createMemo(() => ({
     assets: currentAssets(),
@@ -630,6 +986,89 @@ export function PhotoGrid(props: PhotoGridProps) {
     },
   );
 
+  const playFlipAnimations = (
+    flip: PendingFlip,
+    nextLayout: JustifiedLayoutResult,
+    actualScrollTop: number,
+  ) => {
+    if (prefersReducedMotion()) {
+      return;
+    }
+    untrack(() => {
+      const vpH = scrollEl?.clientHeight || viewportHeight();
+      const range = getVisibleRowRange(nextLayout.rows, actualScrollTop, vpH, 200, 200);
+
+      for (let r = range.start; r < range.end; r += 1) {
+        const tiles = getRowTiles(r);
+        for (const tile of tiles) {
+          const uuid = tile.asset.uuid;
+          const el = tileEls.get(uuid);
+          if (!el || typeof el.animate !== "function") {
+            continue;
+          }
+          const first = flip.rects.get(uuid);
+          if (first) {
+            const dx = first.relLeft - tile.left;
+            const dy = first.relTop - (tile.top - actualScrollTop);
+            const sx = tile.width > 0 ? first.width / tile.width : 1;
+            const sy = tile.height > 0 ? first.height / tile.height : 1;
+            if (
+              Math.abs(dx) < 0.5 &&
+              Math.abs(dy) < 0.5 &&
+              Math.abs(sx - 1) < 0.005 &&
+              Math.abs(sy - 1) < 0.005
+            ) {
+              continue;
+            }
+            const anim = el.animate(
+              [
+                {
+                  transform: `translate3d(${tile.left + dx}px, ${tile.top + dy}px, 0) scale(${sx}, ${sy})`,
+                },
+                {
+                  transform: `translate3d(${tile.left}px, ${tile.top}px, 0) scale(1, 1)`,
+                },
+              ],
+              {
+                duration: FLIP_DURATION_MS,
+                easing: FLIP_EASING,
+                fill: "none",
+              },
+            );
+            trackFlipAnim(uuid, anim);
+          } else if (
+            flip.fadeNewTiles &&
+            tile.top + tile.height >= actualScrollTop &&
+            tile.top <= actualScrollTop + vpH
+          ) {
+            const targetOpacity = tile.asset.pickStatus === "reject" ? 0.42 : 1;
+            const anim = el.animate([{ opacity: 0 }, { opacity: targetOpacity }], {
+              duration: ENTER_DURATION_MS,
+              easing: ENTER_EASING,
+              fill: "none",
+            });
+            trackFlipAnim(uuid, anim);
+          }
+        }
+      }
+    });
+  };
+
+  createEffect(
+    () => ({ nextLayout: layout(), seq: flipSeq() }),
+    ({ nextLayout }) => {
+      if (!pendingFlip) {
+        return;
+      }
+      const flip = pendingFlip;
+      pendingFlip = null;
+      pendingTargetRowHeight = null;
+      const actualScrollTop = applyProgrammaticScroll(flip.targetScrollTop);
+      playFlipAnimations(flip, nextLayout, actualScrollTop);
+    },
+    { defer: true },
+  );
+
   return (
     <div
       ref={(el) => {
@@ -650,6 +1089,7 @@ export function PhotoGrid(props: PhotoGridProps) {
       <div
         data-grid-surface="true"
         data-scrolling={isScrolling() ? "true" : "false"}
+        data-reflowing={layoutMode() !== "idle" ? "true" : "false"}
         style={{ height: `${layout().totalHeight}px` }}
         class={gridSurfaceClass}
       >
@@ -678,6 +1118,7 @@ export function PhotoGrid(props: PhotoGridProps) {
                 deferColdLoad={deferColdLoad()}
                 fastScrolling={isFastScrolling()}
                 retryFailedEpoch={currentRetryFailedEpoch()}
+                onTileEl={handleTileEl}
                 onThumbSettled={handleThumbSettled}
                 onSelect={props.onSelectAsset}
               />
