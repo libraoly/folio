@@ -2,7 +2,8 @@ import * as KobalteDialog from "@kobalte/core/dialog";
 import { X } from "@lucide/solid";
 import type { JSX } from "@solidjs/web";
 import { Show } from "solid-js";
-import { button, dialog } from "styled-system/recipes";
+import { dialog } from "styled-system/recipes";
+import { Button } from "./Button";
 
 export interface DialogProps {
   open: boolean;
@@ -23,7 +24,9 @@ export function Dialog(props: DialogProps) {
             <div class={styles.header}>
               <KobalteDialog.Title class={styles.title}>{props.title}</KobalteDialog.Title>
               <KobalteDialog.CloseButton
-                class={button({ variant: "ghost", size: "iconSm" })}
+                as={Button}
+                variant="ghost"
+                size="iconSm"
                 aria-label="Close"
               >
                 <X size={14} />

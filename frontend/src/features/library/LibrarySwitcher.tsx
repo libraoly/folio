@@ -4,6 +4,7 @@ import { css } from "styled-system/css";
 import { middleTruncate } from "@/lib/text";
 import { useLibraryStore, useWorkspaceStore } from "@/stores";
 import {
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuTrigger,
@@ -30,55 +31,24 @@ export function LibrarySwitcher() {
     >
       <DropdownMenu placement="top-start" gutter={6} sameWidth>
         <DropdownMenuTrigger
+          as={Button}
+          variant="ghost"
           disabled={!library.wailsConnected()}
           title={library.activeLibrary().dir || library.activeLibrary().name}
           class={css({
             w: "full",
             h: "libTrigger",
             px: "2",
-            borderRadius: "control",
-            borderWidth: "hairline",
-            borderStyle: "solid",
-            borderColor: "transparent",
-            bg: "transparent",
             color: "fg.default",
             display: "flex",
-            alignItems: "center",
             justifyContent: "space-between",
-            gap: "2",
-            cursor: "pointer",
-            userSelect: "none",
-            transitionProperty: "background-color, border-color, transform",
-            transitionDuration: "press",
-            transitionTimingFunction: "out",
-            _hover: {
-              bg: "bg.fill",
-            },
             _active: {
               transform: "scale(0.985)",
             },
-            _focusVisible: {
-              outlineStyle: "solid",
-              outlineWidth: "selection",
-              outlineColor: "accent.default",
-              outlineOffset: "0.5",
-            },
             _motionReduce: {
-              transitionProperty: "background-color, border-color",
               _active: {
                 transform: "none",
               },
-            },
-            "&[data-expanded]": {
-              bg: "bg.raised",
-              _hover: {
-                bg: "bg.raised",
-              },
-            },
-            _disabled: {
-              opacity: 0.42,
-              cursor: "not-allowed",
-              pointerEvents: "none",
             },
           })}
         >

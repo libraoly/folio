@@ -10,6 +10,7 @@ export default defineConfig({
   preflight: true,
   outdir: "styled-system",
   include: ["./src/**/*.{ts,tsx}"],
+  staticCss: { recipes: "*" },
   conditions: {
     extend: {
       hover: {

@@ -130,8 +130,8 @@ export function Sidebar() {
                 </span>
               </div>
 
-              <button
-                type="button"
+              <Button
+                unstyled
                 class={navRow()}
                 data-active={library.selectedRootId() === 0 ? "true" : "false"}
                 aria-current={library.selectedRootId() === 0 ? "page" : undefined}
@@ -176,7 +176,7 @@ export function Sidebar() {
                     {library.totalOnline()}
                   </span>
                 </span>
-              </button>
+              </Button>
             </section>
 
             <FolderList onRequestRemove={setConfirmRoot} />

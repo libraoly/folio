@@ -1,8 +1,17 @@
-import * as RadioGroup from "@kobalte/core/radio-group";
-import { createEffect, createSignal, For } from "solid-js";
+import { createEffect, createSignal } from "solid-js";
 import { css } from "styled-system/css";
 import { useLibraryStore, useWorkspaceStore } from "@/stores";
-import { Button, Dialog, DialogFooter } from "@/ui";
+import {
+  Button,
+  Dialog,
+  DialogFooter,
+  RadioGroup,
+  RadioGroupItem,
+  RadioGroupLabel,
+  TextField,
+  TextFieldInput,
+  TextFieldLabel,
+} from "@/ui";
 
 export function CreateLibraryDialog() {
   const library = useLibraryStore();
@@ -43,112 +52,19 @@ export function CreateLibraryDialog() {
         onSubmit={(e) => void handleSubmit(e)}
         class={css({ display: "flex", flexDirection: "column", gap: "4" })}
       >
-        <label class={css({ display: "flex", flexDirection: "column", gap: "1.5" })}>
-          <span class={css({ textStyle: "meta", color: "fg.secondary" })}>Library Name</span>
-          <input
-            type="text"
-            value={name()}
-            onInput={(e) => setName(e.currentTarget.value)}
-            placeholder="e.g. Studio Client Work"
-            autofocus
-            class={css({
-              h: "control",
-              px: "3",
-              bg: "bg.surface",
-              border: "hairline",
-              borderRadius: "control",
-              textStyle: "body",
-              color: "fg.default",
-              _placeholder: {
-                color: "fg.muted",
-              },
-              _focus: {
-                borderColor: "accent.default",
-                outline: "none",
-              },
-              _focusVisible: {
-                borderColor: "accent.default",
-                outlineStyle: "solid",
-                outlineWidth: "selection",
-                outlineColor: "accent.default",
-              },
-            })}
-          />
-        </label>
+        <TextField value={name()} onChange={setName}>
+          <TextFieldLabel>Library Name</TextFieldLabel>
+          <TextFieldInput placeholder="e.g. Studio Client Work" autofocus />
+        </TextField>
 
-        <RadioGroup.Root
+        <RadioGroup
           value={useCustomDir() ? "custom" : "default"}
           onChange={(value) => setUseCustomDir(value === "custom")}
-          class={css({ display: "flex", flexDirection: "column", gap: "2" })}
         >
-          <RadioGroup.Label class={css({ textStyle: "meta", color: "fg.secondary" })}>
-            Location
-          </RadioGroup.Label>
-          <For
-            each={[
-              { value: "default", label: "Default folder (~/.folio/libraries/)" },
-              { value: "custom", label: "Choose custom folder…" },
-            ]}
-          >
-            {(opt) => (
-              <RadioGroup.Item
-                value={opt.value}
-                class={css({
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "2",
-                  cursor: "pointer",
-                  userSelect: "none",
-                })}
-              >
-                <RadioGroup.ItemInput />
-                <RadioGroup.ItemControl
-                  class={css({
-                    w: "icon",
-                    h: "icon",
-                    borderRadius: "full",
-                    border: "hairline",
-                    bg: "bg.surface",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    flexShrink: 0,
-                    transitionProperty: "border-color",
-                    transitionDuration: "press",
-                    transitionTimingFunction: "out",
-                    "&[data-checked]": {
-                      borderColor: "accent.default",
-                    },
-                    "input:focus-visible + &": {
-                      outlineStyle: "solid",
-                      outlineWidth: "selection",
-                      outlineColor: "accent.default",
-                      outlineOffset: "0.5",
-                    },
-                  })}
-                >
-                  <RadioGroup.ItemIndicator
-                    class={css({
-                      w: "radioDot",
-                      h: "radioDot",
-                      borderRadius: "full",
-                      bg: "accent.default",
-                    })}
-                  />
-                </RadioGroup.ItemControl>
-                <RadioGroup.ItemLabel
-                  class={css({
-                    textStyle: "control",
-                    color: "fg.default",
-                    cursor: "pointer",
-                  })}
-                >
-                  {opt.label}
-                </RadioGroup.ItemLabel>
-              </RadioGroup.Item>
-            )}
-          </For>
-        </RadioGroup.Root>
+          <RadioGroupLabel>Location</RadioGroupLabel>
+          <RadioGroupItem value="default">Default folder (~/.folio/libraries/)</RadioGroupItem>
+          <RadioGroupItem value="custom">Choose custom folder…</RadioGroupItem>
+        </RadioGroup>
 
         <DialogFooter>
           <Button

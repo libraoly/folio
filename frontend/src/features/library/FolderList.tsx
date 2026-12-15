@@ -10,7 +10,7 @@ import {
 } from "@lucide/solid";
 import { createSignal, For, Show } from "solid-js";
 import { css, cx } from "styled-system/css";
-import { button, navRow } from "styled-system/recipes";
+import { navRow } from "styled-system/recipes";
 import { middleTruncate } from "@/lib/text";
 import { useLibraryStore, useWorkspaceStore, type RootDTO } from "@/stores";
 import {
@@ -129,8 +129,8 @@ export function FolderList(props: FolderListProps) {
                       css({ gap: "1.5" }),
                     )}
                   >
-                    <button
-                      type="button"
+                    <Button
+                      unstyled
                       data-active={isActive() ? "true" : "false"}
                       aria-current={isActive() ? "page" : undefined}
                       data-offline={isOffline() ? "true" : "false"}
@@ -196,7 +196,7 @@ export function FolderList(props: FolderListProps) {
                       >
                         {middleTruncate(root().label || root().absPath, 18)}
                       </span>
-                    </button>
+                    </Button>
 
                     <div
                       class={css({
@@ -281,8 +281,10 @@ export function FolderList(props: FolderListProps) {
                         >
                           <DropdownMenu open={menuOpen()} onOpenChange={setMenuOpen}>
                             <DropdownMenuTrigger
+                              as={Button}
+                              variant="ghost"
+                              size="iconXs"
                               aria-label={`Actions for ${root().label}`}
-                              class={button({ variant: "ghost", size: "iconXs" })}
                             >
                               <Ellipsis size={13} />
                             </DropdownMenuTrigger>

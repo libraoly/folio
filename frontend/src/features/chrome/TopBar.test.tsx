@@ -220,7 +220,9 @@ describe("TopBar minimal browse chrome", () => {
 
     expect(view.getByText("Scanning 12/50")).toBeTruthy();
     expect(view.getByText("Thumbnails 3/10")).toBeTruthy();
-    fireEvent.click(view.getByLabelText("Cancel thumbnail generation"));
+    const cancelPrewarmBtn = view.getByLabelText("Cancel thumbnail generation");
+    expect(cancelPrewarmBtn.className).toContain("folio-btn");
+    fireEvent.click(cancelPrewarmBtn);
     expect(onCancelPrewarm).toHaveBeenCalledTimes(1);
 
     const rescanBtn = view.getByLabelText("Rescan folders");

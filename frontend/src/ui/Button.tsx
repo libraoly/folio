@@ -9,15 +9,20 @@ export type ButtonSize = "md" | "sm" | "icon" | "iconSm" | "iconXs";
 export interface ButtonProps extends Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, "class"> {
   variant?: ButtonVariant;
   size?: ButtonSize;
+  unstyled?: boolean;
   class?: string;
 }
 
 export function Button(props: ButtonProps) {
-  const rest = omit(props, "variant", "size", "type", "class", "children");
+  const rest = omit(props, "variant", "size", "unstyled", "type", "class", "children");
   return (
     <button
       type={props.type ?? "button"}
-      class={cx(button({ variant: props.variant, size: props.size }), props.class)}
+      class={
+        props.unstyled
+          ? props.class
+          : cx(button({ variant: props.variant, size: props.size }), props.class)
+      }
       {...rest}
     >
       {props.children}

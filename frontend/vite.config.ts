@@ -65,6 +65,8 @@ export default defineConfig({
                     "@/devtools/**",
                     "@bindings/*",
                     "@bindings/**",
+                    "@kobalte/core",
+                    "@kobalte/core/*",
                     "@wailsio/runtime",
                     "styled-system/*",
                     "styled-system/**",
@@ -137,6 +139,8 @@ export default defineConfig({
                     "@/devtools/**",
                     "@bindings/*",
                     "@bindings/**",
+                    "@kobalte/core",
+                    "@kobalte/core/*",
                     "@wailsio/runtime",
                     "../ui/*",
                     "../features/*",
@@ -175,6 +179,10 @@ export default defineConfig({
                   message:
                     "src/features cannot depend on app shell, devtools, or raw Wails bindings.",
                 },
+                {
+                  group: ["@kobalte/core", "@kobalte/core/*"],
+                  message: "Consume Kobalte primitives via @/ui.",
+                },
               ],
             },
           ],
@@ -190,6 +198,10 @@ export default defineConfig({
                 {
                   group: ["@bindings/*", "@bindings/**", "@wailsio/runtime"],
                   message: "src/app must consume Wails via src/platform or src/stores.",
+                },
+                {
+                  group: ["@kobalte/core", "@kobalte/core/*"],
+                  message: "Consume Kobalte primitives via @/ui.",
                 },
               ],
             },
@@ -222,6 +234,10 @@ export default defineConfig({
                     "../app/*",
                   ],
                   message: "src/devtools can only depend on src/ui, src/lib, and styled-system.",
+                },
+                {
+                  group: ["@kobalte/core", "@kobalte/core/*"],
+                  message: "Consume Kobalte primitives via @/ui.",
                 },
               ],
             },

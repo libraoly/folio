@@ -1,8 +1,8 @@
 import { For, Show, createEffect, createSignal } from "solid-js";
 import { css } from "styled-system/css";
-import { button, filterChip, navRow } from "styled-system/recipes";
+import { filterChip, navRow } from "styled-system/recipes";
 import type { AppearanceMode } from "@/lib/theme";
-import { FolioMark } from "@/ui";
+import { Badge, Button, FolioMark } from "@/ui";
 import { DESIGN_TOKENS, LAYOUT_SIZES, type TokenEntry } from "./tokens";
 
 interface TokenGalleryProps {
@@ -78,24 +78,16 @@ export function TokenGallery(props: TokenGalleryProps) {
 
         <div class={css({ display: "flex", alignItems: "center", gap: "2" })}>
           {props.onBack && (
-            <button
-              type="button"
-              class={button({ variant: "ghost", size: "sm" })}
-              onClick={props.onBack}
-            >
+            <Button variant="ghost" size="sm" onClick={props.onBack}>
               Back
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
-            class={button({ variant: "secondary", size: "sm" })}
-            onClick={props.onToggleMode}
-          >
+          <Button variant="secondary" size="sm" onClick={props.onToggleMode}>
             Appearance: {props.mode === "dark" ? "Darkroom" : "Paper Light"}
-          </button>
-          <button type="button" class={button({ variant: "primary", size: "sm" })}>
+          </Button>
+          <Button variant="primary" size="sm">
             Export (12)
-          </button>
+          </Button>
         </div>
       </header>
 
@@ -133,34 +125,29 @@ export function TokenGallery(props: TokenGalleryProps) {
                 Buttons and Filter Chips (120ms press, 1px active outline)
               </span>
               <div class={css({ display: "flex", flexWrap: "wrap", gap: "2" })}>
-                <button type="button" class={button({ variant: "primary" })}>
-                  Export Selected
-                </button>
-                <button type="button" class={button({ variant: "secondary" })}>
-                  Rescan Root
-                </button>
-                <button
-                  type="button"
-                  class={button({ variant: "ghost" })}
+                <Button variant="primary">Export Selected</Button>
+                <Button variant="secondary">Rescan Root</Button>
+                <Button
+                  variant="ghost"
                   aria-pressed={showBadges() ? "true" : "false"}
                   onClick={() => setShowBadges((v) => !v)}
                 >
                   {showBadges() ? "Badges On (J)" : "Pure Canvas (J)"}
-                </button>
-                <button type="button" class={button({ variant: "danger", size: "sm" })}>
+                </Button>
+                <Button variant="danger" size="sm">
                   Remove Root
-                </button>
+                </Button>
               </div>
               <div class={css({ display: "flex", flexWrap: "wrap", gap: "1.5" })}>
-                <button type="button" class={filterChip()} aria-pressed="true">
+                <Button unstyled class={filterChip()} aria-pressed="true">
                   Pick
-                </button>
-                <button type="button" class={filterChip()} aria-pressed="true">
+                </Button>
+                <Button unstyled class={filterChip()} aria-pressed="true">
                   &gt;= 4 Stars
-                </button>
-                <button type="button" class={filterChip()}>
+                </Button>
+                <Button unstyled class={filterChip()}>
                   PNG / RAW
-                </button>
+                </Button>
               </div>
             </div>
 
@@ -184,37 +171,19 @@ export function TokenGallery(props: TokenGalleryProps) {
               </div>
               <div class={navRow()}>
                 <span>Kyoto Winter Walk</span>
-                <span
-                  class={css({
-                    textStyle: "badge",
-                    bg: "accent.soft",
-                    color: "accent.default",
-                    px: "1.5",
-                    py: "0.5",
-                    borderRadius: "badge",
-                  })}
-                >
+                <Badge tone="accent" pad="md" class={css({ py: "0.5" })}>
                   B 42
-                </span>
+                </Badge>
               </div>
               <div class={navRow({ tone: "missing" })}>
                 <span>Samsung_T7/Finals</span>
-                <span
-                  class={css({
-                    textStyle: "badge",
-                    bg: "status.warnSoft",
-                    color: "status.warn",
-                    px: "1.5",
-                    py: "0.5",
-                    borderRadius: "badge",
-                  })}
-                >
+                <Badge tone="warn" pad="md" class={css({ py: "0.5" })}>
                   Missing 2
-                </span>
+                </Badge>
               </div>
               <div class={navRow({ tone: "offline" })}>
                 <span>Backup_2025</span>
-                <span class={css({ textStyle: "badge", color: "fg.muted" })}>Offline</span>
+                <Badge>Offline</Badge>
               </div>
             </div>
           </div>

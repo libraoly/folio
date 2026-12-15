@@ -1,0 +1,170 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { createSignal, flush } from "solid-js";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import {
+  EMPTY_APP_STATE,
+  LibraryContext,
+  WorkspaceContext,
+  type LibraryStore,
+  type WorkspaceStore,
+} from "@/stores";
+import { CreateLibraryDialog } from "./CreateLibraryDialog";
+
+function renderCreateLibraryDialog(
+  options: {
+    initialOpen?: boolean;
+    createLibrary?: (name: string, customDir: boolean) => Promise<boolean>;
+  } = {},
+) {
+  const [open, setOpen] = createSignal(options.initialOpen ?? true);
+  const createLibrary = options.createLibrary ?? vi.fn(async () => true);
+
+  const libraryStore: LibraryStore = {
+    wailsConnected: () => true,
+    appState: () => EMPTY_APP_STATE,
+    scanProgress: () => ({ active: false, scanned: 0, total: 0 }),
+    prewarm: () => ({ active: false, completed: 0, total: 0 }),
+    assets: () => [],
+    selectedRootId: () => 0,
+    thumbEpoch: () => 0,
+    retryFailedEpoch: () => 0,
+    busy: () => false,
+    addingRoot: () => false,
+    errorNotice: () => null,
+    activeLibrary: () => EMPTY_APP_STATE.activeLibrary,
+    activeLibraryUUID: () => "",
+    viewKey: () => ":0",
+    isScanning: () => false,
+    totalOnline: () => 0,
+    totalMissing: () => 0,
+    activeRoots: () => [],
+    hasRoots: () => false,
+    registeredLibraries: () => [],
+    activeWarnings: () => [],
+    currentViewTitle: () => "All Photos",
+    currentViewScanning: () => false,
+    start: () => () => {},
+    refreshData: async () => {},
+    selectRoot: vi.fn(),
+    switchLibrary: vi.fn(),
+    createLibrary,
+    openLibraryDialog: vi.fn(),
+    addRoot: vi.fn(),
+    relocateRoot: vi.fn(),
+    removeRoot: vi.fn(async () => {}),
+    rescan: vi.fn(),
+    prewarmRoot: vi.fn(),
+    cancelPrewarm: vi.fn(),
+    purgeCache: vi.fn(),
+    dismissWarnings: vi.fn(),
+    dismissError: vi.fn(),
+  };
+
+  const workspaceStore: WorkspaceStore = {
+    mode: () => "dark",
+    toggleMode: vi.fn(),
+    showGallery: () => false,
+    setShowGallery: vi.fn(),
+    selectedAssetId: () => null,
+    setSelectedAssetId: vi.fn(),
+    targetRowHeight: () => 220,
+    setTargetRowHeight: vi.fn(),
+    stepDensity: vi.fn(),
+    registerDensityStepper: vi.fn(),
+    showBadges: () => false,
+    toggleBadges: vi.fn(),
+    sidebarCollapsed: () => false,
+    setSidebarCollapsed: vi.fn(),
+    toggleSidebarCollapse: vi.fn(),
+    drawerOpen: () => false,
+    setDrawerOpen: vi.fn(),
+    closeDrawer: vi.fn(),
+    toggleSidebar: vi.fn(),
+    isCompact: () => false,
+    isMac: () => true,
+    isFullscreen: () => false,
+    windowFocused: () => true,
+    showTrafficLightInset: () => true,
+    sidebarOpenOnDesktop: () => true,
+    showTopBarSidebarToggle: () => false,
+    createLibOpen: open,
+    setCreateLibOpen: setOpen,
+    gridScrolled: () => false,
+    setGridScrolled: vi.fn(),
+    topChromeHeight: () => 44,
+    setTopChromeHeight: vi.fn(),
+    start: () => () => {},
+  };
+
+  render(() => (
+    <WorkspaceContext value={workspaceStore}>
+      <LibraryContext value={libraryStore}>
+        <CreateLibraryDialog />
+      </LibraryContext>
+    </WorkspaceContext>
+  ));
+
+  return { open, setOpen, createLibrary };
+}
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("CreateLibraryDialog", () => {
+  it("submits trimmed name with selected location via UI TextField and RadioGroup", async () => {
+    const createLibrary = vi.fn(async () => true);
+    const { open } = renderCreateLibraryDialog({ createLibrary });
+
+    const nameInput = screen.getByLabelText("Library Name") as HTMLInputElement;
+    expect(nameInput.className).toContain("folio-text-field__input");
+
+    const submitBtn = screen.getByRole("button", { name: "Create Library" }) as HTMLButtonElement;
+    expect(submitBtn.disabled).toBe(true);
+
+    fireEvent.input(nameInput, { target: { value: "  Client Archive  " } });
+    flush();
+    expect(submitBtn.disabled).toBe(false);
+
+    const customRadio = screen.getByLabelText("Choose custom folder…") as HTMLInputElement;
+    expect(customRadio.checked).toBe(false);
+    fireEvent.click(customRadio);
+    flush();
+    expect(customRadio.checked).toBe(true);
+
+    const form = nameInput.closest("form");
+    expect(form).not.toBeNull();
+    fireEvent.submit(form!);
+
+    await waitFor(() => {
+      expect(createLibrary).toHaveBeenCalledWith("Client Archive", true);
+      expect(open()).toBe(false);
+    });
+  });
+
+  it("resets Library Name and Location to defaults when reopened", () => {
+    const { setOpen } = renderCreateLibraryDialog({ initialOpen: true });
+
+    const nameInput = screen.getByLabelText("Library Name") as HTMLInputElement;
+    fireEvent.input(nameInput, { target: { value: "Temporary" } });
+    fireEvent.click(screen.getByLabelText("Choose custom folder…"));
+    flush();
+    expect(nameInput.value).toBe("Temporary");
+    expect((screen.getByLabelText("Choose custom folder…") as HTMLInputElement).checked).toBe(true);
+
+    setOpen(false);
+    flush();
+    setOpen(true);
+    flush();
+
+    const reopenedInput = screen.getByLabelText("Library Name") as HTMLInputElement;
+    const defaultRadio = screen.getByLabelText(
+      "Default folder (~/.folio/libraries/)",
+    ) as HTMLInputElement;
+    const customRadio = screen.getByLabelText("Choose custom folder…") as HTMLInputElement;
+
+    expect(reopenedInput.value).toBe("");
+    expect(defaultRadio.checked).toBe(true);
+    expect(customRadio.checked).toBe(false);
+  });
+});

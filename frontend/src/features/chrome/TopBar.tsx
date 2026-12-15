@@ -1,7 +1,6 @@
 import { Moon, PanelLeft, RefreshCw, Sun, X } from "@lucide/solid";
 import { createEffect, createMemo, createSignal, Show, untrack } from "solid-js";
-import { css, cx } from "styled-system/css";
-import { button } from "styled-system/recipes";
+import { css } from "styled-system/css";
 import { prefersReducedMotion } from "@/lib/media";
 import { useLibraryStore, useWorkspaceStore } from "@/stores";
 import { Button } from "@/ui";
@@ -248,38 +247,26 @@ export function TopBar() {
               })}
             >
               <span>{`Thumbnails ${library.prewarm().completed}/${library.prewarm().total}`}</span>
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="iconXs"
                 aria-label="Cancel thumbnail generation"
                 title="Cancel thumbnail generation"
                 onClick={() => library.cancelPrewarm()}
                 class={css({
                   w: "icon",
                   h: "icon",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
                   borderRadius: "badge",
                   border: "none",
-                  bg: "transparent",
                   color: "fg.muted",
-                  cursor: "pointer",
-                  p: "0",
-                  transitionProperty: "background-color, color",
-                  transitionDuration: "instant",
                   _hover: {
                     bg: "bg.raised",
                     color: "fg.default",
                   },
-                  _focusVisible: {
-                    outlineStyle: "solid",
-                    outlineWidth: "selection",
-                    outlineColor: "accent.default",
-                  },
                 })}
               >
                 <X size={11} />
-              </button>
+              </Button>
             </span>
           </Show>
         </div>
@@ -294,17 +281,15 @@ export function TopBar() {
           flexShrink: 0,
         })}
       >
-        <button
-          type="button"
-          class={cx(
-            button({ variant: "ghost", size: "iconSm" }),
-            css({
-              "&[data-scanning='true']": {
-                color: "fg.default",
-                cursor: "progress",
-              },
-            }),
-          )}
+        <Button
+          variant="ghost"
+          size="iconSm"
+          class={css({
+            "&[data-scanning='true']": {
+              color: "fg.default",
+              cursor: "progress",
+            },
+          })}
           disabled={!library.wailsConnected() || !library.hasRoots()}
           aria-busy={library.isScanning() ? "true" : undefined}
           data-scanning={library.isScanning() ? "true" : "false"}
@@ -344,7 +329,7 @@ export function TopBar() {
           >
             <RefreshCw size={14} />
           </span>
-        </button>
+        </Button>
 
         <Button
           variant="ghost"

@@ -2,6 +2,7 @@ import { FolderX } from "@lucide/solid";
 import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from "solid-js";
 import { css } from "styled-system/css";
 import type { AssetDTO } from "@/stores";
+import { Button } from "@/ui";
 import {
   abortImageLoad,
   buildThumbUrl,
@@ -486,11 +487,11 @@ export function PhotoTile(props: PhotoTileProps) {
   );
 
   return (
-    <button
+    <Button
+      unstyled
       ref={(el) => {
         props.onTileEl?.(tileUuid, el);
       }}
-      type="button"
       data-selected={props.selected ? "true" : "false"}
       data-missing={isMissing() ? "true" : "false"}
       data-rejected={isRejected() ? "true" : "false"}
@@ -603,6 +604,6 @@ export function PhotoTile(props: PhotoTileProps) {
           </span>
         </Show>
       </div>
-    </button>
+    </Button>
   );
 }
