@@ -10,6 +10,7 @@ import {
   FolderPlus,
   HardDrive,
   Images,
+  LoaderCircle,
   PanelLeft,
   Plus,
   RefreshCw,
@@ -36,6 +37,8 @@ interface SidebarProps {
   selectedRootId: number;
   wailsConnected: boolean;
   scanning: boolean;
+  busy?: boolean;
+  addingRoot?: boolean;
   onClose: () => void;
   onToggleCollapse: () => void;
   onSwitchLibrary: (dir: string) => void;
@@ -306,12 +309,25 @@ export function Sidebar(props: SidebarProps) {
                 <button
                   type="button"
                   aria-label="Add photo folder"
-                  title="Add photo folder"
-                  disabled={!props.wailsConnected}
+                  aria-busy={props.addingRoot ? "true" : undefined}
+                  title={props.addingRoot ? "Opening folder picker…" : "Add photo folder"}
+                  disabled={
+                    !props.wailsConnected || Boolean(props.busy) || Boolean(props.addingRoot)
+                  }
                   onClick={props.onAddRoot}
                   class={button({ variant: "ghost", size: "iconXs" })}
                 >
-                  <FolderPlus size={14} />
+                  <Show when={props.addingRoot} fallback={<FolderPlus size={14} />}>
+                    <LoaderCircle
+                      size={14}
+                      aria-hidden="true"
+                      data-add-folder-spinner="true"
+                      class={css({
+                        animation: "spin",
+                        _motionReduce: { animation: "none" },
+                      })}
+                    />
+                  </Show>
                 </button>
               </div>
 

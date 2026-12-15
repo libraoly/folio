@@ -154,6 +154,7 @@ type ScanSummaryDTO struct {
 type FolioService struct {
 	mgr    *library.Manager
 	app    *application.App
+	picker *directoryPicker
 	runCtx context.Context
 }
 
@@ -247,8 +248,20 @@ func toScanSummaryDTO(summary library.ScanSummary) ScanSummaryDTO {
 	}
 }
 
-func (s *FolioService) setApp(app *application.App) {
+func (s *FolioService) setApp(app *application.App, win application.Window) {
+	s.closePicker()
 	s.app = app
+	if app != nil {
+		s.picker = newDirectoryPicker(app, win)
+		s.picker.AttachLifecycle()
+	}
+}
+
+func (s *FolioService) closePicker() {
+	if s.picker != nil {
+		s.picker.Close()
+		s.picker = nil
+	}
 }
 
 // ServiceStartup stores the application lifecycle context.
@@ -262,6 +275,7 @@ func (s *FolioService) ServiceStartup(ctx context.Context, _ application.Service
 
 // ServiceShutdown closes all open library sessions cleanly on app exit.
 func (s *FolioService) ServiceShutdown() error {
+	s.closePicker()
 	if s.mgr == nil {
 		return nil
 	}
@@ -580,18 +594,10 @@ func (s *FolioService) PurgeThumbCache() error {
 }
 
 func (s *FolioService) pickDirectory(title string) (string, error) {
-	if s.app == nil {
+	if s.picker == nil {
 		return "", errors.New("application dialog unavailable")
 	}
-	dlg := s.app.Dialog.OpenFile().
-		SetTitle(title).
-		CanChooseDirectories(true).
-		CanChooseFiles(false).
-		CanCreateDirectories(true)
-	if win := s.app.Window.Current(); win != nil {
-		dlg.AttachToWindow(win)
-	}
-	return dlg.PromptForSingleSelection()
+	return s.picker.Pick(s.opCtx(), title)
 }
 
 func (s *FolioService) emitEvent(name string, payload any) {

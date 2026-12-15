@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-li
 import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { LibraryDTO, RootDTO } from "../api/folio";
+import { EmptyLibraryState } from "./EmptyLibraryState";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
 
@@ -872,5 +873,91 @@ describe("Sidebar split header and bottom library switcher", () => {
       expect(screen.getByText("Remove Folder from Library?")).toBeTruthy();
       expect(screen.getByText(/Active indexing for this folder will be canceled\./)).toBeTruthy();
     });
+  });
+
+  it("disables Add photo folder and shows spinner while addingRoot or busy is active", () => {
+    const [addingRoot, setAddingRoot] = createSignal(false);
+    const [busy, setBusy] = createSignal(false);
+
+    const view = render(() => (
+      <Sidebar
+        open={false}
+        isCompact={false}
+        collapsed={false}
+        showTrafficLightInset={true}
+        windowFocused={true}
+        activeLibrary={LIBRARIES[0]}
+        libraries={LIBRARIES}
+        roots={ROOTS}
+        totalOnline={4}
+        totalMissing={0}
+        selectedRootId={1}
+        wailsConnected={true}
+        scanning={false}
+        busy={busy()}
+        addingRoot={addingRoot()}
+        onClose={vi.fn()}
+        onToggleCollapse={vi.fn()}
+        onSwitchLibrary={vi.fn()}
+        onOpenCreateLibrary={vi.fn()}
+        onOpenLibraryDialog={vi.fn()}
+        onPurgeCache={vi.fn()}
+        onSelectRoot={vi.fn()}
+        onAddRoot={vi.fn()}
+        onRescanRoot={vi.fn()}
+        onPrewarmRoot={vi.fn()}
+        onRelocateRoot={vi.fn()}
+        onRemoveRoot={vi.fn(async () => {})}
+      />
+    ));
+
+    const addBtn = view.getByLabelText("Add photo folder") as HTMLButtonElement;
+    expect(addBtn.disabled).toBe(false);
+    expect(addBtn.getAttribute("aria-busy")).toBeNull();
+    expect(addBtn.querySelector("[data-add-folder-spinner='true']")).toBeNull();
+
+    setAddingRoot(true);
+    flush();
+
+    expect(addBtn.disabled).toBe(true);
+    expect(addBtn.getAttribute("aria-busy")).toBe("true");
+    expect(addBtn.getAttribute("title")).toBe("Opening folder picker…");
+    expect(addBtn.querySelector("[data-add-folder-spinner='true']")).not.toBeNull();
+
+    setAddingRoot(false);
+    setBusy(true);
+    flush();
+
+    expect(addBtn.disabled).toBe(true);
+    expect(addBtn.getAttribute("aria-busy")).toBeNull();
+    expect(addBtn.querySelector("[data-add-folder-spinner='true']")).toBeNull();
+  });
+});
+
+describe("EmptyLibraryState add folder pending state", () => {
+  it("renders disabled Opening Folder Picker state with spinner while addingRoot is true", () => {
+    const [addingRoot, setAddingRoot] = createSignal(false);
+    const view = render(() => (
+      <EmptyLibraryState
+        libraryName="Default Library"
+        wailsConnected={true}
+        busy={false}
+        addingRoot={addingRoot()}
+        onAddFolder={vi.fn()}
+      />
+    ));
+
+    const cta = view.getByRole("button", { name: "Add Photo Folder…" }) as HTMLButtonElement;
+    expect(cta.disabled).toBe(false);
+    expect(cta.getAttribute("aria-busy")).toBeNull();
+    expect(cta.querySelector("[data-add-folder-spinner='true']")).toBeNull();
+
+    setAddingRoot(true);
+    flush();
+
+    expect(cta.disabled).toBe(true);
+    expect(cta.getAttribute("aria-busy")).toBe("true");
+    expect(cta.textContent).toContain("Opening Folder Picker…");
+    expect(cta.querySelector("[data-add-folder-spinner='true']")).not.toBeNull();
   });
 });

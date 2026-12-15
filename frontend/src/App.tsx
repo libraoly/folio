@@ -88,6 +88,7 @@ export default function App() {
   const [thumbEpoch, setThumbEpoch] = createSignal(0);
   const [retryFailedEpoch, setRetryFailedEpoch] = createSignal(0);
   const [busy, setBusy] = createSignal(false);
+  const [addingRoot, setAddingRoot] = createSignal(false);
   const [sidebarCollapsed, setSidebarCollapsed] = createSignal(false);
   const [drawerOpen, setDrawerOpen] = createSignal(false);
   const [isCompact, setIsCompact] = createSignal(
@@ -570,13 +571,9 @@ export default function App() {
     onBeforeAssets?: () => void,
   ) => {
     setPredecodeTargets([]);
-    const seq = beginSnapshot("");
+    const next = await fetchState();
+    const seq = beginSnapshot(next.activeLibrary.uuid);
     try {
-      const next = await fetchState();
-      if (seq !== refreshSeq) {
-        return;
-      }
-      pendingSnapshotLibUUID = next.activeLibrary.uuid;
       const nextAssets = await listAssets(0);
       if (seq !== refreshSeq) {
         return;
@@ -618,13 +615,15 @@ export default function App() {
   const handleAddRoot = () => {
     void runAction(async () => {
       const targetRoot = selectedRootId();
-      const seq = beginSnapshot();
+      setAddingRoot(true);
+      let next: AppStateDTO;
       try {
-        const next = await addRootDialog();
-        if (seq !== refreshSeq) {
-          return;
-        }
-        pendingSnapshotLibUUID = next.activeLibrary.uuid;
+        next = await addRootDialog();
+      } finally {
+        setAddingRoot(false);
+      }
+      const seq = beginSnapshot(next.activeLibrary.uuid);
+      try {
         const nextAssets = await listAssets(targetRoot);
         if (seq !== refreshSeq) {
           return;
@@ -641,13 +640,9 @@ export default function App() {
   const handleRelocateRoot = (rootID: number) => {
     void runAction(async () => {
       const targetRoot = selectedRootId();
-      const seq = beginSnapshot();
+      const next = await relocateRootDialog(rootID);
+      const seq = beginSnapshot(next.activeLibrary.uuid);
       try {
-        const next = await relocateRootDialog(rootID);
-        if (seq !== refreshSeq) {
-          return;
-        }
-        pendingSnapshotLibUUID = next.activeLibrary.uuid;
         const nextAssets = await listAssets(targetRoot);
         if (seq !== refreshSeq) {
           return;
@@ -746,6 +741,8 @@ export default function App() {
           selectedRootId={selectedRootId()}
           wailsConnected={wailsConnected()}
           scanning={isScanning()}
+          busy={busy()}
+          addingRoot={addingRoot()}
           onClose={() => setDrawerOpen(false)}
           onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
           onSwitchLibrary={handleSwitchLibrary}
@@ -818,6 +815,7 @@ export default function App() {
                 libraryName={activeLibrary().name}
                 wailsConnected={wailsConnected()}
                 busy={busy()}
+                addingRoot={addingRoot()}
                 topInset={topChromeHeight()}
                 onAddFolder={handleAddRoot}
               />

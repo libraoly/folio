@@ -1,3 +1,5 @@
+import { LoaderCircle } from "@lucide/solid";
+import { Show } from "solid-js";
 import { css } from "styled-system/css";
 import { button } from "styled-system/recipes";
 
@@ -5,6 +7,7 @@ interface EmptyLibraryStateProps {
   libraryName: string;
   wailsConnected: boolean;
   busy: boolean;
+  addingRoot?: boolean;
   topInset?: number;
   onAddFolder: () => void;
 }
@@ -164,9 +167,21 @@ export function EmptyLibraryState(props: EmptyLibraryStateProps) {
             type="button"
             class={button({ variant: "primary", size: "md" })}
             onClick={props.onAddFolder}
-            disabled={props.busy || !props.wailsConnected}
+            aria-busy={props.addingRoot ? "true" : undefined}
+            disabled={props.busy || Boolean(props.addingRoot) || !props.wailsConnected}
           >
-            Add Photo Folder…
+            <Show when={props.addingRoot} fallback="Add Photo Folder…">
+              <LoaderCircle
+                size={14}
+                aria-hidden="true"
+                data-add-folder-spinner="true"
+                class={css({
+                  animation: "spin",
+                  _motionReduce: { animation: "none" },
+                })}
+              />
+              Opening Folder Picker…
+            </Show>
           </button>
         </div>
 

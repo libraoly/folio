@@ -21,6 +21,8 @@ func main() {
 }
 
 func run() error {
+	registerMacAccentColorDefault()
+
 	dataDirFlag := flag.String("data-dir", "", "override Folio application data directory")
 	flag.Parse()
 
@@ -53,6 +55,7 @@ func run() error {
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
 		OnShutdown: func() {
+			svc.closePicker()
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownWaitTimeout)
 			defer cancel()
 			if closeErr := mgr.Close(shutdownCtx); closeErr != nil {
@@ -60,9 +63,9 @@ func run() error {
 			}
 		},
 	})
-	svc.setApp(app)
 
-	app.Window.NewWithOptions(mainWindowOptions())
+	win := app.Window.NewWithOptions(mainWindowOptions())
+	svc.setApp(app, win)
 
 	return app.Run()
 }

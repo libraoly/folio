@@ -622,6 +622,7 @@ export default defineConfig({
       padding: "0",
       bg: "bg.canvas",
       color: "fg.default",
+      accentColor: "accent.default",
       fontFamily: "sans",
       fontOpticalSizing: "auto",
       WebkitFontSmoothing: "antialiased",
