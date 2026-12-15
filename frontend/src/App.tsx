@@ -71,7 +71,7 @@ export default function App() {
   const [selectedRootId, setSelectedRootId] = createSignal(0);
   const [selectedAssetId, setSelectedAssetId] = createSignal<number | null>(null);
   const [targetRowHeight, setTargetRowHeight] = createSignal(220);
-  const [showBadges, setShowBadges] = createSignal(true);
+  const [showBadges, setShowBadges] = createSignal(false);
   const [thumbEpoch, setThumbEpoch] = createSignal(0);
   const [busy, setBusy] = createSignal(false);
   const [sidebarCollapsed, setSidebarCollapsed] = createSignal(false);

@@ -125,6 +125,31 @@ describe("computeJustifiedLayout", () => {
     expect(firstVisible.top + firstVisible.height).toBeGreaterThanOrEqual(25_000 - 400);
     expect(lastVisible.top).toBeLessThanOrEqual(25_000 + 800 + 400);
   });
+
+  it("supports asymmetric overscanTopPx and overscanBottomPx", () => {
+    const items: LayoutInputItem[] = Array.from({ length: 60 }, (_, i) => ({
+      id: i + 1,
+      width: 3000,
+      height: 2000,
+    }));
+    const layout = computeJustifiedLayout(items, {
+      containerWidth: 900,
+      targetRowHeight: 200,
+      gap: 10,
+      padding: 0,
+      paddingTop: 0,
+    });
+
+    const scrollTop = 2000;
+    const viewportHeight = 400;
+    const symmetric = getVisibleRowRange(layout.rows, scrollTop, viewportHeight, 100);
+    const asymmetric = getVisibleRowRange(layout.rows, scrollTop, viewportHeight, 100, 900);
+
+    expect(asymmetric.start).toBe(symmetric.start);
+    expect(asymmetric.end).toBeGreaterThan(symmetric.end);
+    const lastIncluded = layout.rows[asymmetric.end - 1];
+    expect(lastIncluded.top).toBeLessThanOrEqual(scrollTop + viewportHeight + 900);
+  });
 });
 
 describe("middleTruncate", () => {

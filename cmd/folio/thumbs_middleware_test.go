@@ -297,3 +297,80 @@ func TestThumbMiddlewareCanceledByRemoveRootLeavesNoOrphanThumb(t *testing.T) {
 		t.Fatalf("expected 0 orphan files in ThumbsDir, got %d", len(entries))
 	}
 }
+
+func TestThumbMiddlewareThrottlesMtimeTouch(t *testing.T) {
+	ctx := context.Background()
+	appDir := filepath.Join(t.TempDir(), "app")
+	mgr, err := library.NewManager(ctx, appDir)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() {
+		if closeErr := mgr.Close(ctx); closeErr != nil {
+			t.Errorf("Manager.Close: %v", closeErr)
+		}
+	}()
+
+	sess := mgr.ActiveSession()
+	rootDir := filepath.Join(t.TempDir(), "Photos")
+	if err := os.MkdirAll(rootDir, 0o750); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if _, err := sess.AddRoot(ctx, rootDir, "Photos"); err != nil {
+		t.Fatalf("AddRoot: %v", err)
+	}
+	writeTestPNGFile(t, filepath.Join(rootDir, "sample.png"), false)
+
+	backend := media.NewBackend()
+	if _, err := sess.Scan(ctx, library.NewMediaProber(backend), library.ScanOptions{}); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	assets, err := sess.Store.Queries().ListAssets(ctx)
+	if err != nil || len(assets) != 1 {
+		t.Fatalf("ListAssets: got %d err=%v", len(assets), err)
+	}
+
+	cache := media.NewThumbCache(sess.ThumbsDir)
+	res, err := cache.GenerateGridThumb(ctx, backend, filepath.Join(rootDir, assets[0].Filename), assets[0].Uuid, assets[0].Rev)
+	if err != nil {
+		t.Fatalf("GenerateGridThumb: %v", err)
+	}
+
+	handler := newThumbHandler(mgr, nil, nil)
+	url := "/thumbs/" + sess.Meta.UUID + "/" + assets[0].Uuid + "/1/grid"
+
+	recent := time.Now().Add(-5 * time.Minute).Truncate(time.Second)
+	if err := os.Chtimes(res.Path, recent, recent); err != nil {
+		t.Fatalf("Chtimes recent: %v", err)
+	}
+	recRecent := httptest.NewRecorder()
+	handler.ServeHTTP(recRecent, httptest.NewRequest(http.MethodGet, url, nil))
+	if recRecent.Code != http.StatusOK {
+		t.Fatalf("expected 200 on recent thumb, got %d", recRecent.Code)
+	}
+	infoRecent, err := os.Stat(res.Path)
+	if err != nil {
+		t.Fatalf("Stat recent: %v", err)
+	}
+	if !infoRecent.ModTime().Equal(recent) {
+		t.Fatalf("expected mtime %v unchanged within touch interval, got %v", recent, infoRecent.ModTime())
+	}
+
+	stale := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(res.Path, stale, stale); err != nil {
+		t.Fatalf("Chtimes stale: %v", err)
+	}
+	beforeServe := time.Now()
+	recStale := httptest.NewRecorder()
+	handler.ServeHTTP(recStale, httptest.NewRequest(http.MethodGet, url, nil))
+	if recStale.Code != http.StatusOK {
+		t.Fatalf("expected 200 on stale thumb, got %d", recStale.Code)
+	}
+	infoStale, err := os.Stat(res.Path)
+	if err != nil {
+		t.Fatalf("Stat stale: %v", err)
+	}
+	if infoStale.ModTime().Before(beforeServe.Add(-2 * time.Second)) {
+		t.Fatalf("expected stale mtime to be refreshed near %v, got %v", beforeServe, infoStale.ModTime())
+	}
+}

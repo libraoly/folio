@@ -156,14 +156,15 @@ export function getVisibleRowRange(
   rows: readonly LayoutRow[],
   scrollTop: number,
   viewportHeight: number,
-  overscanPx = 600,
+  overscanTopPx = 600,
+  overscanBottomPx = overscanTopPx,
 ): { start: number; end: number } {
   if (rows.length === 0 || viewportHeight <= 0) {
     return { start: 0, end: 0 };
   }
 
-  const minTop = Math.max(0, scrollTop - overscanPx);
-  const maxBottom = scrollTop + viewportHeight + overscanPx;
+  const minTop = Math.max(0, scrollTop - overscanTopPx);
+  const maxBottom = scrollTop + viewportHeight + overscanBottomPx;
 
   let lo = 0;
   let hi = rows.length - 1;

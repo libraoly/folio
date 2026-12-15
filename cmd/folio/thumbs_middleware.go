@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -19,7 +20,10 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-const thumbURLPrefix = "/thumbs/"
+const (
+	thumbURLPrefix     = "/thumbs/"
+	thumbTouchInterval = time.Hour
+)
 
 func newThumbMiddleware(mgr *library.Manager, logger *slog.Logger) application.Middleware {
 	return func(next http.Handler) http.Handler {
@@ -81,29 +85,52 @@ func newThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handle
 		}()
 
 		cache := media.NewThumbCache(sess.ThumbsDir)
-		relPath, contentType, statusCode, err := resolveOrRegenerateGridThumb(r.Context(), sess, thumbsRoot, cache, assetUUID, rev)
+		jpgPath, _, err := cache.GridPath(assetUUID, rev, false)
 		if err != nil {
-			if statusCode >= http.StatusInternalServerError {
-				logger.Error("serve thumbnail failed", "asset_uuid", assetUUID, "rev", rev, "err", err)
-			}
-			http.Error(w, http.StatusText(statusCode), statusCode)
+			http.NotFound(w, r)
+			return
+		}
+		pngPath, _, err := cache.GridPath(assetUUID, rev, true)
+		if err != nil {
+			http.NotFound(w, r)
 			return
 		}
 
-		now := time.Now()
-		if err := thumbsRoot.Chtimes(relPath, now, now); err != nil {
-			logger.Warn("touch thumbnail mtime failed", "rel", relPath, "err", err)
+		candidates := []thumbCandidate{
+			{path: jpgPath, mime: "image/jpeg"},
+			{path: pngPath, mime: "image/png"},
 		}
 
-		f, err := thumbsRoot.Open(relPath)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
+		f, stat, relPath, contentType, ok := openCachedGridThumb(thumbsRoot, sess.ThumbsDir, candidates, logger)
+		if !ok {
+			var statusCode int
+			relPath, contentType, statusCode, err = regenerateGridThumb(r.Context(), sess, assetUUID, rev)
+			if err != nil {
+				if statusCode >= http.StatusInternalServerError {
+					logger.Error("serve thumbnail failed", "asset_uuid", assetUUID, "rev", rev, "err", err)
+				}
+				http.Error(w, http.StatusText(statusCode), statusCode)
+				return
+			}
+
+			f, err = thumbsRoot.Open(relPath)
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					http.NotFound(w, r)
+					return
+				}
+				logger.Error("open thumbnail failed", "rel", relPath, "err", err)
+				http.Error(w, "open thumbnail", http.StatusInternalServerError)
+				return
+			}
+			stat, err = f.Stat()
+			if err != nil || stat.IsDir() {
+				if closeErr := f.Close(); closeErr != nil {
+					logger.Warn("close thumbnail file", "rel", relPath, "err", closeErr)
+				}
 				http.NotFound(w, r)
 				return
 			}
-			logger.Error("open thumbnail failed", "rel", relPath, "err", err)
-			http.Error(w, "open thumbnail", http.StatusInternalServerError)
-			return
 		}
 		defer func() {
 			if closeErr := f.Close(); closeErr != nil {
@@ -111,10 +138,14 @@ func newThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handle
 			}
 		}()
 
-		stat, err := f.Stat()
-		if err != nil || stat.IsDir() {
-			http.NotFound(w, r)
-			return
+		modTime := stat.ModTime()
+		now := time.Now()
+		if now.Sub(modTime) >= thumbTouchInterval {
+			if err := thumbsRoot.Chtimes(relPath, now, now); err != nil {
+				logger.Warn("touch thumbnail mtime failed", "rel", relPath, "err", err)
+			} else {
+				modTime = now
+			}
 		}
 
 		w.Header().Set("Content-Type", contentType)
@@ -122,7 +153,7 @@ func newThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handle
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 
-		http.ServeContent(w, r, filepath.Base(relPath), stat.ModTime(), f)
+		http.ServeContent(w, r, filepath.Base(relPath), modTime, f)
 	})
 }
 
@@ -171,44 +202,39 @@ type thumbCandidate struct {
 	mime string
 }
 
-func findCachedGridThumb(thumbsRoot *os.Root, thumbsDir string, candidates []thumbCandidate) (string, string, bool) {
+func openCachedGridThumb(
+	thumbsRoot *os.Root,
+	thumbsDir string,
+	candidates []thumbCandidate,
+	logger *slog.Logger,
+) (*os.File, fs.FileInfo, string, string, bool) {
 	for _, cand := range candidates {
 		rel, relErr := relativeWithinDir(thumbsDir, cand.path)
 		if relErr != nil {
 			continue
 		}
-		info, statErr := thumbsRoot.Stat(rel)
-		if statErr == nil && !info.IsDir() {
-			return rel, cand.mime, true
+		f, openErr := thumbsRoot.Open(rel)
+		if openErr != nil {
+			continue
 		}
+		info, statErr := f.Stat()
+		if statErr != nil || info.IsDir() {
+			if closeErr := f.Close(); closeErr != nil {
+				logger.Warn("close invalid thumbnail candidate", "rel", rel, "err", closeErr)
+			}
+			continue
+		}
+		return f, info, rel, cand.mime, true
 	}
-	return "", "", false
+	return nil, nil, "", "", false
 }
 
-func resolveOrRegenerateGridThumb(
+func regenerateGridThumb(
 	ctx context.Context,
 	sess *library.Session,
-	thumbsRoot *os.Root,
-	cache *media.ThumbCache,
 	assetUUID string,
 	rev int64,
 ) (relPath string, contentType string, statusCode int, err error) {
-	jpgPath, _, err := cache.GridPath(assetUUID, rev, false)
-	if err != nil {
-		return "", "", http.StatusNotFound, err
-	}
-	pngPath, _, err := cache.GridPath(assetUUID, rev, true)
-	if err != nil {
-		return "", "", http.StatusNotFound, err
-	}
-
-	candidates := []thumbCandidate{
-		{path: jpgPath, mime: "image/jpeg"},
-		{path: pngPath, mime: "image/png"},
-	}
-	if rel, mime, ok := findCachedGridThumb(thumbsRoot, sess.ThumbsDir, candidates); ok {
-		return rel, mime, http.StatusOK, nil
-	}
 
 	asset, err := sess.Store.Queries().GetAssetByUUID(ctx, assetUUID)
 	if err != nil {

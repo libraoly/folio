@@ -24,7 +24,7 @@ const GROUPS: ReadonlyArray<{ id: TokenEntry["group"]; label: string }> = [
 
 export function TokenGallery(props: TokenGalleryProps) {
   const [resolved, setResolved] = createSignal<Record<string, string>>({});
-  const [showBadges, setShowBadges] = createSignal(true);
+  const [showBadges, setShowBadges] = createSignal(false);
 
   const readRuntimeTokens = () => {
     const styles = getComputedStyle(document.documentElement);

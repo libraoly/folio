@@ -130,3 +130,12 @@ Retained for post-desktop milestones (see [docs/spec/public-api.md](spec/public-
 - Forward SQLite migration (`002_*.sql`) adding `collections` publishing columns (`slug`, `share_token`, `visibility`, `include_exif`, `include_gps`, `include_serial`).
 - Background sRGB WebP derivative pipeline (`internal/publish`) or atomic static snapshot publisher targeting a chosen library directory.
 - Read-only `cmd/folio-server` HTTP endpoints, CORS allowlist, immutable cache headers, and optional `kardianos/service` user-service lifecycle.
+
+---
+
+## Deferred (S8+): WebGL / Canvas High-Speed Grid Rendering
+
+Retained for post-publishing desktop rendering optimization when browsing very large libraries:
+
+- Pair or replace the DOM virtual grid during high-speed scrolling and scrollbar dragging with a viewport-locked WebGL or 2D Canvas rendering layer fed by `computeJustifiedLayout` coordinates, cached decoded thumbnails, and ThumbHash textures/placeholders so asynchronous compositor scrolling never exposes blank canvas regions.
+- Keep resting and low-speed DOM interactions (selection outlines, keyboard focus, context menus, and badges) synchronized cleanly on handoff without layout shift.
