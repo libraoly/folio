@@ -498,6 +498,59 @@ func (q *Queries) ListOnlineAssetsByRoot(ctx context.Context, rootID int64) ([]L
 	return items, nil
 }
 
+const listOnlineAssetsMissingThumbhashByRoot = `-- name: ListOnlineAssetsMissingThumbhashByRoot :many
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    r.abs_path AS root_abs_path
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = ''
+ORDER BY a.captured_at DESC, a.id DESC
+`
+
+type ListOnlineAssetsMissingThumbhashByRootRow struct {
+	ID          int64  `json:"id"`
+	Uuid        string `json:"uuid"`
+	Rev         int64  `json:"rev"`
+	RootID      int64  `json:"root_id"`
+	RelPath     string `json:"rel_path"`
+	RootAbsPath string `json:"root_abs_path"`
+}
+
+func (q *Queries) ListOnlineAssetsMissingThumbhashByRoot(ctx context.Context, rootID int64) ([]ListOnlineAssetsMissingThumbhashByRootRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOnlineAssetsMissingThumbhashByRoot, rootID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOnlineAssetsMissingThumbhashByRootRow{}
+	for rows.Next() {
+		var i ListOnlineAssetsMissingThumbhashByRootRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Uuid,
+			&i.Rev,
+			&i.RootID,
+			&i.RelPath,
+			&i.RootAbsPath,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOnlineAssetsWithRootPathByRoot = `-- name: ListOnlineAssetsWithRootPathByRoot :many
 SELECT
     a.id,
@@ -907,4 +960,25 @@ type UpdateAssetThumbhashParams struct {
 func (q *Queries) UpdateAssetThumbhash(ctx context.Context, arg UpdateAssetThumbhashParams) error {
 	_, err := q.db.ExecContext(ctx, updateAssetThumbhash, arg.Thumbhash, arg.UpdatedAt, arg.ID)
 	return err
+}
+
+const updateAssetThumbhashIfEmpty = `-- name: UpdateAssetThumbhashIfEmpty :execrows
+UPDATE assets
+SET thumbhash = ?,
+    updated_at = ?
+WHERE id = ? AND thumbhash = ''
+`
+
+type UpdateAssetThumbhashIfEmptyParams struct {
+	Thumbhash string `json:"thumbhash"`
+	UpdatedAt int64  `json:"updated_at"`
+	ID        int64  `json:"id"`
+}
+
+func (q *Queries) UpdateAssetThumbhashIfEmpty(ctx context.Context, arg UpdateAssetThumbhashIfEmptyParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateAssetThumbhashIfEmpty, arg.Thumbhash, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

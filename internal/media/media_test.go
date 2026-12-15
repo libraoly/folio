@@ -77,6 +77,39 @@ func TestEncodeThumbHashRoundTrip(t *testing.T) {
 	}
 }
 
+func TestGenerateThumbHashLightweightWithoutCache(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	src := filepath.Join(dir, "sample.png")
+	writeSolidPNG(t, src, 600, 400, color.NRGBA{R: 50, G: 130, B: 210, A: 255})
+
+	backend := media.NewBackend()
+	b64, err := media.GenerateThumbHash(ctx, backend, src)
+	if err != nil {
+		t.Fatalf("GenerateThumbHash: %v", err)
+	}
+	if b64 == "" {
+		t.Fatal("expected non-empty thumbhash")
+	}
+
+	raw, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		t.Fatalf("DecodeString: %v", err)
+	}
+	decoded, err := thumbhash.DecodeImage(raw)
+	if err != nil {
+		t.Fatalf("thumbhash.DecodeImage: %v", err)
+	}
+	if decoded.Bounds().Dx() <= decoded.Bounds().Dy() {
+		t.Fatalf("expected landscape thumbhash decoded bounds, got %v", decoded.Bounds())
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("expected no extra files written in %s, got %d entries err=%v", dir, len(entries), err)
+	}
+}
+
 func TestThumbCacheGenerateLRUAndPurge(t *testing.T) {
 	ctx := context.Background()
 	srcDir := t.TempDir()

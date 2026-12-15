@@ -92,11 +92,12 @@ type darwinAPIs struct {
 	cgImageDestinationFinalize          func(uintptr) bool
 
 	// ImageIO string constants
-	kCGImageSourceShouldCache                    uintptr
-	kCGImageSourceShouldCacheImmediately         uintptr
-	kCGImageSourceCreateThumbnailFromImageAlways uintptr
-	kCGImageSourceThumbnailMaxPixelSize          uintptr
-	kCGImageSourceCreateThumbnailWithTransform   uintptr
+	kCGImageSourceShouldCache                      uintptr
+	kCGImageSourceShouldCacheImmediately           uintptr
+	kCGImageSourceCreateThumbnailFromImageAlways   uintptr
+	kCGImageSourceCreateThumbnailFromImageIfAbsent uintptr
+	kCGImageSourceThumbnailMaxPixelSize            uintptr
+	kCGImageSourceCreateThumbnailWithTransform     uintptr
 
 	kCGImagePropertyPixelWidth  uintptr
 	kCGImagePropertyPixelHeight uintptr
@@ -238,6 +239,7 @@ var loadDarwinAPIs = sync.OnceValues(func() (*darwinAPIs, error) {
 		{iio, "kCGImageSourceShouldCache", &api.kCGImageSourceShouldCache},
 		{iio, "kCGImageSourceShouldCacheImmediately", &api.kCGImageSourceShouldCacheImmediately},
 		{iio, "kCGImageSourceCreateThumbnailFromImageAlways", &api.kCGImageSourceCreateThumbnailFromImageAlways},
+		{iio, "kCGImageSourceCreateThumbnailFromImageIfAbsent", &api.kCGImageSourceCreateThumbnailFromImageIfAbsent},
 		{iio, "kCGImageSourceThumbnailMaxPixelSize", &api.kCGImageSourceThumbnailMaxPixelSize},
 		{iio, "kCGImageSourceCreateThumbnailWithTransform", &api.kCGImageSourceCreateThumbnailWithTransform},
 
@@ -380,8 +382,13 @@ func (darwinBackend) Decode(ctx context.Context, path string, opts DecodeOptions
 		}
 	}
 
+	createThumbKey := api.kCGImageSourceCreateThumbnailFromImageAlways
+	if opts.PreferEmbeddedThumb {
+		createThumbKey = api.kCGImageSourceCreateThumbnailFromImageIfAbsent
+	}
+
 	keys := []uintptr{
-		api.kCGImageSourceCreateThumbnailFromImageAlways,
+		createThumbKey,
 		api.kCGImageSourceCreateThumbnailWithTransform,
 		api.kCGImageSourceShouldCache,
 		api.kCGImageSourceShouldCacheImmediately,

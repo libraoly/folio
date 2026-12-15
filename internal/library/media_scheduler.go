@@ -24,7 +24,9 @@ const (
 	defaultCapWriteThreshold              = int64(32 << 20) // 32 MiB between background LRU passes
 	prewarmEmitInterval                   = 120 * time.Millisecond
 	thumbhashFlushBatchSize               = 16
+	thumbhashFlushMaxDelay                = 400 * time.Millisecond
 	variantGrid              ThumbVariant = "grid"
+	variantThumbhash         ThumbVariant = "thumbhash"
 )
 
 // ErrRootUnavailable indicates that the requested root was removed, relocated,
@@ -33,6 +35,18 @@ var ErrRootUnavailable = errors.New("root unavailable")
 
 // ThumbVariant identifies a cached derivative variant handled by MediaScheduler.
 type ThumbVariant string
+
+// ThumbhashUpdate pairs an asset ID with its newly persisted base64 ThumbHash.
+type ThumbhashUpdate struct {
+	AssetID   int64
+	Thumbhash string
+}
+
+// ThumbhashBatchEvent notifies UI listeners after ThumbHashes are committed to SQLite.
+type ThumbhashBatchEvent struct {
+	LibraryUUID string
+	Updates     []ThumbhashUpdate
+}
 
 // ThumbRequest describes a thumbnail or preview generation task.
 type ThumbRequest struct {
@@ -56,7 +70,8 @@ type ThumbPrewarmState struct {
 type thumbPriority int
 
 const (
-	prioLow thumbPriority = iota
+	prioIdle thumbPriority = iota
+	prioLow
 	prioHigh
 )
 
@@ -95,10 +110,11 @@ type rootMediaState struct {
 }
 
 type pendingThumbhash struct {
-	assetID   int64
-	rootID    int64
-	gen       uint64
-	thumbhash string
+	assetID     int64
+	rootID      int64
+	gen         uint64
+	thumbhash   string
+	onlyIfEmpty bool
 }
 
 type mediaScheduler struct {
@@ -108,6 +124,7 @@ type mediaScheduler struct {
 	thumbCapBytes     int64
 	autoPrewarmBudget int
 	maxWorkers        int
+	maxIdleWorkers    int
 	getHooks          func() SessionHooks
 	shutdownCh        chan struct{}
 
@@ -116,6 +133,8 @@ type mediaScheduler struct {
 	purging              bool
 	hasJobToken          bool
 	workersRunning       int
+	inFlightHighLow      int
+	idleInFlight         int
 	cleanupInFlight      int
 	capRunning           bool
 	capCancel            context.CancelFunc
@@ -124,6 +143,7 @@ type mediaScheduler struct {
 	nextExecID           uint64
 	highQueue            []*thumbCall
 	lowQueue             []*thumbCall
+	idleQueue            []*thumbCall
 	calls                map[thumbKey]*thumbCall
 	roots                map[int64]*rootMediaState
 	prewarmTotal         int
@@ -134,6 +154,7 @@ type mediaScheduler struct {
 	cachedBytesApprox    int64
 	bytesWrittenSinceCap int64
 	pendingHashes        []pendingThumbhash
+	lastHashFlush        time.Time
 }
 
 func newMediaScheduler(
@@ -152,6 +173,8 @@ func newMediaScheduler(
 	if autoPrewarmBudget < 0 {
 		autoPrewarmBudget = DefaultAutoPrewarmBudget
 	}
+	maxWorkers := max(2, min(runtime.GOMAXPROCS(0), 6))
+	maxIdleWorkers := max(1, min(2, maxWorkers/2))
 	idleCh := make(chan struct{})
 	close(idleCh)
 	return &mediaScheduler{
@@ -160,13 +183,15 @@ func newMediaScheduler(
 		cache:              media.NewThumbCache(sess.ThumbsDir),
 		thumbCapBytes:      thumbCapBytes,
 		autoPrewarmBudget:  autoPrewarmBudget,
-		maxWorkers:         max(2, min(runtime.GOMAXPROCS(0), 6)),
+		maxWorkers:         maxWorkers,
+		maxIdleWorkers:     maxIdleWorkers,
 		getHooks:           getHooks,
 		shutdownCh:         make(chan struct{}),
 		idleCh:             idleCh,
 		calls:              make(map[thumbKey]*thumbCall),
 		roots:              make(map[int64]*rootMediaState),
 		prewarmRootPending: make(map[int64]int),
+		lastHashFlush:      time.Now(),
 	}
 }
 
@@ -276,11 +301,12 @@ func (m *mediaScheduler) releaseActivityTokenIfIdleLocked() bool {
 }
 
 func (m *mediaScheduler) ensureWorkersLocked() {
-	queued := len(m.highQueue) + len(m.lowQueue)
-	if queued == 0 || m.stopping || m.purging {
+	if m.stopping || m.purging {
 		return
 	}
-	target := min(m.maxWorkers, m.workersRunning+queued)
+	urgentTarget := m.inFlightHighLow + len(m.highQueue) + len(m.lowQueue)
+	idleTarget := min(m.maxIdleWorkers, m.idleInFlight+len(m.idleQueue))
+	target := min(m.maxWorkers, urgentTarget+idleTarget)
 	for m.workersRunning < target {
 		if !m.acquireActivityTokenLocked() {
 			return
@@ -288,6 +314,33 @@ func (m *mediaScheduler) ensureWorkersLocked() {
 		m.workersRunning++
 		go m.workerLoop()
 	}
+}
+
+func (m *mediaScheduler) supersedeIdleThumbhashLocked(uuid string, rev, rootID int64, gen uint64) {
+	idleKey := thumbKey{uuid: uuid, rev: rev, variant: variantThumbhash}
+	idleCall, ok := m.calls[idleKey]
+	if !ok || idleCall.dropped || idleCall.rootID() != rootID || idleCall.gen != gen {
+		return
+	}
+	if !idleCall.started {
+		idleCall.dropped = true
+		idleCall.err = context.Canceled
+		delete(m.calls, idleKey)
+		close(idleCall.done)
+		return
+	}
+	if idleCall.cancel != nil {
+		idleCall.cancel()
+	}
+}
+
+func (m *mediaScheduler) hasPendingThumbhashLocked(assetID, rootID int64, gen uint64) bool {
+	for _, h := range m.pendingHashes {
+		if h.assetID == assetID && h.rootID == rootID && h.gen == gen {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *mediaScheduler) ensureGridThumb(ctx context.Context, req ThumbRequest) (media.ThumbResult, error) {
@@ -308,6 +361,7 @@ func (m *mediaScheduler) ensureGridThumb(ctx context.Context, req ThumbRequest) 
 		return media.ThumbResult{}, ErrRootUnavailable
 	}
 	gen := m.currentGenLocked(req.RootID)
+	m.supersedeIdleThumbhashLocked(req.UUID, req.Rev, req.RootID, gen)
 	call, exists := m.calls[key]
 	if exists && (call.dropped || call.rootID() != req.RootID || call.gen != gen) {
 		exists = false
@@ -490,6 +544,7 @@ func (m *mediaScheduler) enqueuePrewarm(ctx context.Context, rootID int64, limit
 		return nil
 	}
 	for _, req := range requests {
+		m.supersedeIdleThumbhashLocked(req.UUID, req.Rev, rootID, startGen)
 		key := thumbKey{uuid: req.UUID, rev: req.Rev, variant: req.Variant}
 		if existing, ok := m.calls[key]; ok && !existing.dropped && existing.gen == startGen && existing.rootID() == rootID {
 			continue
@@ -516,6 +571,117 @@ func (m *mediaScheduler) enqueuePrewarm(ctx context.Context, rootID int64, limit
 	if added > 0 {
 		m.emitPrewarmChanged(true)
 	}
+	return nil
+}
+
+func (m *mediaScheduler) enqueueLibraryThumbhashBackfill(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	if m.stopping || m.purging {
+		m.mu.Unlock()
+		return nil
+	}
+	m.mu.Unlock()
+
+	roots, err := m.sess.Store.Queries().ListRoots(ctx)
+	if err != nil {
+		return err
+	}
+	for _, r := range roots {
+		if r.Status != "online" {
+			continue
+		}
+		if err := m.enqueueThumbhashBackfill(ctx, r.ID); err != nil {
+			if errors.Is(err, context.Canceled) {
+				return err
+			}
+			continue
+		}
+	}
+	return nil
+}
+
+func (m *mediaScheduler) enqueueThumbhashBackfill(ctx context.Context, rootID int64) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	m.mu.Lock()
+	if m.stopping || m.purging {
+		m.mu.Unlock()
+		return nil
+	}
+	startGen := m.currentGenLocked(rootID)
+	m.mu.Unlock()
+
+	rows, err := m.sess.Store.Queries().ListOnlineAssetsMissingThumbhashByRoot(ctx, rootID)
+	if err != nil {
+		return err
+	}
+
+	var requests []ThumbRequest
+	for _, r := range rows {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		relNative := filepath.FromSlash(r.RelPath)
+		if !filepath.IsLocal(relNative) || relNative == "." {
+			continue
+		}
+		requests = append(requests, ThumbRequest{
+			RootID:     r.RootID,
+			AssetID:    r.ID,
+			SourcePath: filepath.Join(r.RootAbsPath, relNative),
+			UUID:       r.Uuid,
+			Rev:        r.Rev,
+			Variant:    variantThumbhash,
+		})
+	}
+	if len(requests) == 0 {
+		return nil
+	}
+
+	added := 0
+	m.mu.Lock()
+	if m.stopping || m.purging || !m.isCurrentGenLocked(rootID, startGen) {
+		m.mu.Unlock()
+		return nil
+	}
+	for _, req := range requests {
+		gridKey := thumbKey{uuid: req.UUID, rev: req.Rev, variant: variantGrid}
+		if existingGrid, ok := m.calls[gridKey]; ok && !existingGrid.dropped && existingGrid.gen == startGen && existingGrid.rootID() == rootID {
+			continue
+		}
+		if m.hasPendingThumbhashLocked(req.AssetID, rootID, startGen) {
+			continue
+		}
+		idleKey := thumbKey{uuid: req.UUID, rev: req.Rev, variant: variantThumbhash}
+		if existingIdle, ok := m.calls[idleKey]; ok && !existingIdle.dropped && existingIdle.gen == startGen && existingIdle.rootID() == rootID {
+			continue
+		}
+		call := &thumbCall{
+			key:      idleKey,
+			req:      req,
+			gen:      startGen,
+			priority: prioIdle,
+			done:     make(chan struct{}),
+		}
+		m.calls[idleKey] = call
+		m.idleQueue = append(m.idleQueue, call)
+		added++
+	}
+	if added > 0 {
+		m.ensureWorkersLocked()
+	}
+	m.mu.Unlock()
 	return nil
 }
 
@@ -591,6 +757,7 @@ func (m *mediaScheduler) invalidateRoot(rootID int64) <-chan struct{} {
 
 	m.highQueue = m.filterDropQueueLocked(m.highQueue, rootID, oldGen)
 	m.lowQueue = m.filterDropQueueLocked(m.lowQueue, rootID, oldGen)
+	m.idleQueue = m.filterDropQueueLocked(m.idleQueue, rootID, oldGen)
 
 	for _, call := range m.calls {
 		if call.rootID() == rootID && call.gen <= oldGen && call.fromPrewarm && !call.prewarmCountedOut {
@@ -745,6 +912,7 @@ func (m *mediaScheduler) purge(ctx context.Context) error {
 
 	m.highQueue = m.dropAllUnstartedLocked(m.highQueue, ErrRootUnavailable)
 	m.lowQueue = m.dropAllUnstartedLocked(m.lowQueue, ErrRootUnavailable)
+	m.idleQueue = m.dropAllUnstartedLocked(m.idleQueue, ErrRootUnavailable)
 	clear(m.prewarmRootPending)
 	m.prewarmTotal = 0
 	m.prewarmCompleted = 0
@@ -846,6 +1014,18 @@ func (m *mediaScheduler) popNextLocked() (*thumbCall, bool) {
 		return call, prewarmDropped
 	}
 	m.lowQueue = nil
+	if m.idleInFlight < m.maxIdleWorkers {
+		for len(m.idleQueue) > 0 {
+			call := m.idleQueue[0]
+			m.idleQueue[0] = nil
+			m.idleQueue = m.idleQueue[1:]
+			if call.dropped || call.started || call.priority != prioIdle || !m.isCurrentGenLocked(call.rootID(), call.gen) {
+				continue
+			}
+			return call, prewarmDropped
+		}
+		m.idleQueue = nil
+	}
 	return nil, prewarmDropped
 }
 
@@ -926,11 +1106,17 @@ func (m *mediaScheduler) workerLoop() {
 		execID := m.nextExecID
 		workCtx, workCancel := context.WithCancel(context.Background())
 
+		isIdle := call.priority == prioIdle
 		call.started = true
 		call.execID = execID
 		call.cancel = workCancel
 		slot.inFlight++
 		slot.cancels[execID] = workCancel
+		if isIdle {
+			m.idleInFlight++
+		} else {
+			m.inFlightHighLow++
+		}
 		m.mu.Unlock()
 
 		res, err := m.executeCall(workCtx, call)
@@ -941,6 +1127,13 @@ func (m *mediaScheduler) workerLoop() {
 		var prewarmDone bool
 
 		m.mu.Lock()
+		if isIdle {
+			if m.idleInFlight > 0 {
+				m.idleInFlight--
+			}
+		} else if m.inFlightHighLow > 0 {
+			m.inFlightHighLow--
+		}
 		slot.inFlight--
 		delete(slot.cancels, execID)
 		if slot.inFlight == 0 {
@@ -971,15 +1164,17 @@ func (m *mediaScheduler) workerLoop() {
 			prewarmDone = len(m.prewarmRootPending) == 0
 		}
 
-		if !stale && err == nil && res.Thumbhash != "" && call.priority == prioLow {
+		if !stale && err == nil && res.Thumbhash != "" && call.priority != prioHigh {
 			m.pendingHashes = append(m.pendingHashes, pendingThumbhash{
-				assetID:   call.req.AssetID,
-				rootID:    rootID,
-				gen:       gen,
-				thumbhash: res.Thumbhash,
+				assetID:     call.req.AssetID,
+				rootID:      rootID,
+				gen:         gen,
+				thumbhash:   res.Thumbhash,
+				onlyIfEmpty: call.req.Variant == variantThumbhash,
 			})
 		}
-		shouldFlushHashes := len(m.pendingHashes) >= thumbhashFlushBatchSize
+		shouldFlushHashes := len(m.pendingHashes) >= thumbhashFlushBatchSize ||
+			(len(m.pendingHashes) > 0 && time.Since(m.lastHashFlush) >= thumbhashFlushMaxDelay)
 
 		call.res = res
 		call.err = err
@@ -987,6 +1182,9 @@ func (m *mediaScheduler) workerLoop() {
 
 		if !stale {
 			m.maybeEnforceCapLocked()
+		}
+		if !m.stopping && !m.purging && len(m.idleQueue) > 0 {
+			m.ensureWorkersLocked()
 		}
 		m.mu.Unlock()
 
@@ -1004,6 +1202,20 @@ func (m *mediaScheduler) executeCall(workCtx context.Context, call *thumbCall) (
 		return media.ThumbResult{}, err
 	}
 
+	if call.req.Variant == variantThumbhash {
+		hash, err := media.GenerateThumbHash(workCtx, m.backend, call.req.SourcePath)
+		if workCtx.Err() != nil {
+			return media.ThumbResult{}, workCtx.Err()
+		}
+		if err != nil {
+			return media.ThumbResult{}, err
+		}
+		if !m.isCurrentGen(call.req.RootID, call.gen) {
+			return media.ThumbResult{}, ErrRootUnavailable
+		}
+		return media.ThumbResult{Thumbhash: hash}, nil
+	}
+
 	res, err := m.cache.GenerateGridThumb(workCtx, m.backend, call.req.SourcePath, call.req.UUID, call.req.Rev)
 	if workCtx.Err() != nil {
 		return media.ThumbResult{}, workCtx.Err()
@@ -1017,7 +1229,12 @@ func (m *mediaScheduler) executeCall(workCtx context.Context, call *thumbCall) (
 	}
 
 	if call.priority == prioHigh && res.Thumbhash != "" {
-		_ = m.persistThumbhashIfCurrent(workCtx, call.req.AssetID, call.req.RootID, call.gen, res.Thumbhash)
+		if err := m.persistThumbhashIfCurrent(workCtx, call.req.AssetID, call.req.RootID, call.gen, res.Thumbhash); err == nil {
+			m.emitThumbhashesUpdated([]ThumbhashUpdate{{
+				AssetID:   call.req.AssetID,
+				Thumbhash: res.Thumbhash,
+			}})
+		}
 	}
 	return res, nil
 }
@@ -1046,6 +1263,39 @@ func (m *mediaScheduler) persistThumbhashIfCurrent(ctx context.Context, assetID,
 	})
 }
 
+func (m *mediaScheduler) emitThumbhashesUpdated(updates []ThumbhashUpdate) {
+	if len(updates) == 0 || m.getHooks == nil {
+		return
+	}
+	fn := m.getHooks().OnThumbhashesUpdated
+	if fn == nil {
+		return
+	}
+	copied := make([]ThumbhashUpdate, len(updates))
+	copy(copied, updates)
+	fn(ThumbhashBatchEvent{
+		LibraryUUID: m.sess.Meta.UUID,
+		Updates:     copied,
+	})
+}
+
+func dedupeThumbhashUpdates(updates []ThumbhashUpdate) []ThumbhashUpdate {
+	if len(updates) <= 1 {
+		return updates
+	}
+	latestIdx := make(map[int64]int, len(updates))
+	out := make([]ThumbhashUpdate, 0, len(updates))
+	for _, u := range updates {
+		if idx, exists := latestIdx[u.AssetID]; exists {
+			out[idx].Thumbhash = u.Thumbhash
+			continue
+		}
+		latestIdx[u.AssetID] = len(out)
+		out = append(out, u)
+	}
+	return out
+}
+
 func (m *mediaScheduler) flushPendingThumbhashes() {
 	m.mu.Lock()
 	if len(m.pendingHashes) == 0 || m.stopping || m.purging {
@@ -1060,6 +1310,7 @@ func (m *mediaScheduler) flushPendingThumbhashes() {
 		}
 	}
 	m.pendingHashes = nil
+	m.lastHashFlush = time.Now()
 	m.mu.Unlock()
 
 	if len(batch) == 0 {
@@ -1078,7 +1329,9 @@ func (m *mediaScheduler) flushPendingThumbhashes() {
 		}
 	}()
 
-	_ = m.sess.Store.WithWriteTx(ctx, func(txCtx context.Context, q *sqlcgen.Queries) error {
+	var written []ThumbhashUpdate
+	err := m.sess.Store.WithWriteTx(ctx, func(txCtx context.Context, q *sqlcgen.Queries) error {
+		written = written[:0]
 		for _, h := range batch {
 			m.mu.Lock()
 			valid := !m.stopping && !m.purging && m.isCurrentGenLocked(h.rootID, h.gen)
@@ -1086,16 +1339,40 @@ func (m *mediaScheduler) flushPendingThumbhashes() {
 			if !valid {
 				continue
 			}
-			if err := q.UpdateAssetThumbhash(txCtx, sqlcgen.UpdateAssetThumbhashParams{
+			if h.onlyIfEmpty {
+				n, execErr := q.UpdateAssetThumbhashIfEmpty(txCtx, sqlcgen.UpdateAssetThumbhashIfEmptyParams{
+					Thumbhash: h.thumbhash,
+					UpdatedAt: now,
+					ID:        h.assetID,
+				})
+				if execErr != nil {
+					return execErr
+				}
+				if n > 0 {
+					written = append(written, ThumbhashUpdate{
+						AssetID:   h.assetID,
+						Thumbhash: h.thumbhash,
+					})
+				}
+				continue
+			}
+			if execErr := q.UpdateAssetThumbhash(txCtx, sqlcgen.UpdateAssetThumbhashParams{
 				Thumbhash: h.thumbhash,
 				UpdatedAt: now,
 				ID:        h.assetID,
-			}); err != nil {
-				return err
+			}); execErr != nil {
+				return execErr
 			}
+			written = append(written, ThumbhashUpdate{
+				AssetID:   h.assetID,
+				Thumbhash: h.thumbhash,
+			})
 		}
 		return nil
 	})
+	if err == nil && len(written) > 0 {
+		m.emitThumbhashesUpdated(dedupeThumbhashUpdates(written))
+	}
 }
 
 func (m *mediaScheduler) maybeEnforceCapLocked() {
@@ -1159,6 +1436,7 @@ func (m *mediaScheduler) shutdown() {
 
 	m.highQueue = m.dropAllUnstartedLocked(m.highQueue, ErrRootUnavailable)
 	m.lowQueue = m.dropAllUnstartedLocked(m.lowQueue, ErrRootUnavailable)
+	m.idleQueue = m.dropAllUnstartedLocked(m.idleQueue, ErrRootUnavailable)
 	clear(m.prewarmRootPending)
 	m.prewarmTotal = 0
 	m.prewarmCompleted = 0

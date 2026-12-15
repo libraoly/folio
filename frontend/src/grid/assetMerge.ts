@@ -1,4 +1,4 @@
-import type { AssetDTO } from "../api/folio";
+import type { AssetDTO, ThumbhashUpdateDTO } from "../api/folio";
 
 export function mergeScanBatchAssets(
   current: readonly AssetDTO[],
@@ -48,4 +48,34 @@ export function mergeScanBatchAssets(
     return b.id - a.id;
   });
   return merged;
+}
+
+export function patchAssetThumbhashes(
+  current: readonly AssetDTO[],
+  updates: readonly ThumbhashUpdateDTO[],
+): AssetDTO[] {
+  if (current.length === 0 || updates.length === 0) {
+    return current as AssetDTO[];
+  }
+
+  const byId = new Map<number, string>();
+  for (const u of updates) {
+    if (u.thumbhash) {
+      byId.set(u.id, u.thumbhash);
+    }
+  }
+  if (byId.size === 0) {
+    return current as AssetDTO[];
+  }
+
+  let changed = false;
+  const next = current.map((asset) => {
+    const hash = byId.get(asset.id);
+    if (hash === undefined || hash === asset.thumbhash) {
+      return asset;
+    }
+    changed = true;
+    return { ...asset, thumbhash: hash };
+  });
+  return changed ? next : (current as AssetDTO[]);
 }

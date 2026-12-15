@@ -37,6 +37,16 @@ export interface PrewarmStateDTO {
   rootIds: number[] | null;
 }
 
+export interface ThumbhashUpdateDTO {
+  id: number;
+  thumbhash: string;
+}
+
+export interface ThumbhashBatchDTO {
+  libraryUuid: string;
+  updates: ThumbhashUpdateDTO[] | null;
+}
+
 export interface ScanSummaryDTO {
   libraryUuid: string;
   onlineRoots: number;
@@ -112,6 +122,7 @@ export function subscribeFolioEvents(handlers: {
   onScanBatch: (batch?: ScanBatchDTO) => void;
   onScanCompleted: (summary?: ScanSummaryDTO) => void;
   onPrewarmChanged: (state?: PrewarmStateDTO) => void;
+  onThumbhashesUpdated: (batch?: ThumbhashBatchDTO) => void;
 }): () => void {
   const unsubState = Events.On("folio:state-changed", (ev) => {
     handlers.onStateChanged(typeof ev.data === "string" ? ev.data : undefined);
@@ -125,11 +136,15 @@ export function subscribeFolioEvents(handlers: {
   const unsubPrewarm = Events.On("folio:prewarm-changed", (ev) => {
     handlers.onPrewarmChanged((ev.data as PrewarmStateDTO | undefined) ?? undefined);
   });
+  const unsubThumbhashes = Events.On("folio:thumbhashes-updated", (ev) => {
+    handlers.onThumbhashesUpdated((ev.data as ThumbhashBatchDTO | undefined) ?? undefined);
+  });
 
   return () => {
     unsubState();
     unsubBatch();
     unsubScan();
     unsubPrewarm();
+    unsubThumbhashes();
   };
 }

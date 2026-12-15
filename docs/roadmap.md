@@ -8,7 +8,7 @@ Folio grows in thin, independently usable vertical slices. Every slice ends in a
 | :--- | :--- |
 | **Active Stage** | **S1 Complete → Ready for S2 (Lightbox & Metadata Editing)** |
 | **Next Immediate Work** | S2 Lightbox 2560px previews + Inspector metadata & EXIF overrides |
-| **Last Updated** | 2026-12-13 |
+| **Last Updated** | 2026-12-15 |
 
 ---
 
@@ -34,7 +34,7 @@ Folio grows in thin, independently usable vertical slices. Every slice ends in a
   - [x] Implement root folder management (reject nested/overlapping roots, relocate root, rebind missing asset, confirmation before root removal) and the two-phase `xxhash` scanner state machine (`online` / `missing` / `offline` root).
 - **Media Pipeline & Local Thumbnails (`internal/media`)**
   - [x] **S1 Spike**: Test fixture corpus (16-bit Display P3 / AdobeRGB PNGs, JPEG, HEIC, Orientation `1–8`, TIFF, premultiplied alpha, EXIF/GPS/serials) against `darwin` `purego` `ImageIO`/`CoreGraphics` sRGB decode + native JPEG/PNG/HEIC encode; record throughput and peak RSS in [docs/technology.md](technology.md) (real camera `CR3`/`RAF`/`ARW`/`NEF`/`DNG` samples remain for local spot-check).
-  - [x] Bounded worker pool generating ~`800px` native JPEG (or PNG for alpha) grid thumbnails and pure-Go ThumbHash placeholders; keep `!darwin` buildable behind `internal/media` interfaces; enforce `thumbs/` LRU disk cap and manual purge.
+  - [x] Three-tier `MediaScheduler` bounded worker pool handling on-demand `~800px` native JPEG (or PNG for alpha) grid thumbnails, 200-asset background prewarm, and idle full-library `<=100px` ThumbHash backfill with incremental UI updates (`folio:thumbhashes-updated`); keep `!darwin` buildable behind `internal/media` interfaces; enforce `thumbs/` LRU disk cap and manual purge.
 - **Desktop UI — Browse (`frontend/`)**
   - [x] Wails `AssetOptions.Middleware` streaming cached thumbnails via `http.ServeContent` (`Range`, `ETag`, path-jail check).
   - [x] Complete `panda.config.ts` `sizes` and `zIndex` tokens; build sidebar (`All Photos`, `Folders`, library switcher, offline root badge, missing asset indicator).

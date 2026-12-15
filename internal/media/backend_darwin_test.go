@@ -246,6 +246,48 @@ func TestDarwinExifGPSExtractionAndMetadataStripping(t *testing.T) {
 	}
 }
 
+func TestDarwinPreferEmbeddedThumbDecodeAndGenerateThumbHash(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	backend := NewBackend()
+
+	jpgPath := filepath.Join(dir, "photo.jpg")
+	orientPath := filepath.Join(dir, "oriented.jpg")
+	pngPath := filepath.Join(dir, "p3.png")
+
+	img := image.NewNRGBA(image.Rect(0, 0, 400, 240))
+	for y := 0; y < 240; y++ {
+		for x := 0; x < 400; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 180, G: 90, B: 45, A: 255})
+		}
+	}
+	writeWithUTIAndProps(t, jpgPath, img, "public.jpeg", 0)
+	writeOrientedJPEG(t, orientPath, 240, 120, 6)
+	write16BitWideGamutPNG(t, pngPath, "kCGColorSpaceDisplayP3", 320, 200, 50000, 28000, 12000)
+
+	decOrient, err := backend.Decode(ctx, orientPath, DecodeOptions{
+		MaxEdge:             ThumbHashMaxEdge,
+		PreferEmbeddedThumb: true,
+	})
+	if err != nil {
+		t.Fatalf("Decode oriented PreferEmbeddedThumb: %v", err)
+	}
+	b := decOrient.Image.Bounds()
+	if b.Dx() >= b.Dy() || max(b.Dx(), b.Dy()) > ThumbHashMaxEdge {
+		t.Fatalf("expected rotated portrait bounds <=%d, got %v", ThumbHashMaxEdge, b)
+	}
+
+	for _, p := range []string{jpgPath, orientPath, pngPath} {
+		hash, err := GenerateThumbHash(ctx, backend, p)
+		if err != nil {
+			t.Fatalf("GenerateThumbHash(%s): %v", p, err)
+		}
+		if hash == "" {
+			t.Fatalf("expected non-empty ThumbHash for %s", p)
+		}
+	}
+}
+
 func BenchmarkDarwinS1Spike(b *testing.B) {
 	ctx := context.Background()
 	dir := b.TempDir()

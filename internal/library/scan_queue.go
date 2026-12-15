@@ -48,10 +48,11 @@ type ScanSummary struct {
 // SessionHooks receives lifecycle notifications emitted by a session's scan
 // queue and media scheduler.
 type SessionHooks struct {
-	OnStateChanged   func(libraryUUID string)
-	OnScanBatch      func(batch ScanBatchEvent)
-	OnScanCompleted  func(summary ScanSummary)
-	OnPrewarmChanged func(state ThumbPrewarmState)
+	OnStateChanged       func(libraryUUID string)
+	OnScanBatch          func(batch ScanBatchEvent)
+	OnScanCompleted      func(summary ScanSummary)
+	OnPrewarmChanged     func(state ThumbPrewarmState)
+	OnThumbhashesUpdated func(batch ThumbhashBatchEvent)
 }
 
 type scanScope struct {
@@ -460,11 +461,20 @@ func (q *scanQueue) loop() {
 
 		if !summary.Canceled && runErr == nil && q.sess.media != nil {
 			for _, rootID := range report.ScannedRootIDs {
-				if err := q.sess.media.enqueueAutoPrewarm(context.Background(), rootID); err != nil && !errors.Is(err, context.Canceled) {
-					continue
-				}
+				q.enqueuePostScanMedia(rootID)
 			}
 		}
+	}
+}
+
+func (q *scanQueue) enqueuePostScanMedia(rootID int64) {
+	if err := q.sess.media.enqueueAutoPrewarm(context.Background(), rootID); err != nil && !errors.Is(err, context.Canceled) {
+		// Best-effort prewarm; proceed to ThumbHash backfill.
+		_ = err
+	}
+	if err := q.sess.media.enqueueThumbhashBackfill(context.Background(), rootID); err != nil && !errors.Is(err, context.Canceled) {
+		// Best-effort ThumbHash backfill; unfinished assets resume on next open or scan.
+		_ = err
 	}
 }
 

@@ -37,7 +37,7 @@ import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { WarningBanner } from "./components/WarningBanner";
 import { TokenGallery, type AppearanceMode } from "./design-system/TokenGallery";
-import { mergeScanBatchAssets } from "./grid/assetMerge";
+import { mergeScanBatchAssets, patchAssetThumbhashes } from "./grid/assetMerge";
 
 const COMPACT_SIDEBAR_QUERY = "(max-width: 860px)";
 
@@ -129,6 +129,7 @@ export default function App() {
   });
 
   let refreshSeq = 0;
+  let viewSwitchInFlight = false;
 
   const refreshData = async (rootID = selectedRootId()) => {
     const seq = ++refreshSeq;
@@ -158,6 +159,10 @@ export default function App() {
         return;
       }
       setErrorNotice(errorMessage(err));
+    } finally {
+      if (seq === refreshSeq) {
+        viewSwitchInFlight = false;
+      }
     }
   };
 
@@ -279,6 +284,17 @@ export default function App() {
           };
         });
       },
+      onThumbhashesUpdated: (batch) => {
+        if (!batch?.updates || batch.updates.length === 0 || viewSwitchInFlight) {
+          return;
+        }
+        const activeUUID = appState().activeLibrary.uuid;
+        if (activeUUID && batch.libraryUuid && batch.libraryUuid !== activeUUID) {
+          return;
+        }
+        const updates = batch.updates;
+        setAssets((prev) => patchAssetThumbhashes(prev, updates));
+      },
     });
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -358,6 +374,7 @@ export default function App() {
   };
 
   const handleSelectRoot = (rootID: number) => {
+    viewSwitchInFlight = true;
     setSelectedRootId(rootID);
     setSelectedAssetId(null);
     setGridScrolled(false);

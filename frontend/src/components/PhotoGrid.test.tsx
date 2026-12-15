@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { AssetDTO } from "../api/folio";
+import { patchAssetThumbhashes } from "../grid/assetMerge";
 import { PhotoGrid } from "./PhotoGrid";
 
 function makeAsset(id: number, width = 3000, height = 2000): AssetDTO {
@@ -260,5 +261,49 @@ describe("PhotoGrid sidebar reflow and view swap transitions", () => {
     fireEvent.scroll(scrollEl);
     flush();
     expect(onScrolledChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it("patches thumbhash placeholder in place without remounting tile or resetting loaded image", () => {
+    const [assets, setAssets] = createSignal<readonly AssetDTO[]>([makeAsset(1), makeAsset(2)]);
+
+    const view = render(() => (
+      <div style={{ width: "1120px", height: "720px" }}>
+        <div style={{ width: "900px", height: "720px" }}>
+          <PhotoGrid
+            assets={assets()}
+            targetRowHeight={220}
+            selectedAssetId={null}
+            showBadges={true}
+            thumbEpoch={0}
+            sidebarOpenOnDesktop={true}
+            viewKey="lib-1:0"
+            onSelectAsset={vi.fn()}
+          />
+        </div>
+      </div>
+    ));
+
+    const tile = view.getByLabelText("IMG_1.JPG");
+    const mainImg = tile.querySelector("img[alt='IMG_1.JPG']") as HTMLImageElement;
+    expect(mainImg).not.toBeNull();
+    fireEvent.load(mainImg);
+    flush();
+    expect(mainImg.getAttribute("data-loaded")).toBe("true");
+    expect(tile.querySelectorAll("img")).toHaveLength(1);
+
+    setAssets((prev) =>
+      patchAssetThumbhashes(prev, [{ id: 1, thumbhash: "1QcSHQRnh493V4dIh4eHh1h4eA==" }]),
+    );
+    flush();
+
+    const tileAfter = view.getByLabelText("IMG_1.JPG");
+    expect(tileAfter).toBe(tile);
+    const imgs = tileAfter.querySelectorAll("img");
+    expect(imgs).toHaveLength(2);
+    expect(imgs[0].getAttribute("aria-hidden")).toBe("true");
+    expect(imgs[0].getAttribute("decoding")).toBe("sync");
+    expect(imgs[0].getAttribute("src")).toMatch(/^data:image\/png;base64,/);
+    expect(imgs[1]).toBe(mainImg);
+    expect(mainImg.getAttribute("data-loaded")).toBe("true");
   });
 });

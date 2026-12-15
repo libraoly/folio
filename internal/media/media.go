@@ -52,6 +52,9 @@ type DecodeOptions struct {
 	// MaxEdge limits the longest decoded edge in pixels (0 decodes full resolution).
 	// Decoders never upscale smaller sources.
 	MaxEdge int
+	// PreferEmbeddedThumb allows decoders to use an embedded container thumbnail
+	// (such as EXIF/HEIF/RAW thumbnails) when generating tiny placeholders.
+	PreferEmbeddedThumb bool
 }
 
 // DecodedImage holds an sRGB straight-alpha image and whether any pixel has alpha < 255.

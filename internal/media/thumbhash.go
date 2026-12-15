@@ -1,13 +1,38 @@
 package media
 
 import (
+	"context"
 	"encoding/base64"
+	"fmt"
 	"image"
 
 	"go.n16f.net/thumbhash"
 )
 
-const thumbHashMaxEdge = 100
+// ThumbHashMaxEdge is the longest edge used when encoding ThumbHash placeholders.
+const ThumbHashMaxEdge = 100
+
+// GenerateThumbHash decodes a lightweight <=100px sRGB image (preferring
+// embedded thumbnails when available) and returns its base64 ThumbHash.
+func GenerateThumbHash(ctx context.Context, decoder ImageDecoder, sourcePath string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	decoded, err := decoder.Decode(ctx, sourcePath, DecodeOptions{
+		MaxEdge:             ThumbHashMaxEdge,
+		PreferEmbeddedThumb: true,
+	})
+	if err != nil {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if decoded.Image == nil {
+		return "", fmt.Errorf("decode %s returned nil image", sourcePath)
+	}
+	return EncodeThumbHash(decoded.Image), nil
+}
 
 // EncodeThumbHash downscales img proportionally to fit within 100x100 and
 // returns the standard base64-encoded ThumbHash placeholder.
@@ -21,7 +46,7 @@ func EncodeThumbHash(img image.Image) string {
 	}
 
 	nrgba, _ := ToNRGBA(img)
-	small := downscaleMaxEdge(nrgba, thumbHashMaxEdge)
+	small := downscaleMaxEdge(nrgba, ThumbHashMaxEdge)
 	raw := thumbhash.EncodeImage(small)
 	return base64.StdEncoding.EncodeToString(raw)
 }

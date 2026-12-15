@@ -20,10 +20,11 @@ import (
 const shutdownWaitTimeout = 10 * time.Second
 
 const (
-	eventStateChanged   = "folio:state-changed"
-	eventScanBatch      = "folio:scan-batch"
-	eventScanCompleted  = "folio:scan-completed"
-	eventPrewarmChanged = "folio:prewarm-changed"
+	eventStateChanged       = "folio:state-changed"
+	eventScanBatch          = "folio:scan-batch"
+	eventScanCompleted      = "folio:scan-completed"
+	eventPrewarmChanged     = "folio:prewarm-changed"
+	eventThumbhashesUpdated = "folio:thumbhashes-updated"
 )
 
 // LibraryDTO describes a registered library shown in the library switcher.
@@ -104,6 +105,18 @@ type PrewarmStateDTO struct {
 	RootIDs     []int64 `json:"rootIds"`
 }
 
+// ThumbhashUpdateDTO carries an updated base64 ThumbHash for a single asset.
+type ThumbhashUpdateDTO struct {
+	ID        int64  `json:"id"`
+	Thumbhash string `json:"thumbhash"`
+}
+
+// ThumbhashBatchDTO carries a batch of persisted ThumbHashes for a library.
+type ThumbhashBatchDTO struct {
+	LibraryUUID string               `json:"libraryUuid"`
+	Updates     []ThumbhashUpdateDTO `json:"updates"`
+}
+
 // AssetDTO represents an indexed photo row rendered in the browse grid.
 type AssetDTO struct {
 	ID         int64  `json:"id"`
@@ -161,6 +174,9 @@ func NewFolioService(mgr *library.Manager) *FolioService {
 			OnPrewarmChanged: func(st library.ThumbPrewarmState) {
 				s.emitEvent(eventPrewarmChanged, toPrewarmStateDTO(st))
 			},
+			OnThumbhashesUpdated: func(batch library.ThumbhashBatchEvent) {
+				s.emitEvent(eventThumbhashesUpdated, toThumbhashBatchDTO(batch))
+			},
 		})
 	}
 	return s
@@ -199,6 +215,20 @@ func toPrewarmStateDTO(st library.ThumbPrewarmState) PrewarmStateDTO {
 		Completed:   st.Completed,
 		Total:       st.Total,
 		RootIDs:     st.RootIDs,
+	}
+}
+
+func toThumbhashBatchDTO(batch library.ThumbhashBatchEvent) ThumbhashBatchDTO {
+	updates := make([]ThumbhashUpdateDTO, 0, len(batch.Updates))
+	for _, u := range batch.Updates {
+		updates = append(updates, ThumbhashUpdateDTO{
+			ID:        u.AssetID,
+			Thumbhash: u.Thumbhash,
+		})
+	}
+	return ThumbhashBatchDTO{
+		LibraryUUID: batch.LibraryUUID,
+		Updates:     updates,
 	}
 }
 

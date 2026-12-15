@@ -128,6 +128,12 @@ SET thumbhash = ?,
     updated_at = ?
 WHERE id = ?;
 
+-- name: UpdateAssetThumbhashIfEmpty :execrows
+UPDATE assets
+SET thumbhash = ?,
+    updated_at = ?
+WHERE id = ? AND thumbhash = '';
+
 -- name: CountOnlineAssets :one
 SELECT COUNT(*) FROM assets
 WHERE status = 'online';
@@ -168,6 +174,19 @@ JOIN roots r ON r.id = a.root_id
 WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online'
 ORDER BY a.captured_at DESC, a.id DESC
 LIMIT ?;
+
+-- name: ListOnlineAssetsMissingThumbhashByRoot :many
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    r.abs_path AS root_abs_path
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = ''
+ORDER BY a.captured_at DESC, a.id DESC;
 
 -- name: ListAssetUUIDsByRoot :many
 SELECT uuid FROM assets

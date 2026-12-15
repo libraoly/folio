@@ -144,6 +144,7 @@ export function PhotoTile(props: PhotoTileProps) {
               src={url()}
               alt=""
               aria-hidden="true"
+              decoding="sync"
               class={css({
                 position: "absolute",
                 inset: "0",

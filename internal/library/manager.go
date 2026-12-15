@@ -551,6 +551,13 @@ func (m *Manager) openOrSwitch(ctx context.Context, dir string, makeActive bool)
 		_ = retirePrev.Retire()
 	}
 
+	if sess.media != nil {
+		if err := sess.media.enqueueLibraryThumbhashBackfill(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			// Best-effort startup backfill; unfinished assets resume on next scan or open.
+			_ = err
+		}
+	}
+
 	return sess, nil
 }
 
