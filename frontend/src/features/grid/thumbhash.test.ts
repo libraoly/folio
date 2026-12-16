@@ -1,41 +1,41 @@
-import { rgbaToThumbHash } from "thumbhash";
-import { describe, expect, it } from "vite-plus/test";
-import { decodeThumbHashDataURL } from "./thumbhash";
+import { rgbaToThumbHash } from 'thumbhash'
+import { describe, expect, it } from 'vite-plus/test'
+import { decodeThumbHashDataURL } from './thumbhash'
 
 function encodeBase64(bytes: Uint8Array): string {
-  let bin = "";
+  let bin = ''
   for (let i = 0; i < bytes.length; i += 1) {
-    bin += String.fromCharCode(bytes[i]);
+    bin += String.fromCharCode(bytes[i])
   }
-  return btoa(bin);
+  return btoa(bin)
 }
 
-describe("decodeThumbHashDataURL", () => {
-  it("decodes valid base64 ThumbHash strings into PNG data URLs and caches results", () => {
-    const w = 32;
-    const h = 24;
-    const rgba = new Uint8Array(w * h * 4);
+describe('decodeThumbHashDataURL', () => {
+  it('decodes valid base64 ThumbHash strings into PNG data URLs and caches results', () => {
+    const w = 32
+    const h = 24
+    const rgba = new Uint8Array(w * h * 4)
     for (let i = 0; i < w * h; i += 1) {
-      rgba[i * 4] = 200;
-      rgba[i * 4 + 1] = 90;
-      rgba[i * 4 + 2] = 60;
-      rgba[i * 4 + 3] = 255;
+      rgba[i * 4] = 200
+      rgba[i * 4 + 1] = 90
+      rgba[i * 4 + 2] = 60
+      rgba[i * 4 + 3] = 255
     }
 
-    const hash = rgbaToThumbHash(w, h, rgba);
-    const b64 = encodeBase64(hash);
+    const hash = rgbaToThumbHash(w, h, rgba)
+    const b64 = encodeBase64(hash)
 
-    const first = decodeThumbHashDataURL(b64);
-    const second = decodeThumbHashDataURL(b64);
+    const first = decodeThumbHashDataURL(b64)
+    const second = decodeThumbHashDataURL(b64)
 
-    expect(first).not.toBeNull();
-    expect(first?.startsWith("data:image/png;base64,")).toBe(true);
-    expect(second).toBe(first);
-  });
+    expect(first).not.toBeNull()
+    expect(first?.startsWith('data:image/png;base64,')).toBe(true)
+    expect(second).toBe(first)
+  })
 
-  it("returns null safely on empty or malformed inputs", () => {
-    expect(decodeThumbHashDataURL("")).toBeNull();
-    expect(decodeThumbHashDataURL("%%%not-base64%%%")).toBeNull();
-    expect(decodeThumbHashDataURL("AA==")).toBeNull();
-  });
-});
+  it('returns null safely on empty or malformed inputs', () => {
+    expect(decodeThumbHashDataURL('')).toBeNull()
+    expect(decodeThumbHashDataURL('%%%not-base64%%%')).toBeNull()
+    expect(decodeThumbHashDataURL('AA==')).toBeNull()
+  })
+})

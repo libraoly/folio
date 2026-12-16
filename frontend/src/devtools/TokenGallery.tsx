@@ -1,89 +1,89 @@
-import { For, Show, createEffect, createSignal } from "solid-js";
-import { css } from "styled-system/css";
-import { filterChip, navRow } from "styled-system/recipes";
-import type { AppearanceMode } from "@/lib/theme";
-import { Badge, Button, FolioMark } from "@/ui";
-import { DESIGN_TOKENS, LAYOUT_SIZES, type TokenEntry } from "./tokens";
+import { For, Show, createEffect, createSignal } from 'solid-js'
+import { css } from 'styled-system/css'
+import { filterChip, navRow } from 'styled-system/recipes'
+import type { AppearanceMode } from '@/lib/theme'
+import { Badge, Button, FolioMark } from '@/ui'
+import { DESIGN_TOKENS, LAYOUT_SIZES, type TokenEntry } from './tokens'
 
 interface TokenGalleryProps {
-  mode: AppearanceMode;
-  onToggleMode: () => void;
-  onBack?: () => void;
+  mode: AppearanceMode
+  onToggleMode: () => void
+  onBack?: () => void
 }
 
-const GROUPS: ReadonlyArray<{ id: TokenEntry["group"]; label: string }> = [
-  { id: "surface", label: "Surface" },
-  { id: "text", label: "Text" },
-  { id: "border", label: "Border" },
-  { id: "accent", label: "Accent" },
-  { id: "status", label: "Status" },
-  { id: "shadow", label: "Depth" },
-  { id: "motion", label: "Motion" },
-];
+const GROUPS: ReadonlyArray<{ id: TokenEntry['group']; label: string }> = [
+  { id: 'surface', label: 'Surface' },
+  { id: 'text', label: 'Text' },
+  { id: 'border', label: 'Border' },
+  { id: 'accent', label: 'Accent' },
+  { id: 'status', label: 'Status' },
+  { id: 'shadow', label: 'Depth' },
+  { id: 'motion', label: 'Motion' },
+]
 
 export function TokenGallery(props: TokenGalleryProps) {
-  const [resolved, setResolved] = createSignal<Record<string, string>>({});
-  const [showBadges, setShowBadges] = createSignal(false);
+  const [resolved, setResolved] = createSignal<Record<string, string>>({})
+  const [showBadges, setShowBadges] = createSignal(false)
 
   const readRuntimeTokens = () => {
-    const styles = getComputedStyle(document.documentElement);
-    const next: Record<string, string> = {};
+    const styles = getComputedStyle(document.documentElement)
+    const next: Record<string, string> = {}
     for (const token of DESIGN_TOKENS) {
-      next[token.cssVar] = styles.getPropertyValue(token.cssVar).trim() || "—";
+      next[token.cssVar] = styles.getPropertyValue(token.cssVar).trim() || '—'
     }
-    setResolved(next);
-  };
+    setResolved(next)
+  }
 
   createEffect(
     () => props.mode,
     () => {
-      queueMicrotask(readRuntimeTokens);
+      queueMicrotask(readRuntimeTokens)
     },
-  );
+  )
 
   return (
     <div
       class={css({
-        minH: "screen",
-        bg: "bg.canvas",
-        color: "fg.default",
-        p: "6",
-        display: "flex",
-        flexDirection: "column",
-        gap: "6",
+        minH: 'screen',
+        bg: 'bg.canvas',
+        color: 'fg.default',
+        p: '6',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '6',
       })}
     >
       <header
         class={css({
-          maxW: "contentMax",
-          w: "full",
-          mx: "auto",
-          pb: "4",
-          borderBottom: "hairline",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: "4",
+          maxW: 'contentMax',
+          w: 'full',
+          mx: 'auto',
+          pb: '4',
+          borderBottom: 'hairline',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '4',
         })}
       >
-        <div class={css({ display: "flex", flexDirection: "column", gap: "1" })}>
-          <div class={css({ display: "flex", alignItems: "center", gap: "2" })}>
-            <FolioMark size={18} class={css({ color: "fg.default", flexShrink: 0 })} />
-            <h1 class={css({ textStyle: "title", color: "fg.default" })}>Folio Design System</h1>
+        <div class={css({ display: 'flex', flexDirection: 'column', gap: '1' })}>
+          <div class={css({ display: 'flex', alignItems: 'center', gap: '2' })}>
+            <FolioMark size={18} class={css({ color: 'fg.default', flexShrink: 0 })} />
+            <h1 class={css({ textStyle: 'title', color: 'fg.default' })}>Folio Design System</h1>
           </div>
-          <p class={css({ textStyle: "meta", color: "fg.secondary" })}>
+          <p class={css({ textStyle: 'meta', color: 'fg.secondary' })}>
             Runtime Panda CSS semantic tokens and component recipes (strictTokens: true)
           </p>
         </div>
 
-        <div class={css({ display: "flex", alignItems: "center", gap: "2" })}>
+        <div class={css({ display: 'flex', alignItems: 'center', gap: '2' })}>
           {props.onBack && (
             <Button variant="ghost" size="sm" onClick={props.onBack}>
               Back
             </Button>
           )}
           <Button variant="secondary" size="sm" onClick={props.onToggleMode}>
-            Appearance: {props.mode === "dark" ? "Darkroom" : "Paper Light"}
+            Appearance: {props.mode === 'dark' ? 'Darkroom' : 'Paper Light'}
           </Button>
           <Button variant="primary" size="sm">
             Export (12)
@@ -93,52 +93,52 @@ export function TokenGallery(props: TokenGalleryProps) {
 
       <main
         class={css({
-          maxW: "contentMax",
-          w: "full",
-          mx: "auto",
-          display: "flex",
-          flexDirection: "column",
-          gap: "6",
+          maxW: 'contentMax',
+          w: 'full',
+          mx: 'auto',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '6',
         })}
       >
-        <section class={css({ display: "flex", flexDirection: "column", gap: "3" })}>
-          <h2 class={css({ textStyle: "control", color: "fg.default" })}>Core Component Recipes</h2>
+        <section class={css({ display: 'flex', flexDirection: 'column', gap: '3' })}>
+          <h2 class={css({ textStyle: 'control', color: 'fg.default' })}>Core Component Recipes</h2>
           <div
             class={css({
-              display: "grid",
-              gridTemplateColumns: "1fr 1fr",
-              gap: "4",
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: '4',
             })}
           >
             <div
               class={css({
-                bg: "bg.surface",
-                border: "hairline",
-                borderRadius: "panel",
-                p: "4",
-                display: "flex",
-                flexDirection: "column",
-                gap: "3",
+                bg: 'bg.surface',
+                border: 'hairline',
+                borderRadius: 'panel',
+                p: '4',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '3',
               })}
             >
-              <span class={css({ textStyle: "meta", color: "fg.muted" })}>
+              <span class={css({ textStyle: 'meta', color: 'fg.muted' })}>
                 Buttons and Filter Chips (120ms press, 1px active outline)
               </span>
-              <div class={css({ display: "flex", flexWrap: "wrap", gap: "2" })}>
+              <div class={css({ display: 'flex', flexWrap: 'wrap', gap: '2' })}>
                 <Button variant="primary">Export Selected</Button>
                 <Button variant="secondary">Rescan Root</Button>
                 <Button
                   variant="ghost"
-                  aria-pressed={showBadges() ? "true" : "false"}
+                  aria-pressed={showBadges() ? 'true' : 'false'}
                   onClick={() => setShowBadges((v) => !v)}
                 >
-                  {showBadges() ? "Badges On (J)" : "Pure Canvas (J)"}
+                  {showBadges() ? 'Badges On (J)' : 'Pure Canvas (J)'}
                 </Button>
                 <Button variant="danger" size="sm">
                   Remove Root
                 </Button>
               </div>
-              <div class={css({ display: "flex", flexWrap: "wrap", gap: "1.5" })}>
+              <div class={css({ display: 'flex', flexWrap: 'wrap', gap: '1.5' })}>
                 <Button unstyled class={filterChip()} aria-pressed="true">
                   Pick
                 </Button>
@@ -153,35 +153,35 @@ export function TokenGallery(props: TokenGalleryProps) {
 
             <div
               class={css({
-                bg: "bg.surface",
-                border: "hairline",
-                borderRadius: "panel",
-                p: "4",
-                display: "flex",
-                flexDirection: "column",
-                gap: "1",
+                bg: 'bg.surface',
+                border: 'hairline',
+                borderRadius: 'panel',
+                p: '4',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '1',
               })}
             >
-              <span class={css({ textStyle: "meta", color: "fg.muted", pb: "1" })}>
+              <span class={css({ textStyle: 'meta', color: 'fg.muted', pb: '1' })}>
                 Sidebar 30px Nav Rows (tabular counts and root status pills)
               </span>
               <div class={navRow()} data-active="true">
                 <span>All Photos</span>
-                <span class={css({ textStyle: "mono", color: "fg.muted" })}>1,284</span>
+                <span class={css({ textStyle: 'mono', color: 'fg.muted' })}>1,284</span>
               </div>
               <div class={navRow()}>
                 <span>Kyoto Winter Walk</span>
-                <Badge tone="accent" pad="md" class={css({ py: "0.5" })}>
+                <Badge tone="accent" pad="md" class={css({ py: '0.5' })}>
                   B 42
                 </Badge>
               </div>
-              <div class={navRow({ tone: "missing" })}>
+              <div class={navRow({ tone: 'missing' })}>
                 <span>Samsung_T7/Finals</span>
-                <Badge tone="warn" pad="md" class={css({ py: "0.5" })}>
+                <Badge tone="warn" pad="md" class={css({ py: '0.5' })}>
                   Missing 2
                 </Badge>
               </div>
-              <div class={navRow({ tone: "offline" })}>
+              <div class={navRow({ tone: 'offline' })}>
                 <span>Backup_2025</span>
                 <Badge>Offline</Badge>
               </div>
@@ -189,77 +189,66 @@ export function TokenGallery(props: TokenGalleryProps) {
           </div>
         </section>
 
-        <section class={css({ display: "flex", flexDirection: "column", gap: "4" })}>
-          <h2 class={css({ textStyle: "control", color: "fg.default" })}>
-            Runtime Semantic Tokens ({props.mode})
-          </h2>
-          <div class={css({ display: "flex", flexDirection: "column", gap: "4" })}>
+        <section class={css({ display: 'flex', flexDirection: 'column', gap: '4' })}>
+          <h2 class={css({ textStyle: 'control', color: 'fg.default' })}>Runtime Semantic Tokens ({props.mode})</h2>
+          <div class={css({ display: 'flex', flexDirection: 'column', gap: '4' })}>
             <For each={GROUPS}>
               {(group) => {
-                const items = DESIGN_TOKENS.filter((t) => t.group === group.id);
+                const items = DESIGN_TOKENS.filter((t) => t.group === group.id)
                 return (
                   <div
                     class={css({
-                      bg: "bg.surface",
-                      border: "hairline",
-                      borderRadius: "panel",
-                      p: "4",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "2",
+                      bg: 'bg.surface',
+                      border: 'hairline',
+                      borderRadius: 'panel',
+                      p: '4',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '2',
                     })}
                   >
-                    <h3 class={css({ textStyle: "meta", color: "fg.muted" })}>{group.label}</h3>
+                    <h3 class={css({ textStyle: 'meta', color: 'fg.muted' })}>{group.label}</h3>
                     <For each={items}>
                       {(item) => (
                         <div
                           class={css({
-                            display: "grid",
-                            gridTemplateColumns: "200px 260px 1fr",
-                            alignItems: "center",
-                            gap: "3",
-                            minH: "row",
-                            borderBottom: "hairline",
-                            _last: { borderBottom: "none" },
+                            display: 'grid',
+                            gridTemplateColumns: '200px 260px 1fr',
+                            alignItems: 'center',
+                            gap: '3',
+                            minH: 'row',
+                            borderBottom: 'hairline',
+                            _last: { borderBottom: 'none' },
                           })}
                         >
-                          <span class={css({ textStyle: "mono", color: "fg.default" })}>
-                            {item.key}
-                          </span>
-                          <span
-                            class={css({ display: "inline-flex", alignItems: "center", gap: "2" })}
-                          >
-                            <Show when={item.group !== "motion"}>
+                          <span class={css({ textStyle: 'mono', color: 'fg.default' })}>{item.key}</span>
+                          <span class={css({ display: 'inline-flex', alignItems: 'center', gap: '2' })}>
+                            <Show when={item.group !== 'motion'}>
                               <span
                                 class={css({
-                                  w: "swatch",
-                                  h: "swatch",
-                                  borderRadius: "badge",
-                                  border: "hairline",
+                                  w: 'swatch',
+                                  h: 'swatch',
+                                  borderRadius: 'badge',
+                                  border: 'hairline',
                                   flexShrink: 0,
                                 })}
                                 style={{
                                   background:
-                                    item.group === "shadow"
-                                      ? "var(--colors-bg-float)"
-                                      : `var(${item.cssVar})`,
-                                  "box-shadow":
-                                    item.group === "shadow" ? `var(${item.cssVar})` : "none",
+                                    item.group === 'shadow' ? 'var(--colors-bg-float)' : `var(${item.cssVar})`,
+                                  'box-shadow': item.group === 'shadow' ? `var(${item.cssVar})` : 'none',
                                 }}
                               />
                             </Show>
-                            <span class={css({ textStyle: "mono", color: "fg.secondary" })}>
-                              {resolved()[item.cssVar] ?? "—"}
+                            <span class={css({ textStyle: 'mono', color: 'fg.secondary' })}>
+                              {resolved()[item.cssVar] ?? '—'}
                             </span>
                           </span>
-                          <span class={css({ textStyle: "meta", color: "fg.secondary" })}>
-                            {item.use}
-                          </span>
+                          <span class={css({ textStyle: 'meta', color: 'fg.secondary' })}>{item.use}</span>
                         </div>
                       )}
                     </For>
                   </div>
-                );
+                )
               }}
             </For>
           </div>
@@ -267,35 +256,35 @@ export function TokenGallery(props: TokenGalleryProps) {
 
         <section
           class={css({
-            bg: "bg.surface",
-            border: "hairline",
-            borderRadius: "panel",
-            p: "4",
-            display: "flex",
-            flexDirection: "column",
-            gap: "2",
+            bg: 'bg.surface',
+            border: 'hairline',
+            borderRadius: 'panel',
+            p: '4',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '2',
           })}
         >
-          <h2 class={css({ textStyle: "control", color: "fg.default" })}>Layout Dimensions</h2>
+          <h2 class={css({ textStyle: 'control', color: 'fg.default' })}>Layout Dimensions</h2>
           <For each={LAYOUT_SIZES}>
             {(entry) => (
               <div
                 class={css({
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  minH: "row",
-                  borderBottom: "hairline",
-                  _last: { borderBottom: "none" },
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  minH: 'row',
+                  borderBottom: 'hairline',
+                  _last: { borderBottom: 'none' },
                 })}
               >
-                <span class={css({ textStyle: "mono", color: "fg.default" })}>{entry.key}</span>
-                <span class={css({ textStyle: "meta", color: "fg.secondary" })}>{entry.use}</span>
+                <span class={css({ textStyle: 'mono', color: 'fg.default' })}>{entry.key}</span>
+                <span class={css({ textStyle: 'meta', color: 'fg.secondary' })}>{entry.use}</span>
               </div>
             )}
           </For>
         </section>
       </main>
     </div>
-  );
+  )
 }

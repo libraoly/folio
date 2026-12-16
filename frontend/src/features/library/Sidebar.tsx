@@ -1,58 +1,57 @@
-import { Images, PanelLeft } from "@lucide/solid";
-import { createSignal, Show } from "solid-js";
-import { css } from "styled-system/css";
-import { drawer, navRow } from "styled-system/recipes";
-import { useLibraryStore, useWorkspaceStore, type RootDTO } from "@/stores";
-import { Badge, Button, FolioMark } from "@/ui";
-import { FolderList } from "./FolderList";
-import { LibrarySwitcher } from "./LibrarySwitcher";
-import { RemoveRootDialog } from "./RemoveRootDialog";
+import { Images, PanelLeft } from '@lucide/solid'
+import { createSignal, Show } from 'solid-js'
+import { css } from 'styled-system/css'
+import { drawer, navRow } from 'styled-system/recipes'
+import { useLibraryStore, useWorkspaceStore, type RootDTO } from '@/stores'
+import { Badge, Button, FolioMark } from '@/ui'
+import { FolderList } from './FolderList'
+import { LibrarySwitcher } from './LibrarySwitcher'
+import { RemoveRootDialog } from './RemoveRootDialog'
 
 export function Sidebar() {
-  const library = useLibraryStore();
-  const workspace = useWorkspaceStore();
-  const [confirmRoot, setConfirmRoot] = createSignal<RootDTO | null>(null);
-  const drawerStyles = drawer();
+  const library = useLibraryStore()
+  const workspace = useWorkspaceStore()
+  const [confirmRoot, setConfirmRoot] = createSignal<RootDTO | null>(null)
+  const drawerStyles = drawer()
 
-  const isVisible = () =>
-    workspace.isCompact() ? workspace.drawerOpen() : !workspace.sidebarCollapsed();
+  const isVisible = () => (workspace.isCompact() ? workspace.drawerOpen() : !workspace.sidebarCollapsed())
 
   return (
     <>
       <Show when={workspace.isCompact()}>
         <div
-          aria-hidden={!workspace.drawerOpen() ? "true" : undefined}
-          data-open={workspace.drawerOpen() ? "true" : "false"}
+          aria-hidden={!workspace.drawerOpen() ? 'true' : undefined}
+          data-open={workspace.drawerOpen() ? 'true' : 'false'}
           onClick={() => workspace.closeDrawer()}
           class={drawerStyles.backdrop}
         />
       </Show>
 
       <div
-        data-open={isVisible() ? "true" : "false"}
-        data-compact={workspace.isCompact() ? "true" : "false"}
+        data-open={isVisible() ? 'true' : 'false'}
+        data-compact={workspace.isCompact() ? 'true' : 'false'}
         class={drawerStyles.shell}
       >
         <aside
           aria-label="Library Navigation"
-          aria-hidden={!isVisible() ? "true" : undefined}
+          aria-hidden={!isVisible() ? 'true' : undefined}
           inert={!isVisible()}
-          data-open={isVisible() ? "true" : "false"}
-          data-window-focused={workspace.windowFocused() ? "true" : "false"}
-          data-compact={workspace.isCompact() ? "true" : "false"}
+          data-open={isVisible() ? 'true' : 'false'}
+          data-window-focused={workspace.windowFocused() ? 'true' : 'false'}
+          data-compact={workspace.isCompact() ? 'true' : 'false'}
           class={drawerStyles.panel}
         >
           <div
             data-sidebar-header="true"
-            style={{ "--wails-draggable": "drag" }}
+            style={{ '--wails-draggable': 'drag' }}
             class={css({
-              h: "topbar",
+              h: 'topbar',
               flexShrink: 0,
-              px: "3",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "2",
+              px: '3',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '2',
             })}
           >
             <Show
@@ -60,14 +59,14 @@ export function Sidebar() {
               fallback={
                 <span
                   class={css({
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "1.5",
-                    pl: "1",
-                    textStyle: "control",
-                    fontWeight: "semibold",
-                    letterSpacing: "title",
-                    color: "fg.default",
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '1.5',
+                    pl: '1',
+                    textStyle: 'control',
+                    fontWeight: 'semibold',
+                    letterSpacing: 'title',
+                    color: 'fg.default',
                   })}
                 >
                   <FolioMark size={14} />
@@ -77,19 +76,17 @@ export function Sidebar() {
             >
               <div
                 data-traffic-lights-spacer="true"
-                class={css({ w: "trafficLights", h: "controlSm", flexShrink: 0 })}
+                class={css({ w: 'trafficLights', h: 'controlSm', flexShrink: 0 })}
               />
             </Show>
 
             <Button
               variant="ghost"
               size="iconSm"
-              style={{ "--wails-draggable": "no-drag" }}
+              style={{ '--wails-draggable': 'no-drag' }}
               aria-label="Toggle sidebar"
               title="Toggle sidebar (⌘\)"
-              onClick={() =>
-                workspace.isCompact() ? workspace.closeDrawer() : workspace.toggleSidebarCollapse()
-              }
+              onClick={() => (workspace.isCompact() ? workspace.closeDrawer() : workspace.toggleSidebarCollapse())}
             >
               <PanelLeft size={15} />
             </Button>
@@ -97,33 +94,33 @@ export function Sidebar() {
 
           <div
             class={css({
-              flex: "1",
-              minH: "0",
-              overflowY: "auto",
-              px: "3",
-              pt: "2",
-              pb: "3",
-              display: "flex",
-              flexDirection: "column",
-              gap: "4",
+              flex: '1',
+              minH: '0',
+              overflowY: 'auto',
+              px: '3',
+              pt: '2',
+              pb: '3',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '4',
             })}
           >
-            <section class={css({ display: "flex", flexDirection: "column", gap: "1" })}>
+            <section class={css({ display: 'flex', flexDirection: 'column', gap: '1' })}>
               <div
                 class={css({
-                  h: "swatch",
-                  pl: "2",
-                  pr: "0",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
+                  h: 'swatch',
+                  pl: '2',
+                  pr: '0',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
                 })}
               >
                 <span
                   class={css({
-                    textStyle: "meta",
-                    fontWeight: "medium",
-                    color: "fg.muted",
+                    textStyle: 'meta',
+                    fontWeight: 'medium',
+                    color: 'fg.muted',
                   })}
                 >
                   Catalog
@@ -133,22 +130,20 @@ export function Sidebar() {
               <Button
                 unstyled
                 class={navRow()}
-                data-active={library.selectedRootId() === 0 ? "true" : "false"}
-                aria-current={library.selectedRootId() === 0 ? "page" : undefined}
+                data-active={library.selectedRootId() === 0 ? 'true' : 'false'}
+                aria-current={library.selectedRootId() === 0 ? 'page' : undefined}
                 onClick={() => {
-                  library.selectRoot(0);
-                  workspace.closeDrawer();
+                  library.selectRoot(0)
+                  workspace.closeDrawer()
                 }}
               >
-                <span
-                  class={css({ display: "inline-flex", alignItems: "center", gap: "2", minW: "0" })}
-                >
+                <span class={css({ display: 'inline-flex', alignItems: 'center', gap: '2', minW: '0' })}>
                   <Images size={15} class={css({ flexShrink: 0 })} />
                   <span
                     class={css({
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
                     })}
                   >
                     All Photos
@@ -156,9 +151,9 @@ export function Sidebar() {
                 </span>
                 <span
                   class={css({
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "1.5",
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '1.5',
                     flexShrink: 0,
                   })}
                 >
@@ -169,8 +164,8 @@ export function Sidebar() {
                   </Show>
                   <span
                     class={css({
-                      textStyle: "mono",
-                      color: "fg.muted",
+                      textStyle: 'mono',
+                      color: 'fg.muted',
                     })}
                   >
                     {library.totalOnline()}
@@ -188,5 +183,5 @@ export function Sidebar() {
 
       <RemoveRootDialog root={confirmRoot()} onClose={() => setConfirmRoot(null)} />
     </>
-  );
+  )
 }

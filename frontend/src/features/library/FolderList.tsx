@@ -1,18 +1,9 @@
-import {
-  Ellipsis,
-  Folder,
-  FolderPlus,
-  HardDrive,
-  Images,
-  LoaderCircle,
-  RefreshCw,
-  Trash2,
-} from "@lucide/solid";
-import { createSignal, For, Show } from "solid-js";
-import { css, cx } from "styled-system/css";
-import { navRow } from "styled-system/recipes";
-import { middleTruncate } from "@/lib/text";
-import { useLibraryStore, useWorkspaceStore, type RootDTO } from "@/stores";
+import { Ellipsis, Folder, FolderPlus, HardDrive, Images, LoaderCircle, RefreshCw, Trash2 } from '@lucide/solid'
+import { createSignal, For, Show } from 'solid-js'
+import { css, cx } from 'styled-system/css'
+import { navRow } from 'styled-system/recipes'
+import { middleTruncate } from '@/lib/text'
+import { useLibraryStore, useWorkspaceStore, type RootDTO } from '@/stores'
 import {
   Badge,
   Button,
@@ -24,15 +15,15 @@ import {
   DropdownMenuTrigger,
   MenuItem,
   MenuSeparator,
-} from "@/ui";
+} from '@/ui'
 
 export interface FolderListProps {
-  onRequestRemove: (root: RootDTO) => void;
+  onRequestRemove: (root: RootDTO) => void
 }
 
 export function FolderList(props: FolderListProps) {
-  const library = useLibraryStore();
-  const workspace = useWorkspaceStore();
+  const library = useLibraryStore()
+  const workspace = useWorkspaceStore()
 
   const renderRootMenuItems = (root: () => RootDTO) => (
     <>
@@ -41,7 +32,7 @@ export function FolderList(props: FolderListProps) {
         Rescan Folder
       </MenuItem>
       <MenuItem
-        disabled={root().status === "offline" || root().scanning || root().prewarming}
+        disabled={root().status === 'offline' || root().scanning || root().prewarming}
         onSelect={() => library.prewarmRoot(root().id)}
       >
         <Images size={14} />
@@ -57,26 +48,26 @@ export function FolderList(props: FolderListProps) {
         Remove Folder…
       </MenuItem>
     </>
-  );
+  )
 
   return (
-    <section class={css({ display: "flex", flexDirection: "column", gap: "1", minW: "0" })}>
+    <section class={css({ display: 'flex', flexDirection: 'column', gap: '1', minW: '0' })}>
       <div
         class={css({
-          h: "swatch",
-          pl: "2",
-          pr: "0",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: "2",
+          h: 'swatch',
+          pl: '2',
+          pr: '0',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '2',
         })}
       >
         <span
           class={css({
-            textStyle: "meta",
-            fontWeight: "medium",
-            color: "fg.muted",
+            textStyle: 'meta',
+            fontWeight: 'medium',
+            color: 'fg.muted',
           })}
         >
           Folders
@@ -85,8 +76,8 @@ export function FolderList(props: FolderListProps) {
           variant="ghost"
           size="iconXs"
           aria-label="Add photo folder"
-          aria-busy={library.addingRoot() ? "true" : undefined}
-          title={library.addingRoot() ? "Opening folder picker…" : "Add photo folder"}
+          aria-busy={library.addingRoot() ? 'true' : undefined}
+          title={library.addingRoot() ? 'Opening folder picker…' : 'Add photo folder'}
           disabled={!library.wailsConnected() || library.busy() || library.addingRoot()}
           onClick={() => library.addRoot()}
         >
@@ -96,8 +87,8 @@ export function FolderList(props: FolderListProps) {
               aria-hidden="true"
               data-add-folder-spinner="true"
               class={css({
-                animation: "spin",
-                _motionReduce: { animation: "none" },
+                animation: 'spin',
+                _motionReduce: { animation: 'none' },
               })}
             />
           </Show>
@@ -106,72 +97,62 @@ export function FolderList(props: FolderListProps) {
 
       <Show
         when={library.activeRoots().length > 0}
-        fallback={
-          <p class={css({ px: "2", py: "1", textStyle: "meta", color: "fg.muted" })}>
-            No folders linked yet.
-          </p>
-        }
+        fallback={<p class={css({ px: '2', py: '1', textStyle: 'meta', color: 'fg.muted' })}>No folders linked yet.</p>}
       >
-        <div class={css({ display: "flex", flexDirection: "column", gap: "0.5", minW: "0" })}>
+        <div class={css({ display: 'flex', flexDirection: 'column', gap: '0.5', minW: '0' })}>
           <For each={library.activeRoots()} keyed={(root) => root.id}>
             {(root) => {
-              const [menuOpen, setMenuOpen] = createSignal(false);
-              const isOffline = () => root().status === "offline";
-              const isActive = () => library.selectedRootId() === root().id;
+              const [menuOpen, setMenuOpen] = createSignal(false)
+              const isOffline = () => root().status === 'offline'
+              const isActive = () => library.selectedRootId() === root().id
               return (
                 <ContextMenu>
                   <ContextMenuTrigger
                     data-folder-row="true"
-                    data-active={isActive() ? "true" : "false"}
-                    data-menu-open={menuOpen() ? "true" : "false"}
-                    class={cx(
-                      navRow({ tone: isOffline() ? "offline" : "default" }),
-                      css({ gap: "1.5" }),
-                    )}
+                    data-active={isActive() ? 'true' : 'false'}
+                    data-menu-open={menuOpen() ? 'true' : 'false'}
+                    class={cx(navRow({ tone: isOffline() ? 'offline' : 'default' }), css({ gap: '1.5' }))}
                   >
                     <Button
                       unstyled
-                      data-active={isActive() ? "true" : "false"}
-                      aria-current={isActive() ? "page" : undefined}
-                      data-offline={isOffline() ? "true" : "false"}
+                      data-active={isActive() ? 'true' : 'false'}
+                      aria-current={isActive() ? 'page' : undefined}
+                      data-offline={isOffline() ? 'true' : 'false'}
                       title={root().absPath}
                       onClick={() => {
-                        library.selectRoot(root().id);
-                        workspace.closeDrawer();
+                        library.selectRoot(root().id)
+                        workspace.closeDrawer()
                       }}
                       class={css({
-                        flex: "1",
-                        minW: "0",
-                        h: "full",
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "2",
-                        bg: "transparent",
-                        border: "none",
-                        p: "0",
-                        cursor: "pointer",
-                        fontFamily: "inherit",
-                        fontSize: "inherit",
-                        lineHeight: "inherit",
-                        fontWeight: "inherit",
-                        color: "inherit",
-                        textAlign: "left",
-                        borderRadius: "control",
+                        flex: '1',
+                        minW: '0',
+                        h: 'full',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '2',
+                        bg: 'transparent',
+                        border: 'none',
+                        p: '0',
+                        cursor: 'pointer',
+                        fontFamily: 'inherit',
+                        fontSize: 'inherit',
+                        lineHeight: 'inherit',
+                        fontWeight: 'inherit',
+                        color: 'inherit',
+                        textAlign: 'left',
+                        borderRadius: 'control',
                         _focusVisible: {
-                          outlineStyle: "solid",
-                          outlineWidth: "selection",
-                          outlineColor: "accent.default",
-                          outlineOffset: "0.5",
+                          outlineStyle: 'solid',
+                          outlineWidth: 'selection',
+                          outlineColor: 'accent.default',
+                          outlineOffset: '0.5',
                         },
                       })}
                     >
                       <Show
                         when={!isOffline() && root().scanning}
                         fallback={
-                          <Show
-                            when={isOffline()}
-                            fallback={<Folder size={15} class={css({ flexShrink: 0 })} />}
-                          >
+                          <Show when={isOffline()} fallback={<Folder size={15} class={css({ flexShrink: 0 })} />}>
                             <HardDrive size={15} class={css({ flexShrink: 0 })} />
                           </Show>
                         }
@@ -181,17 +162,17 @@ export function FolderList(props: FolderListProps) {
                           aria-label={`Scanning ${root().label}`}
                           class={css({
                             flexShrink: 0,
-                            animation: "spin",
-                            _motionReduce: { animation: "none" },
+                            animation: 'spin',
+                            _motionReduce: { animation: 'none' },
                           })}
                         />
                       </Show>
                       <span
                         class={css({
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                          minW: "0",
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                          minW: '0',
                         })}
                       >
                         {middleTruncate(root().label || root().absPath, 18)}
@@ -200,9 +181,9 @@ export function FolderList(props: FolderListProps) {
 
                     <div
                       class={css({
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "1",
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '1',
                         flexShrink: 0,
                       })}
                     >
@@ -210,32 +191,29 @@ export function FolderList(props: FolderListProps) {
                         <Badge>Offline</Badge>
                       </Show>
                       <Show when={root().missingCount > 0}>
-                        <Badge
-                          tone="warn"
-                          title={`${root().missingCount} missing photos in this folder`}
-                        >
+                        <Badge tone="warn" title={`${root().missingCount} missing photos in this folder`}>
                           {root().missingCount}
                         </Badge>
                       </Show>
 
                       <div
                         class={css({
-                          position: "relative",
-                          minW: "swatch",
-                          h: "swatch",
-                          display: "inline-flex",
-                          alignItems: "center",
-                          justifyContent: "flex-end",
+                          position: 'relative',
+                          minW: 'swatch',
+                          h: 'swatch',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'flex-end',
                           flexShrink: 0,
                         })}
                       >
                         <span
                           class={css({
-                            textStyle: "mono",
-                            color: "fg.muted",
+                            textStyle: 'mono',
+                            color: 'fg.muted',
                             opacity: 1,
-                            transitionProperty: "opacity",
-                            transitionDuration: "instant",
+                            transitionProperty: 'opacity',
+                            transitionDuration: 'instant',
                             "[data-folder-row='true'][data-menu-open='true'] &": {
                               opacity: 0,
                             },
@@ -254,27 +232,27 @@ export function FolderList(props: FolderListProps) {
 
                         <span
                           class={css({
-                            position: "absolute",
-                            inset: "0",
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "flex-end",
+                            position: 'absolute',
+                            inset: '0',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'flex-end',
                             opacity: 0,
-                            pointerEvents: "none",
-                            transitionProperty: "opacity",
-                            transitionDuration: "instant",
+                            pointerEvents: 'none',
+                            transitionProperty: 'opacity',
+                            transitionDuration: 'instant',
                             "[data-folder-row='true'][data-menu-open='true'] &": {
                               opacity: 1,
-                              pointerEvents: "auto",
+                              pointerEvents: 'auto',
                             },
                             "[data-folder-row='true']:focus-within &": {
                               opacity: 1,
-                              pointerEvents: "auto",
+                              pointerEvents: 'auto',
                             },
                             _canHover: {
                               "[data-folder-row='true']:hover &": {
                                 opacity: 1,
-                                pointerEvents: "auto",
+                                pointerEvents: 'auto',
                               },
                             },
                           })}
@@ -297,11 +275,11 @@ export function FolderList(props: FolderListProps) {
 
                   <ContextMenuContent>{renderRootMenuItems(root)}</ContextMenuContent>
                 </ContextMenu>
-              );
+              )
             }}
           </For>
         </div>
       </Show>
     </section>
-  );
+  )
 }

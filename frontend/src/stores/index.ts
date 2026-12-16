@@ -11,7 +11,7 @@ export type {
   ScanSummaryDTO,
   ThumbhashBatchDTO,
   ThumbhashUpdateDTO,
-} from "@/platform/bindings";
+} from '@/platform/bindings'
 export {
   createLibraryStore,
   EMPTY_APP_STATE,
@@ -20,10 +20,5 @@ export {
   type LibraryStore,
   type LibraryStoreApi,
   type LibraryStoreDeps,
-} from "./library.store";
-export {
-  createWorkspaceStore,
-  useWorkspaceStore,
-  WorkspaceContext,
-  type WorkspaceStore,
-} from "./workspace.store";
+} from './library.store'
+export { createWorkspaceStore, useWorkspaceStore, WorkspaceContext, type WorkspaceStore } from './workspace.store'

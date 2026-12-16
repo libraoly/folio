@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render } from "@solidjs/testing-library";
-import { createSignal, flush, type Accessor } from "solid-js";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import type { AppearanceMode } from "@/lib/theme";
+import { cleanup, fireEvent, render } from '@solidjs/testing-library'
+import { createSignal, flush, type Accessor } from 'solid-js'
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
+import type { AppearanceMode } from '@/lib/theme'
 import {
   EMPTY_APP_STATE,
   LibraryContext,
@@ -10,30 +10,30 @@ import {
   type PrewarmProgressDTO,
   type ScanProgressDTO,
   type WorkspaceStore,
-} from "@/stores";
-import { TopBar } from "./TopBar";
+} from '@/stores'
+import { TopBar } from './TopBar'
 
 interface TopBarTestOverrides {
-  viewTitle?: string;
-  photoCount?: number;
-  scanning?: Accessor<boolean>;
-  scanProgress?: ScanProgressDTO;
-  prewarm?: Accessor<PrewarmProgressDTO>;
-  hasRoots?: boolean;
-  wailsConnected?: boolean;
-  mode?: AppearanceMode;
-  scrolled?: boolean;
-  showSidebarToggle?: boolean;
-  showTrafficLightInset?: boolean;
-  windowFocused?: boolean;
-  onToggleSidebar?: () => void;
-  onRescanAll?: () => void;
-  onCancelPrewarm?: () => void;
-  onToggleMode?: () => void;
+  viewTitle?: string
+  photoCount?: number
+  scanning?: Accessor<boolean>
+  scanProgress?: ScanProgressDTO
+  prewarm?: Accessor<PrewarmProgressDTO>
+  hasRoots?: boolean
+  wailsConnected?: boolean
+  mode?: AppearanceMode
+  scrolled?: boolean
+  showSidebarToggle?: boolean
+  showTrafficLightInset?: boolean
+  windowFocused?: boolean
+  onToggleSidebar?: () => void
+  onRescanAll?: () => void
+  onCancelPrewarm?: () => void
+  onToggleMode?: () => void
 }
 
 function renderTopBar(overrides: TopBarTestOverrides = {}) {
-  const photoCount = overrides.photoCount ?? 4;
+  const photoCount = overrides.photoCount ?? 4
   const fakeAssets = Array.from({ length: photoCount }, (_, idx) => ({
     id: idx + 1,
     uuid: `asset-${idx + 1}`,
@@ -41,16 +41,16 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     rootId: 1,
     relPath: `img_${idx + 1}.jpg`,
     filename: `img_${idx + 1}.jpg`,
-    status: "online",
-    format: "jpeg",
+    status: 'online',
+    format: 'jpeg',
     width: 120,
     height: 80,
-    thumbhash: "",
+    thumbhash: '',
     rating: 0,
-    pickStatus: "none",
+    pickStatus: 'none',
     capturedAt: 100,
     thumbUrl: `/thumbs/lib/asset-${idx + 1}/1/grid`,
-  }));
+  }))
 
   const libraryStore: LibraryStore = {
     wailsConnected: () => overrides.wailsConnected ?? true,
@@ -65,8 +65,8 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     addingRoot: () => false,
     errorNotice: () => null,
     activeLibrary: () => EMPTY_APP_STATE.activeLibrary,
-    activeLibraryUUID: () => "",
-    viewKey: () => ":0",
+    activeLibraryUUID: () => '',
+    viewKey: () => ':0',
     isScanning: overrides.scanning ?? (() => false),
     totalOnline: () => photoCount,
     totalMissing: () => 0,
@@ -74,7 +74,7 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     hasRoots: () => overrides.hasRoots ?? true,
     registeredLibraries: () => [],
     activeWarnings: () => [],
-    currentViewTitle: () => overrides.viewTitle ?? "Wallpaper",
+    currentViewTitle: () => overrides.viewTitle ?? 'Wallpaper',
     currentViewScanning: overrides.scanning ?? (() => false),
     start: () => () => {},
     refreshData: async () => {},
@@ -91,10 +91,10 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     purgeCache: vi.fn(),
     dismissWarnings: vi.fn(),
     dismissError: vi.fn(),
-  };
+  }
 
   const workspaceStore: WorkspaceStore = {
-    mode: () => overrides.mode ?? "dark",
+    mode: () => overrides.mode ?? 'dark',
     toggleMode: overrides.onToggleMode ?? vi.fn(),
     showGallery: () => false,
     setShowGallery: vi.fn(),
@@ -127,7 +127,7 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     topChromeHeight: () => 44,
     setTopChromeHeight: vi.fn(),
     start: () => () => {},
-  };
+  }
 
   return render(() => (
     <WorkspaceContext value={workspaceStore}>
@@ -135,219 +135,213 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
         <TopBar />
       </LibraryContext>
     </WorkspaceContext>
-  ));
+  ))
 }
 
 afterEach(() => {
-  vi.useRealTimers();
-  cleanup();
-});
+  vi.useRealTimers()
+  cleanup()
+})
 
-describe("TopBar minimal browse chrome", () => {
-  it("omits Badges (J), Add Folder, and Token Gallery buttons while keeping core controls", () => {
-    const view = renderTopBar();
+describe('TopBar minimal browse chrome', () => {
+  it('omits Badges (J), Add Folder, and Token Gallery buttons while keeping core controls', () => {
+    const view = renderTopBar()
 
-    expect(view.queryByText("Badges (J)")).toBeNull();
-    expect(view.queryByText("Add Folder")).toBeNull();
-    expect(view.queryByText("Rescan")).toBeNull();
-    expect(view.queryByLabelText("Open Design System Gallery")).toBeNull();
-    expect(view.queryByLabelText("Grid thumbnail size")).toBeNull();
-    expect(view.getByText("Wallpaper")).toBeTruthy();
-    expect(view.getByText("4")).toBeTruthy();
-    expect(view.getByLabelText("Rescan folders")).toBeTruthy();
-    expect(view.getByLabelText("Toggle Darkroom / Paper Light theme")).toBeTruthy();
+    expect(view.queryByText('Badges (J)')).toBeNull()
+    expect(view.queryByText('Add Folder')).toBeNull()
+    expect(view.queryByText('Rescan')).toBeNull()
+    expect(view.queryByLabelText('Open Design System Gallery')).toBeNull()
+    expect(view.queryByLabelText('Grid thumbnail size')).toBeNull()
+    expect(view.getByText('Wallpaper')).toBeTruthy()
+    expect(view.getByText('4')).toBeTruthy()
+    expect(view.getByLabelText('Rescan folders')).toBeTruthy()
+    expect(view.getByLabelText('Toggle Darkroom / Paper Light theme')).toBeTruthy()
 
-    const header = view.container.querySelector("header");
-    expect(header?.getAttribute("data-scrolled")).toBe("false");
-    expect(view.container.querySelector("[data-scan-progress-bar='true']")).toBeNull();
-  });
+    const header = view.container.querySelector('header')
+    expect(header?.getAttribute('data-scrolled')).toBe('false')
+    expect(view.container.querySelector("[data-scan-progress-bar='true']")).toBeNull()
+  })
 
-  it("marks header data-scrolled when canvas scrolls and renders bottom scan progress bar while scanning", () => {
+  it('marks header data-scrolled when canvas scrolls and renders bottom scan progress bar while scanning', () => {
     const view = renderTopBar({
       scanning: () => true,
       scanProgress: { active: true, scanned: 10, total: 40 },
-      mode: "light",
+      mode: 'light',
       scrolled: true,
-    });
+    })
 
-    const header = view.container.querySelector("header");
-    expect(header?.getAttribute("data-scrolled")).toBe("true");
-    const progressBar = view.container.querySelector("[data-scan-progress-bar='true']");
-    expect(progressBar).not.toBeNull();
-    const fill = progressBar?.firstElementChild as HTMLElement | null;
-    expect(fill?.style.transform).toBe("scaleX(0.25)");
-  });
+    const header = view.container.querySelector('header')
+    expect(header?.getAttribute('data-scrolled')).toBe('true')
+    const progressBar = view.container.querySelector("[data-scan-progress-bar='true']")
+    expect(progressBar).not.toBeNull()
+    const fill = progressBar?.firstElementChild as HTMLElement | null
+    expect(fill?.style.transform).toBe('scaleX(0.25)')
+  })
 
-  it("renders traffic-light spacer and sidebar toggle only when sidebar is collapsed or compact", () => {
-    const expanded = renderTopBar({ showSidebarToggle: false, showTrafficLightInset: true });
-    expect(expanded.container.querySelector("[data-traffic-lights-spacer='true']")).toBeNull();
-    expect(expanded.queryByLabelText("Toggle sidebar")).toBeNull();
-    cleanup();
+  it('renders traffic-light spacer and sidebar toggle only when sidebar is collapsed or compact', () => {
+    const expanded = renderTopBar({ showSidebarToggle: false, showTrafficLightInset: true })
+    expect(expanded.container.querySelector("[data-traffic-lights-spacer='true']")).toBeNull()
+    expect(expanded.queryByLabelText('Toggle sidebar')).toBeNull()
+    cleanup()
 
-    const collapsedMac = renderTopBar({ showSidebarToggle: true, showTrafficLightInset: true });
-    expect(
-      collapsedMac.container.querySelector("[data-traffic-lights-spacer='true']"),
-    ).not.toBeNull();
-    expect(collapsedMac.getByLabelText("Toggle sidebar")).toBeTruthy();
-    cleanup();
+    const collapsedMac = renderTopBar({ showSidebarToggle: true, showTrafficLightInset: true })
+    expect(collapsedMac.container.querySelector("[data-traffic-lights-spacer='true']")).not.toBeNull()
+    expect(collapsedMac.getByLabelText('Toggle sidebar')).toBeTruthy()
+    cleanup()
 
     const collapsedFullscreen = renderTopBar({
       showSidebarToggle: true,
       showTrafficLightInset: false,
-    });
-    expect(
-      collapsedFullscreen.container.querySelector("[data-traffic-lights-spacer='true']"),
-    ).toBeNull();
-    const sidebarToggle = collapsedFullscreen.getByLabelText("Toggle sidebar");
-    expect(sidebarToggle).toBeTruthy();
-    expect(sidebarToggle.className).toContain("folio-btn");
-    expect(collapsedFullscreen.getByLabelText("Rescan folders").className).toContain("folio-btn");
-    expect(
-      collapsedFullscreen.getByLabelText("Toggle Darkroom / Paper Light theme").className,
-    ).toContain("folio-btn");
-  });
+    })
+    expect(collapsedFullscreen.container.querySelector("[data-traffic-lights-spacer='true']")).toBeNull()
+    const sidebarToggle = collapsedFullscreen.getByLabelText('Toggle sidebar')
+    expect(sidebarToggle).toBeTruthy()
+    expect(sidebarToggle.className).toContain('folio-btn')
+    expect(collapsedFullscreen.getByLabelText('Rescan folders').className).toContain('folio-btn')
+    expect(collapsedFullscreen.getByLabelText('Toggle Darkroom / Paper Light theme').className).toContain('folio-btn')
+  })
 
-  it("keeps Rescan button enabled with aria-busy during active scan and shows scan/prewarm pills", () => {
-    const onRescanAll = vi.fn();
-    const onCancelPrewarm = vi.fn();
+  it('keeps Rescan button enabled with aria-busy during active scan and shows scan/prewarm pills', () => {
+    const onRescanAll = vi.fn()
+    const onCancelPrewarm = vi.fn()
     const view = renderTopBar({
       scanning: () => true,
       scanProgress: { active: true, scanned: 12, total: 50 },
       prewarm: () => ({ active: true, completed: 3, total: 10 }),
       onRescanAll,
       onCancelPrewarm,
-    });
+    })
 
-    expect(view.getByText("Scanning 12/50")).toBeTruthy();
-    expect(view.getByText("Thumbnails 3/10")).toBeTruthy();
-    const cancelPrewarmBtn = view.getByLabelText("Cancel thumbnail generation");
-    expect(cancelPrewarmBtn.className).toContain("folio-btn");
-    fireEvent.click(cancelPrewarmBtn);
-    expect(onCancelPrewarm).toHaveBeenCalledTimes(1);
+    expect(view.getByText('Scanning 12/50')).toBeTruthy()
+    expect(view.getByText('Thumbnails 3/10')).toBeTruthy()
+    const cancelPrewarmBtn = view.getByLabelText('Cancel thumbnail generation')
+    expect(cancelPrewarmBtn.className).toContain('folio-btn')
+    fireEvent.click(cancelPrewarmBtn)
+    expect(onCancelPrewarm).toHaveBeenCalledTimes(1)
 
-    const rescanBtn = view.getByLabelText("Rescan folders");
-    expect(rescanBtn.hasAttribute("disabled")).toBe(false);
-    expect(rescanBtn.getAttribute("aria-busy")).toBe("true");
-    expect(rescanBtn.getAttribute("data-scanning")).toBe("true");
-    fireEvent.click(rescanBtn);
-    expect(onRescanAll).not.toHaveBeenCalled();
+    const rescanBtn = view.getByLabelText('Rescan folders')
+    expect(rescanBtn.hasAttribute('disabled')).toBe(false)
+    expect(rescanBtn.getAttribute('aria-busy')).toBe('true')
+    expect(rescanBtn.getAttribute('data-scanning')).toBe('true')
+    fireEvent.click(rescanBtn)
+    expect(onRescanAll).not.toHaveBeenCalled()
 
-    cleanup();
+    cleanup()
 
-    const onRescanDuringPrewarm = vi.fn();
+    const onRescanDuringPrewarm = vi.fn()
     const prewarmOnly = renderTopBar({
       scanning: () => false,
       prewarm: () => ({ active: true, completed: 3, total: 10 }),
       onRescanAll: onRescanDuringPrewarm,
-    });
-    const rescanPrewarm = prewarmOnly.getByLabelText("Rescan folders");
-    expect(rescanPrewarm.getAttribute("data-scanning")).toBe("false");
-    fireEvent.click(rescanPrewarm);
-    expect(onRescanDuringPrewarm).toHaveBeenCalledTimes(1);
-  });
+    })
+    const rescanPrewarm = prewarmOnly.getByLabelText('Rescan folders')
+    expect(rescanPrewarm.getAttribute('data-scanning')).toBe('false')
+    fireEvent.click(rescanPrewarm)
+    expect(onRescanDuringPrewarm).toHaveBeenCalledTimes(1)
+  })
 
-  it("completes the current Rescan spin turn on animationiteration when scanning ends", () => {
-    const [scanning, setScanning] = createSignal(false);
-    const onRescanAll = vi.fn();
-    const view = renderTopBar({ scanning, onRescanAll });
+  it('completes the current Rescan spin turn on animationiteration when scanning ends', () => {
+    const [scanning, setScanning] = createSignal(false)
+    const onRescanAll = vi.fn()
+    const view = renderTopBar({ scanning, onRescanAll })
 
-    const rescanBtn = view.getByLabelText("Rescan folders");
-    const spinner = rescanBtn.querySelector("[data-rescan-spinner='true']") as HTMLElement;
-    expect(spinner).not.toBeNull();
-    expect(spinner.getAttribute("data-spinning")).toBe("false");
+    const rescanBtn = view.getByLabelText('Rescan folders')
+    const spinner = rescanBtn.querySelector("[data-rescan-spinner='true']") as HTMLElement
+    expect(spinner).not.toBeNull()
+    expect(spinner.getAttribute('data-spinning')).toBe('false')
 
     // Clicking Rescan starts spinning immediately even before scanning turns true.
-    fireEvent.click(rescanBtn);
-    flush();
-    expect(onRescanAll).toHaveBeenCalledTimes(1);
-    expect(spinner.getAttribute("data-spinning")).toBe("true");
+    fireEvent.click(rescanBtn)
+    flush()
+    expect(onRescanAll).toHaveBeenCalledTimes(1)
+    expect(spinner.getAttribute('data-spinning')).toBe('true')
 
     // While scanning is true, animationiteration keeps spinning active.
-    setScanning(true);
-    flush();
-    fireEvent(spinner, new Event("animationiteration"));
-    flush();
-    expect(spinner.getAttribute("data-spinning")).toBe("true");
+    setScanning(true)
+    flush()
+    fireEvent(spinner, new Event('animationiteration'))
+    flush()
+    expect(spinner.getAttribute('data-spinning')).toBe('true')
 
     // Once scanning finishes, spinning stays active until animationiteration completes the turn.
-    setScanning(false);
-    flush();
-    expect(spinner.getAttribute("data-spinning")).toBe("true");
+    setScanning(false)
+    flush()
+    expect(spinner.getAttribute('data-spinning')).toBe('true')
 
-    fireEvent(spinner, new Event("animationiteration"));
-    flush();
-    expect(spinner.getAttribute("data-spinning")).toBe("false");
-  });
+    fireEvent(spinner, new Event('animationiteration'))
+    flush()
+    expect(spinner.getAttribute('data-spinning')).toBe('false')
+  })
 
-  it("delays indeterminate scan chrome by 180ms and suppresses it for shorter scans", () => {
-    vi.useFakeTimers();
+  it('delays indeterminate scan chrome by 180ms and suppresses it for shorter scans', () => {
+    vi.useFakeTimers()
 
-    const [scanning, setScanning] = createSignal(true);
+    const [scanning, setScanning] = createSignal(true)
     const view = renderTopBar({
       scanning,
       scanProgress: { active: true, scanned: 0, total: 0 },
-    });
+    })
 
     // Before 180ms, indeterminate scan pill and progress bar stay hidden.
-    expect(view.queryByText("Scanning…")).toBeNull();
-    expect(view.container.querySelector("[data-scan-progress-bar='true']")).toBeNull();
+    expect(view.queryByText('Scanning…')).toBeNull()
+    expect(view.container.querySelector("[data-scan-progress-bar='true']")).toBeNull()
 
-    vi.advanceTimersByTime(179);
-    flush();
-    expect(view.queryByText("Scanning…")).toBeNull();
-    expect(view.container.querySelector("[data-scan-progress-bar='true']")).toBeNull();
+    vi.advanceTimersByTime(179)
+    flush()
+    expect(view.queryByText('Scanning…')).toBeNull()
+    expect(view.container.querySelector("[data-scan-progress-bar='true']")).toBeNull()
 
     // At 180ms, both appear.
-    vi.advanceTimersByTime(1);
-    flush();
-    expect(view.getByText("Scanning…")).toBeTruthy();
-    expect(view.container.querySelector("[data-scan-progress-bar='true']")).not.toBeNull();
+    vi.advanceTimersByTime(1)
+    flush()
+    expect(view.getByText('Scanning…')).toBeTruthy()
+    expect(view.container.querySelector("[data-scan-progress-bar='true']")).not.toBeNull()
 
     // Ending scanning before 180ms prevents the indeterminate chrome from ever flashing.
-    setScanning(false);
-    flush();
-    expect(view.queryByText("Scanning…")).toBeNull();
-    expect(view.container.querySelector("[data-scan-progress-bar='true']")).toBeNull();
+    setScanning(false)
+    flush()
+    expect(view.queryByText('Scanning…')).toBeNull()
+    expect(view.container.querySelector("[data-scan-progress-bar='true']")).toBeNull()
 
-    setScanning(true);
-    flush();
-    vi.advanceTimersByTime(100);
-    flush();
-    setScanning(false);
-    flush();
-    vi.advanceTimersByTime(100);
-    flush();
-    expect(view.queryByText("Scanning…")).toBeNull();
-    expect(view.container.querySelector("[data-scan-progress-bar='true']")).toBeNull();
-  });
+    setScanning(true)
+    flush()
+    vi.advanceTimersByTime(100)
+    flush()
+    setScanning(false)
+    flush()
+    vi.advanceTimersByTime(100)
+    flush()
+    expect(view.queryByText('Scanning…')).toBeNull()
+    expect(view.container.querySelector("[data-scan-progress-bar='true']")).toBeNull()
+  })
 
-  it("keeps indeterminate 180ms scan delay timer intact across unrelated parent prewarm updates", () => {
-    vi.useFakeTimers();
+  it('keeps indeterminate 180ms scan delay timer intact across unrelated parent prewarm updates', () => {
+    vi.useFakeTimers()
 
     const [prewarm, setPrewarm] = createSignal<PrewarmProgressDTO>({
       active: true,
       completed: 0,
       total: 10,
-    });
+    })
     const view = renderTopBar({
       scanning: () => true,
       scanProgress: { active: true, scanned: 0, total: 0 },
       prewarm,
-    });
+    })
 
-    vi.advanceTimersByTime(100);
-    flush();
-    setPrewarm({ active: true, completed: 1, total: 10 });
-    flush();
-    vi.advanceTimersByTime(50);
-    flush();
-    setPrewarm({ active: true, completed: 2, total: 10 });
-    flush();
-    expect(view.queryByText("Scanning…")).toBeNull();
+    vi.advanceTimersByTime(100)
+    flush()
+    setPrewarm({ active: true, completed: 1, total: 10 })
+    flush()
+    vi.advanceTimersByTime(50)
+    flush()
+    setPrewarm({ active: true, completed: 2, total: 10 })
+    flush()
+    expect(view.queryByText('Scanning…')).toBeNull()
 
-    vi.advanceTimersByTime(30);
-    flush();
-    expect(view.getByText("Scanning…")).toBeTruthy();
-    expect(view.container.querySelector("[data-scan-progress-bar='true']")).not.toBeNull();
-  });
-});
+    vi.advanceTimersByTime(30)
+    flush()
+    expect(view.getByText('Scanning…')).toBeTruthy()
+    expect(view.container.querySelector("[data-scan-progress-bar='true']")).not.toBeNull()
+  })
+})

@@ -1,22 +1,22 @@
-import * as KobalteAlertDialog from "@kobalte/core/alert-dialog";
-import type { JSX } from "@solidjs/web";
-import { Show } from "solid-js";
-import { dialog } from "styled-system/recipes";
-import { Button } from "./Button";
+import * as KobalteAlertDialog from '@kobalte/core/alert-dialog'
+import type { JSX } from '@solidjs/web'
+import { Show } from 'solid-js'
+import { dialog } from 'styled-system/recipes'
+import { Button } from './Button'
 
 export interface AlertDialogProps {
-  open: boolean;
-  title: string;
-  description?: JSX.Element;
-  cancelLabel?: string;
-  cancelDisabled?: boolean;
-  onOpenChange: (open: boolean) => void;
-  action: JSX.Element;
-  children?: JSX.Element;
+  open: boolean
+  title: string
+  description?: JSX.Element
+  cancelLabel?: string
+  cancelDisabled?: boolean
+  onOpenChange: (open: boolean) => void
+  action: JSX.Element
+  children?: JSX.Element
 }
 
 export function AlertDialog(props: AlertDialogProps) {
-  const styles = dialog();
+  const styles = dialog()
   return (
     <KobalteAlertDialog.Root open={props.open} onOpenChange={props.onOpenChange}>
       <KobalteAlertDialog.Portal>
@@ -33,13 +33,8 @@ export function AlertDialog(props: AlertDialogProps) {
             {props.children}
 
             <div class={styles.footer}>
-              <KobalteAlertDialog.CloseButton
-                as={Button}
-                variant="secondary"
-                size="md"
-                disabled={props.cancelDisabled}
-              >
-                {props.cancelLabel ?? "Cancel"}
+              <KobalteAlertDialog.CloseButton as={Button} variant="secondary" size="md" disabled={props.cancelDisabled}>
+                {props.cancelLabel ?? 'Cancel'}
               </KobalteAlertDialog.CloseButton>
               {props.action}
             </div>
@@ -47,5 +42,5 @@ export function AlertDialog(props: AlertDialogProps) {
         </div>
       </KobalteAlertDialog.Portal>
     </KobalteAlertDialog.Root>
-  );
+  )
 }

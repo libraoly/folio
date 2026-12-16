@@ -1,67 +1,65 @@
-import * as KobalteContextMenu from "@kobalte/core/context-menu";
-import * as KobalteDropdownMenu from "@kobalte/core/dropdown-menu";
-import type { JSX } from "@solidjs/web";
-import { omit } from "solid-js";
-import { cx } from "styled-system/css";
-import { menu } from "styled-system/recipes";
+import * as KobalteContextMenu from '@kobalte/core/context-menu'
+import * as KobalteDropdownMenu from '@kobalte/core/dropdown-menu'
+import type { JSX } from '@solidjs/web'
+import { omit } from 'solid-js'
+import { cx } from 'styled-system/css'
+import { menu } from 'styled-system/recipes'
 
-export const DropdownMenu = KobalteDropdownMenu.Root;
-export const DropdownMenuTrigger = KobalteDropdownMenu.Trigger;
-export const ContextMenu = KobalteContextMenu.Root;
-export const ContextMenuTrigger = KobalteContextMenu.Trigger;
+export const DropdownMenu = KobalteDropdownMenu.Root
+export const DropdownMenuTrigger = KobalteDropdownMenu.Trigger
+export const ContextMenu = KobalteContextMenu.Root
+export const ContextMenuTrigger = KobalteContextMenu.Trigger
 
 export function DropdownMenuContent(props: { children: JSX.Element; class?: string }) {
-  const styles = menu();
+  const styles = menu()
   return (
     <KobalteDropdownMenu.Portal>
       <KobalteDropdownMenu.Content class={cx(styles.content, props.class)}>
         {props.children}
       </KobalteDropdownMenu.Content>
     </KobalteDropdownMenu.Portal>
-  );
+  )
 }
 
 export function ContextMenuContent(props: { children: JSX.Element; class?: string }) {
-  const styles = menu();
+  const styles = menu()
   return (
     <KobalteContextMenu.Portal>
-      <KobalteContextMenu.Content class={cx(styles.content, props.class)}>
-        {props.children}
-      </KobalteContextMenu.Content>
+      <KobalteContextMenu.Content class={cx(styles.content, props.class)}>{props.children}</KobalteContextMenu.Content>
     </KobalteContextMenu.Portal>
-  );
+  )
 }
 
 export interface MenuItemProps {
-  tone?: "default" | "danger";
-  disabled?: boolean;
-  onSelect?: () => void;
-  class?: string;
-  children: JSX.Element;
+  tone?: 'default' | 'danger'
+  disabled?: boolean
+  onSelect?: () => void
+  class?: string
+  children: JSX.Element
 }
 
 export function MenuItem(props: MenuItemProps) {
-  const rest = omit(props, "tone", "class", "children");
-  const styles = () => menu({ tone: props.tone });
+  const rest = omit(props, 'tone', 'class', 'children')
+  const styles = () => menu({ tone: props.tone })
   return (
     <KobalteDropdownMenu.Item class={cx(styles().item, props.class)} {...rest}>
       {props.children}
     </KobalteDropdownMenu.Item>
-  );
+  )
 }
 
 export function MenuSeparator(props: { class?: string }) {
-  const styles = menu();
-  return <KobalteDropdownMenu.Separator class={cx(styles.separator, props.class)} />;
+  const styles = menu()
+  return <KobalteDropdownMenu.Separator class={cx(styles.separator, props.class)} />
 }
 
-export const MenuGroup = KobalteDropdownMenu.Group;
+export const MenuGroup = KobalteDropdownMenu.Group
 
 export function MenuGroupLabel(props: { children: JSX.Element; class?: string }) {
-  const styles = menu();
+  const styles = menu()
   return (
     <KobalteDropdownMenu.GroupLabel class={cx(styles.groupLabel, props.class)}>
       {props.children}
     </KobalteDropdownMenu.GroupLabel>
-  );
+  )
 }

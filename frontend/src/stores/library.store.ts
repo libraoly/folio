@@ -1,5 +1,5 @@
-import { createContext, createMemo, createSignal, useContext, type Accessor } from "solid-js";
-import { errorMessage } from "@/lib/error";
+import { createContext, createMemo, createSignal, useContext, type Accessor } from 'solid-js'
+import { errorMessage } from '@/lib/error'
 import {
   addRootDialog,
   cancelPrewarm,
@@ -22,15 +22,15 @@ import {
   type RootDTO,
   type ScanProgressDTO,
   type ThumbhashUpdateDTO,
-} from "@/platform/bindings";
-import { isWailsRuntime } from "@/platform/runtime";
-import { mergeScanBatchAssets, patchAssetThumbhashes } from "./assetMerge";
+} from '@/platform/bindings'
+import { isWailsRuntime } from '@/platform/runtime'
+import { mergeScanBatchAssets, patchAssetThumbhashes } from './assetMerge'
 
-const EMPTY_SCAN_PROGRESS: ScanProgressDTO = { active: false, scanned: 0, total: 0 };
-const EMPTY_PREWARM: PrewarmProgressDTO = { active: false, completed: 0, total: 0 };
+const EMPTY_SCAN_PROGRESS: ScanProgressDTO = { active: false, scanned: 0, total: 0 }
+const EMPTY_PREWARM: PrewarmProgressDTO = { active: false, completed: 0, total: 0 }
 
 export const EMPTY_APP_STATE: AppStateDTO = {
-  activeLibrary: { uuid: "", name: "Folio", dir: "", lastOpened: 0, active: true },
+  activeLibrary: { uuid: '', name: 'Folio', dir: '', lastOpened: 0, active: true },
   libraries: [],
   roots: [],
   totalOnline: 0,
@@ -39,23 +39,23 @@ export const EMPTY_APP_STATE: AppStateDTO = {
   scanning: false,
   scanProgress: EMPTY_SCAN_PROGRESS,
   prewarm: EMPTY_PREWARM,
-};
+}
 
 export interface LibraryStoreApi {
-  isWailsRuntime: () => boolean;
-  getAppState: () => Promise<AppStateDTO>;
-  listAssets: (rootID: number) => Promise<AssetDTO[]>;
-  switchLibrary: (dir: string) => Promise<AppStateDTO>;
-  createLibrary: (name: string, useCustomDir: boolean) => Promise<AppStateDTO>;
-  openLibraryDialog: () => Promise<AppStateDTO>;
-  addRootDialog: () => Promise<AppStateDTO>;
-  relocateRootDialog: (rootID: number) => Promise<AppStateDTO>;
-  removeRoot: (rootID: number) => Promise<AppStateDTO>;
-  triggerScan: (rootIDs?: number[]) => Promise<void>;
-  prewarmRootThumbs: (rootID: number) => Promise<void>;
-  cancelPrewarm: () => Promise<void>;
-  purgeThumbCache: () => Promise<void>;
-  subscribeFolioEvents: (handlers: FolioEventHandlers) => () => void;
+  isWailsRuntime: () => boolean
+  getAppState: () => Promise<AppStateDTO>
+  listAssets: (rootID: number) => Promise<AssetDTO[]>
+  switchLibrary: (dir: string) => Promise<AppStateDTO>
+  createLibrary: (name: string, useCustomDir: boolean) => Promise<AppStateDTO>
+  openLibraryDialog: () => Promise<AppStateDTO>
+  addRootDialog: () => Promise<AppStateDTO>
+  relocateRootDialog: (rootID: number) => Promise<AppStateDTO>
+  removeRoot: (rootID: number) => Promise<AppStateDTO>
+  triggerScan: (rootIDs?: number[]) => Promise<void>
+  prewarmRootThumbs: (rootID: number) => Promise<void>
+  cancelPrewarm: () => Promise<void>
+  purgeThumbCache: () => Promise<void>
+  subscribeFolioEvents: (handlers: FolioEventHandlers) => () => void
 }
 
 const defaultApi: LibraryStoreApi = {
@@ -73,375 +73,352 @@ const defaultApi: LibraryStoreApi = {
   cancelPrewarm,
   purgeThumbCache,
   subscribeFolioEvents,
-};
+}
 
 export interface LibraryStoreDeps {
-  api?: Partial<LibraryStoreApi>;
-  onViewWillChange?: () => void;
-  onViewReset?: () => void;
+  api?: Partial<LibraryStoreApi>
+  onViewWillChange?: () => void
+  onViewReset?: () => void
 }
 
 export interface LibraryStore {
-  wailsConnected: Accessor<boolean>;
-  appState: Accessor<AppStateDTO>;
-  scanProgress: Accessor<ScanProgressDTO>;
-  prewarm: Accessor<PrewarmProgressDTO>;
-  assets: Accessor<AssetDTO[]>;
-  selectedRootId: Accessor<number>;
-  thumbEpoch: Accessor<number>;
-  retryFailedEpoch: Accessor<number>;
-  busy: Accessor<boolean>;
-  addingRoot: Accessor<boolean>;
-  errorNotice: Accessor<string | null>;
-  activeLibrary: Accessor<LibraryDTO>;
-  activeLibraryUUID: Accessor<string>;
-  viewKey: Accessor<string>;
-  isScanning: Accessor<boolean>;
-  totalOnline: Accessor<number>;
-  totalMissing: Accessor<number>;
-  activeRoots: Accessor<RootDTO[]>;
-  hasRoots: Accessor<boolean>;
-  registeredLibraries: Accessor<LibraryDTO[]>;
-  activeWarnings: Accessor<string[]>;
-  currentViewTitle: Accessor<string>;
-  currentViewScanning: Accessor<boolean>;
-  start: () => () => void;
-  refreshData: (rootID?: number) => Promise<void>;
-  selectRoot: (rootID: number) => void;
-  switchLibrary: (dir: string) => void;
-  createLibrary: (name: string, useCustomDir: boolean) => Promise<boolean>;
-  openLibraryDialog: () => void;
-  addRoot: () => void;
-  relocateRoot: (rootID: number) => void;
-  removeRoot: (rootID: number) => Promise<void>;
-  rescan: (rootIDs?: number[]) => void;
-  prewarmRoot: (rootID: number) => void;
-  cancelPrewarm: () => void;
-  purgeCache: () => void;
-  dismissWarnings: () => void;
-  dismissError: () => void;
+  wailsConnected: Accessor<boolean>
+  appState: Accessor<AppStateDTO>
+  scanProgress: Accessor<ScanProgressDTO>
+  prewarm: Accessor<PrewarmProgressDTO>
+  assets: Accessor<AssetDTO[]>
+  selectedRootId: Accessor<number>
+  thumbEpoch: Accessor<number>
+  retryFailedEpoch: Accessor<number>
+  busy: Accessor<boolean>
+  addingRoot: Accessor<boolean>
+  errorNotice: Accessor<string | null>
+  activeLibrary: Accessor<LibraryDTO>
+  activeLibraryUUID: Accessor<string>
+  viewKey: Accessor<string>
+  isScanning: Accessor<boolean>
+  totalOnline: Accessor<number>
+  totalMissing: Accessor<number>
+  activeRoots: Accessor<RootDTO[]>
+  hasRoots: Accessor<boolean>
+  registeredLibraries: Accessor<LibraryDTO[]>
+  activeWarnings: Accessor<string[]>
+  currentViewTitle: Accessor<string>
+  currentViewScanning: Accessor<boolean>
+  start: () => () => void
+  refreshData: (rootID?: number) => Promise<void>
+  selectRoot: (rootID: number) => void
+  switchLibrary: (dir: string) => void
+  createLibrary: (name: string, useCustomDir: boolean) => Promise<boolean>
+  openLibraryDialog: () => void
+  addRoot: () => void
+  relocateRoot: (rootID: number) => void
+  removeRoot: (rootID: number) => Promise<void>
+  rescan: (rootIDs?: number[]) => void
+  prewarmRoot: (rootID: number) => void
+  cancelPrewarm: () => void
+  purgeCache: () => void
+  dismissWarnings: () => void
+  dismissError: () => void
 }
 
 export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
-  const api: LibraryStoreApi = { ...defaultApi, ...deps.api };
+  const api: LibraryStoreApi = { ...defaultApi, ...deps.api }
 
-  const [wailsConnected, setWailsConnected] = createSignal(api.isWailsRuntime());
-  const [appState, setAppState] = createSignal<AppStateDTO>(EMPTY_APP_STATE);
+  const [wailsConnected, setWailsConnected] = createSignal(api.isWailsRuntime())
+  const [appState, setAppState] = createSignal<AppStateDTO>(EMPTY_APP_STATE)
   const [scanProgress, setScanProgress] = createSignal<ScanProgressDTO>(EMPTY_SCAN_PROGRESS, {
     equals: (a, b) => a.active === b.active && a.scanned === b.scanned && a.total === b.total,
-  });
+  })
   const [prewarm, setPrewarm] = createSignal<PrewarmProgressDTO>(EMPTY_PREWARM, {
     equals: (a, b) => a.active === b.active && a.completed === b.completed && a.total === b.total,
-  });
-  const [assets, setAssets] = createSignal<AssetDTO[]>([]);
-  const [selectedRootId, setSelectedRootId] = createSignal(0);
-  const [thumbEpoch, setThumbEpoch] = createSignal(0);
-  const [retryFailedEpoch, setRetryFailedEpoch] = createSignal(0);
-  const [busy, setBusy] = createSignal(false);
-  const [addingRoot, setAddingRoot] = createSignal(false);
-  const [warningsDismissed, setWarningsDismissed] = createSignal(false);
-  const [errorNotice, setErrorNotice] = createSignal<string | null>(null);
+  })
+  const [assets, setAssets] = createSignal<AssetDTO[]>([])
+  const [selectedRootId, setSelectedRootId] = createSignal(0)
+  const [thumbEpoch, setThumbEpoch] = createSignal(0)
+  const [retryFailedEpoch, setRetryFailedEpoch] = createSignal(0)
+  const [busy, setBusy] = createSignal(false)
+  const [addingRoot, setAddingRoot] = createSignal(false)
+  const [warningsDismissed, setWarningsDismissed] = createSignal(false)
+  const [errorNotice, setErrorNotice] = createSignal<string | null>(null)
 
   const activeLibrary = createMemo(() => appState().activeLibrary, {
-    equals: (a, b) =>
-      a.uuid === b.uuid && a.name === b.name && a.dir === b.dir && a.active === b.active,
-  });
-  const activeLibraryUUID = createMemo(() => activeLibrary().uuid);
-  const viewKey = createMemo(() => `${activeLibraryUUID()}:${selectedRootId()}`);
-  const isScanning = createMemo(() => appState().scanning);
-  const totalOnline = createMemo(() => appState().totalOnline);
-  const totalMissing = createMemo(() => appState().totalMissing);
-  const activeRoots = createMemo(() => appState().roots ?? []);
-  const hasRoots = createMemo(() => activeRoots().length > 0);
-  const registeredLibraries = createMemo(() => appState().libraries ?? []);
-  const activeWarnings = createMemo(() => (warningsDismissed() ? [] : (appState().warnings ?? [])));
+    equals: (a, b) => a.uuid === b.uuid && a.name === b.name && a.dir === b.dir && a.active === b.active,
+  })
+  const activeLibraryUUID = createMemo(() => activeLibrary().uuid)
+  const viewKey = createMemo(() => `${activeLibraryUUID()}:${selectedRootId()}`)
+  const isScanning = createMemo(() => appState().scanning)
+  const totalOnline = createMemo(() => appState().totalOnline)
+  const totalMissing = createMemo(() => appState().totalMissing)
+  const activeRoots = createMemo(() => appState().roots ?? [])
+  const hasRoots = createMemo(() => activeRoots().length > 0)
+  const registeredLibraries = createMemo(() => appState().libraries ?? [])
+  const activeWarnings = createMemo(() => (warningsDismissed() ? [] : (appState().warnings ?? [])))
 
   const currentViewTitle = createMemo(() => {
-    const rid = selectedRootId();
+    const rid = selectedRootId()
     if (rid === 0) {
-      return "All Photos";
+      return 'All Photos'
     }
-    const found = activeRoots().find((r) => r.id === rid);
-    return found?.label || "Folder";
-  });
+    const found = activeRoots().find((r) => r.id === rid)
+    return found?.label || 'Folder'
+  })
 
   const currentViewScanning = createMemo(() => {
-    const rid = selectedRootId();
+    const rid = selectedRootId()
     if (rid === 0) {
-      return isScanning();
+      return isScanning()
     }
-    return activeRoots().some((r) => r.id === rid && r.scanning);
-  });
+    return activeRoots().some((r) => r.id === rid && r.scanning)
+  })
 
-  let refreshSeq = 0;
-  let snapshotInFlight = false;
-  let pendingSnapshotLibUUID = "";
+  let refreshSeq = 0
+  let snapshotInFlight = false
+  let pendingSnapshotLibUUID = ''
   let bufferedScanBatches: Array<{
-    libraryUuid: string;
-    assets: AssetDTO[];
-    missingIds: number[];
-  }> = [];
+    libraryUuid: string
+    assets: AssetDTO[]
+    missingIds: number[]
+  }> = []
   let bufferedThumbhashes: Array<{
-    libraryUuid: string;
-    updates: ThumbhashUpdateDTO[];
-  }> = [];
+    libraryUuid: string
+    updates: ThumbhashUpdateDTO[]
+  }> = []
   let bufferedPrewarm: {
-    libraryUuid: string;
-    active: boolean;
-    completed: number;
-    total: number;
-    rootIds: number[];
-  } | null = null;
+    libraryUuid: string
+    active: boolean
+    completed: number
+    total: number
+    rootIds: number[]
+  } | null = null
 
   const beginSnapshot = (libUUID = appState().activeLibrary.uuid) => {
-    const seq = ++refreshSeq;
-    snapshotInFlight = true;
-    pendingSnapshotLibUUID = libUUID;
-    bufferedScanBatches = [];
-    bufferedThumbhashes = [];
-    bufferedPrewarm = null;
-    return seq;
-  };
+    const seq = ++refreshSeq
+    snapshotInFlight = true
+    pendingSnapshotLibUUID = libUUID
+    bufferedScanBatches = []
+    bufferedThumbhashes = []
+    bufferedPrewarm = null
+    return seq
+  }
 
-  const applyBufferedUpdates = (
-    initialAssets: AssetDTO[],
-    libUUID: string,
-    rootID: number,
-  ): AssetDTO[] => {
-    let merged = initialAssets;
+  const applyBufferedUpdates = (initialAssets: AssetDTO[], libUUID: string, rootID: number): AssetDTO[] => {
+    let merged = initialAssets
     for (const batch of bufferedScanBatches) {
       if (libUUID && batch.libraryUuid && batch.libraryUuid !== libUUID) {
-        continue;
+        continue
       }
-      merged = mergeScanBatchAssets(merged, batch.assets, batch.missingIds, rootID);
+      merged = mergeScanBatchAssets(merged, batch.assets, batch.missingIds, rootID)
     }
     for (const batch of bufferedThumbhashes) {
       if (libUUID && batch.libraryUuid && batch.libraryUuid !== libUUID) {
-        continue;
+        continue
       }
-      merged = patchAssetThumbhashes(merged, batch.updates);
+      merged = patchAssetThumbhashes(merged, batch.updates)
     }
-    return merged;
-  };
+    return merged
+  }
 
   const finishSnapshot = (seq: number) => {
     if (seq === refreshSeq) {
-      snapshotInFlight = false;
-      pendingSnapshotLibUUID = "";
-      bufferedScanBatches = [];
-      bufferedThumbhashes = [];
-      bufferedPrewarm = null;
+      snapshotInFlight = false
+      pendingSnapshotLibUUID = ''
+      bufferedScanBatches = []
+      bufferedThumbhashes = []
+      bufferedPrewarm = null
     }
-  };
+  }
 
-  const applyPrewarmUpdate = (
-    active: boolean,
-    completed: number,
-    total: number,
-    rootIds: readonly number[],
-  ) => {
-    setPrewarm({ active, completed, total });
-    const activeIds = new Set(rootIds);
+  const applyPrewarmUpdate = (active: boolean, completed: number, total: number, rootIds: readonly number[]) => {
+    setPrewarm({ active, completed, total })
+    const activeIds = new Set(rootIds)
     setAppState((prev) => {
-      const prevRoots = prev.roots ?? [];
-      let rootsChanged = false;
+      const prevRoots = prev.roots ?? []
+      let rootsChanged = false
       const mappedRoots = prevRoots.map((r) => {
-        const nextPrewarming = active && activeIds.has(r.id);
+        const nextPrewarming = active && activeIds.has(r.id)
         if (r.prewarming === nextPrewarming) {
-          return r;
+          return r
         }
-        rootsChanged = true;
+        rootsChanged = true
         return {
           ...r,
           prewarming: nextPrewarming,
-        };
-      });
-      return rootsChanged ? { ...prev, roots: mappedRoots } : prev;
-    });
-  };
+        }
+      })
+      return rootsChanged ? { ...prev, roots: mappedRoots } : prev
+    })
+  }
 
   const applyAppStateSnapshot = (next: AppStateDTO) => {
-    let resolvedState = next;
-    let resolvedPrewarm = next.prewarm ?? EMPTY_PREWARM;
+    let resolvedState = next
+    let resolvedPrewarm = next.prewarm ?? EMPTY_PREWARM
     if (
       bufferedPrewarm &&
       (!next.activeLibrary.uuid ||
         !bufferedPrewarm.libraryUuid ||
         bufferedPrewarm.libraryUuid === next.activeLibrary.uuid)
     ) {
-      const activeIds = new Set(bufferedPrewarm.rootIds);
-      const prevRoots = next.roots ?? [];
-      let rootsChanged = false;
+      const activeIds = new Set(bufferedPrewarm.rootIds)
+      const prevRoots = next.roots ?? []
+      let rootsChanged = false
       const mappedRoots = prevRoots.map((r) => {
-        const nextPrewarming = bufferedPrewarm!.active && activeIds.has(r.id);
+        const nextPrewarming = bufferedPrewarm!.active && activeIds.has(r.id)
         if (r.prewarming === nextPrewarming) {
-          return r;
+          return r
         }
-        rootsChanged = true;
-        return { ...r, prewarming: nextPrewarming };
-      });
+        rootsChanged = true
+        return { ...r, prewarming: nextPrewarming }
+      })
       resolvedPrewarm = {
         active: bufferedPrewarm.active,
         completed: bufferedPrewarm.completed,
         total: bufferedPrewarm.total,
-      };
+      }
       resolvedState = {
         ...next,
         roots: rootsChanged ? mappedRoots : prevRoots,
         prewarm: resolvedPrewarm,
-      };
+      }
     }
-    setAppState(resolvedState);
-    setScanProgress(resolvedState.scanProgress ?? EMPTY_SCAN_PROGRESS);
-    setPrewarm(resolvedPrewarm);
-  };
+    setAppState(resolvedState)
+    setScanProgress(resolvedState.scanProgress ?? EMPTY_SCAN_PROGRESS)
+    setPrewarm(resolvedPrewarm)
+  }
 
   const refreshData = async (rootID = selectedRootId()) => {
-    const seq = beginSnapshot();
+    const seq = beginSnapshot()
     try {
-      const nextState = await api.getAppState();
+      const nextState = await api.getAppState()
       if (seq !== refreshSeq) {
-        return;
+        return
       }
-      pendingSnapshotLibUUID = nextState.activeLibrary.uuid;
-      setWailsConnected(true);
-      const nextRoots = nextState.roots ?? [];
-      const resolvedRoot = rootID !== 0 && !nextRoots.some((r) => r.id === rootID) ? 0 : rootID;
-      const nextAssets = await api.listAssets(resolvedRoot);
+      pendingSnapshotLibUUID = nextState.activeLibrary.uuid
+      setWailsConnected(true)
+      const nextRoots = nextState.roots ?? []
+      const resolvedRoot = rootID !== 0 && !nextRoots.some((r) => r.id === rootID) ? 0 : rootID
+      const nextAssets = await api.listAssets(resolvedRoot)
       if (seq !== refreshSeq) {
-        return;
+        return
       }
-      const mergedAssets = applyBufferedUpdates(
-        nextAssets,
-        nextState.activeLibrary.uuid,
-        resolvedRoot,
-      );
+      const mergedAssets = applyBufferedUpdates(nextAssets, nextState.activeLibrary.uuid, resolvedRoot)
       if (resolvedRoot !== selectedRootId()) {
-        setSelectedRootId(resolvedRoot);
+        setSelectedRootId(resolvedRoot)
       }
-      applyAppStateSnapshot(nextState);
-      setAssets(mergedAssets);
+      applyAppStateSnapshot(nextState)
+      setAssets(mergedAssets)
     } catch (err) {
       if (seq !== refreshSeq) {
-        return;
+        return
       }
       if (!api.isWailsRuntime()) {
-        setWailsConnected(false);
-        return;
+        setWailsConnected(false)
+        return
       }
-      setErrorNotice(errorMessage(err));
+      setErrorNotice(errorMessage(err))
     } finally {
-      finishSnapshot(seq);
+      finishSnapshot(seq)
     }
-  };
+  }
 
   const runAction = async (fn: () => Promise<void>): Promise<boolean> => {
     if (busy()) {
-      return false;
+      return false
     }
-    setBusy(true);
-    setErrorNotice(null);
+    setBusy(true)
+    setErrorNotice(null)
     try {
-      await fn();
-      return true;
+      await fn()
+      return true
     } catch (err) {
-      setErrorNotice(errorMessage(err));
-      return false;
+      setErrorNotice(errorMessage(err))
+      return false
     } finally {
-      setBusy(false);
+      setBusy(false)
     }
-  };
+  }
 
-  const applyLibrarySwitchSnapshot = async (
-    fetchState: () => Promise<AppStateDTO>,
-    onBeforeAssets?: () => void,
-  ) => {
-    deps.onViewWillChange?.();
-    const next = await fetchState();
-    const seq = beginSnapshot(next.activeLibrary.uuid);
+  const applyLibrarySwitchSnapshot = async (fetchState: () => Promise<AppStateDTO>, onBeforeAssets?: () => void) => {
+    deps.onViewWillChange?.()
+    const next = await fetchState()
+    const seq = beginSnapshot(next.activeLibrary.uuid)
     try {
-      const nextAssets = await api.listAssets(0);
+      const nextAssets = await api.listAssets(0)
       if (seq !== refreshSeq) {
-        return;
+        return
       }
-      const mergedAssets = applyBufferedUpdates(nextAssets, next.activeLibrary.uuid, 0);
-      onBeforeAssets?.();
-      applyAppStateSnapshot(next);
-      setSelectedRootId(0);
-      setWarningsDismissed(false);
-      deps.onViewReset?.();
-      setAssets(mergedAssets);
+      const mergedAssets = applyBufferedUpdates(nextAssets, next.activeLibrary.uuid, 0)
+      onBeforeAssets?.()
+      applyAppStateSnapshot(next)
+      setSelectedRootId(0)
+      setWarningsDismissed(false)
+      deps.onViewReset?.()
+      setAssets(mergedAssets)
     } finally {
-      finishSnapshot(seq);
+      finishSnapshot(seq)
     }
-  };
+  }
 
   const start = () => {
-    void refreshData(0);
+    void refreshData(0)
 
     return api.subscribeFolioEvents({
       onStateChanged: (libraryUUID) => {
-        const activeUUID = appState().activeLibrary.uuid;
+        const activeUUID = appState().activeLibrary.uuid
         if (activeUUID && libraryUUID && libraryUUID !== activeUUID) {
-          return;
+          return
         }
-        void refreshData(selectedRootId());
+        void refreshData(selectedRootId())
       },
       onScanBatch: (batch) => {
         if (!batch) {
-          return;
+          return
         }
-        const incoming = batch.assets ?? [];
-        const missingIds = batch.missingIds ?? [];
+        const incoming = batch.assets ?? []
+        const missingIds = batch.missingIds ?? []
         if (snapshotInFlight) {
-          if (
-            !pendingSnapshotLibUUID ||
-            !batch.libraryUuid ||
-            batch.libraryUuid === pendingSnapshotLibUUID
-          ) {
+          if (!pendingSnapshotLibUUID || !batch.libraryUuid || batch.libraryUuid === pendingSnapshotLibUUID) {
             bufferedScanBatches.push({
               libraryUuid: batch.libraryUuid,
               assets: incoming,
               missingIds,
-            });
+            })
           }
-          return;
+          return
         }
-        const activeUUID = appState().activeLibrary.uuid;
+        const activeUUID = appState().activeLibrary.uuid
         if (activeUUID && batch.libraryUuid && batch.libraryUuid !== activeUUID) {
-          return;
+          return
         }
-        setAssets((prev) => mergeScanBatchAssets(prev, incoming, missingIds, selectedRootId()));
-        setScanProgress({ active: true, scanned: batch.scanned, total: batch.total });
+        setAssets((prev) => mergeScanBatchAssets(prev, incoming, missingIds, selectedRootId()))
+        setScanProgress({ active: true, scanned: batch.scanned, total: batch.total })
         setAppState((prev) => {
-          const countsByRoot = new Map((batch.roots ?? []).map((r) => [r.rootId, r]));
-          const prevRoots = prev.roots ?? [];
-          let rootsChanged = false;
+          const countsByRoot = new Map((batch.roots ?? []).map((r) => [r.rootId, r]))
+          const prevRoots = prev.roots ?? []
+          let rootsChanged = false
           const mappedRoots = prevRoots.map((r) => {
-            const snap = countsByRoot.get(r.id);
+            const snap = countsByRoot.get(r.id)
             if (
               !snap ||
-              (r.status === snap.status &&
-                r.onlineCount === snap.onlineCount &&
-                r.missingCount === snap.missingCount)
+              (r.status === snap.status && r.onlineCount === snap.onlineCount && r.missingCount === snap.missingCount)
             ) {
-              return r;
+              return r
             }
-            rootsChanged = true;
+            rootsChanged = true
             return {
               ...r,
               status: snap.status,
               onlineCount: snap.onlineCount,
               missingCount: snap.missingCount,
-            };
-          });
+            }
+          })
           if (
             !rootsChanged &&
             prev.totalOnline === batch.totalOnline &&
             prev.totalMissing === batch.totalMissing &&
             prev.scanning
           ) {
-            return prev;
+            return prev
           }
           return {
             ...prev,
@@ -449,79 +426,69 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
             totalOnline: batch.totalOnline,
             totalMissing: batch.totalMissing,
             scanning: true,
-          };
-        });
+          }
+        })
       },
       onScanCompleted: (summary) => {
-        const activeUUID = appState().activeLibrary.uuid;
+        const activeUUID = appState().activeLibrary.uuid
         if (activeUUID && summary?.libraryUuid && summary.libraryUuid !== activeUUID) {
-          return;
+          return
         }
         if (!summary?.canceled && summary?.errors && summary.errors.length > 0) {
-          setErrorNotice(summary.errors[0]);
+          setErrorNotice(summary.errors[0])
         }
         if (
           !summary?.canceled &&
-          ((summary?.touched ?? 0) > 0 ||
-            (summary?.relinked ?? 0) > 0 ||
-            (summary?.onlineRoots ?? 0) > 0)
+          ((summary?.touched ?? 0) > 0 || (summary?.relinked ?? 0) > 0 || (summary?.onlineRoots ?? 0) > 0)
         ) {
-          setRetryFailedEpoch((n) => n + 1);
+          setRetryFailedEpoch((n) => n + 1)
         }
-        void refreshData(selectedRootId());
+        void refreshData(selectedRootId())
       },
       onPrewarmChanged: (st) => {
         if (!st) {
-          return;
+          return
         }
         if (snapshotInFlight) {
-          if (
-            !pendingSnapshotLibUUID ||
-            !st.libraryUuid ||
-            st.libraryUuid === pendingSnapshotLibUUID
-          ) {
+          if (!pendingSnapshotLibUUID || !st.libraryUuid || st.libraryUuid === pendingSnapshotLibUUID) {
             bufferedPrewarm = {
               libraryUuid: st.libraryUuid,
               active: st.active,
               completed: st.completed,
               total: st.total,
               rootIds: st.rootIds ?? [],
-            };
+            }
           }
-          return;
+          return
         }
-        const activeUUID = appState().activeLibrary.uuid;
+        const activeUUID = appState().activeLibrary.uuid
         if (activeUUID && st.libraryUuid && st.libraryUuid !== activeUUID) {
-          return;
+          return
         }
-        applyPrewarmUpdate(st.active, st.completed, st.total, st.rootIds ?? []);
+        applyPrewarmUpdate(st.active, st.completed, st.total, st.rootIds ?? [])
       },
       onThumbhashesUpdated: (batch) => {
         if (!batch?.updates || batch.updates.length === 0) {
-          return;
+          return
         }
         if (snapshotInFlight) {
-          if (
-            !pendingSnapshotLibUUID ||
-            !batch.libraryUuid ||
-            batch.libraryUuid === pendingSnapshotLibUUID
-          ) {
+          if (!pendingSnapshotLibUUID || !batch.libraryUuid || batch.libraryUuid === pendingSnapshotLibUUID) {
             bufferedThumbhashes.push({
               libraryUuid: batch.libraryUuid,
               updates: batch.updates,
-            });
+            })
           }
-          return;
+          return
         }
-        const activeUUID = appState().activeLibrary.uuid;
+        const activeUUID = appState().activeLibrary.uuid
         if (activeUUID && batch.libraryUuid && batch.libraryUuid !== activeUUID) {
-          return;
+          return
         }
-        const updates = batch.updates;
-        setAssets((prev) => patchAssetThumbhashes(prev, updates));
+        const updates = batch.updates
+        setAssets((prev) => patchAssetThumbhashes(prev, updates))
       },
-    });
-  };
+    })
+  }
 
   return {
     wailsConnected,
@@ -551,141 +518,133 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     refreshData,
     selectRoot: (rootID: number) => {
       if (rootID === selectedRootId()) {
-        return;
+        return
       }
-      deps.onViewWillChange?.();
-      setSelectedRootId(rootID);
-      deps.onViewReset?.();
-      void refreshData(rootID);
+      deps.onViewWillChange?.()
+      setSelectedRootId(rootID)
+      deps.onViewReset?.()
+      void refreshData(rootID)
     },
     switchLibrary: (dir: string) => {
       void runAction(async () => {
-        await applyLibrarySwitchSnapshot(() => api.switchLibrary(dir));
-      });
+        await applyLibrarySwitchSnapshot(() => api.switchLibrary(dir))
+      })
     },
     createLibrary: async (name: string, useCustomDir: boolean) => {
-      let succeeded = false;
+      let succeeded = false
       await runAction(async () => {
         await applyLibrarySwitchSnapshot(
           () => api.createLibrary(name, useCustomDir),
           () => {
-            succeeded = true;
+            succeeded = true
           },
-        );
-      });
-      return succeeded;
+        )
+      })
+      return succeeded
     },
     openLibraryDialog: () => {
       void runAction(async () => {
-        await applyLibrarySwitchSnapshot(() => api.openLibraryDialog());
-      });
+        await applyLibrarySwitchSnapshot(() => api.openLibraryDialog())
+      })
     },
     addRoot: () => {
       void runAction(async () => {
-        const targetRoot = selectedRootId();
-        setAddingRoot(true);
-        let next: AppStateDTO;
+        const targetRoot = selectedRootId()
+        setAddingRoot(true)
+        let next: AppStateDTO
         try {
-          next = await api.addRootDialog();
+          next = await api.addRootDialog()
         } finally {
-          setAddingRoot(false);
+          setAddingRoot(false)
         }
-        const seq = beginSnapshot(next.activeLibrary.uuid);
+        const seq = beginSnapshot(next.activeLibrary.uuid)
         try {
-          const nextAssets = await api.listAssets(targetRoot);
+          const nextAssets = await api.listAssets(targetRoot)
           if (seq !== refreshSeq) {
-            return;
+            return
           }
-          const mergedAssets = applyBufferedUpdates(
-            nextAssets,
-            next.activeLibrary.uuid,
-            targetRoot,
-          );
-          applyAppStateSnapshot(next);
-          setAssets(mergedAssets);
+          const mergedAssets = applyBufferedUpdates(nextAssets, next.activeLibrary.uuid, targetRoot)
+          applyAppStateSnapshot(next)
+          setAssets(mergedAssets)
         } finally {
-          finishSnapshot(seq);
+          finishSnapshot(seq)
         }
-      });
+      })
     },
     relocateRoot: (rootID: number) => {
       void runAction(async () => {
-        const targetRoot = selectedRootId();
-        const next = await api.relocateRootDialog(rootID);
-        const seq = beginSnapshot(next.activeLibrary.uuid);
+        const targetRoot = selectedRootId()
+        const next = await api.relocateRootDialog(rootID)
+        const seq = beginSnapshot(next.activeLibrary.uuid)
         try {
-          const nextAssets = await api.listAssets(targetRoot);
+          const nextAssets = await api.listAssets(targetRoot)
           if (seq !== refreshSeq) {
-            return;
+            return
           }
-          const mergedAssets = applyBufferedUpdates(
-            nextAssets,
-            next.activeLibrary.uuid,
-            targetRoot,
-          );
-          applyAppStateSnapshot(next);
-          setAssets(mergedAssets);
+          const mergedAssets = applyBufferedUpdates(nextAssets, next.activeLibrary.uuid, targetRoot)
+          applyAppStateSnapshot(next)
+          setAssets(mergedAssets)
         } finally {
-          finishSnapshot(seq);
+          finishSnapshot(seq)
         }
-      });
+      })
     },
     removeRoot: async (rootID: number) => {
       await runAction(async () => {
-        const nextRoot = selectedRootId() === rootID ? 0 : selectedRootId();
-        const seq = beginSnapshot();
+        const nextRoot = selectedRootId() === rootID ? 0 : selectedRootId()
+        const seq = beginSnapshot()
         try {
-          const next = await api.removeRoot(rootID);
+          const next = await api.removeRoot(rootID)
           if (seq !== refreshSeq) {
-            return;
+            return
           }
-          pendingSnapshotLibUUID = next.activeLibrary.uuid;
-          const nextAssets = await api.listAssets(nextRoot);
+          pendingSnapshotLibUUID = next.activeLibrary.uuid
+          const nextAssets = await api.listAssets(nextRoot)
           if (seq !== refreshSeq) {
-            return;
+            return
           }
-          const mergedAssets = applyBufferedUpdates(nextAssets, next.activeLibrary.uuid, nextRoot);
-          setSelectedRootId(nextRoot);
-          deps.onViewReset?.();
-          applyAppStateSnapshot(next);
-          setAssets(mergedAssets);
+          const mergedAssets = applyBufferedUpdates(nextAssets, next.activeLibrary.uuid, nextRoot)
+          setSelectedRootId(nextRoot)
+          deps.onViewReset?.()
+          applyAppStateSnapshot(next)
+          setAssets(mergedAssets)
         } finally {
-          finishSnapshot(seq);
+          finishSnapshot(seq)
         }
-      });
+      })
     },
     rescan: (rootIDs: number[] = []) => {
       void runAction(async () => {
-        await api.triggerScan(rootIDs);
-      });
+        await api.triggerScan(rootIDs)
+      })
     },
     prewarmRoot: (rootID: number) => {
       void runAction(async () => {
-        await api.prewarmRootThumbs(rootID);
-      });
+        await api.prewarmRootThumbs(rootID)
+      })
     },
     cancelPrewarm: () => {
       void runAction(async () => {
-        await api.cancelPrewarm();
-      });
+        await api.cancelPrewarm()
+      })
     },
     purgeCache: () => {
       void runAction(async () => {
-        await api.purgeThumbCache();
-        setThumbEpoch((n) => n + 1);
-      });
+        await api.purgeThumbCache()
+        setThumbEpoch((n) => n + 1)
+      })
     },
     dismissWarnings: () => setWarningsDismissed(true),
     dismissError: () => setErrorNotice(null),
-  };
+  }
 }
 
-export const LibraryContext = createContext<LibraryStore>();
+export const LibraryContext = createContext<LibraryStore>()
 
 export function useLibraryStore(): LibraryStore {
-  const ctx = useContext(LibraryContext);
+  const ctx = useContext(LibraryContext)
   if (!ctx) {
-    throw new Error("useLibraryStore must be used inside LibraryContext");
+    throw new Error('useLibraryStore must be used inside LibraryContext')
   }
-  return ctx;
+  return ctx
 }

@@ -1,36 +1,31 @@
-import { onSettled, Show } from "solid-js";
-import { TokenGallery } from "@/devtools/TokenGallery";
-import { setPredecodeTargets } from "@/features/grid/thumbCache";
-import {
-  createLibraryStore,
-  createWorkspaceStore,
-  LibraryContext,
-  WorkspaceContext,
-} from "@/stores";
-import { AppShell } from "./AppShell";
-import { attachGlobalShortcuts } from "./shortcuts";
+import { onSettled, Show } from 'solid-js'
+import { TokenGallery } from '@/devtools/TokenGallery'
+import { setPredecodeTargets } from '@/features/grid/thumbCache'
+import { createLibraryStore, createWorkspaceStore, LibraryContext, WorkspaceContext } from '@/stores'
+import { AppShell } from './AppShell'
+import { attachGlobalShortcuts } from './shortcuts'
 
 export default function App() {
-  const workspace = createWorkspaceStore();
+  const workspace = createWorkspaceStore()
   const library = createLibraryStore({
     onViewWillChange: () => setPredecodeTargets([]),
     onViewReset: () => {
-      workspace.setSelectedAssetId(null);
-      workspace.setGridScrolled(false);
+      workspace.setSelectedAssetId(null)
+      workspace.setGridScrolled(false)
     },
-  });
+  })
 
   onSettled(() => {
-    const stopWorkspace = workspace.start();
-    const stopLibrary = library.start();
-    const stopShortcuts = attachGlobalShortcuts(workspace);
+    const stopWorkspace = workspace.start()
+    const stopLibrary = library.start()
+    const stopShortcuts = attachGlobalShortcuts(workspace)
 
     return () => {
-      stopShortcuts();
-      stopLibrary();
-      stopWorkspace();
-    };
-  });
+      stopShortcuts()
+      stopLibrary()
+      stopWorkspace()
+    }
+  })
 
   return (
     <WorkspaceContext value={workspace}>
@@ -49,5 +44,5 @@ export default function App() {
         </Show>
       </LibraryContext>
     </WorkspaceContext>
-  );
+  )
 }

@@ -1,6 +1,6 @@
-import { createEffect, createSignal } from "solid-js";
-import { css } from "styled-system/css";
-import { useLibraryStore, useWorkspaceStore } from "@/stores";
+import { createEffect, createSignal } from 'solid-js'
+import { css } from 'styled-system/css'
+import { useLibraryStore, useWorkspaceStore } from '@/stores'
 import {
   Button,
   Dialog,
@@ -11,35 +11,35 @@ import {
   TextField,
   TextFieldInput,
   TextFieldLabel,
-} from "@/ui";
+} from '@/ui'
 
 export function CreateLibraryDialog() {
-  const library = useLibraryStore();
-  const workspace = useWorkspaceStore();
-  const [name, setName] = createSignal("");
-  const [useCustomDir, setUseCustomDir] = createSignal(false);
+  const library = useLibraryStore()
+  const workspace = useWorkspaceStore()
+  const [name, setName] = createSignal('')
+  const [useCustomDir, setUseCustomDir] = createSignal(false)
 
   createEffect(
     () => workspace.createLibOpen(),
     (open) => {
       if (open) {
-        setName("");
-        setUseCustomDir(false);
+        setName('')
+        setUseCustomDir(false)
       }
     },
-  );
+  )
 
   const handleSubmit = async (e: SubmitEvent) => {
-    e.preventDefault();
-    const trimmed = name().trim();
+    e.preventDefault()
+    const trimmed = name().trim()
     if (!trimmed || library.busy()) {
-      return;
+      return
     }
-    const ok = await library.createLibrary(trimmed, useCustomDir());
+    const ok = await library.createLibrary(trimmed, useCustomDir())
     if (ok) {
-      workspace.setCreateLibOpen(false);
+      workspace.setCreateLibOpen(false)
     }
-  };
+  }
 
   return (
     <Dialog
@@ -48,18 +48,15 @@ export function CreateLibraryDialog() {
       description="Each Folio library stores its own SQLite catalog and local thumbnail cache."
       onOpenChange={(open) => workspace.setCreateLibOpen(open)}
     >
-      <form
-        onSubmit={(e) => void handleSubmit(e)}
-        class={css({ display: "flex", flexDirection: "column", gap: "4" })}
-      >
+      <form onSubmit={(e) => void handleSubmit(e)} class={css({ display: 'flex', flexDirection: 'column', gap: '4' })}>
         <TextField value={name()} onChange={setName}>
           <TextFieldLabel>Library Name</TextFieldLabel>
           <TextFieldInput placeholder="e.g. Studio Client Work" autofocus />
         </TextField>
 
         <RadioGroup
-          value={useCustomDir() ? "custom" : "default"}
-          onChange={(value) => setUseCustomDir(value === "custom")}
+          value={useCustomDir() ? 'custom' : 'default'}
+          onChange={(value) => setUseCustomDir(value === 'custom')}
         >
           <RadioGroupLabel>Location</RadioGroupLabel>
           <RadioGroupItem value="default">Default folder (~/.folio/libraries/)</RadioGroupItem>
@@ -75,16 +72,11 @@ export function CreateLibraryDialog() {
           >
             Cancel
           </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            size="md"
-            disabled={!name().trim() || library.busy()}
-          >
+          <Button type="submit" variant="primary" size="md" disabled={!name().trim() || library.busy()}>
             Create Library
           </Button>
         </DialogFooter>
       </form>
     </Dialog>
-  );
+  )
 }

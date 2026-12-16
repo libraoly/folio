@@ -1,39 +1,35 @@
-import { LoaderCircle } from "@lucide/solid";
-import { Show } from "solid-js";
-import { css } from "styled-system/css";
-import { useLibraryStore, useWorkspaceStore } from "@/stores";
-import { Button } from "@/ui";
+import { LoaderCircle } from '@lucide/solid'
+import { Show } from 'solid-js'
+import { css } from 'styled-system/css'
+import { useLibraryStore, useWorkspaceStore } from '@/stores'
+import { Button } from '@/ui'
 
 export function EmptyLibraryState() {
-  const library = useLibraryStore();
-  const workspace = useWorkspaceStore();
+  const library = useLibraryStore()
+  const workspace = useWorkspaceStore()
 
   return (
     <div
       data-theme-surface="true"
-      style={
-        workspace.topChromeHeight()
-          ? { "padding-top": `${workspace.topChromeHeight()}px` }
-          : undefined
-      }
+      style={workspace.topChromeHeight() ? { 'padding-top': `${workspace.topChromeHeight()}px` } : undefined}
       class={css({
-        flex: "1",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        p: "6",
-        bg: "bg.canvas",
+        flex: '1',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        p: '6',
+        bg: 'bg.canvas',
       })}
     >
       <div
         class={css({
-          w: "full",
-          maxW: "modalSm",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          textAlign: "center",
-          gap: "4",
+          w: 'full',
+          maxW: 'modalSm',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          textAlign: 'center',
+          gap: '4',
         })}
       >
         <svg
@@ -41,12 +37,12 @@ export function EmptyLibraryState() {
           fill="none"
           aria-hidden="true"
           class={css({
-            w: "emptyStageW",
-            h: "emptyStageH",
-            color: "fg.muted",
-            animation: "stageLead",
+            w: 'emptyStageW',
+            h: 'emptyStageH',
+            color: 'fg.muted',
+            animation: 'stageLead',
             _motionReduce: {
-              animation: "stageFadeReduced",
+              animation: 'stageFadeReduced',
             },
           })}
         >
@@ -58,15 +54,7 @@ export function EmptyLibraryState() {
             stroke-linecap="square"
           />
           {/* Contact sheet frame border */}
-          <rect
-            x="24"
-            y="24"
-            width="172"
-            height="92"
-            rx="2"
-            stroke="var(--colors-border-hairline)"
-            stroke-width="1"
-          />
+          <rect x="24" y="24" width="172" height="92" rx="2" stroke="var(--colors-border-hairline)" stroke-width="1" />
           {/* Balanced contact sheet image plates */}
           <rect
             x="33"
@@ -126,26 +114,23 @@ export function EmptyLibraryState() {
 
         <div
           class={css({
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            gap: "2",
-            animation: "stageSupport",
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: '2',
+            animation: 'stageSupport',
             _motionReduce: {
-              animation: "stageFadeReduced",
+              animation: 'stageFadeReduced',
             },
           })}
         >
-          <h1 class={css({ textStyle: "title", color: "fg.default" })}>
-            Open your first contact sheet
-          </h1>
-          <p class={css({ textStyle: "body", color: "fg.secondary" })}>
+          <h1 class={css({ textStyle: 'title', color: 'fg.default' })}>Open your first contact sheet</h1>
+          <p class={css({ textStyle: 'body', color: 'fg.secondary' })}>
             Folio indexes JPEG, 16-bit PNG, HEIC, TIFF, and RAW files in place for “
-            {library.activeLibrary().name || "Default Library"}” without moving or modifying your
-            originals.
+            {library.activeLibrary().name || 'Default Library'}” without moving or modifying your originals.
           </p>
           {!library.wailsConnected() && (
-            <p class={css({ textStyle: "meta", color: "status.warn" })}>
+            <p class={css({ textStyle: 'meta', color: 'status.warn' })}>
               Desktop backend unavailable outside the Folio app window.
             </p>
           )}
@@ -153,13 +138,13 @@ export function EmptyLibraryState() {
 
         <div
           class={css({
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            pt: "1",
-            animation: "stageAction",
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            pt: '1',
+            animation: 'stageAction',
             _motionReduce: {
-              animation: "stageFadeReduced",
+              animation: 'stageFadeReduced',
             },
           })}
         >
@@ -167,7 +152,7 @@ export function EmptyLibraryState() {
             variant="primary"
             size="md"
             onClick={() => library.addRoot()}
-            aria-busy={library.addingRoot() ? "true" : undefined}
+            aria-busy={library.addingRoot() ? 'true' : undefined}
             disabled={library.busy() || library.addingRoot() || !library.wailsConnected()}
           >
             <Show when={library.addingRoot()} fallback="Add Photo Folder…">
@@ -176,8 +161,8 @@ export function EmptyLibraryState() {
                 aria-hidden="true"
                 data-add-folder-spinner="true"
                 class={css({
-                  animation: "spin",
-                  _motionReduce: { animation: "none" },
+                  animation: 'spin',
+                  _motionReduce: { animation: 'none' },
                 })}
               />
               Opening Folder Picker…
@@ -187,11 +172,11 @@ export function EmptyLibraryState() {
 
         <p
           class={css({
-            textStyle: "mono",
-            color: "fg.muted",
-            animation: "stageDecor",
+            textStyle: 'mono',
+            color: 'fg.muted',
+            animation: 'stageDecor',
             _motionReduce: {
-              animation: "stageFadeReduced",
+              animation: 'stageFadeReduced',
             },
           })}
         >
@@ -199,5 +184,5 @@ export function EmptyLibraryState() {
         </p>
       </div>
     </div>
-  );
+  )
 }
