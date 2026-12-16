@@ -53,6 +53,10 @@ This document records Folio's technical stack choices, constraints, slice verifi
 
 ## Decision Log & Alternatives
 
+### 2026-12-15: Kobalte Retained & `tinykeys` Shortcuts
+- **UI primitives re-evaluated**: Kept `@kobalte/core` after reconsidering `@ark-ui/solid`; UI primitives in `frontend/src/ui/` wrap Kobalte components (including Toast and Alert) instead of raw HTML controls or custom widgets.
+- **Keyboard shortcuts**: Added `tinykeys` 4 (MIT, ~1 kB, zero dependencies) for declarative shortcut tables with cross-platform `$mod` and `event.key`/`event.code` matching. A small guard wrapper filters editable targets, IME composition, and open dialogs, which `tinykeys` does not handle. Rejected hand-written `keydown` matching.
+
 ### 2026-12-13: SolidJS 2.0, Kobalte, Vite+, TypeScript 7.0 & Isolated `tools/go.mod`
 - **Frontend stack upgrade**: Upgraded from SolidJS 1.9 + Babel (`vite-plugin-solid`) + TS 5.9 to SolidJS 2.0 (`solid-js`, `@solidjs/web`, `@solidjs/vite-plugin` using the Rust/Oxc compiler) and Go-native TypeScript 7.0 (`tsc`).
 - **UI primitives**: Adopted `@kobalte/core` 2.1 + `@lucide/solid` instead of `@ark-ui/solid` because `@kobalte/core` already ships stable SolidJS 2.0 support while Ark UI v6 remains in pre-release.

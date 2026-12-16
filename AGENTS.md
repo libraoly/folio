@@ -72,6 +72,9 @@ build/                 Wails build assets and platform Taskfiles
 - Verify APIs of Wails v3, SolidJS 2.0, `@kobalte/core`, Panda CSS, and Vite+ via `go doc` or `frontend/node_modules` instead of guessing.
 - Regenerate Wails bindings after changing exposed Go methods and re-run `sqlc generate` after SQL changes.
 - Run `wails3 task check` and `CGO_ENABLED=0 go test -tags purego ./...` after code changes and report exact results.
+- Update `DESIGN.md` only when the design system itself changes (tokens, component rules, layouts, motion guardrails). Feature behavior and slice deliverables belong in `docs/roadmap.md` and `docs/spec/`, never in `DESIGN.md`.
+- Keep `frontend/src/ui/` primitives generic: expose generic props and variants (such as `tone`, `size`, `variant`) and keep business logic, copy, and feature-specific composition in `frontend/src/features/`.
+- Record dependency, library, and architecture decisions in the `docs/technology.md` Decision Log with the date, the choice, the reason, and the rejected alternatives.
 
 ## Never
 
