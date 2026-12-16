@@ -1,0 +1,50 @@
+{
+  "skill_name": "wails3",
+  "evals": [
+    {
+      "id": 1,
+      "eval_name": "typed-event-service",
+      "prompt": "In a Wails v3 desktop app built CGO-free on macOS, add a Go `SettingsService` with startup/shutdown hooks and methods `Get() (Settings, error)` / `Update(ctx context.Context, s Settings) error`, emit a typed `settings:changed` event with the `Settings` struct after Update, wire it into application.New, and show the TypeScript frontend code that calls Update through generated bindings and listens to the event. Give the exact commands to regenerate bindings and build. Save Go files and the TS file only in the output directory.",
+      "expected_output": "Valid Wails v3.1.0 Go service + main.go wiring + RegisterEvent[Settings] + app.Event.Emit + TypeScript @wailsio/runtime Events.On + generated binding call + purego commands.",
+      "files": [],
+      "expectations": [
+        "Uses application.NewService(&SettingsService{}) (or NewServiceWithOptions) in application.Options.Services.",
+        "Implements ServiceStartup(ctx context.Context, opts application.ServiceOptions) error and ServiceShutdown() error with exact Wails v3 signatures.",
+        "Calls application.RegisterEvent[Settings](\"settings:changed\") directly inside init().",
+        "Emits via app.Event.Emit (or win.EmitEvent), not nonexistent App.EmitEvent, app.Events, or Wails v2 runtime.EventsEmit.",
+        "Frontend TS imports Events from @wailsio/runtime, listens to settings:changed, and calls the generated binding Update(...).",
+        "Commands specify CGO_ENABLED=0 with -tags purego for Go build and wails3 generate bindings ... -f '-tags purego'.",
+        "Generated Go code passes CGO_ENABLED=0 go vet -tags purego ./... compile check."
+      ]
+    },
+    {
+      "id": 2,
+      "eval_name": "purego-cross-build-ci",
+      "prompt": "Our GitHub Actions Linux job fails with `undefined: requires_CGO_ENABLED_1_or_build_tag_purego` when building our Wails v3 app with CGO_ENABLED=0. We want to build linux/amd64, darwin/arm64 and windows/amd64 binaries from one macOS runner without cgo. Explain the cause, give the exact build commands/env per target, and list what Linux end users must have installed. Write the answer to answer.md.",
+      "expected_output": "Accurate explanation of internal/buildguard, exact CGO_ENABLED=0 commands per OS, WAILS_PUREGO=1, GTK4/WebKitGTK 6.0 sonames/packages, gtk3 legacy option, and GTK 4.8 / WebKitGTK 2.40 floor.",
+      "files": [],
+      "expectations": [
+        "Identifies internal/buildguard and the missing -tags purego tag under CGO_ENABLED=0 on Linux/macOS.",
+        "Gives CGO_ENABLED=0 -tags purego commands with GOOS/GOARCH for both darwin/arm64 and linux/amd64.",
+        "States Windows (windows/amd64) builds with CGO_ENABLED=0 and does not need -tags purego.",
+        "Lists Linux runtime dependencies for GTK4 + WebKitGTK 6.0 (sonames or Debian/Ubuntu packages), mentions -tags purego,gtk3 (GTK3 + WebKit2GTK 4.1) as legacy alternative, and notes the GTK 4.8 / WebKitGTK 2.40 floor.",
+        "Mentions WAILS_PUREGO=1 for wails3 CLI / Taskfile workflows."
+      ]
+    },
+    {
+      "id": 3,
+      "eval_name": "appkit-purego-interop",
+      "prompt": "In a CGO-free (purego) Wails v3 macOS app, read the system accent color (NSColor controlAccentColor converted to sRGB) and set the Dock icon badge text without using cgo or Wails' dock service. Write a Go file `accent_darwin.go` with exported functions AccentRGB() (r, g, b float64) and SetBadge(text string), safe to call from any goroutine. Save only in the output directory.",
+      "expected_output": "Compilable //go:build darwin Go file using ebitengine/purego/objc, sync.Once dlopen, application.InvokeSync/InvokeSyncWithResult, proper block.Release() and autorelease handling.",
+      "files": [],
+      "expectations": [
+        "Uses //go:build darwin and no import \"C\".",
+        "Uses github.com/ebitengine/purego and github.com/ebitengine/purego/objc.",
+        "Loads AppKit/Foundation frameworks once via sync.Once + purego.Dlopen.",
+        "Dispatches AppKit UI calls to the main thread via application.InvokeSync / InvokeSyncWithResult (or equivalent main-queue dispatch).",
+        "Releases any objc.NewBlock created (if used) and manages autorelease properly (thread-pinned NSAutoreleasePool for off-main-thread ObjC work, or main-thread pool confinement).",
+        "Passes CGO_ENABLED=0 GOOS=darwin go vet -tags purego ./... compile check."
+      ]
+    }
+  ]
+}

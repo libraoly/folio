@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "prepare": "panda codegen && node scripts/sync-solid-skills.mjs",
+    "prepare": "panda codegen",
     "dev": "vp dev",
     "build": "vp build --mode production",
     "build:dev": "vp build --minify false --mode development",

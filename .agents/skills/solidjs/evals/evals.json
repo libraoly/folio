@@ -1,0 +1,46 @@
+{
+  "skill_name": "solidjs",
+  "evals": [
+    {
+      "id": 1,
+      "eval_name": "optimistic-action-and-loading",
+      "prompt": "Build a standalone SolidJS 2.0 component `TaskBoard.tsx` (save ONLY in the specified output directory; do not modify repository files). Requirements: (1) use `createOptimisticStore` backed by an async `fetchTasks(projectId())` call and an `action(function* ...)` `renameTask` that optimistically updates the task title, calls `affects(task, 'updatedAt')`, sets a co-written `createOptimistic(false)` saving flag, yields `apiRename(task.id, title)`, and reconciles with `refresh`; (2) wrap the board in `<Errored>` and `<Loading on={projectId()}>` whose fallback names the next project using `latest(() => projectId())`; (3) render tasks with `<For each={tasks} keyed={(t) => t.id}>` reading the item accessor inside JSX (not at the top of the callback); (4) include a task-title filter `<input>` backed by a draft signal (`onInput` + `onChange`) that strips digits directly on `e.currentTarget.value` when rejecting them, uses array/object `class` syntax, lowercase `tabindex`, and stable event handlers. Assume `fetchTasks` and `apiRename` are declared inline or typed cleanly so `TaskBoard.tsx` compiles cleanly.",
+      "expected_output": "Type-safe SolidJS 2.0 TaskBoard.tsx using createOptimisticStore, action(function*), affects, refresh, createOptimistic, Errored, Loading on={projectId()}, latest(() => ...), For keyed, draft input signal, and array/object class syntax.",
+      "files": [],
+      "expectations": [
+        "Uses Solid 2.0 imports only from 'solid-js' and '@solidjs/web' (no 'solid-js/store', 'solid-js/web', createResource, Suspense, ErrorBoundary, produce, or classList).",
+        "Uses createOptimisticStore with an async source, action(function* ...), affects(task, 'updatedAt'), yield, refresh(tasks), and a co-written createOptimistic(false) saving indicator.",
+        "Wraps the board in <Errored fallback={(err, reset) => ...}> and <Loading on={projectId()} fallback={...}> reading latest(() => projectId()) inside the fallback.",
+        "Renders <For each={tasks} keyed={(t) => t.id}> and reads the item accessor inside JSX rather than destructuring or reading at the top of the callback body.",
+        "Handles editable input with a draft signal on onInput, writes e.currentTarget.value = next when rejecting digits, uses array/object class syntax, lowercase tabindex, and passes TypeScript typechecking (`tsc --noEmit`) against solid-js@2.0.4 and @solidjs/web@2.0.4."
+      ]
+    },
+    {
+      "id": 2,
+      "eval_name": "migrate-1x-and-unit-test",
+      "prompt": "Migrate the following Solid 1.x code to SolidJS 2.0 in `MigratedPanel.tsx` and write a Vitest unit test file `MigratedPanel.test.tsx` (save ONLY in the specified output directory; do not modify repository files).\n\nLegacy 1.x code:\n```tsx\nimport { createSignal, createEffect, on, onMount, createContext, useContext, mergeProps, splitProps, Show, For, Index, Suspense, ErrorBoundary } from 'solid-js';\nimport { createStore, produce } from 'solid-js/store';\nimport { render } from 'solid-js/web';\n\nconst PanelCtx = createContext<{ count: () => number }>({ count: () => 0 });\nconst autofocus = (el: HTMLInputElement) => el.focus();\n\nexport function MigratedPanel(rawProps: { title?: string; items: string[]; active: boolean; tabIndex?: number }) {\n  const props = mergeProps({ title: 'Panel' }, rawProps);\n  const [local, rest] = splitProps(props, ['title', 'items', 'active']);\n  const [state, setState] = createStore({ tags: ['a', 'b'] });\n  const [mounted, setMounted] = createSignal(false);\n  onMount(() => setMounted(true));\n  createEffect(on(() => local.active, (v) => console.log('active', v)));\n  const addTag = (t: string) => setState(produce((s) => { s.tags.push(t); }));\n  return (\n    <PanelCtx.Provider value={{ count: () => local.items.length }}>\n      <ErrorBoundary fallback={(e) => <p>{String(e)}</p>}>\n        <Suspense fallback={<p>Loading</p>}>\n          <div classList={{ active: local.active }} tabIndex={rest.tabIndex} {...rest}>\n            <input use:autofocus />\n            <Index each={local.items}>{(item, i) => <span>{i}:{item()}</span>}</Index>\n            <button onClick={() => addTag('c')}>Add ({mounted() ? 'ready' : 'init'})</button>\n          </div>\n        </Suspense>\n      </ErrorBoundary>\n    </PanelCtx.Provider>\n  );\n}\n```\nTest `MigratedPanel.tsx` in `MigratedPanel.test.tsx` using `createRoot`, `flush()`, `@solidjs/testing-library` (`render`, `cleanup`, `fireEvent`), and `vite-plus/test`, verifying store updates, `mounted` state after `onSettled`, and list rendering.",
+      "expected_output": "Valid Solid 2.0 MigratedPanel.tsx (zero 1.x APIs) plus MigratedPanel.test.tsx using createRoot, flush(), and @solidjs/testing-library, passing tsc --noEmit.",
+      "files": [],
+      "expectations": [
+        "Replaces all 1.x imports and APIs: 'solid-js/store' -> 'solid-js', produce -> draft setter, mergeProps/splitProps -> merge/omit, onMount -> onSettled with cleanup return, single-arg/on() createEffect -> two-arg createEffect, <Index> -> <For keyed={false}>, <Suspense>/<ErrorBoundary> -> <Loading>/<Errored>, <PanelCtx.Provider> -> <PanelCtx value={...}>, classList -> class={{...}}, use:autofocus -> ref={autofocus}, tabIndex -> tabindex.",
+        "Avoids destructuring props and avoids top-level reactive reads or owned-scope writes in component bodies.",
+        "MigratedPanel.test.tsx wraps reactive primitives in createRoot with proper disposal, calls flush() after synchronous writes before asserting, and calls cleanup() in afterEach.",
+        "Both MigratedPanel.tsx and MigratedPanel.test.tsx pass TypeScript typechecking (`tsc --noEmit`) against solid-js@2.0.4, @solidjs/web@2.0.4, @solidjs/testing-library@1.0.0-rc.2, and vite-plus/test."
+      ]
+    },
+    {
+      "id": 3,
+      "eval_name": "repair-diagnostic-codes",
+      "prompt": "Diagnose and fix these 5 SolidJS 2.0 bugs in `repairs.md` (save ONLY in the specified output directory; do not modify repository files):\n\n1. `[STRICT_READ_UNTRACKED]`: `function Header(props: { title: string; selected: () => boolean; onA: () => void; onB: () => void }) { const label = props.title.toUpperCase(); return <button onClick={props.selected() ? props.onA : props.onB}>{label}</button>; }`\n2. `[REACTIVE_WRITE_IN_OWNED_SCOPE]`: `function Counter(props: { initial: number }) { const [n, setN] = createSignal(0); setN(props.initial); return <span>{n()}</span>; }`\n3. `[LOADING_ON_OUTSIDE_HOLD]`: `function Page(props: { id: () => string }) { const data = createMemo(() => fetchPage(props.id())); return <><h1>{data().title}</h1><Loading on={props.id()} fallback={<Spinner />}><Body data={data()} /></Loading></>; }`\n4. `[UNCOMMITTED_INPUT_OVERWRITTEN]`: `function RenameBox(props: { name: string; valid: boolean; onCommit: (v: string) => void }) { return <input class={{ invalid: !props.valid }} value={props.name} onChange={(e) => props.onCommit(e.currentTarget.value)} />; }`\n5. `[SILENT_HOLD]`: A button click calls `setPage(page() + 1)` which triggers an async `createMemo(() => fetchRows(page()))` taking 400ms, and nothing on screen reflects the wait until `fetchRows` resolves.\n\nFor each case, explain the root cause and provide corrected SolidJS 2.0 code.",
+      "expected_output": "Accurate root-cause diagnoses and valid Solid 2.0 fixes for all 5 diagnostic codes without anti-patterns like untrack() or removing async holds.",
+      "files": [],
+      "expectations": [
+        "For STRICT_READ_UNTRACKED: moves props.title derivation into a function/memo or JSX and moves props.selected() inside a stable onClick handler; explicitly avoids wrapping reads in untrack().",
+        "For REACTIVE_WRITE_IN_OWNED_SCOPE: replaces setN(props.initial) with writable derived createSignal(() => props.initial) (or onSettled/handler where appropriate), noting that untrack() does not bypass the owner check.",
+        "For LOADING_ON_OUTSIDE_HOLD: moves the outside read of data() inside the <Loading> boundary so one hold owns the data (rather than blaming Loading).",
+        "For UNCOMMITTED_INPUT_OVERWRITTEN: explains that sibling dynamic bindings in the template re-run the grouped effect and overwrite DOM text, and fixes with a draft signal updated via onInput (committing on onChange) or defaultValue.",
+        "For SILENT_HOLD: keeps the async hold intact and adds UI acknowledgement via isPending(() => rows()), latest(() => page()), or optimistic state — explicitly avoiding removing the hold or wrapping in untrack()."
+      ]
+    }
+  ]
+}

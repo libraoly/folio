@@ -42,6 +42,13 @@
       "source": "emilkowalski/skills",
       "sourceType": "github"
     },
+    "golang-performance": {
+      "commit": "545e9d9aaf00df6a5ac8ff6c7bb3f977a6621bbf",
+      "computedHash": "d27f7392a17e63117abd26def53f53bf1b8e3e551fa9f89e8b46303f5813847c",
+      "skillPath": "skills/golang-performance/SKILL.md",
+      "source": "samber/cc-skills-golang",
+      "sourceType": "github"
+    },
     "interrupt-ui": {
       "commit": "8660acef2380863cd8a6f40febd208e4f396d0d2",
       "computedHash": "8a61bd5d47d4270cd559a3d9d5aa2316300a300bca9c71adb36ebd111305b702",
