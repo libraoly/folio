@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal } from 'solid-js'
+import { For, Show, createEffect, createSignal, onFlush } from 'solid-js'
 import { css } from 'styled-system/css'
 import { filterChip, navRow } from 'styled-system/recipes'
 import type { AppearanceMode } from '@/lib/theme'
@@ -37,7 +37,15 @@ export function TokenGallery(props: TokenGalleryProps) {
   createEffect(
     () => props.mode,
     () => {
-      queueMicrotask(readRuntimeTokens)
+      let active = true
+      onFlush(() => {
+        if (active) {
+          readRuntimeTokens()
+        }
+      })
+      return () => {
+        active = false
+      }
     },
   )
 

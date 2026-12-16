@@ -21,9 +21,14 @@ type CatalogSnapshot struct {
 	TotalMissing int64
 }
 
-// ThumbSource pairs an online asset row with its resolved absolute file path.
+// ThumbSource pairs an online asset's minimal identity and cache fields with its
+// resolved absolute source file path.
 type ThumbSource struct {
-	Asset      sqlcgen.Asset
+	AssetID    int64
+	UUID       string
+	Rev        int64
+	RootID     int64
+	Thumbhash  string
 	SourcePath string
 }
 
@@ -34,18 +39,14 @@ func (s *Session) CatalogSnapshot(ctx context.Context) (CatalogSnapshot, error) 
 	}
 	defer s.ReleaseJob()
 
-	q := s.Store.Queries()
-	roots, err := q.ListRootsWithCounts(ctx)
+	roots, err := s.readQueries().ListRootsWithCounts(ctx)
 	if err != nil {
 		return CatalogSnapshot{}, fmt.Errorf("list roots: %w", err)
 	}
-	totalOnline, err := q.CountOnlineAssets(ctx)
-	if err != nil {
-		return CatalogSnapshot{}, fmt.Errorf("count online assets: %w", err)
-	}
-	totalMissing, err := q.CountMissingAssets(ctx)
-	if err != nil {
-		return CatalogSnapshot{}, fmt.Errorf("count missing assets: %w", err)
+	var totalOnline, totalMissing int64
+	for _, r := range roots {
+		totalOnline += r.OnlineCount
+		totalMissing += r.MissingCount
 	}
 	return CatalogSnapshot{
 		Roots:        roots,
@@ -54,20 +55,27 @@ func (s *Session) CatalogSnapshot(ctx context.Context) (CatalogSnapshot, error) 
 	}, nil
 }
 
-// ListAssets returns indexed photos for the session, or a specific root when rootID > 0.
-func (s *Session) ListAssets(ctx context.Context, rootID int64) ([]sqlcgen.Asset, error) {
+// ListAssets returns narrow grid-projection rows for indexed photos in the session,
+// or a specific root when rootID > 0.
+func (s *Session) ListAssets(ctx context.Context, rootID int64) ([]sqlcgen.ListGridAssetsRow, error) {
 	if err := s.AcquireJob(); err != nil {
 		return nil, err
 	}
 	defer s.ReleaseJob()
 
-	var rows []sqlcgen.Asset
-	var err error
+	q := s.readQueries()
 	if rootID > 0 {
-		rows, err = s.Store.Queries().ListAssetsByRoot(ctx, rootID)
-	} else {
-		rows, err = s.Store.Queries().ListAssets(ctx)
+		rows, err := q.ListGridAssetsByRoot(ctx, rootID)
+		if err != nil {
+			return nil, fmt.Errorf("list assets: %w", err)
+		}
+		out := make([]sqlcgen.ListGridAssetsRow, len(rows))
+		for i, r := range rows {
+			out[i] = sqlcgen.ListGridAssetsRow(r)
+		}
+		return out, nil
 	}
+	rows, err := q.ListGridAssets(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list assets: %w", err)
 	}
@@ -77,36 +85,31 @@ func (s *Session) ListAssets(ctx context.Context, rootID int64) ([]sqlcgen.Asset
 // ResolveThumbSource resolves an online asset and its source file path for the
 // given UUID and revision. Callers must already hold AcquireThumbServeJob.
 func (s *Session) ResolveThumbSource(ctx context.Context, assetUUID string, rev int64) (ThumbSource, error) {
-	q := s.Store.Queries()
-	asset, err := q.GetAssetByUUID(ctx, assetUUID)
+	row, err := s.readQueries().GetThumbSourceByUUID(ctx, assetUUID)
 	if err != nil {
 		if store.IsNotFound(err) {
 			return ThumbSource{}, ErrAssetNotFound
 		}
 		return ThumbSource{}, fmt.Errorf("lookup asset %s: %w", assetUUID, err)
 	}
-	if asset.Rev != rev || asset.Status != "online" {
+	if row.Rev != rev || row.Status != "online" {
 		return ThumbSource{}, ErrAssetNotFound
 	}
-
-	root, err := q.GetRoot(ctx, asset.RootID)
-	if err != nil {
-		if store.IsNotFound(err) {
-			return ThumbSource{}, ErrRootUnavailable
-		}
-		return ThumbSource{}, fmt.Errorf("lookup root %d: %w", asset.RootID, err)
-	}
-	if root.Status != "online" {
+	if row.RootStatus != "online" {
 		return ThumbSource{}, ErrRootUnavailable
 	}
 
-	relNative := filepath.FromSlash(asset.RelPath)
+	relNative := filepath.FromSlash(row.RelPath)
 	if !filepath.IsLocal(relNative) || relNative == "." {
 		return ThumbSource{}, ErrAssetNotFound
 	}
 
 	return ThumbSource{
-		Asset:      asset,
-		SourcePath: filepath.Join(root.AbsPath, relNative),
+		AssetID:    row.ID,
+		UUID:       row.Uuid,
+		Rev:        row.Rev,
+		RootID:     row.RootID,
+		Thumbhash:  row.Thumbhash,
+		SourcePath: filepath.Join(row.RootAbsPath, relNative),
 	}, nil
 }

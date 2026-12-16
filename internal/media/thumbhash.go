@@ -31,7 +31,7 @@ func GenerateThumbHash(ctx context.Context, decoder ImageDecoder, sourcePath str
 	if decoded.Image == nil {
 		return "", fmt.Errorf("decode %s returned nil image", sourcePath)
 	}
-	return EncodeThumbHash(decoded.Image), nil
+	return encodeThumbHashNRGBA(decoded.Image), nil
 }
 
 // EncodeThumbHash downscales img proportionally to fit within 100x100 and
@@ -45,7 +45,20 @@ func EncodeThumbHash(img image.Image) string {
 		return ""
 	}
 
-	nrgba, _ := ToNRGBA(img)
+	return encodeThumbHashNRGBA(toNRGBAWithoutAlphaScan(img))
+}
+
+func encodeThumbHashNRGBA(nrgba *image.NRGBA) string {
+	if nrgba == nil {
+		return ""
+	}
+	b := nrgba.Bounds()
+	if b.Dx() <= 0 || b.Dy() <= 0 {
+		return ""
+	}
+	if nrgba.Rect.Min != (image.Point{}) {
+		nrgba = toNRGBAWithoutAlphaScan(nrgba)
+	}
 	small := downscaleMaxEdge(nrgba, ThumbHashMaxEdge)
 	raw := thumbhash.EncodeImage(small)
 	return base64.StdEncoding.EncodeToString(raw)

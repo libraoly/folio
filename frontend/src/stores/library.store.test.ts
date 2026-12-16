@@ -320,4 +320,82 @@ describe('createLibraryStore', () => {
     expect(failed).toBe(false)
     expect(store.errorNotice()).toBe('remove failed')
   })
+
+  it('patches thumbhashById O(1) on live events without replacing assets array and handles failed view swap', async () => {
+    let handlers: FolioEventHandlers | undefined
+    const onViewWillChange = vi.fn()
+    const onViewSwapFailed = vi.fn()
+    let failNextList = false
+
+    const { store, cleanup } = createRoot((dispose) => {
+      const s = createLibraryStore({
+        api: {
+          isWailsRuntime: () => true,
+          getAppState: async () => makeAppState(),
+          listAssets: async (rootId: number) => {
+            if (failNextList) {
+              throw new Error(`list failed for ${rootId}`)
+            }
+            return [makeAsset(1, 1), makeAsset(2, 1)]
+          },
+          subscribeFolioEvents: (h) => {
+            handlers = h
+            return () => {}
+          },
+        },
+        onViewWillChange,
+        onViewSwapFailed,
+      })
+      return { store: s, cleanup: dispose }
+    })
+    disposers.push(cleanup)
+
+    const stop = store.start()
+    disposers.push(stop)
+    await vi.waitFor(() => expect(store.assets()).toHaveLength(2))
+    flush()
+
+    const initialAssetsRef = store.assets()
+    handlers?.onThumbhashesUpdated({
+      libraryUuid: 'lib-1',
+      updates: [{ id: 1, thumbhash: 'live-hash-1' }],
+    })
+    flush()
+
+    // Live updates write to thumbhashById store while keeping assets() reference identical.
+    expect(store.assets()).toBe(initialAssetsRef)
+    expect(store.thumbhashById[1]).toBe('live-hash-1')
+    expect(store.thumbhashById[2]).toBeUndefined()
+
+    // Scan batch carrying updated asset #1 clears stale thumbhash override in thumbhashById.
+    handlers?.onScanBatch({
+      libraryUuid: 'lib-1',
+      assets: [makeAsset(1, 1, 'batch-hash-1')],
+      missingIds: [],
+      scanned: 1,
+      total: 1,
+      roots: [{ rootId: 1, status: 'online', onlineCount: 2, missingCount: 0 }],
+      totalOnline: 2,
+      totalMissing: 0,
+    })
+    flush()
+    expect(store.thumbhashById[1]).toBeUndefined()
+
+    // Refresh clears remaining overrides.
+    handlers?.onThumbhashesUpdated({
+      libraryUuid: 'lib-1',
+      updates: [{ id: 2, thumbhash: 'live-hash-2' }],
+    })
+    flush()
+    expect(store.thumbhashById[2]).toBe('live-hash-2')
+    await store.refreshData(0)
+    flush()
+    expect(store.thumbhashById[2]).toBeUndefined()
+
+    // Failed selectRoot invokes onViewSwapFailed.
+    failNextList = true
+    store.selectRoot(1)
+    await vi.waitFor(() => expect(onViewSwapFailed).toHaveBeenCalledTimes(1))
+    expect(onViewWillChange).toHaveBeenCalledTimes(1)
+  })
 })

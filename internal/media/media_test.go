@@ -196,6 +196,34 @@ func TestThumbCacheGenerateLRUAndPurge(t *testing.T) {
 		t.Fatalf("expected invalidated thumb removed, err=%v", err)
 	}
 
+	// Verify batched InvalidateAssets removes multiple shards while keeping sibling assets intact.
+	uuidC := "aa000000-0000-7000-8000-000000000003"
+	uuidD := "bb000000-0000-7000-8000-000000000004"
+	uuidKeep := "aa000000-0000-7000-8000-000000000005"
+	resC, err := cache.GenerateGridThumb(ctx, backend, srcA, uuidC, 1)
+	if err != nil {
+		t.Fatalf("GenerateGridThumb C: %v", err)
+	}
+	resD, err := cache.GenerateGridThumb(ctx, backend, srcA, uuidD, 1)
+	if err != nil {
+		t.Fatalf("GenerateGridThumb D: %v", err)
+	}
+	resKeep, err := cache.GenerateGridThumb(ctx, backend, srcA, uuidKeep, 1)
+	if err != nil {
+		t.Fatalf("GenerateGridThumb keep: %v", err)
+	}
+	if err := cache.InvalidateAssets([]string{uuidC, uuidD}); err != nil {
+		t.Fatalf("InvalidateAssets: %v", err)
+	}
+	for _, removed := range []string{resC.Path, resD.Path} {
+		if _, err := os.Stat(removed); !os.IsNotExist(err) {
+			t.Fatalf("expected %s removed, err=%v", removed, err)
+		}
+	}
+	if _, err := os.Stat(resKeep.Path); err != nil {
+		t.Fatalf("expected sibling %s preserved: %v", resKeep.Path, err)
+	}
+
 	// Regenerate and verify Purge removes children while keeping thumbsDir itself.
 	if _, err := cache.GenerateGridThumb(ctx, backend, srcA, uuidA, 2); err != nil {
 		t.Fatalf("GenerateGridThumb: %v", err)

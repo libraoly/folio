@@ -158,6 +158,32 @@ describe('thumbCache', () => {
     expect(cache.size()).toBe(0)
     expect(CANCEL_IMAGE_SRC).toMatch(/^data:image\/gif;base64,/)
   })
+
+  it('removes in-flight url in markDecoded, pumps next queued url immediately, and does not abort on target clear', async () => {
+    const { created, createImage } = makeFakeImageFactory(false)
+    const cache = createThumbCache({ maxEntries: 10, maxConcurrency: 1, createImage })
+
+    cache.setPredecodeTargets(['/thumbs/1.jpg', '/thumbs/2.jpg'])
+    expect(created).toHaveLength(1)
+    expect(created[0].img.src).toBe('/thumbs/1.jpg')
+
+    // Visible tile finishes decoding /thumbs/1.jpg while predecoder still had it in-flight.
+    cache.markDecoded('/thumbs/1.jpg')
+    expect(cache.isDecoded('/thumbs/1.jpg')).toBe(true)
+    expect(created).toHaveLength(2)
+    expect(created[1].img.src).toBe('/thumbs/2.jpg')
+
+    // Dropping predecode targets must abort #2 (still in-flight) without touching promoted #1.
+    cache.setPredecodeTargets([])
+    expect(created[0].removedSrc()).toBe(false)
+    expect(created[1].removedSrc()).toBe(true)
+
+    created[0].resolve(800)
+    created[1].resolve(800)
+    await flushPromises()
+    expect(cache.isDecoded('/thumbs/1.jpg')).toBe(true)
+    expect(cache.isDecoded('/thumbs/2.jpg')).toBe(false)
+  })
 })
 
 describe('collectPredecodeUrls', () => {

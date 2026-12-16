@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render } from '@solidjs/testing-library'
-import { createSignal, flush } from 'solid-js'
+import { createSignal, createStore, flush } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
-import type { AssetDTO } from '@/stores'
+import type { AssetDTO, ViewSwapHooks } from '@/stores'
 import { patchAssetThumbhashes } from '@/stores/assetMerge'
 import { clearThumbCache, markThumbDecoded } from './thumbCache'
 import { PhotoGrid } from './PhotoGrid'
@@ -161,7 +161,6 @@ describe('PhotoGrid sidebar reflow and view swap transitions', () => {
     Object.defineProperty(scrollEl, 'clientWidth', { configurable: true, value: 900 })
     Object.defineProperty(scrollEl, 'offsetWidth', { configurable: true, value: 900 })
     Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 720 })
-    fireEvent(window, new Event('resize'))
     flush()
 
     fireEvent.keyDown(window, { key: 'ArrowRight' })
@@ -228,7 +227,6 @@ describe('PhotoGrid sidebar reflow and view swap transitions', () => {
     Object.defineProperty(scrollEl, 'clientWidth', { configurable: true, value: 900 })
     Object.defineProperty(scrollEl, 'offsetWidth', { configurable: true, value: 900 })
     Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 420 })
-    fireEvent(window, new Event('resize'))
     flush()
 
     const firstTile = view.getByLabelText('IMG_1.JPG')
@@ -553,7 +551,6 @@ describe('PhotoGrid sidebar reflow and view swap transitions', () => {
     Object.defineProperty(scrollEl, 'clientWidth', { configurable: true, value: 900 })
     Object.defineProperty(scrollEl, 'offsetWidth', { configurable: true, value: 900 })
     Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 420 })
-    fireEvent(window, new Event('resize'))
     flush()
 
     const surface = scrollEl.querySelector("[data-grid-surface='true']") as HTMLDivElement
@@ -673,7 +670,6 @@ describe('PhotoGrid sidebar reflow and view swap transitions', () => {
     Object.defineProperty(scrollEl, 'clientWidth', { configurable: true, value: 900 })
     Object.defineProperty(scrollEl, 'offsetWidth', { configurable: true, value: 900 })
     Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 420 })
-    fireEvent(window, new Event('resize'))
     flush()
 
     scrollEl.scrollTop = 3600
@@ -750,7 +746,6 @@ describe('PhotoGrid sidebar reflow and view swap transitions', () => {
     Object.defineProperty(scrollEl, 'clientWidth', { configurable: true, value: 900 })
     Object.defineProperty(scrollEl, 'offsetWidth', { configurable: true, value: 900 })
     Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 420 })
-    fireEvent(window, new Event('resize'))
     flush()
 
     scrollEl.scrollTop = 3000
@@ -825,7 +820,6 @@ describe('PhotoGrid sidebar reflow and view swap transitions', () => {
     Object.defineProperty(scrollEl, 'clientWidth', { configurable: true, value: 900 })
     Object.defineProperty(scrollEl, 'offsetWidth', { configurable: true, value: 900 })
     Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 420 })
-    fireEvent(window, new Event('resize'))
     flush()
 
     const firstImg = view.getByLabelText('IMG_1.JPG').querySelector("img[alt='IMG_1.JPG']") as HTMLImageElement
@@ -965,7 +959,6 @@ describe('PhotoGrid sidebar reflow and view swap transitions', () => {
     Object.defineProperty(scrollEl, 'clientWidth', { configurable: true, value: 900 })
     Object.defineProperty(scrollEl, 'offsetWidth', { configurable: true, value: 900 })
     Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 420 })
-    fireEvent(window, new Event('resize'))
     flush()
 
     scrollEl.scrollTop = 2400
@@ -1132,7 +1125,6 @@ describe('PhotoGrid density zoom, scroll anchoring, and WAAPI FLIP', () => {
     Object.defineProperty(scrollEl, 'clientWidth', { configurable: true, value: 900 })
     Object.defineProperty(scrollEl, 'offsetWidth', { configurable: true, value: 900 })
     Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 720 })
-    fireEvent(window, new Event('resize'))
     flush()
 
     expect(stepper).not.toBeNull()
@@ -1205,7 +1197,6 @@ describe('PhotoGrid density zoom, scroll anchoring, and WAAPI FLIP', () => {
     Object.defineProperty(scrollEl, 'clientWidth', { configurable: true, value: 1060 })
     Object.defineProperty(scrollEl, 'offsetWidth', { configurable: true, value: 1060 })
     Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 420 })
-    fireEvent(window, new Event('resize'))
     flush()
 
     scrollEl.scrollTop = 2400
@@ -1300,7 +1291,6 @@ describe('PhotoGrid density zoom, scroll anchoring, and WAAPI FLIP', () => {
     Object.defineProperty(scrollEl, 'clientWidth', { configurable: true, value: 1060 })
     Object.defineProperty(scrollEl, 'offsetWidth', { configurable: true, value: 1060 })
     Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 420 })
-    fireEvent(window, new Event('resize'))
     flush()
 
     // At scrollTop = 0 without visible selection, zoom keeps scrollTop = 0.
@@ -1405,7 +1395,6 @@ describe('PhotoGrid density zoom, scroll anchoring, and WAAPI FLIP', () => {
       Object.defineProperty(scrollEl, 'clientWidth', { configurable: true, value: 900 })
       Object.defineProperty(scrollEl, 'offsetWidth', { configurable: true, value: 900 })
       Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 420 })
-      fireEvent(window, new Event('resize'))
       flush()
 
       scrollEl.getBoundingClientRect = () =>
@@ -1560,5 +1549,182 @@ describe('PhotoGrid density zoom, scroll anchoring, and WAAPI FLIP', () => {
     } finally {
       animateSpy.mockRestore()
     }
+  })
+})
+
+describe('PhotoGrid reactivity and predecode gating regressions', () => {
+  it('patches only the targeted tile placeholder when thumbhashes store updates', () => {
+    vi.useFakeTimers()
+
+    const assets = [makeAsset(1), makeAsset(2)]
+    const [thumbhashes, setThumbhashes] = createStore<Record<number, string>>({})
+
+    const view = render(() => (
+      <div style={{ width: '900px', height: '720px' }}>
+        <PhotoGrid
+          assets={assets}
+          thumbhashes={thumbhashes}
+          targetRowHeight={220}
+          selectedAssetId={null}
+          showBadges={false}
+          thumbEpoch={0}
+          sidebarOpenOnDesktop={false}
+          viewKey="lib-1:0"
+          onSelectAsset={vi.fn()}
+        />
+      </div>
+    ))
+    flush()
+
+    vi.advanceTimersByTime(48)
+    flush()
+
+    const tile1 = view.getByLabelText('IMG_1.JPG')
+    const tile2 = view.getByLabelText('IMG_2.JPG')
+    expect(tile1.querySelector("img[aria-hidden='true']")).toBeNull()
+    expect(tile2.querySelector("img[aria-hidden='true']")).toBeNull()
+
+    setThumbhashes((draft) => {
+      draft[1] = '1QcSHQRnh493V4dIh4eHh1h4eA=='
+    })
+    flush()
+
+    expect(tile1.querySelector("img[aria-hidden='true']")).not.toBeNull()
+    expect(tile2.querySelector("img[aria-hidden='true']")).toBeNull()
+  })
+
+  it('updates only previously and newly selected tiles on selection changes', () => {
+    const assets = [makeAsset(1), makeAsset(2), makeAsset(3)]
+    const [selectedId, setSelectedId] = createSignal<number | null>(1)
+
+    const view = render(() => (
+      <div style={{ width: '900px', height: '720px' }}>
+        <PhotoGrid
+          assets={assets}
+          targetRowHeight={220}
+          selectedAssetId={selectedId()}
+          showBadges={false}
+          thumbEpoch={0}
+          sidebarOpenOnDesktop={false}
+          viewKey="lib-1:0"
+          onSelectAsset={vi.fn()}
+        />
+      </div>
+    ))
+    flush()
+
+    const tile1 = view.getByLabelText('IMG_1.JPG')
+    const tile2 = view.getByLabelText('IMG_2.JPG')
+    const tile3 = view.getByLabelText('IMG_3.JPG')
+
+    expect(tile1.getAttribute('data-selected')).toBe('true')
+    expect(tile2.getAttribute('data-selected')).toBe('false')
+    expect(tile3.getAttribute('data-selected')).toBe('false')
+
+    setSelectedId(3)
+    flush()
+
+    expect(tile1.getAttribute('data-selected')).toBe('false')
+    expect(tile1.querySelector("[data-selection-overlay='true']")).toBeNull()
+    expect(tile2.getAttribute('data-selected')).toBe('false')
+    expect(tile3.getAttribute('data-selected')).toBe('true')
+    expect(tile3.querySelector("[data-selection-overlay='true']")).not.toBeNull()
+  })
+
+  it('gates predecode image allocation while fast-scrolling', () => {
+    vi.useFakeTimers()
+
+    const OrigImage = globalThis.Image
+    let constructedImages = 0
+    class CountingImage extends OrigImage {
+      constructor() {
+        super()
+        constructedImages += 1
+      }
+    }
+    vi.stubGlobal('Image', CountingImage)
+
+    try {
+      const assets = Array.from({ length: 120 }, (_, i) => makeAsset(i + 1))
+      for (const a of assets) {
+        markThumbDecoded(a.thumbUrl)
+      }
+
+      const view = render(() => (
+        <div style={{ width: '900px', height: '420px' }}>
+          <PhotoGrid
+            assets={assets}
+            targetRowHeight={220}
+            selectedAssetId={null}
+            showBadges={false}
+            thumbEpoch={0}
+            sidebarOpenOnDesktop={false}
+            viewKey="lib-1:0"
+            onSelectAsset={vi.fn()}
+          />
+        </div>
+      ))
+      flush()
+
+      const surface = view.container.querySelector("[data-grid-surface='true']") as HTMLElement
+      const scrollEl = surface.parentElement as HTMLDivElement
+      Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 420 })
+      flush()
+
+      // First jump activates fast-scroll mode; predecodeEnabled flips to false and stops predecode Image allocations.
+      scrollEl.scrollTop = 1000
+      fireEvent.scroll(scrollEl)
+      flush()
+      const countAfterFastEnter = constructedImages
+
+      vi.advanceTimersByTime(10)
+      scrollEl.scrollTop = 2400
+      fireEvent.scroll(scrollEl)
+      flush()
+
+      expect(constructedImages).toBe(countAfterFastEnter)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('supports registered viewSwapHooks prepare and cancel around asset updates', () => {
+    vi.useFakeTimers()
+
+    const [assets, setAssets] = createSignal([makeAsset(1)])
+    let hooks: ViewSwapHooks | null = null
+
+    const view = render(() => (
+      <div style={{ width: '900px', height: '420px' }}>
+        <PhotoGrid
+          assets={assets()}
+          targetRowHeight={220}
+          selectedAssetId={null}
+          showBadges={false}
+          thumbEpoch={0}
+          sidebarOpenOnDesktop={false}
+          viewKey="lib-1:0"
+          onRegisterViewSwapHooks={(next) => {
+            hooks = next
+          }}
+          onSelectAsset={vi.fn()}
+        />
+      </div>
+    ))
+    flush()
+    expect(hooks).not.toBeNull()
+
+    // Prepare then cancel must prevent swap mode when assets update later.
+    hooks!.prepare()
+    hooks!.cancel()
+    setAssets([makeAsset(2)])
+    flush()
+    expect(view.getByLabelText('IMG_2.JPG').getAttribute('data-enter')).toBe('false')
+
+    // Prepare without cancel activates swap mode on asset replacement.
+    hooks!.prepare()
+    setAssets([makeAsset(3)])
+    flush()
+    expect(view.getByLabelText('IMG_3.JPG').getAttribute('data-enter')).toBe('true')
   })
 })

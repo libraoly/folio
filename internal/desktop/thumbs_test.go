@@ -152,6 +152,9 @@ func TestThumbMiddlewareRoutesCacheHeadersAndRegeneration(t *testing.T) {
 	if recRegen.Code != http.StatusOK || recRegen.Body.Len() == 0 {
 		t.Fatalf("expected on-demand regeneration 200, got %d len=%d", recRegen.Code, recRegen.Body.Len())
 	}
+	if err := sess.WaitIdle(ctx); err != nil {
+		t.Fatalf("WaitIdle: %v", err)
+	}
 	refreshed, err := sess.Store.Queries().GetAssetByUUID(ctx, uuidByName["opaque.png"])
 	if err != nil || refreshed.Thumbhash == "" {
 		t.Fatalf("expected thumbhash repopulated after on-demand regeneration, err=%v thumbhash=%q", err, refreshed.Thumbhash)

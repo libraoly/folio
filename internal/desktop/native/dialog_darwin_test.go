@@ -3,11 +3,14 @@
 package native
 
 import (
+	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/ebitengine/purego/objc"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 func TestDirectoryPickerStandbyLifecycle(t *testing.T) {
@@ -147,4 +150,137 @@ func TestDirectoryPickerStandbyLifecycle(t *testing.T) {
 	if leaked != 0 {
 		t.Fatalf("expected no cached standby after Close, got %v", leaked)
 	}
+}
+
+func TestDirectoryPickerContextCancellation(t *testing.T) {
+	t.Run("pre-canceled context preserves standby panel", func(t *testing.T) {
+		picker := newDirectoryPicker(new(application.App), nil)
+		picker.mu.Lock()
+		picker.standby = objc.ID(42)
+		picker.mu.Unlock()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		chosen, err := picker.Pick(ctx, "Pick")
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		if chosen != "" {
+			t.Fatalf("chosen = %q, want empty", chosen)
+		}
+
+		picker.mu.Lock()
+		preserved := picker.standby
+		picker.mu.Unlock()
+		if preserved != objc.ID(42) {
+			t.Fatalf("standby = %v, want 42 preserved", preserved)
+		}
+	})
+
+	t.Run("canceled before dispatchSync releases popped panel and skips present", func(t *testing.T) {
+		picker := newDirectoryPicker(new(application.App), nil)
+		picker.mu.Lock()
+		picker.standby = objc.ID(55)
+		picker.mu.Unlock()
+
+		var released atomic.Uintptr
+		var presented atomic.Bool
+		ctx, cancel := context.WithCancel(context.Background())
+
+		picker.releasePanel = func(id objc.ID) {
+			released.Store(uintptr(id))
+		}
+		picker.presentPanel = func(_ objc.ID, _ string, _ func(string)) {
+			presented.Store(true)
+		}
+		picker.dispatchSync = func(fn func()) {
+			cancel()
+			fn()
+		}
+
+		_, err := picker.Pick(ctx, "Pick")
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		if presented.Load() {
+			t.Fatal("presentPanel should not run after cancellation")
+		}
+		if got := objc.ID(released.Load()); got != objc.ID(55) {
+			t.Fatalf("released = %v, want 55", got)
+		}
+	})
+
+	t.Run("canceled while sheet open dispatches cancelPanel", func(t *testing.T) {
+		picker := newDirectoryPicker(new(application.App), nil)
+		picker.mu.Lock()
+		picker.standby = objc.ID(77)
+		picker.mu.Unlock()
+
+		canceledPanel := make(chan objc.ID, 1)
+		picker.dispatchSync = func(fn func()) { fn() }
+		picker.dispatchAsync = func(fn func()) { go fn() }
+		picker.presentPanel = func(_ objc.ID, _ string, _ func(string)) {}
+		picker.cancelPanel = func(id objc.ID) {
+			canceledPanel <- id
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() {
+			time.Sleep(10 * time.Millisecond)
+			cancel()
+		}()
+
+		_, err := picker.Pick(ctx, "Pick")
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		select {
+		case got := <-canceledPanel:
+			if got != objc.ID(77) {
+				t.Fatalf("canceled panel = %v, want 77", got)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for cancelPanel")
+		}
+	})
+
+	t.Run("completion running before async cancel skips cancelPanel", func(t *testing.T) {
+		picker := newDirectoryPicker(new(application.App), nil)
+		defer picker.Close()
+		picker.mu.Lock()
+		picker.standby = objc.ID(88)
+		picker.mu.Unlock()
+
+		var cancelCalled atomic.Bool
+		var completeFn func(string)
+		picker.dispatchSync = func(fn func()) { fn() }
+		picker.dispatchAsync = func(fn func()) {
+			// Run completion first on the simulated main thread, then the cancel task.
+			completeFn("/tmp/chosen")
+			fn()
+		}
+		picker.presentPanel = func(_ objc.ID, _ string, onComplete func(string)) {
+			completeFn = onComplete
+		}
+		picker.cancelPanel = func(_ objc.ID) {
+			cancelCalled.Store(true)
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() {
+			time.Sleep(10 * time.Millisecond)
+			cancel()
+		}()
+
+		// Force the select to wake on ctx.Done before reading done by closing ctx while completeFn is deferred.
+		chosen, err := picker.Pick(ctx, "Pick")
+		// Wait briefly for any dispatched async goroutine (dispatchAsync runs inline here).
+		if !errors.Is(err, context.Canceled) && chosen != "/tmp/chosen" {
+			t.Fatalf("unexpected Pick result chosen=%q err=%v", chosen, err)
+		}
+		if cancelCalled.Load() {
+			t.Fatal("cancelPanel must not run after completion already finished")
+		}
+	})
 }

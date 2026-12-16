@@ -97,11 +97,15 @@ func buildDSN(dbPath string, readOnly bool) (string, error) {
 		q.Add("_pragma", "busy_timeout(5000)")
 		q.Add("_pragma", "query_only(1)")
 		q.Add("_pragma", "foreign_keys(1)")
+		q.Add("_pragma", "cache_size(-16000)")
+		q.Add("_pragma", "temp_store(MEMORY)")
 	} else {
 		q.Add("_pragma", "journal_mode(WAL)")
 		q.Add("_pragma", "synchronous(NORMAL)")
 		q.Add("_pragma", "busy_timeout(5000)")
 		q.Add("_pragma", "foreign_keys(1)")
+		q.Add("_pragma", "cache_size(-32000)")
+		q.Add("_pragma", "temp_store(MEMORY)")
 	}
 
 	u := url.URL{
@@ -132,7 +136,15 @@ func (s *Store) Queries() *sqlcgen.Queries {
 
 // WithWriteTx executes fn inside an explicit BEGIN IMMEDIATE transaction on a
 // dedicated connection so SQLite acquires the write lock up front.
-func (s *Store) WithWriteTx(ctx context.Context, fn func(ctx context.Context, q *sqlcgen.Queries) error) (retErr error) {
+func (s *Store) WithWriteTx(ctx context.Context, fn func(ctx context.Context, q *sqlcgen.Queries) error) error {
+	return s.WithWriteTxConn(ctx, func(txCtx context.Context, _ *sql.Conn, q *sqlcgen.Queries) error {
+		return fn(txCtx, q)
+	})
+}
+
+// WithWriteTxConn executes fn inside an explicit BEGIN IMMEDIATE transaction,
+// exposing the pinned *sql.Conn for transaction-local prepared statements.
+func (s *Store) WithWriteTxConn(ctx context.Context, fn func(ctx context.Context, conn *sql.Conn, q *sqlcgen.Queries) error) (retErr error) {
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("acquire sqlite conn: %w", err)
@@ -157,7 +169,7 @@ func (s *Store) WithWriteTx(ctx context.Context, fn func(ctx context.Context, q 
 		}
 	}()
 
-	if err := fn(ctx, sqlcgen.New(conn)); err != nil {
+	if err := fn(ctx, conn, sqlcgen.New(conn)); err != nil {
 		return err
 	}
 

@@ -34,6 +34,8 @@ type directoryPicker struct {
 
 	createPanel   func() objc.ID
 	releasePanel  func(objc.ID)
+	presentPanel  func(panel objc.ID, message string, onComplete func(chosen string))
+	cancelPanel   func(objc.ID)
 	dispatchAsync func(func())
 	dispatchSync  func(func())
 }
@@ -44,14 +46,23 @@ func NewDirectoryPicker(app *application.App, win application.Window) DirectoryP
 }
 
 func newDirectoryPicker(app *application.App, win application.Window) *directoryPicker {
-	return &directoryPicker{
+	p := &directoryPicker{
 		app:           app,
 		window:        win,
 		closedCh:      make(chan struct{}),
 		createPanel:   createRetainedOpenPanel,
 		releasePanel:  releaseOpenPanel,
+		cancelPanel:   cancelOpenPanel,
 		dispatchAsync: application.InvokeAsync,
 		dispatchSync:  application.InvokeSync,
+	}
+	p.presentPanel = p.presentOpenPanel
+	return p
+}
+
+func cancelOpenPanel(panel objc.ID) {
+	if panel != 0 {
+		panel.Send(objcSel("cancel:"), objc.ID(0))
 	}
 }
 
@@ -204,9 +215,48 @@ func (p *directoryPicker) popStandby() (objc.ID, bool) {
 	return panel, true
 }
 
+func (p *directoryPicker) isClosed() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.closed
+}
+
+func (p *directoryPicker) presentOpenPanel(panel objc.ID, message string, onComplete func(chosen string)) {
+	panel.Send(objcSel("setCanChooseFiles:"), false)
+	panel.Send(objcSel("setCanChooseDirectories:"), true)
+	panel.Send(objcSel("setCanCreateDirectories:"), true)
+	panel.Send(objcSel("setShowsHiddenFiles:"), false)
+	panel.Send(objcSel("setAllowsMultipleSelection:"), false)
+	panel.Send(objcSel("setResolvesAliases:"), false)
+	if message != "" {
+		panel.Send(objcSel("setMessage:"), nsString(message))
+	}
+
+	parent := p.parentNSWindow()
+	block := objc.NewBlock(func(_ objc.Block, result int) {
+		var chosen string
+		if result == nsModalResponseOK {
+			chosen = selectedPanelPath(panel)
+		}
+		// Balance our +1 retain inside the AppKit callback; never reuse a shown NSOpenPanel.
+		panel.Send(objcSel("autorelease"))
+		onComplete(chosen)
+	})
+
+	if parent != 0 {
+		panel.Send(objcSel("beginSheetModalForWindow:completionHandler:"), parent, block)
+	} else {
+		panel.Send(objcSel("beginWithCompletionHandler:"), block)
+	}
+	block.Release()
+}
+
 func (p *directoryPicker) Pick(ctx context.Context, message string) (string, error) {
 	if p == nil || p.app == nil {
 		return "", errors.New("application dialog unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
 
 	panel, ok := p.popStandby()
@@ -214,52 +264,59 @@ func (p *directoryPicker) Pick(ctx context.Context, message string) (string, err
 		return "", nil
 	}
 
+	presented := false
+	finished := false
 	done := make(chan string, 1)
 	p.dispatchSync(func() {
+		if p.isClosed() || ctx.Err() != nil {
+			if panel != 0 && p.releasePanel != nil {
+				p.releasePanel(panel)
+			}
+			return
+		}
 		if panel == 0 {
 			panel = p.createPanel()
 		}
 		if panel == 0 {
-			done <- ""
 			return
 		}
 
-		panel.Send(objcSel("setCanChooseFiles:"), false)
-		panel.Send(objcSel("setCanChooseDirectories:"), true)
-		panel.Send(objcSel("setCanCreateDirectories:"), true)
-		panel.Send(objcSel("setShowsHiddenFiles:"), false)
-		panel.Send(objcSel("setAllowsMultipleSelection:"), false)
-		panel.Send(objcSel("setResolvesAliases:"), false)
-		if message != "" {
-			panel.Send(objcSel("setMessage:"), nsString(message))
-		}
-
-		parent := p.parentNSWindow()
-		block := objc.NewBlock(func(_ objc.Block, result int) {
-			var chosen string
-			if result == nsModalResponseOK {
-				chosen = selectedPanelPath(panel)
+		presented = true
+		p.presentPanel(panel, message, func(chosen string) {
+			finished = true
+			select {
+			case done <- chosen:
+			default:
 			}
-			// Balance our +1 retain inside the AppKit callback; never reuse a shown NSOpenPanel.
-			panel.Send(objcSel("autorelease"))
-			done <- chosen
 			p.scheduleWarmup(standbyReplenishDelay)
 		})
-
-		if parent != 0 {
-			panel.Send(objcSel("beginSheetModalForWindow:completionHandler:"), parent, block)
-		} else {
-			panel.Send(objcSel("beginWithCompletionHandler:"), block)
-		}
-		block.Release()
 	})
+
+	if !presented {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		return "", nil
+	}
+
+	dismissActive := func() {
+		if p.dispatchAsync != nil && p.cancelPanel != nil {
+			p.dispatchAsync(func() {
+				if !finished {
+					p.cancelPanel(panel)
+				}
+			})
+		}
+	}
 
 	select {
 	case chosen := <-done:
 		return chosen, nil
 	case <-p.closedCh:
+		dismissActive()
 		return "", nil
 	case <-ctx.Done():
+		dismissActive()
 		return "", ctx.Err()
 	}
 }

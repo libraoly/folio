@@ -229,6 +229,51 @@ func (q *Queries) GetAssetByUUID(ctx context.Context, uuid string) (Asset, error
 	return i, err
 }
 
+const getThumbSourceByUUID = `-- name: GetThumbSourceByUUID :one
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.status,
+    a.thumbhash,
+    r.abs_path AS root_abs_path,
+    r.status AS root_status
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.uuid = ?
+`
+
+type GetThumbSourceByUUIDRow struct {
+	ID          int64  `json:"id"`
+	Uuid        string `json:"uuid"`
+	Rev         int64  `json:"rev"`
+	RootID      int64  `json:"root_id"`
+	RelPath     string `json:"rel_path"`
+	Status      string `json:"status"`
+	Thumbhash   string `json:"thumbhash"`
+	RootAbsPath string `json:"root_abs_path"`
+	RootStatus  string `json:"root_status"`
+}
+
+func (q *Queries) GetThumbSourceByUUID(ctx context.Context, uuid string) (GetThumbSourceByUUIDRow, error) {
+	row := q.db.QueryRowContext(ctx, getThumbSourceByUUID, uuid)
+	var i GetThumbSourceByUUIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.Uuid,
+		&i.Rev,
+		&i.RootID,
+		&i.RelPath,
+		&i.Status,
+		&i.Thumbhash,
+		&i.RootAbsPath,
+		&i.RootStatus,
+	)
+	return i, err
+}
+
 const insertAsset = `-- name: InsertAsset :one
 INSERT INTO assets (
     uuid,
@@ -464,6 +509,157 @@ func (q *Queries) ListAssetsByRoot(ctx context.Context, rootID int64) ([]Asset, 
 	return items, nil
 }
 
+const listGridAssets = `-- name: ListGridAssets :many
+SELECT
+    id,
+    uuid,
+    rev,
+    root_id,
+    rel_path,
+    filename,
+    status,
+    format,
+    width,
+    height,
+    thumbhash,
+    rating,
+    pick_status,
+    captured_at
+FROM assets
+ORDER BY captured_at DESC, id DESC
+`
+
+type ListGridAssetsRow struct {
+	ID         int64         `json:"id"`
+	Uuid       string        `json:"uuid"`
+	Rev        int64         `json:"rev"`
+	RootID     int64         `json:"root_id"`
+	RelPath    string        `json:"rel_path"`
+	Filename   string        `json:"filename"`
+	Status     string        `json:"status"`
+	Format     string        `json:"format"`
+	Width      int64         `json:"width"`
+	Height     int64         `json:"height"`
+	Thumbhash  string        `json:"thumbhash"`
+	Rating     int64         `json:"rating"`
+	PickStatus string        `json:"pick_status"`
+	CapturedAt sql.NullInt64 `json:"captured_at"`
+}
+
+func (q *Queries) ListGridAssets(ctx context.Context) ([]ListGridAssetsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listGridAssets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListGridAssetsRow{}
+	for rows.Next() {
+		var i ListGridAssetsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Uuid,
+			&i.Rev,
+			&i.RootID,
+			&i.RelPath,
+			&i.Filename,
+			&i.Status,
+			&i.Format,
+			&i.Width,
+			&i.Height,
+			&i.Thumbhash,
+			&i.Rating,
+			&i.PickStatus,
+			&i.CapturedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGridAssetsByRoot = `-- name: ListGridAssetsByRoot :many
+SELECT
+    id,
+    uuid,
+    rev,
+    root_id,
+    rel_path,
+    filename,
+    status,
+    format,
+    width,
+    height,
+    thumbhash,
+    rating,
+    pick_status,
+    captured_at
+FROM assets
+WHERE root_id = ?
+ORDER BY captured_at DESC, id DESC
+`
+
+type ListGridAssetsByRootRow struct {
+	ID         int64         `json:"id"`
+	Uuid       string        `json:"uuid"`
+	Rev        int64         `json:"rev"`
+	RootID     int64         `json:"root_id"`
+	RelPath    string        `json:"rel_path"`
+	Filename   string        `json:"filename"`
+	Status     string        `json:"status"`
+	Format     string        `json:"format"`
+	Width      int64         `json:"width"`
+	Height     int64         `json:"height"`
+	Thumbhash  string        `json:"thumbhash"`
+	Rating     int64         `json:"rating"`
+	PickStatus string        `json:"pick_status"`
+	CapturedAt sql.NullInt64 `json:"captured_at"`
+}
+
+func (q *Queries) ListGridAssetsByRoot(ctx context.Context, rootID int64) ([]ListGridAssetsByRootRow, error) {
+	rows, err := q.db.QueryContext(ctx, listGridAssetsByRoot, rootID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListGridAssetsByRootRow{}
+	for rows.Next() {
+		var i ListGridAssetsByRootRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Uuid,
+			&i.Rev,
+			&i.RootID,
+			&i.RelPath,
+			&i.Filename,
+			&i.Status,
+			&i.Format,
+			&i.Width,
+			&i.Height,
+			&i.Thumbhash,
+			&i.Rating,
+			&i.PickStatus,
+			&i.CapturedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOnlineAssetsByRoot = `-- name: ListOnlineAssetsByRoot :many
 SELECT id, rel_path FROM assets
 WHERE root_id = ? AND status = 'online'
@@ -551,6 +747,265 @@ func (q *Queries) ListOnlineAssetsMissingThumbhashByRoot(ctx context.Context, ro
 	return items, nil
 }
 
+const listOnlineAssetsMissingThumbhashByRootPageAfterCaptured = `-- name: ListOnlineAssetsMissingThumbhashByRootPageAfterCaptured :many
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.captured_at,
+    r.abs_path AS root_abs_path
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.captured_at IS NOT NULL
+    AND (a.captured_at < ? OR (a.captured_at = ? AND a.id < ?))
+ORDER BY a.captured_at DESC, a.id DESC
+LIMIT ?
+`
+
+type ListOnlineAssetsMissingThumbhashByRootPageAfterCapturedParams struct {
+	RootID       int64         `json:"root_id"`
+	CapturedAt   sql.NullInt64 `json:"captured_at"`
+	CapturedAt_2 sql.NullInt64 `json:"captured_at_2"`
+	ID           int64         `json:"id"`
+	Limit        int64         `json:"limit"`
+}
+
+type ListOnlineAssetsMissingThumbhashByRootPageAfterCapturedRow struct {
+	ID          int64         `json:"id"`
+	Uuid        string        `json:"uuid"`
+	Rev         int64         `json:"rev"`
+	RootID      int64         `json:"root_id"`
+	RelPath     string        `json:"rel_path"`
+	CapturedAt  sql.NullInt64 `json:"captured_at"`
+	RootAbsPath string        `json:"root_abs_path"`
+}
+
+func (q *Queries) ListOnlineAssetsMissingThumbhashByRootPageAfterCaptured(ctx context.Context, arg ListOnlineAssetsMissingThumbhashByRootPageAfterCapturedParams) ([]ListOnlineAssetsMissingThumbhashByRootPageAfterCapturedRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOnlineAssetsMissingThumbhashByRootPageAfterCaptured,
+		arg.RootID,
+		arg.CapturedAt,
+		arg.CapturedAt_2,
+		arg.ID,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOnlineAssetsMissingThumbhashByRootPageAfterCapturedRow{}
+	for rows.Next() {
+		var i ListOnlineAssetsMissingThumbhashByRootPageAfterCapturedRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Uuid,
+			&i.Rev,
+			&i.RootID,
+			&i.RelPath,
+			&i.CapturedAt,
+			&i.RootAbsPath,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOnlineAssetsMissingThumbhashByRootPageAfterNull = `-- name: ListOnlineAssetsMissingThumbhashByRootPageAfterNull :many
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.captured_at,
+    r.abs_path AS root_abs_path
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.captured_at IS NULL AND a.id < ?
+ORDER BY a.captured_at DESC, a.id DESC
+LIMIT ?
+`
+
+type ListOnlineAssetsMissingThumbhashByRootPageAfterNullParams struct {
+	RootID int64 `json:"root_id"`
+	ID     int64 `json:"id"`
+	Limit  int64 `json:"limit"`
+}
+
+type ListOnlineAssetsMissingThumbhashByRootPageAfterNullRow struct {
+	ID          int64         `json:"id"`
+	Uuid        string        `json:"uuid"`
+	Rev         int64         `json:"rev"`
+	RootID      int64         `json:"root_id"`
+	RelPath     string        `json:"rel_path"`
+	CapturedAt  sql.NullInt64 `json:"captured_at"`
+	RootAbsPath string        `json:"root_abs_path"`
+}
+
+func (q *Queries) ListOnlineAssetsMissingThumbhashByRootPageAfterNull(ctx context.Context, arg ListOnlineAssetsMissingThumbhashByRootPageAfterNullParams) ([]ListOnlineAssetsMissingThumbhashByRootPageAfterNullRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOnlineAssetsMissingThumbhashByRootPageAfterNull, arg.RootID, arg.ID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOnlineAssetsMissingThumbhashByRootPageAfterNullRow{}
+	for rows.Next() {
+		var i ListOnlineAssetsMissingThumbhashByRootPageAfterNullRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Uuid,
+			&i.Rev,
+			&i.RootID,
+			&i.RelPath,
+			&i.CapturedAt,
+			&i.RootAbsPath,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOnlineAssetsMissingThumbhashByRootPageCapturedFirst = `-- name: ListOnlineAssetsMissingThumbhashByRootPageCapturedFirst :many
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.captured_at,
+    r.abs_path AS root_abs_path
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.captured_at IS NOT NULL
+ORDER BY a.captured_at DESC, a.id DESC
+LIMIT ?
+`
+
+type ListOnlineAssetsMissingThumbhashByRootPageCapturedFirstParams struct {
+	RootID int64 `json:"root_id"`
+	Limit  int64 `json:"limit"`
+}
+
+type ListOnlineAssetsMissingThumbhashByRootPageCapturedFirstRow struct {
+	ID          int64         `json:"id"`
+	Uuid        string        `json:"uuid"`
+	Rev         int64         `json:"rev"`
+	RootID      int64         `json:"root_id"`
+	RelPath     string        `json:"rel_path"`
+	CapturedAt  sql.NullInt64 `json:"captured_at"`
+	RootAbsPath string        `json:"root_abs_path"`
+}
+
+func (q *Queries) ListOnlineAssetsMissingThumbhashByRootPageCapturedFirst(ctx context.Context, arg ListOnlineAssetsMissingThumbhashByRootPageCapturedFirstParams) ([]ListOnlineAssetsMissingThumbhashByRootPageCapturedFirstRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOnlineAssetsMissingThumbhashByRootPageCapturedFirst, arg.RootID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOnlineAssetsMissingThumbhashByRootPageCapturedFirstRow{}
+	for rows.Next() {
+		var i ListOnlineAssetsMissingThumbhashByRootPageCapturedFirstRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Uuid,
+			&i.Rev,
+			&i.RootID,
+			&i.RelPath,
+			&i.CapturedAt,
+			&i.RootAbsPath,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOnlineAssetsMissingThumbhashByRootPageNullFirst = `-- name: ListOnlineAssetsMissingThumbhashByRootPageNullFirst :many
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.captured_at,
+    r.abs_path AS root_abs_path
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.captured_at IS NULL
+ORDER BY a.captured_at DESC, a.id DESC
+LIMIT ?
+`
+
+type ListOnlineAssetsMissingThumbhashByRootPageNullFirstParams struct {
+	RootID int64 `json:"root_id"`
+	Limit  int64 `json:"limit"`
+}
+
+type ListOnlineAssetsMissingThumbhashByRootPageNullFirstRow struct {
+	ID          int64         `json:"id"`
+	Uuid        string        `json:"uuid"`
+	Rev         int64         `json:"rev"`
+	RootID      int64         `json:"root_id"`
+	RelPath     string        `json:"rel_path"`
+	CapturedAt  sql.NullInt64 `json:"captured_at"`
+	RootAbsPath string        `json:"root_abs_path"`
+}
+
+func (q *Queries) ListOnlineAssetsMissingThumbhashByRootPageNullFirst(ctx context.Context, arg ListOnlineAssetsMissingThumbhashByRootPageNullFirstParams) ([]ListOnlineAssetsMissingThumbhashByRootPageNullFirstRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOnlineAssetsMissingThumbhashByRootPageNullFirst, arg.RootID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOnlineAssetsMissingThumbhashByRootPageNullFirstRow{}
+	for rows.Next() {
+		var i ListOnlineAssetsMissingThumbhashByRootPageNullFirstRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Uuid,
+			&i.Rev,
+			&i.RootID,
+			&i.RelPath,
+			&i.CapturedAt,
+			&i.RootAbsPath,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOnlineAssetsWithRootPathByRoot = `-- name: ListOnlineAssetsWithRootPathByRoot :many
 SELECT
     a.id,
@@ -592,6 +1047,277 @@ func (q *Queries) ListOnlineAssetsWithRootPathByRoot(ctx context.Context, rootID
 			&i.RootID,
 			&i.RelPath,
 			&i.Thumbhash,
+			&i.RootAbsPath,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOnlineAssetsWithRootPathByRootPageAfterCaptured = `-- name: ListOnlineAssetsWithRootPathByRootPageAfterCaptured :many
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.thumbhash,
+    a.captured_at,
+    r.abs_path AS root_abs_path
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.captured_at IS NOT NULL
+    AND (a.captured_at < ? OR (a.captured_at = ? AND a.id < ?))
+ORDER BY a.captured_at DESC, a.id DESC
+LIMIT ?
+`
+
+type ListOnlineAssetsWithRootPathByRootPageAfterCapturedParams struct {
+	RootID       int64         `json:"root_id"`
+	CapturedAt   sql.NullInt64 `json:"captured_at"`
+	CapturedAt_2 sql.NullInt64 `json:"captured_at_2"`
+	ID           int64         `json:"id"`
+	Limit        int64         `json:"limit"`
+}
+
+type ListOnlineAssetsWithRootPathByRootPageAfterCapturedRow struct {
+	ID          int64         `json:"id"`
+	Uuid        string        `json:"uuid"`
+	Rev         int64         `json:"rev"`
+	RootID      int64         `json:"root_id"`
+	RelPath     string        `json:"rel_path"`
+	Thumbhash   string        `json:"thumbhash"`
+	CapturedAt  sql.NullInt64 `json:"captured_at"`
+	RootAbsPath string        `json:"root_abs_path"`
+}
+
+func (q *Queries) ListOnlineAssetsWithRootPathByRootPageAfterCaptured(ctx context.Context, arg ListOnlineAssetsWithRootPathByRootPageAfterCapturedParams) ([]ListOnlineAssetsWithRootPathByRootPageAfterCapturedRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOnlineAssetsWithRootPathByRootPageAfterCaptured,
+		arg.RootID,
+		arg.CapturedAt,
+		arg.CapturedAt_2,
+		arg.ID,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOnlineAssetsWithRootPathByRootPageAfterCapturedRow{}
+	for rows.Next() {
+		var i ListOnlineAssetsWithRootPathByRootPageAfterCapturedRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Uuid,
+			&i.Rev,
+			&i.RootID,
+			&i.RelPath,
+			&i.Thumbhash,
+			&i.CapturedAt,
+			&i.RootAbsPath,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOnlineAssetsWithRootPathByRootPageAfterNull = `-- name: ListOnlineAssetsWithRootPathByRootPageAfterNull :many
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.thumbhash,
+    a.captured_at,
+    r.abs_path AS root_abs_path
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.captured_at IS NULL AND a.id < ?
+ORDER BY a.captured_at DESC, a.id DESC
+LIMIT ?
+`
+
+type ListOnlineAssetsWithRootPathByRootPageAfterNullParams struct {
+	RootID int64 `json:"root_id"`
+	ID     int64 `json:"id"`
+	Limit  int64 `json:"limit"`
+}
+
+type ListOnlineAssetsWithRootPathByRootPageAfterNullRow struct {
+	ID          int64         `json:"id"`
+	Uuid        string        `json:"uuid"`
+	Rev         int64         `json:"rev"`
+	RootID      int64         `json:"root_id"`
+	RelPath     string        `json:"rel_path"`
+	Thumbhash   string        `json:"thumbhash"`
+	CapturedAt  sql.NullInt64 `json:"captured_at"`
+	RootAbsPath string        `json:"root_abs_path"`
+}
+
+func (q *Queries) ListOnlineAssetsWithRootPathByRootPageAfterNull(ctx context.Context, arg ListOnlineAssetsWithRootPathByRootPageAfterNullParams) ([]ListOnlineAssetsWithRootPathByRootPageAfterNullRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOnlineAssetsWithRootPathByRootPageAfterNull, arg.RootID, arg.ID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOnlineAssetsWithRootPathByRootPageAfterNullRow{}
+	for rows.Next() {
+		var i ListOnlineAssetsWithRootPathByRootPageAfterNullRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Uuid,
+			&i.Rev,
+			&i.RootID,
+			&i.RelPath,
+			&i.Thumbhash,
+			&i.CapturedAt,
+			&i.RootAbsPath,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOnlineAssetsWithRootPathByRootPageCapturedFirst = `-- name: ListOnlineAssetsWithRootPathByRootPageCapturedFirst :many
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.thumbhash,
+    a.captured_at,
+    r.abs_path AS root_abs_path
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.captured_at IS NOT NULL
+ORDER BY a.captured_at DESC, a.id DESC
+LIMIT ?
+`
+
+type ListOnlineAssetsWithRootPathByRootPageCapturedFirstParams struct {
+	RootID int64 `json:"root_id"`
+	Limit  int64 `json:"limit"`
+}
+
+type ListOnlineAssetsWithRootPathByRootPageCapturedFirstRow struct {
+	ID          int64         `json:"id"`
+	Uuid        string        `json:"uuid"`
+	Rev         int64         `json:"rev"`
+	RootID      int64         `json:"root_id"`
+	RelPath     string        `json:"rel_path"`
+	Thumbhash   string        `json:"thumbhash"`
+	CapturedAt  sql.NullInt64 `json:"captured_at"`
+	RootAbsPath string        `json:"root_abs_path"`
+}
+
+func (q *Queries) ListOnlineAssetsWithRootPathByRootPageCapturedFirst(ctx context.Context, arg ListOnlineAssetsWithRootPathByRootPageCapturedFirstParams) ([]ListOnlineAssetsWithRootPathByRootPageCapturedFirstRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOnlineAssetsWithRootPathByRootPageCapturedFirst, arg.RootID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOnlineAssetsWithRootPathByRootPageCapturedFirstRow{}
+	for rows.Next() {
+		var i ListOnlineAssetsWithRootPathByRootPageCapturedFirstRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Uuid,
+			&i.Rev,
+			&i.RootID,
+			&i.RelPath,
+			&i.Thumbhash,
+			&i.CapturedAt,
+			&i.RootAbsPath,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOnlineAssetsWithRootPathByRootPageNullFirst = `-- name: ListOnlineAssetsWithRootPathByRootPageNullFirst :many
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.thumbhash,
+    a.captured_at,
+    r.abs_path AS root_abs_path
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.captured_at IS NULL
+ORDER BY a.captured_at DESC, a.id DESC
+LIMIT ?
+`
+
+type ListOnlineAssetsWithRootPathByRootPageNullFirstParams struct {
+	RootID int64 `json:"root_id"`
+	Limit  int64 `json:"limit"`
+}
+
+type ListOnlineAssetsWithRootPathByRootPageNullFirstRow struct {
+	ID          int64         `json:"id"`
+	Uuid        string        `json:"uuid"`
+	Rev         int64         `json:"rev"`
+	RootID      int64         `json:"root_id"`
+	RelPath     string        `json:"rel_path"`
+	Thumbhash   string        `json:"thumbhash"`
+	CapturedAt  sql.NullInt64 `json:"captured_at"`
+	RootAbsPath string        `json:"root_abs_path"`
+}
+
+func (q *Queries) ListOnlineAssetsWithRootPathByRootPageNullFirst(ctx context.Context, arg ListOnlineAssetsWithRootPathByRootPageNullFirstParams) ([]ListOnlineAssetsWithRootPathByRootPageNullFirstRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOnlineAssetsWithRootPathByRootPageNullFirst, arg.RootID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOnlineAssetsWithRootPathByRootPageNullFirstRow{}
+	for rows.Next() {
+		var i ListOnlineAssetsWithRootPathByRootPageNullFirstRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Uuid,
+			&i.Rev,
+			&i.RootID,
+			&i.RelPath,
+			&i.Thumbhash,
+			&i.CapturedAt,
 			&i.RootAbsPath,
 		); err != nil {
 			return nil, err
@@ -655,6 +1381,63 @@ func (q *Queries) ListRecentOnlineAssetsWithRootPathByRoot(ctx context.Context, 
 			&i.RelPath,
 			&i.Thumbhash,
 			&i.RootAbsPath,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listScanAssetsByRoot = `-- name: ListScanAssetsByRoot :many
+SELECT
+    id,
+    uuid,
+    rev,
+    rel_path,
+    status,
+    size_bytes,
+    mtime_ns,
+    xxhash
+FROM assets
+WHERE root_id = ?
+`
+
+type ListScanAssetsByRootRow struct {
+	ID        int64  `json:"id"`
+	Uuid      string `json:"uuid"`
+	Rev       int64  `json:"rev"`
+	RelPath   string `json:"rel_path"`
+	Status    string `json:"status"`
+	SizeBytes int64  `json:"size_bytes"`
+	MtimeNs   int64  `json:"mtime_ns"`
+	Xxhash    string `json:"xxhash"`
+}
+
+func (q *Queries) ListScanAssetsByRoot(ctx context.Context, rootID int64) ([]ListScanAssetsByRootRow, error) {
+	rows, err := q.db.QueryContext(ctx, listScanAssetsByRoot, rootID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListScanAssetsByRootRow{}
+	for rows.Next() {
+		var i ListScanAssetsByRootRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Uuid,
+			&i.Rev,
+			&i.RelPath,
+			&i.Status,
+			&i.SizeBytes,
+			&i.MtimeNs,
+			&i.Xxhash,
 		); err != nil {
 			return nil, err
 		}

@@ -58,5 +58,11 @@ export function detectIsMacDesktop(): boolean {
   if (os !== undefined) {
     return os === 'darwin'
   }
-  return hasMacWKWebViewBridge()
+  if (!hasMacWKWebViewBridge()) {
+    return false
+  }
+  const nav = typeof navigator !== 'undefined' ? navigator : undefined
+  const platform = nav?.platform ?? ''
+  const ua = nav?.userAgent ?? ''
+  return /Mac|iPhone|iPad|iPod/i.test(platform) || /Macintosh|Mac OS X/i.test(ua)
 }

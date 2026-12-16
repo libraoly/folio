@@ -29,21 +29,28 @@ func (s *LibraryService) ServiceStartup(ctx context.Context, _ application.Servi
 }
 
 // GetAppState returns the active library, registered libraries, folder roots, counts, and warnings.
-func (s *LibraryService) GetAppState() (AppStateDTO, error) {
-	return s.rt.AppState()
+func (s *LibraryService) GetAppState(ctx context.Context) (AppStateDTO, error) {
+	ctx, cancel := s.rt.CallContext(ctx)
+	defer cancel()
+	return s.rt.AppState(ctx)
 }
 
 // SwitchLibrary switches the active UI session to the library at dir.
-func (s *LibraryService) SwitchLibrary(dir string) (AppStateDTO, error) {
-	if _, err := s.rt.Manager().SwitchLibrary(s.rt.OpContext(), dir); err != nil {
+func (s *LibraryService) SwitchLibrary(ctx context.Context, dir string) (AppStateDTO, error) {
+	ctx, cancel := s.rt.CallContext(ctx)
+	defer cancel()
+	if _, err := s.rt.Manager().SwitchLibrary(ctx, dir); err != nil {
 		return AppStateDTO{}, err
 	}
-	return s.rt.AppState()
+	return s.rt.AppState(ctx)
 }
 
 // CreateLibrary creates a new library under ~/.folio/libraries/ or a chosen directory and activates it.
 // Returns nil without error when the user cancels the directory picker.
-func (s *LibraryService) CreateLibrary(name string, useCustomDir bool) (*AppStateDTO, error) {
+func (s *LibraryService) CreateLibrary(ctx context.Context, name string, useCustomDir bool) (*AppStateDTO, error) {
+	ctx, cancel := s.rt.CallContext(ctx)
+	defer cancel()
+
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
 		return nil, errors.New("library name cannot be empty")
@@ -51,7 +58,7 @@ func (s *LibraryService) CreateLibrary(name string, useCustomDir bool) (*AppStat
 
 	var targetDir string
 	if useCustomDir {
-		chosen, err := s.rt.PickDirectory("Choose Library Folder")
+		chosen, err := s.rt.PickDirectory(ctx, "Choose Library Folder")
 		if err != nil {
 			return nil, err
 		}
@@ -63,10 +70,10 @@ func (s *LibraryService) CreateLibrary(name string, useCustomDir bool) (*AppStat
 		targetDir = resolveUniqueLibraryDir(filepath.Join(s.rt.Manager().AppDir(), "libraries"), trimmed)
 	}
 
-	if _, err := s.rt.Manager().CreateLibrary(s.rt.OpContext(), targetDir, trimmed); err != nil {
+	if _, err := s.rt.Manager().CreateLibrary(ctx, targetDir, trimmed); err != nil {
 		return nil, err
 	}
-	state, err := s.rt.AppState()
+	state, err := s.rt.AppState(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -75,18 +82,21 @@ func (s *LibraryService) CreateLibrary(name string, useCustomDir bool) (*AppStat
 
 // OpenLibraryDialog opens a native folder picker to open an existing library directory.
 // Returns nil without error when the user cancels the directory picker.
-func (s *LibraryService) OpenLibraryDialog() (*AppStateDTO, error) {
-	chosen, err := s.rt.PickDirectory("Open Folio Library Folder")
+func (s *LibraryService) OpenLibraryDialog(ctx context.Context) (*AppStateDTO, error) {
+	ctx, cancel := s.rt.CallContext(ctx)
+	defer cancel()
+
+	chosen, err := s.rt.PickDirectory(ctx, "Open Folio Library Folder")
 	if err != nil {
 		return nil, err
 	}
 	if chosen == "" {
 		return nil, nil
 	}
-	if _, err := s.rt.Manager().SwitchLibrary(s.rt.OpContext(), chosen); err != nil {
+	if _, err := s.rt.Manager().SwitchLibrary(ctx, chosen); err != nil {
 		return nil, err
 	}
-	state, err := s.rt.AppState()
+	state, err := s.rt.AppState(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -94,10 +104,13 @@ func (s *LibraryService) OpenLibraryDialog() (*AppStateDTO, error) {
 }
 
 // PurgeThumbCache deletes cached thumbnails for the active library while preserving Time Machine exclusions.
-func (s *LibraryService) PurgeThumbCache() error {
+func (s *LibraryService) PurgeThumbCache(ctx context.Context) error {
+	ctx, cancel := s.rt.CallContext(ctx)
+	defer cancel()
+
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
 		return err
 	}
-	return sess.PurgeThumbCache(s.rt.OpContext())
+	return sess.PurgeThumbCache(ctx)
 }

@@ -12,17 +12,18 @@ This specification is the single source of truth for per-library SQLite connecti
 
 ### Writer (`cmd/folio` — sole writer)
 - DSN:
-  `file:<libraryDir>/library.db?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)`
+  `file:<libraryDir>/library.db?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=cache_size(-32000)&_pragma=temp_store(MEMORY)`
 - Pool settings: `db.SetMaxOpenConns(1)` to serialize writes inside the desktop process.
 - Write transactions: open with `BEGIN IMMEDIATE` so write-lock acquisition fails fast instead of deadlocking on read-to-write upgrades.
-- Library lifecycle: each open library session owns its own `sql.DB` pool (`SetMaxOpenConns(1)`). Switching the active UI library leaves the previous library's pool open while its in-flight background jobs (scan, thumbnail, export) complete, then calls `db.Close()` once idle or on application shutdown.
+- Read-only companion pool: each desktop session also opens a read-only WAL pool via `store.OpenReader` (`SetMaxOpenConns(4)`, `SetMaxIdleConns(4)`) for grid asset listing, catalog snapshots, and thumbnail source resolution so read queries do not queue behind scanner or ThumbHash write transactions.
+- Library lifecycle: each open library session owns its writer and reader pools (`db.Close()` on session close). Switching the active UI library leaves the previous library's pools open while its in-flight background jobs (scan, thumbnail, export) complete, then closes them once idle or on application shutdown.
 
-### Reader (`cmd/folio-server` — deferred to S7+, strictly read-only)
+### Reader (`store.OpenReader` & deferred `cmd/folio-server`, strictly read-only)
 - DSN:
-  `file:<libraryDir>/library.db?mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(1)&_pragma=foreign_keys(1)`
+  `file:<libraryDir>/library.db?mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(1)&_pragma=foreign_keys(1)&_pragma=cache_size(-16000)&_pragma=temp_store(MEMORY)`
 - Never pass `immutable=1` while `cmd/folio` may write concurrently.
 - Pool settings: `db.SetMaxOpenConns(4)`, `db.SetMaxIdleConns(4)` to keep `-shm` read marks stable.
-- OS permission requirement: under WAL mode, `mode=ro` readers write read marks to `-shm` and may need to create `-shm` when `cmd/folio` is closed, so the OS user running `folio-server` must have write permission on `<libraryDir>`.
+- OS permission requirement: under WAL mode, `mode=ro` readers write read marks to `-shm` and may need to create `-shm` when no writer is open, so the OS user running the reader process must have write permission on `<libraryDir>`.
 
 ---
 
@@ -75,11 +76,13 @@ One row per indexed physical file (`1:1`). RAW and same-name JPEG files are sepa
 | `updated_at` | `INTEGER` | `NOT NULL` |
 
 - Unique constraint: `UNIQUE(root_id, rel_path)`
-- Indexes:
+- Indexes (`001_init.sql` + `002_assets_query_indexes.sql`):
   - `idx_assets_xxhash_status ON assets(xxhash, status)` (move detection checks `status = 'missing'`)
-  - `idx_assets_root_status ON assets(root_id, status)`
   - `idx_assets_captured ON assets(captured_at DESC, id DESC)`
   - `idx_assets_format ON assets(format)`
+  - `idx_assets_root_captured ON assets(root_id, captured_at DESC, id DESC)` (added in `002`)
+  - `idx_assets_root_status_captured ON assets(root_id, status, captured_at DESC, id DESC)` (added in `002`; replaces `idx_assets_root_status`, which was dropped in `002`)
+  - `idx_assets_missing_thumbhash ON assets(captured_at DESC, id DESC) WHERE status = 'online' AND thumbhash = ''` (partial index added in `002`)
 
 ### `asset_exif`
 Read-only metadata snapshot extracted from file EXIF and XMP chunks (including PNG `eXIf` and `iTXt` XMP). Refreshed on in-place content rescans.
@@ -156,7 +159,7 @@ Desktop collections for organizing curated groups and batch exports (included in
   - `added_at INTEGER NOT NULL`
   - `PRIMARY KEY (collection_id, asset_id)`
   - Indexes: `idx_collection_items_order ON collection_items(collection_id, position)`, `idx_collection_items_asset ON collection_items(asset_id)`
-- Publishing-only columns (`slug`, `share_token`, `visibility`, `include_exif`, `include_gps`, `include_serial`) are omitted from `001_init.sql` and will be added via a forward migration (`002_*.sql`) when S7+ (`folio-server`) is implemented.
+- Publishing-only columns (`slug`, `share_token`, `visibility`, `include_exif`, `include_gps`, `include_serial`) are omitted from `001_init.sql` and will be added via a forward migration (`003_*.sql`) when S7+ (`folio-server`) is implemented.
 
 ---
 
@@ -185,7 +188,7 @@ CREATE VIRTUAL TABLE fts_assets USING fts5(
 
 ## 4. Migration Rules
 
-- Tracked via `PRAGMA user_version` (`1` after `001_init.sql`).
+- Tracked via `PRAGMA user_version` (`1` after `001_init.sql`, `2` after `002_assets_query_indexes.sql`).
 - Embedded SQL files live in `internal/store/migrations/` (`001_init.sql`, `002_*.sql`, ...), each executed inside a `BEGIN IMMEDIATE` transaction that updates `PRAGMA user_version`.
 - Never edit a committed migration file. Schema evolution is forward-only.
 - Because SQLite virtual tables do not support `ALTER TABLE ADD COLUMN`, changing indexed FTS5 columns requires dropping `fts_assets` and its triggers, recreating them, and running `INSERT INTO fts_assets(fts_assets) VALUES('rebuild');`.

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -75,51 +76,14 @@ func newThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handle
 		}
 		defer releaseJob()
 
-		thumbsRoot, err := os.OpenRoot(sess.ThumbsDir)
-		if err != nil && errors.Is(err, os.ErrNotExist) && !retiring {
-			if mkErr := os.MkdirAll(sess.ThumbsDir, 0o750); mkErr == nil {
-				if exErr := library.ExcludeFromBackup(sess.ThumbsDir); exErr != nil {
-					logger.Warn("exclude recreated thumbs dir from backup", "dir", sess.ThumbsDir, "err", exErr)
-				}
-				thumbsRoot, err = os.OpenRoot(sess.ThumbsDir)
-			}
-		}
-		if err != nil {
-			releaseJob()
-			if errors.Is(err, os.ErrNotExist) {
-				http.NotFound(w, r)
-				return
-			}
-			logger.Error("open thumbs root failed", "dir", sess.ThumbsDir, "err", err)
-			http.Error(w, "open thumbs root", http.StatusInternalServerError)
-			return
-		}
-		defer func() {
-			if closeErr := thumbsRoot.Close(); closeErr != nil {
-				logger.Warn("close thumbs root", "dir", sess.ThumbsDir, "err", closeErr)
-			}
-		}()
-
-		cache := media.NewThumbCache(sess.ThumbsDir)
-		jpgPath, _, err := cache.GridPath(assetUUID, rev, false)
-		if err != nil {
-			releaseJob()
-			http.NotFound(w, r)
-			return
-		}
-		pngPath, _, err := cache.GridPath(assetUUID, rev, true)
-		if err != nil {
-			releaseJob()
-			http.NotFound(w, r)
-			return
+		revStr := strconv.FormatInt(rev, 10)
+		baseRel := assetUUID[:2] + "/" + assetUUID + "_" + revStr + "_grid"
+		candidates := [2]thumbCandidate{
+			{rel: baseRel + ".jpg", mime: "image/jpeg"},
+			{rel: baseRel + ".png", mime: "image/png"},
 		}
 
-		candidates := []thumbCandidate{
-			{path: jpgPath, mime: "image/jpeg"},
-			{path: pngPath, mime: "image/png"},
-		}
-
-		f, stat, relPath, contentType, ok := openCachedGridThumb(thumbsRoot, sess.ThumbsDir, candidates, logger)
+		f, stat, relPath, contentType, ok := openCachedGridThumb(sess, candidates)
 		if !ok {
 			if retiring {
 				releaseJob()
@@ -127,34 +91,13 @@ func newThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handle
 				return
 			}
 			var statusCode int
-			relPath, contentType, statusCode, err = regenerateGridThumb(r.Context(), sess, thumbsRoot, candidates, assetUUID, rev, logger)
+			f, stat, relPath, contentType, statusCode, err = regenerateGridThumb(r.Context(), sess, candidates, assetUUID, rev)
 			if err != nil {
 				releaseJob()
 				if statusCode >= http.StatusInternalServerError {
 					logger.Error("serve thumbnail failed", "asset_uuid", assetUUID, "rev", rev, "err", err)
 				}
 				http.Error(w, http.StatusText(statusCode), statusCode)
-				return
-			}
-
-			f, err = thumbsRoot.Open(relPath)
-			if err != nil {
-				releaseJob()
-				if errors.Is(err, os.ErrNotExist) {
-					http.NotFound(w, r)
-					return
-				}
-				logger.Error("open thumbnail failed", "rel", relPath, "err", err)
-				http.Error(w, "open thumbnail", http.StatusInternalServerError)
-				return
-			}
-			stat, err = f.Stat()
-			if err != nil || stat.IsDir() {
-				if closeErr := f.Close(); closeErr != nil {
-					logger.Warn("close thumbnail file", "rel", relPath, "err", closeErr)
-				}
-				releaseJob()
-				http.NotFound(w, r)
 				return
 			}
 		}
@@ -167,7 +110,7 @@ func newThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handle
 		modTime := stat.ModTime()
 		now := time.Now()
 		if now.Sub(modTime) >= thumbTouchInterval {
-			if err := thumbsRoot.Chtimes(relPath, now, now); err != nil {
+			if err := sess.TouchThumbFile(relPath, now); err != nil {
 				logger.Warn("touch thumbnail mtime failed", "rel", relPath, "err", err)
 			} else {
 				modTime = now
@@ -179,33 +122,44 @@ func newThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handle
 		releaseJob()
 
 		w.Header().Set("Content-Type", contentType)
-		w.Header().Set("ETag", fmt.Sprintf(`"%s-%d-%s"`, assetUUID, rev, variant))
+		w.Header().Set("ETag", `"`+assetUUID+"-"+revStr+"-"+variant+`"`)
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 
-		http.ServeContent(w, r, filepath.Base(relPath), modTime, f)
+		http.ServeContent(w, r, path.Base(relPath), modTime, f)
 	})
 }
 
 func parseThumbRoute(rawPath string) (libUUID, assetUUID string, rev int64, variant string, ok bool) {
-	rest := strings.TrimPrefix(rawPath, thumbURLPrefix)
-	parts := strings.Split(rest, "/")
-	if len(parts) != 4 {
+	rest, hasPrefix := strings.CutPrefix(rawPath, thumbURLPrefix)
+	if !hasPrefix {
 		return "", "", 0, "", false
 	}
 
-	libUUID = parts[0]
-	assetUUID = parts[1]
+	var afterLib, afterAsset, revStr string
+	var found bool
+	libUUID, afterLib, found = strings.Cut(rest, "/")
+	if !found {
+		return "", "", 0, "", false
+	}
+	assetUUID, afterAsset, found = strings.Cut(afterLib, "/")
+	if !found {
+		return "", "", 0, "", false
+	}
+	revStr, variant, found = strings.Cut(afterAsset, "/")
+	if !found || strings.ContainsRune(variant, '/') {
+		return "", "", 0, "", false
+	}
+
 	if !isSafeHexUUID(libUUID) || !isSafeHexUUID(assetUUID) {
 		return "", "", 0, "", false
 	}
 
-	parsedRev, err := strconv.ParseInt(parts[2], 10, 64)
+	parsedRev, err := strconv.ParseInt(revStr, 10, 64)
 	if err != nil || parsedRev <= 0 {
 		return "", "", 0, "", false
 	}
 
-	variant = parts[3]
 	if variant != "grid" && variant != "preview" {
 		return "", "", 0, "", false
 	}
@@ -228,33 +182,20 @@ func isSafeHexUUID(v string) bool {
 }
 
 type thumbCandidate struct {
-	path string
+	rel  string
 	mime string
 }
 
 func openCachedGridThumb(
-	thumbsRoot *os.Root,
-	thumbsDir string,
-	candidates []thumbCandidate,
-	logger *slog.Logger,
+	sess *library.Session,
+	candidates [2]thumbCandidate,
 ) (*os.File, fs.FileInfo, string, string, bool) {
 	for _, cand := range candidates {
-		rel, relErr := relativeWithinDir(thumbsDir, cand.path)
-		if relErr != nil {
+		f, info, err := sess.OpenThumbFile(cand.rel)
+		if err != nil {
 			continue
 		}
-		f, openErr := thumbsRoot.Open(rel)
-		if openErr != nil {
-			continue
-		}
-		info, statErr := f.Stat()
-		if statErr != nil || info.IsDir() {
-			if closeErr := f.Close(); closeErr != nil {
-				logger.Warn("close invalid thumbnail candidate", "rel", rel, "err", closeErr)
-			}
-			continue
-		}
-		return f, info, rel, cand.mime, true
+		return f, info, cand.rel, cand.mime, true
 	}
 	return nil, nil, "", "", false
 }
@@ -262,57 +203,66 @@ func openCachedGridThumb(
 func regenerateGridThumb(
 	ctx context.Context,
 	sess *library.Session,
-	thumbsRoot *os.Root,
-	candidates []thumbCandidate,
+	candidates [2]thumbCandidate,
 	assetUUID string,
 	rev int64,
-	logger *slog.Logger,
-) (relPath string, contentType string, statusCode int, err error) {
+) (file *os.File, info fs.FileInfo, relPath string, contentType string, statusCode int, err error) {
 	mutationSeq := sess.MediaMutationSeq()
 
 	src, err := sess.ResolveThumbSource(ctx, assetUUID, rev)
 	if err != nil {
 		if errors.Is(err, library.ErrAssetNotFound) || errors.Is(err, library.ErrRootUnavailable) {
-			return "", "", http.StatusNotFound, err
+			return nil, nil, "", "", http.StatusNotFound, err
 		}
-		return "", "", http.StatusInternalServerError, err
+		return nil, nil, "", "", http.StatusInternalServerError, err
 	}
 
-	if src.Asset.Thumbhash != "" {
-		if existingFile, _, existingRel, existingMime, found := openCachedGridThumb(thumbsRoot, sess.ThumbsDir, candidates, logger); found {
-			if closeErr := existingFile.Close(); closeErr != nil {
-				logger.Warn("close existing thumbnail file", "rel", existingRel, "err", closeErr)
-			}
-			return existingRel, existingMime, http.StatusOK, nil
+	if src.Thumbhash != "" {
+		if existingFile, existingInfo, existingRel, existingMime, found := openCachedGridThumb(sess, candidates); found {
+			return existingFile, existingInfo, existingRel, existingMime, http.StatusOK, nil
 		}
 	}
 
 	res, err := sess.EnsureGridThumb(ctx, library.ThumbRequest{
-		RootID:              src.Asset.RootID,
-		AssetID:             src.Asset.ID,
+		RootID:              src.RootID,
+		AssetID:             src.AssetID,
 		SourcePath:          src.SourcePath,
-		UUID:                src.Asset.Uuid,
-		Rev:                 src.Asset.Rev,
+		UUID:                src.UUID,
+		Rev:                 src.Rev,
 		Variant:             "grid",
 		ExpectedMutationSeq: mutationSeq,
 	})
 	if err != nil {
 		if errors.Is(err, library.ErrRootUnavailable) || errors.Is(err, context.Canceled) || errors.Is(err, os.ErrNotExist) {
-			return "", "", http.StatusNotFound, err
+			return nil, nil, "", "", http.StatusNotFound, err
 		}
-		return "", "", http.StatusInternalServerError, fmt.Errorf("regenerate thumb: %w", err)
+		return nil, nil, "", "", http.StatusInternalServerError, fmt.Errorf("regenerate thumb: %w", err)
 	}
 
 	rel, err := relativeWithinDir(sess.ThumbsDir, res.Path)
 	if err != nil {
-		return "", "", http.StatusNotFound, err
+		return nil, nil, "", "", http.StatusNotFound, err
+	}
+	relSlash := filepath.ToSlash(rel)
+
+	f, stat, openErr := sess.OpenThumbFile(relSlash)
+	if openErr != nil && errors.Is(openErr, os.ErrNotExist) {
+		if refErr := sess.RefreshThumbsRoot(); refErr == nil {
+			f, stat, openErr = sess.OpenThumbFile(relSlash)
+		}
+	}
+	if openErr != nil {
+		if errors.Is(openErr, os.ErrNotExist) {
+			return nil, nil, "", "", http.StatusNotFound, openErr
+		}
+		return nil, nil, "", "", http.StatusInternalServerError, fmt.Errorf("open thumbnail: %w", openErr)
 	}
 
 	mime := "image/jpeg"
 	if res.Format == media.FormatPNG {
 		mime = "image/png"
 	}
-	return rel, mime, http.StatusOK, nil
+	return f, stat, relSlash, mime, http.StatusOK, nil
 }
 
 func relativeWithinDir(baseDir, targetPath string) (string, error) {

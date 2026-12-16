@@ -18,6 +18,7 @@ interface TestWindowGlobals {
 const winGlobals = window as unknown as TestWindowGlobals
 
 afterEach(() => {
+  vi.restoreAllMocks()
   delete winGlobals._wails
   delete winGlobals.webkit
 })
@@ -40,7 +41,12 @@ describe('window chrome helpers', () => {
         },
       },
     }
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
     expect(detectIsMacDesktop()).toBe(true)
+
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Linux x86_64')
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15')
+    expect(detectIsMacDesktop()).toBe(false)
 
     winGlobals._wails = { environment: { OS: 'windows' } }
     expect(detectIsMacDesktop()).toBe(false)

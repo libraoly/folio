@@ -5,7 +5,7 @@
 		<key>CFBundleExecutable</key>
 		<string>folio</string>
 		<key>CFBundleGetInfoString</key>
-		<string>This is a comment</string>
+		<string>Local-first media manager and gallery publisher</string>
 		<key>CFBundleIconFile</key>
 		<string>icons</string>
 		<key>CFBundleIconName</key>

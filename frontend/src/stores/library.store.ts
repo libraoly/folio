@@ -1,4 +1,4 @@
-import { createContext, createMemo, createSignal, useContext, type Accessor } from 'solid-js'
+import { createContext, createMemo, createSignal, createStore, useContext, type Accessor } from 'solid-js'
 import { errorMessage } from '@/lib/error'
 import {
   addRootDialog,
@@ -28,14 +28,17 @@ import { mergeScanBatchAssets, patchAssetThumbhashes } from './assetMerge'
 
 const EMPTY_SCAN_PROGRESS: ScanProgressDTO = { active: false, scanned: 0, total: 0 }
 const EMPTY_PREWARM: PrewarmProgressDTO = { active: false, completed: 0, total: 0 }
+const EMPTY_LIBRARIES: LibraryDTO[] = []
+const EMPTY_ROOTS: RootDTO[] = []
+const EMPTY_WARNINGS: string[] = []
 
 export const EMPTY_APP_STATE: AppStateDTO = {
   activeLibrary: { uuid: '', name: 'Folio', dir: '', lastOpened: 0, active: true },
-  libraries: [],
-  roots: [],
+  libraries: EMPTY_LIBRARIES,
+  roots: EMPTY_ROOTS,
   totalOnline: 0,
   totalMissing: 0,
-  warnings: [],
+  warnings: EMPTY_WARNINGS,
   scanning: false,
   scanProgress: EMPTY_SCAN_PROGRESS,
   prewarm: EMPTY_PREWARM,
@@ -78,6 +81,7 @@ const defaultApi: LibraryStoreApi = {
 export interface LibraryStoreDeps {
   api?: Partial<LibraryStoreApi>
   onViewWillChange?: () => void
+  onViewSwapFailed?: () => void
   onViewReset?: () => void
 }
 
@@ -87,6 +91,7 @@ export interface LibraryStore {
   scanProgress: Accessor<ScanProgressDTO>
   prewarm: Accessor<PrewarmProgressDTO>
   assets: Accessor<AssetDTO[]>
+  thumbhashById: Readonly<Record<number, string>>
   selectedRootId: Accessor<number>
   thumbEpoch: Accessor<number>
   retryFailedEpoch: Accessor<number>
@@ -134,6 +139,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     equals: (a, b) => a.active === b.active && a.completed === b.completed && a.total === b.total,
   })
   const [assets, setAssets] = createSignal<AssetDTO[]>([])
+  const [thumbhashById, setThumbhashById] = createStore<Record<number, string>>({})
   const [selectedRootId, setSelectedRootId] = createSignal(0)
   const [thumbEpoch, setThumbEpoch] = createSignal(0)
   const [retryFailedEpoch, setRetryFailedEpoch] = createSignal(0)
@@ -150,10 +156,12 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
   const isScanning = createMemo(() => appState().scanning)
   const totalOnline = createMemo(() => appState().totalOnline)
   const totalMissing = createMemo(() => appState().totalMissing)
-  const activeRoots = createMemo(() => appState().roots ?? [])
+  const activeRoots = createMemo(() => appState().roots ?? EMPTY_ROOTS)
   const hasRoots = createMemo(() => activeRoots().length > 0)
-  const registeredLibraries = createMemo(() => appState().libraries ?? [])
-  const activeWarnings = createMemo(() => (warningsDismissed() ? [] : (appState().warnings ?? [])))
+  const registeredLibraries = createMemo(() => appState().libraries ?? EMPTY_LIBRARIES)
+  const activeWarnings = createMemo(() =>
+    warningsDismissed() ? EMPTY_WARNINGS : (appState().warnings ?? EMPTY_WARNINGS),
+  )
 
   const currentViewTitle = createMemo(() => {
     const rid = selectedRootId()
@@ -199,6 +207,14 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
   const updateSelectedRootId = (nextId: number) => {
     currentSelectedRootId = nextId
     setSelectedRootId(nextId)
+  }
+
+  const resetThumbhashOverrides = () => {
+    setThumbhashById((draft) => {
+      for (const key of Object.keys(draft)) {
+        delete draft[Number(key)]
+      }
+    })
   }
 
   const beginSnapshot = (libUUID = appState().activeLibrary.uuid) => {
@@ -295,19 +311,25 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     setPrewarm(resolvedPrewarm)
   }
 
-  const refreshData = async (rootID = currentSelectedRootId) => {
+  const refreshData = async (rootID = currentSelectedRootId, options: { isViewSwap?: boolean } = {}) => {
     const seq = beginSnapshot()
     try {
       const nextState = await api.getAppState()
       if (seq !== refreshSeq) {
+        if (options.isViewSwap) {
+          deps.onViewSwapFailed?.()
+        }
         return
       }
       pendingSnapshotLibUUID = nextState.activeLibrary.uuid
       setWailsConnected(true)
-      const nextRoots = nextState.roots ?? []
+      const nextRoots = nextState.roots ?? EMPTY_ROOTS
       const resolvedRoot = rootID !== 0 && !nextRoots.some((r) => r.id === rootID) ? 0 : rootID
       const nextAssets = await api.listAssets(resolvedRoot)
       if (seq !== refreshSeq) {
+        if (options.isViewSwap) {
+          deps.onViewSwapFailed?.()
+        }
         return
       }
       const mergedAssets = applyBufferedUpdates(nextAssets, nextState.activeLibrary.uuid, resolvedRoot)
@@ -315,10 +337,14 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         updateSelectedRootId(resolvedRoot)
       }
       applyAppStateSnapshot(nextState)
+      resetThumbhashOverrides()
       setAssets(mergedAssets)
     } catch (err) {
       if (seq !== refreshSeq) {
         return
+      }
+      if (options.isViewSwap) {
+        deps.onViewSwapFailed?.()
       }
       if (!api.isWailsRuntime()) {
         setWailsConnected(false)
@@ -369,6 +395,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     return await withMutatingSnapshot(async () => {
       let seq = 0
       let startedSnapshot = false
+      let willChangeCalled = false
       try {
         let next: AppStateDTO | null
         if (options.preBuffer) {
@@ -389,8 +416,10 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         }
 
         deps.onViewWillChange?.()
+        willChangeCalled = true
         const nextAssets = await api.listAssets(0)
         if (seq !== refreshSeq) {
+          deps.onViewSwapFailed?.()
           return false
         }
         const mergedAssets = applyBufferedUpdates(nextAssets, next.activeLibrary.uuid, 0)
@@ -398,8 +427,14 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         updateSelectedRootId(0)
         setWarningsDismissed(false)
         deps.onViewReset?.()
+        resetThumbhashOverrides()
         setAssets(mergedAssets)
         return true
+      } catch (err) {
+        if (willChangeCalled) {
+          deps.onViewSwapFailed?.()
+        }
+        throw err
       } finally {
         if (startedSnapshot) {
           finishSnapshot(seq)
@@ -442,6 +477,15 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         const activeUUID = appState().activeLibrary.uuid
         if (activeUUID && batch.libraryUuid && batch.libraryUuid !== activeUUID) {
           return
+        }
+        if (incoming.length > 0) {
+          setThumbhashById((draft) => {
+            for (const asset of incoming) {
+              if (draft[asset.id] !== undefined) {
+                delete draft[asset.id]
+              }
+            }
+          })
         }
         setAssets((prev) => mergeScanBatchAssets(prev, incoming, missingIds, currentSelectedRootId))
         setScanProgress({ active: true, scanned: batch.scanned, total: batch.total })
@@ -542,7 +586,13 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
           return
         }
         const updates = batch.updates
-        setAssets((prev) => patchAssetThumbhashes(prev, updates))
+        setThumbhashById((draft) => {
+          for (const u of updates) {
+            if (u.thumbhash && draft[u.id] !== u.thumbhash) {
+              draft[u.id] = u.thumbhash
+            }
+          }
+        })
       },
     })
   }
@@ -553,6 +603,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     scanProgress,
     prewarm,
     assets,
+    thumbhashById,
     selectedRootId,
     thumbEpoch,
     retryFailedEpoch,
@@ -580,7 +631,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
       deps.onViewWillChange?.()
       updateSelectedRootId(rootID)
       deps.onViewReset?.()
-      void refreshData(rootID)
+      void refreshData(rootID, { isViewSwap: true })
     },
     switchLibrary: (dir: string) => {
       void runAction(() => applyLibrarySwitchSnapshot(() => api.switchLibrary(dir), { preBuffer: true }))
@@ -616,6 +667,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
             }
             const mergedAssets = applyBufferedUpdates(nextAssets, resolved.activeLibrary.uuid, targetRoot)
             applyAppStateSnapshot(resolved)
+            resetThumbhashOverrides()
             setAssets(mergedAssets)
             return true
           } finally {
@@ -640,6 +692,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
             }
             const mergedAssets = applyBufferedUpdates(nextAssets, next.activeLibrary.uuid, targetRoot)
             applyAppStateSnapshot(next)
+            resetThumbhashOverrides()
             setAssets(mergedAssets)
             return true
           } finally {
@@ -667,6 +720,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
             updateSelectedRootId(nextRoot)
             deps.onViewReset?.()
             applyAppStateSnapshot(next)
+            resetThumbhashOverrides()
             setAssets(mergedAssets)
             return true
           } finally {
@@ -704,9 +758,5 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
 export const LibraryContext = createContext<LibraryStore>()
 
 export function useLibraryStore(): LibraryStore {
-  const ctx = useContext(LibraryContext)
-  if (!ctx) {
-    throw new Error('useLibraryStore must be used inside LibraryContext')
-  }
-  return ctx
+  return useContext(LibraryContext)
 }

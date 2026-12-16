@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,7 @@ import (
 
 	"folio/internal/media"
 	"folio/internal/store"
+	"folio/internal/store/sqlcgen"
 
 	"github.com/google/uuid"
 )
@@ -24,26 +26,147 @@ const (
 	thumbsDirName       = "thumbs"
 )
 
-// Session represents an open library directory with its own SQLite writer pool
-// and background job tracking.
+// Session represents an open library directory with its own SQLite writer and
+// reader pools, cached thumbs root, and background job tracking.
 type Session struct {
 	Meta      LibraryMeta
 	Dir       string
 	ThumbsDir string
 	Store     *store.Store
+	ReadStore *store.Store
 	Warnings  []string
 
-	rootOpMu     sync.Mutex
-	scanCommitMu sync.Mutex
-	scans        *scanQueue
-	media        *mediaScheduler
-	mu           sync.Mutex
-	activeJobs   int
-	retiring     bool
-	shuttingDown bool
-	closed       bool
-	doneCh       chan struct{}
-	onClosed     func()
+	rootOpMu      sync.Mutex
+	scanCommitMu  sync.Mutex
+	scans         *scanQueue
+	media         *mediaScheduler
+	thumbsRootMu  sync.RWMutex
+	thumbsRoot    *os.Root
+	resumeMu      sync.Mutex
+	resumeRunning bool
+	resumeDoneCh  chan struct{}
+	mu            sync.Mutex
+	activeJobs    int
+	retiring      bool
+	shuttingDown  bool
+	closed        bool
+	doneCh        chan struct{}
+	onClosed      func()
+}
+
+func (s *Session) readQueries() *sqlcgen.Queries {
+	if s.ReadStore != nil {
+		return s.ReadStore.Queries()
+	}
+	return s.Store.Queries()
+}
+
+func (s *Session) closeStores() error {
+	s.thumbsRootMu.Lock()
+	root := s.thumbsRoot
+	s.thumbsRoot = nil
+	s.thumbsRootMu.Unlock()
+
+	var errs []error
+	if root != nil {
+		if err := root.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if s.ReadStore != nil {
+		if err := s.ReadStore.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if s.Store != nil {
+		if err := s.Store.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// OpenThumbFile opens relPath within the session's cached thumbs *os.Root and stats it.
+func (s *Session) OpenThumbFile(relPath string) (*os.File, fs.FileInfo, error) {
+	s.thumbsRootMu.RLock()
+	root := s.thumbsRoot
+	if root != nil {
+		f, err := root.Open(relPath)
+		if err != nil {
+			s.thumbsRootMu.RUnlock()
+			return nil, nil, err
+		}
+		info, statErr := f.Stat()
+		s.thumbsRootMu.RUnlock()
+		if statErr != nil || info.IsDir() {
+			_ = f.Close()
+			if statErr != nil {
+				return nil, nil, statErr
+			}
+			return nil, nil, os.ErrNotExist
+		}
+		return f, info, nil
+	}
+	s.thumbsRootMu.RUnlock()
+
+	if err := s.RefreshThumbsRoot(); err != nil {
+		return nil, nil, err
+	}
+
+	s.thumbsRootMu.RLock()
+	defer s.thumbsRootMu.RUnlock()
+	if s.thumbsRoot == nil {
+		return nil, nil, os.ErrNotExist
+	}
+	f, err := s.thumbsRoot.Open(relPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	info, statErr := f.Stat()
+	if statErr != nil || info.IsDir() {
+		_ = f.Close()
+		if statErr != nil {
+			return nil, nil, statErr
+		}
+		return nil, nil, os.ErrNotExist
+	}
+	return f, info, nil
+}
+
+// RefreshThumbsRoot reopens the session's cached *os.Root handle on ThumbsDir.
+func (s *Session) RefreshThumbsRoot() error {
+	nextRoot, err := os.OpenRoot(s.ThumbsDir)
+	if err != nil {
+		return err
+	}
+
+	s.thumbsRootMu.Lock()
+	if s.closed {
+		s.thumbsRootMu.Unlock()
+		_ = nextRoot.Close()
+		return errors.New("library session is closed")
+	}
+	oldRoot := s.thumbsRoot
+	s.thumbsRoot = nextRoot
+	s.thumbsRootMu.Unlock()
+
+	if oldRoot != nil {
+		_ = oldRoot.Close()
+	}
+	return nil
+}
+
+// TouchThumbFile updates timestamps on relPath using the cached thumbs *os.Root.
+func (s *Session) TouchThumbFile(relPath string, ts time.Time) error {
+	s.thumbsRootMu.RLock()
+	root := s.thumbsRoot
+	if root == nil {
+		s.thumbsRootMu.RUnlock()
+		return os.ErrNotExist
+	}
+	err := root.Chtimes(relPath, ts, ts)
+	s.thumbsRootMu.RUnlock()
+	return err
 }
 
 // AcquireJob registers an in-flight background job so switching away from this
@@ -98,7 +221,7 @@ func (s *Session) ReleaseJob() {
 	s.mu.Unlock()
 
 	if shouldClose {
-		_ = s.Store.Close()
+		_ = s.closeStores()
 		close(s.doneCh)
 		if s.onClosed != nil {
 			s.onClosed()
@@ -137,7 +260,7 @@ func (s *Session) Retire() error {
 	s.mu.Unlock()
 
 	if closeNow {
-		err := s.Store.Close()
+		err := s.closeStores()
 		close(s.doneCh)
 		if s.onClosed != nil {
 			s.onClosed()
@@ -186,6 +309,60 @@ func (s *Session) MediaMutationSeq() uint64 {
 	return s.media.mutationSeq()
 }
 
+func (s *Session) startResumeBackgroundWork() {
+	if err := s.acquireFollowOnJob(); err != nil {
+		return
+	}
+
+	s.resumeMu.Lock()
+	ch := make(chan struct{})
+	s.resumeRunning = true
+	s.resumeDoneCh = ch
+	s.resumeMu.Unlock()
+
+	go func() {
+		defer func() {
+			s.resumeMu.Lock()
+			s.resumeRunning = false
+			close(ch)
+			s.resumeMu.Unlock()
+			s.ReleaseJob()
+		}()
+
+		bgCtx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		if s.media != nil && s.media.shutdownCh != nil {
+			stopCh := make(chan struct{})
+			defer close(stopCh)
+			go func() {
+				select {
+				case <-s.media.shutdownCh:
+					cancel()
+				case <-stopCh:
+				}
+			}()
+		}
+
+		s.resumeBackgroundWork(bgCtx)
+	}()
+}
+
+func (s *Session) waitResumeIdle(ctx context.Context) error {
+	s.resumeMu.Lock()
+	running := s.resumeRunning
+	ch := s.resumeDoneCh
+	s.resumeMu.Unlock()
+	if !running || ch == nil {
+		return nil
+	}
+	select {
+	case <-ch:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func (s *Session) resumeBackgroundWork(ctx context.Context) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -193,12 +370,8 @@ func (s *Session) resumeBackgroundWork(ctx context.Context) {
 	if err := ctx.Err(); err != nil {
 		return
 	}
-	if err := s.acquireFollowOnJob(); err != nil {
-		return
-	}
-	defer s.ReleaseJob()
 
-	watermarks, err := s.Store.Queries().ListRootsWithScanWatermark(ctx)
+	watermarks, err := s.readQueries().ListRootsWithScanWatermark(ctx)
 	if err != nil {
 		return
 	}
@@ -294,6 +467,9 @@ func (s *Session) PrewarmState() ThumbPrewarmState {
 // and orphan cleanups finish or ctx is canceled.
 func (s *Session) WaitIdle(ctx context.Context) error {
 	for {
+		if err := s.waitResumeIdle(ctx); err != nil {
+			return err
+		}
 		if err := s.scans.waitIdle(ctx); err != nil {
 			return err
 		}
@@ -301,7 +477,10 @@ func (s *Session) WaitIdle(ctx context.Context) error {
 			return err
 		}
 		if !s.scans.state().Active && s.media.waitIdle(context.Background()) == nil {
-			if !s.scans.state().Active {
+			s.resumeMu.Lock()
+			resuming := s.resumeRunning
+			s.resumeMu.Unlock()
+			if !resuming && !s.scans.state().Active {
 				return nil
 			}
 		}
@@ -360,9 +539,12 @@ func WithAutoPrewarmBudget(budget int) ManagerOption {
 type Manager struct {
 	mu                sync.Mutex
 	appDir            string
+	appWarnings       []string
 	config            Config
 	sessions          map[string]*Session
 	retiring          map[*Session]struct{}
+	uuidMu            sync.RWMutex
+	byUUID            map[string]*Session
 	activeDir         string
 	backend           media.Backend
 	thumbCapBytes     int64
@@ -396,9 +578,11 @@ func NewManager(ctx context.Context, appDir string, opts ...ManagerOption) (*Man
 
 	m := &Manager{
 		appDir:            cleanAppDir,
+		appWarnings:       CheckLocalFS(cleanAppDir),
 		config:            cfg,
 		sessions:          make(map[string]*Session),
 		retiring:          make(map[*Session]struct{}),
+		byUUID:            make(map[string]*Session),
 		backend:           media.NewBackend(),
 		thumbCapBytes:     DefaultThumbCapBytes,
 		autoPrewarmBudget: DefaultAutoPrewarmBudget,
@@ -450,7 +634,7 @@ func (m *Manager) sessionHooks() SessionHooks {
 
 // AppWarnings returns non-blocking filesystem advisories for the global app dir.
 func (m *Manager) AppWarnings() []string {
-	return CheckLocalFS(m.appDir)
+	return slices.Clone(m.appWarnings)
 }
 
 // ListLibraries returns registered libraries from config.json.
@@ -474,20 +658,13 @@ func (m *Manager) SessionByUUID(id string) (*Session, bool) {
 	if id == "" {
 		return nil, false
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	for _, sess := range m.sessions {
-		if sess.Meta.UUID == id && !sess.IsClosed() {
-			return sess, true
-		}
+	m.uuidMu.RLock()
+	sess, ok := m.byUUID[id]
+	m.uuidMu.RUnlock()
+	if !ok || sess == nil || sess.IsClosed() {
+		return nil, false
 	}
-	for sess := range m.retiring {
-		if sess.Meta.UUID == id && !sess.IsClosed() {
-			return sess, true
-		}
-	}
-	return nil, false
+	return sess, true
 }
 
 // CreateLibrary initializes a new self-contained library at dir and switches to it.
@@ -592,7 +769,7 @@ func (m *Manager) openOrSwitch(ctx context.Context, dir string, makeActive bool)
 			_ = retirePrev.Retire()
 		}
 		if wasRetiring {
-			existing.resumeBackgroundWork(ctx)
+			existing.startResumeBackgroundWork()
 		}
 		return existing, nil
 	}
@@ -622,9 +799,18 @@ func (m *Manager) openOrSwitch(ctx context.Context, dir string, makeActive bool)
 			delete(m.sessions, canonDir)
 		}
 		m.mu.Unlock()
+
+		m.uuidMu.Lock()
+		if cur, ok := m.byUUID[sess.Meta.UUID]; ok && cur == sess {
+			delete(m.byUUID, sess.Meta.UUID)
+		}
+		m.uuidMu.Unlock()
 	}
 
 	m.sessions[canonDir] = sess
+	m.uuidMu.Lock()
+	m.byUUID[sess.Meta.UUID] = sess
+	m.uuidMu.Unlock()
 	if makeActive || m.activeDir == "" {
 		m.activeDir = canonDir
 		m.upsertLibraryConfigLocked(sess.Meta, canonDir, true)
@@ -635,6 +821,11 @@ func (m *Manager) openOrSwitch(ctx context.Context, dir string, makeActive bool)
 	if err := writeJSONAtomic(filepath.Join(m.appDir, configFileName), m.config); err != nil {
 		delete(m.sessions, canonDir)
 		m.mu.Unlock()
+		m.uuidMu.Lock()
+		if cur, ok := m.byUUID[sess.Meta.UUID]; ok && cur == sess {
+			delete(m.byUUID, sess.Meta.UUID)
+		}
+		m.uuidMu.Unlock()
 		_ = sess.Retire()
 		return nil, err
 	}
@@ -650,7 +841,7 @@ func (m *Manager) openOrSwitch(ctx context.Context, dir string, makeActive bool)
 		_ = retirePrev.Retire()
 	}
 
-	sess.resumeBackgroundWork(ctx)
+	sess.startResumeBackgroundWork()
 
 	return sess, nil
 }
@@ -742,14 +933,32 @@ func (m *Manager) openSession(ctx context.Context, canonDir string) (*Session, e
 	if err != nil {
 		return nil, fmt.Errorf("open library db: %w", err)
 	}
+	readSt, err := store.OpenReader(ctx, dbPath)
+	if err != nil {
+		_ = st.Close()
+		return nil, fmt.Errorf("open library read db: %w", err)
+	}
+
+	thumbsRoot, rootErr := os.OpenRoot(thumbsDir)
+	if rootErr != nil {
+		_ = readSt.Close()
+		_ = st.Close()
+		return nil, fmt.Errorf("open thumbs root: %w", rootErr)
+	}
+
+	closedResumeCh := make(chan struct{})
+	close(closedResumeCh)
 
 	sess := &Session{
-		Meta:      meta,
-		Dir:       canonDir,
-		ThumbsDir: thumbsDir,
-		Store:     st,
-		Warnings:  warnings,
-		doneCh:    make(chan struct{}),
+		Meta:         meta,
+		Dir:          canonDir,
+		ThumbsDir:    thumbsDir,
+		Store:        st,
+		ReadStore:    readSt,
+		Warnings:     warnings,
+		thumbsRoot:   thumbsRoot,
+		resumeDoneCh: closedResumeCh,
+		doneCh:       make(chan struct{}),
 	}
 	sess.scans = newScanQueue(sess, m.backend, m.sessionHooks)
 	sess.media = newMediaScheduler(sess, m.backend, m.thumbCapBytes, m.autoPrewarmBudget, m.sessionHooks)

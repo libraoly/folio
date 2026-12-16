@@ -34,7 +34,7 @@ func TestServicesLibraryLifecycleScanListPurgeAndShutdown(t *testing.T) {
 	rootSvc := NewRootService(rt)
 	assetSvc := NewAssetService(rt)
 
-	state, err := libSvc.GetAppState()
+	state, err := libSvc.GetAppState(ctx)
 	if err != nil {
 		t.Fatalf("GetAppState initial: %v", err)
 	}
@@ -43,7 +43,7 @@ func TestServicesLibraryLifecycleScanListPurgeAndShutdown(t *testing.T) {
 	}
 
 	// Create and switch to a new named library under appDir/libraries/.
-	state2, err := libSvc.CreateLibrary("Portrait Portfolio", false)
+	state2, err := libSvc.CreateLibrary(ctx, "Portrait Portfolio", false)
 	if err != nil {
 		t.Fatalf("CreateLibrary: %v", err)
 	}
@@ -72,7 +72,7 @@ func TestServicesLibraryLifecycleScanListPurgeAndShutdown(t *testing.T) {
 		t.Fatalf("WaitIdle: %v", err)
 	}
 
-	stateAfterScan, err := libSvc.GetAppState()
+	stateAfterScan, err := libSvc.GetAppState(ctx)
 	if err != nil {
 		t.Fatalf("GetAppState after scan: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestServicesLibraryLifecycleScanListPurgeAndShutdown(t *testing.T) {
 		t.Fatalf("expected LastScanAt as JS-safe Unix ms, got %d", stateAfterScan.Roots[0].LastScanAt)
 	}
 
-	assets, err := assetSvc.ListAssets(root.ID)
+	assets, err := assetSvc.ListAssets(ctx, root.ID)
 	if err != nil {
 		t.Fatalf("ListAssets: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestServicesLibraryLifecycleScanListPurgeAndShutdown(t *testing.T) {
 		}
 	}
 
-	if err := libSvc.PurgeThumbCache(); err != nil {
+	if err := libSvc.PurgeThumbCache(ctx); err != nil {
 		t.Fatalf("PurgeThumbCache: %v", err)
 	}
 	entries, err := os.ReadDir(sess.ThumbsDir)
@@ -116,7 +116,7 @@ func TestServicesLibraryLifecycleScanListPurgeAndShutdown(t *testing.T) {
 	}
 
 	// RemoveRoot cleans up catalog entries while leaving disk files untouched.
-	stateRemoved, err := rootSvc.RemoveRoot(root.ID)
+	stateRemoved, err := rootSvc.RemoveRoot(ctx, root.ID)
 	if err != nil {
 		t.Fatalf("RemoveRoot: %v", err)
 	}
@@ -138,7 +138,7 @@ func TestServicesLibraryLifecycleScanListPurgeAndShutdown(t *testing.T) {
 	if defaultDir == "" {
 		t.Fatal("default library dir missing")
 	}
-	switched, err := libSvc.SwitchLibrary(defaultDir)
+	switched, err := libSvc.SwitchLibrary(ctx, defaultDir)
 	if err != nil {
 		t.Fatalf("SwitchLibrary: %v", err)
 	}
@@ -229,7 +229,7 @@ func TestRootServiceRemoveRootCancelsActiveIndexing(t *testing.T) {
 		t.Fatalf("AddRoot 2: %v", err)
 	}
 
-	if err := rootSvc.TriggerScan([]int64{root1.ID}); err != nil {
+	if err := rootSvc.TriggerScan(ctx, []int64{root1.ID}); err != nil {
 		t.Fatalf("TriggerScan: %v", err)
 	}
 
@@ -239,7 +239,7 @@ func TestRootServiceRemoveRootCancelsActiveIndexing(t *testing.T) {
 		t.Fatal("timed out waiting for scan start")
 	}
 
-	stateWhileScanning, err := libSvc.GetAppState()
+	stateWhileScanning, err := libSvc.GetAppState(ctx)
 	if err != nil {
 		t.Fatalf("GetAppState while scanning: %v", err)
 	}
@@ -255,7 +255,7 @@ func TestRootServiceRemoveRootCancelsActiveIndexing(t *testing.T) {
 		}
 	}
 
-	afterRemove, err := rootSvc.RemoveRoot(root1.ID)
+	afterRemove, err := rootSvc.RemoveRoot(ctx, root1.ID)
 	if err != nil {
 		t.Fatalf("RemoveRoot: %v", err)
 	}
@@ -306,20 +306,20 @@ func TestPickerServicesReturnNilWhenCanceled(t *testing.T) {
 		t.Fatalf("AddRoot: %v", err)
 	}
 
-	if st, err := libSvc.CreateLibrary("Custom", true); err != nil || st != nil {
+	if st, err := libSvc.CreateLibrary(ctx, "Custom", true); err != nil || st != nil {
 		t.Fatalf("CreateLibrary canceled: got st=%+v err=%v, want nil, nil", st, err)
 	}
-	if st, err := libSvc.OpenLibraryDialog(); err != nil || st != nil {
+	if st, err := libSvc.OpenLibraryDialog(ctx); err != nil || st != nil {
 		t.Fatalf("OpenLibraryDialog canceled: got st=%+v err=%v, want nil, nil", st, err)
 	}
-	if st, err := rootSvc.AddRootDialog(); err != nil || st != nil {
+	if st, err := rootSvc.AddRootDialog(ctx); err != nil || st != nil {
 		t.Fatalf("AddRootDialog canceled: got st=%+v err=%v, want nil, nil", st, err)
 	}
-	if st, err := rootSvc.RelocateRootDialog(root.ID); err != nil || st != nil {
+	if st, err := rootSvc.RelocateRootDialog(ctx, root.ID); err != nil || st != nil {
 		t.Fatalf("RelocateRootDialog canceled: got st=%+v err=%v, want nil, nil", st, err)
 	}
 
-	cur, err := libSvc.GetAppState()
+	cur, err := libSvc.GetAppState(ctx)
 	if err != nil {
 		t.Fatalf("GetAppState: %v", err)
 	}

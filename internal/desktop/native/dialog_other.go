@@ -24,9 +24,12 @@ func NewDirectoryPicker(app *application.App, win application.Window) DirectoryP
 
 func (p *directoryPicker) AttachLifecycle() {}
 
-func (p *directoryPicker) Pick(_ context.Context, title string) (string, error) {
+func (p *directoryPicker) Pick(ctx context.Context, title string) (string, error) {
 	if p == nil || p.app == nil {
 		return "", errors.New("application dialog unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
 	dlg := p.app.Dialog.OpenFile().
 		SetTitle(title).

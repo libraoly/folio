@@ -116,6 +116,7 @@ export function AppShell() {
           >
             <PhotoGrid
               assets={library.assets()}
+              thumbhashes={library.thumbhashById}
               targetRowHeight={workspace.targetRowHeight()}
               selectedAssetId={workspace.selectedAssetId()}
               showBadges={workspace.showBadges()}
@@ -126,6 +127,7 @@ export function AppShell() {
               topInset={workspace.topChromeHeight()}
               onTargetRowHeightChange={workspace.setTargetRowHeight}
               onRegisterDensityStepper={workspace.registerDensityStepper}
+              onRegisterViewSwapHooks={workspace.registerViewSwapHooks}
               onScrolledChange={workspace.setGridScrolled}
               onSelectAsset={workspace.setSelectedAssetId}
             />

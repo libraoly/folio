@@ -14,17 +14,16 @@ export function TopBar() {
   const [spinning, setSpinning] = createSignal(untrack(() => library.isScanning() && !prefersReducedMotion()))
   const [scanIndicatorReady, setScanIndicatorReady] = createSignal(false)
 
-  const isScanning = createMemo(() => library.isScanning())
   const scanChromeTrigger = createMemo(
-    () => ({ scanning: library.isScanning(), total: library.scanProgress().total }),
+    () => ({ scanning: library.isScanning(), hasTotal: library.scanProgress().total > 0 }),
     {
-      equals: (a, b) => a.scanning === b.scanning && a.total === b.total,
+      equals: (a, b) => a.scanning === b.scanning && a.hasTotal === b.hasTotal,
     },
   )
   const isScrolled = createMemo(() => library.assets().length > 0 && workspace.gridScrolled())
 
   createEffect(
-    () => isScanning(),
+    () => library.isScanning(),
     (scanning) => {
       if (scanning) {
         if (!prefersReducedMotion()) {
@@ -40,12 +39,12 @@ export function TopBar() {
 
   createEffect(
     () => scanChromeTrigger(),
-    ({ scanning, total }) => {
+    ({ scanning, hasTotal }) => {
       if (!scanning) {
         setScanIndicatorReady(false)
         return
       }
-      if (total > 0) {
+      if (hasTotal) {
         setScanIndicatorReady(true)
         return
       }

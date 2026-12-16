@@ -16,7 +16,7 @@ import type {
   ThumbhashUpdateDTO,
 } from '@bindings/folio/internal/desktop/models'
 import * as RootService from '@bindings/folio/internal/desktop/rootservice'
-import { Events } from '@wailsio/runtime'
+import { Events, type CancellablePromise } from '@wailsio/runtime'
 
 export type {
   AppStateDTO,
@@ -33,53 +33,52 @@ export type {
   ThumbhashUpdateDTO,
 }
 
-export async function getAppState(): Promise<AppStateDTO> {
-  return await LibraryService.GetAppState()
+export function getAppState(): CancellablePromise<AppStateDTO> {
+  return LibraryService.GetAppState()
 }
 
-export async function listAssets(rootID: number): Promise<AssetDTO[]> {
-  const rows = await AssetService.ListAssets(rootID)
-  return rows ?? []
+export function listAssets(rootID: number): CancellablePromise<AssetDTO[]> {
+  return AssetService.ListAssets(rootID).then((rows) => rows ?? [])
 }
 
-export async function switchLibrary(dir: string): Promise<AppStateDTO> {
-  return await LibraryService.SwitchLibrary(dir)
+export function switchLibrary(dir: string): CancellablePromise<AppStateDTO> {
+  return LibraryService.SwitchLibrary(dir)
 }
 
-export async function createLibrary(name: string, useCustomDir: boolean): Promise<AppStateDTO | null> {
-  return await LibraryService.CreateLibrary(name, useCustomDir)
+export function createLibrary(name: string, useCustomDir: boolean): CancellablePromise<AppStateDTO | null> {
+  return LibraryService.CreateLibrary(name, useCustomDir)
 }
 
-export async function openLibraryDialog(): Promise<AppStateDTO | null> {
-  return await LibraryService.OpenLibraryDialog()
+export function openLibraryDialog(): CancellablePromise<AppStateDTO | null> {
+  return LibraryService.OpenLibraryDialog()
 }
 
-export async function addRootDialog(): Promise<AppStateDTO | null> {
-  return await RootService.AddRootDialog()
+export function addRootDialog(): CancellablePromise<AppStateDTO | null> {
+  return RootService.AddRootDialog()
 }
 
-export async function relocateRootDialog(rootID: number): Promise<AppStateDTO | null> {
-  return await RootService.RelocateRootDialog(rootID)
+export function relocateRootDialog(rootID: number): CancellablePromise<AppStateDTO | null> {
+  return RootService.RelocateRootDialog(rootID)
 }
 
-export async function removeRoot(rootID: number): Promise<AppStateDTO> {
-  return await RootService.RemoveRoot(rootID)
+export function removeRoot(rootID: number): CancellablePromise<AppStateDTO> {
+  return RootService.RemoveRoot(rootID)
 }
 
-export async function triggerScan(rootIDs: number[] = []): Promise<void> {
-  await RootService.TriggerScan(rootIDs)
+export function triggerScan(rootIDs: number[] = []): CancellablePromise<void> {
+  return RootService.TriggerScan(rootIDs)
 }
 
-export async function prewarmRootThumbs(rootID: number): Promise<void> {
-  await RootService.PrewarmRootThumbs(rootID)
+export function prewarmRootThumbs(rootID: number): CancellablePromise<void> {
+  return RootService.PrewarmRootThumbs(rootID)
 }
 
-export async function cancelPrewarm(): Promise<void> {
-  await RootService.CancelPrewarm()
+export function cancelPrewarm(): CancellablePromise<void> {
+  return RootService.CancelPrewarm()
 }
 
-export async function purgeThumbCache(): Promise<void> {
-  await LibraryService.PurgeThumbCache()
+export function purgeThumbCache(): CancellablePromise<void> {
+  return LibraryService.PurgeThumbCache()
 }
 
 export interface FolioEventHandlers {

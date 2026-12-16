@@ -142,6 +142,28 @@ type darwinAPIs struct {
 	kCGImagePropertyGPSAltitude     uintptr
 	kCGImagePropertyGPSAltitudeRef  uintptr
 
+	// Cached process-lifetime immutable handles (never CFRelease'd)
+	cfTypeIDString  uintptr
+	cfTypeIDNumber  uintptr
+	cfTypeIDBoolean uintptr
+	cfTypeIDArray   uintptr
+	cfTypeIDDict    uintptr
+
+	srgbColorSpace uintptr
+	noCacheOpts    uintptr
+	utiJPEG        uintptr
+	utiPNG         uintptr
+	utiHEIC        uintptr
+
+	xmpTIFFMake     uintptr
+	xmpTIFFModel    uintptr
+	xmpLensModel    uintptr
+	xmpAuxLens      uintptr
+	xmpDateTimeOrig uintptr
+	xmpBodySerial   uintptr
+	xmpAuxSerial    uintptr
+	xmpLensSerial   uintptr
+
 	kCGImageDestinationLossyQuality uintptr
 }
 
@@ -305,6 +327,38 @@ var loadDarwinAPIs = sync.OnceValues(func() (*darwinAPIs, error) {
 		}
 	}
 
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	pool := api.objcAutoreleasePoolPush()
+	defer api.objcAutoreleasePoolPop(pool)
+
+	api.cfTypeIDString = api.cfStringGetTypeID()
+	api.cfTypeIDNumber = api.cfNumberGetTypeID()
+	api.cfTypeIDBoolean = api.cfBooleanGetTypeID()
+	api.cfTypeIDArray = api.cfArrayGetTypeID()
+	api.cfTypeIDDict = api.cfDictionaryGetTypeID()
+
+	api.srgbColorSpace = api.cgColorSpaceCreateWithName(api.kCGColorSpaceSRGB)
+	if api.srgbColorSpace == 0 {
+		return nil, errors.New("create cached sRGB CGColorSpace failed")
+	}
+	api.noCacheOpts = api.newDict([]uintptr{api.kCGImageSourceShouldCache}, []uintptr{api.kCFBooleanFalse})
+	api.utiJPEG = api.newCFString("public.jpeg")
+	api.utiPNG = api.newCFString("public.png")
+	api.utiHEIC = api.newCFString("public.heic")
+	if api.utiJPEG == 0 || api.utiPNG == 0 || api.utiHEIC == 0 {
+		return nil, errors.New("create cached UTI CFStrings failed")
+	}
+
+	api.xmpTIFFMake = api.newCFString("tiff:Make")
+	api.xmpTIFFModel = api.newCFString("tiff:Model")
+	api.xmpLensModel = api.newCFString("exifEX:LensModel")
+	api.xmpAuxLens = api.newCFString("aux:Lens")
+	api.xmpDateTimeOrig = api.newCFString("exif:DateTimeOriginal")
+	api.xmpBodySerial = api.newCFString("exifEX:BodySerialNumber")
+	api.xmpAuxSerial = api.newCFString("aux:SerialNumber")
+	api.xmpLensSerial = api.newCFString("exifEX:LensSerialNumber")
+
 	return api, nil
 })
 
@@ -339,12 +393,7 @@ func (darwinBackend) ReadMetadata(ctx context.Context, path string) (Metadata, e
 	}
 	defer api.releaseCF(src)
 
-	opts := api.newDict([]uintptr{api.kCGImageSourceShouldCache}, []uintptr{api.kCFBooleanFalse})
-	if opts != 0 {
-		defer api.releaseCF(opts)
-	}
-
-	props := api.cgImageSourceCopyPropertiesAtIndex(src, 0, opts)
+	props := api.cgImageSourceCopyPropertiesAtIndex(src, 0, api.noCacheOpts)
 	if props == 0 {
 		return Metadata{}, fmt.Errorf("read image properties for %s: ImageIO returned nil", path)
 	}
@@ -352,7 +401,7 @@ func (darwinBackend) ReadMetadata(ctx context.Context, path string) (Metadata, e
 
 	meta := extractProperties(api, props)
 
-	xmp := api.cgImageSourceCopyMetadataAtIndex(src, 0, opts)
+	xmp := api.cgImageSourceCopyMetadataAtIndex(src, 0, api.noCacheOpts)
 	if xmp != 0 {
 		defer api.releaseCF(xmp)
 		mergeXMPFallback(api, xmp, &meta)
@@ -381,13 +430,8 @@ func (darwinBackend) Decode(ctx context.Context, path string, opts DecodeOptions
 	}
 	defer api.releaseCF(src)
 
-	noCacheOpts := api.newDict([]uintptr{api.kCGImageSourceShouldCache}, []uintptr{api.kCFBooleanFalse})
-	if noCacheOpts != 0 {
-		defer api.releaseCF(noCacheOpts)
-	}
-
 	var srcMax int
-	if props := api.cgImageSourceCopyPropertiesAtIndex(src, 0, noCacheOpts); props != 0 {
+	if props := api.cgImageSourceCopyPropertiesAtIndex(src, 0, api.noCacheOpts); props != 0 {
 		w, _ := api.dictInt(props, api.kCGImagePropertyPixelWidth)
 		h, _ := api.dictInt(props, api.kCGImagePropertyPixelHeight)
 		api.releaseCF(props)
@@ -438,7 +482,7 @@ func (darwinBackend) Decode(ctx context.Context, path string, opts DecodeOptions
 
 	cgImg := api.cgImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts)
 	if cgImg == 0 {
-		cgImg = api.cgImageSourceCreateImageAtIndex(src, 0, noCacheOpts)
+		cgImg = api.cgImageSourceCreateImageAtIndex(src, 0, api.noCacheOpts)
 	}
 	if cgImg == 0 {
 		return DecodedImage{}, fmt.Errorf("decode image %s: ImageIO returned nil", path)
@@ -461,12 +505,6 @@ func (darwinBackend) Decode(ctx context.Context, path string, opts DecodeOptions
 		bitmapInfo = cgImageAlphaPremultipliedLast
 	}
 
-	srgb := api.cgColorSpaceCreateWithName(api.kCGColorSpaceSRGB)
-	if srgb == 0 {
-		return DecodedImage{}, errors.New("create sRGB CGColorSpace failed")
-	}
-	defer api.cgColorSpaceRelease(srgb)
-
 	nrgba := image.NewNRGBA(image.Rect(0, 0, w, h))
 	defer runtime.KeepAlive(nrgba.Pix)
 	// #nosec G103 -- purego FFI requires passing the slice backing pointer to CGBitmapContextCreate.
@@ -476,7 +514,7 @@ func (darwinBackend) Decode(ctx context.Context, path string, opts DecodeOptions
 		uintptr(h),
 		8,
 		uintptr(nrgba.Stride),
-		srgb,
+		api.srgbColorSpace,
 		bitmapInfo,
 	)
 	if bmCtx == 0 {
@@ -500,27 +538,35 @@ func (darwinBackend) Decode(ctx context.Context, path string, opts DecodeOptions
 	}, nil
 }
 
-func (darwinBackend) Encode(img image.Image, opts EncodeOptions) ([]byte, error) {
+func (b darwinBackend) Encode(img image.Image, opts EncodeOptions) ([]byte, error) {
 	if img == nil {
 		return nil, errors.New("encode nil image")
 	}
-	b := img.Bounds()
+	bounds := img.Bounds()
+	if bounds.Dx() <= 0 || bounds.Dy() <= 0 {
+		return nil, fmt.Errorf("encode image with invalid dimensions %dx%d", bounds.Dx(), bounds.Dy())
+	}
+	nrgba, hasAlpha := ToNRGBA(img)
+	return b.encodeNRGBA(nrgba, hasAlpha, opts)
+}
+
+func (b darwinBackend) encodeDecoded(decoded DecodedImage, opts EncodeOptions) ([]byte, error) {
+	if decoded.Image == nil {
+		return nil, errors.New("encode nil image")
+	}
+	nrgba := toNRGBAWithoutAlphaScan(decoded.Image)
+	return b.encodeNRGBA(nrgba, decoded.HasAlpha, opts)
+}
+
+func (darwinBackend) encodeNRGBA(nrgba *image.NRGBA, hasAlpha bool, opts EncodeOptions) ([]byte, error) {
+	if nrgba == nil {
+		return nil, errors.New("encode nil image")
+	}
+	b := nrgba.Bounds()
 	w := b.Dx()
 	h := b.Dy()
 	if w <= 0 || h <= 0 {
 		return nil, fmt.Errorf("encode image with invalid dimensions %dx%d", w, h)
-	}
-
-	var uti string
-	switch opts.Format {
-	case FormatJPEG:
-		uti = "public.jpeg"
-	case FormatPNG:
-		uti = "public.png"
-	case FormatHEIC:
-		uti = "public.heic"
-	default:
-		return nil, fmt.Errorf("unsupported encode format %q on darwin", opts.Format)
 	}
 
 	api, err := loadDarwinAPIs()
@@ -528,28 +574,36 @@ func (darwinBackend) Encode(img image.Image, opts EncodeOptions) ([]byte, error)
 		return nil, err
 	}
 
+	var utiStr uintptr
+	switch opts.Format {
+	case FormatJPEG:
+		utiStr = api.utiJPEG
+	case FormatPNG:
+		utiStr = api.utiPNG
+	case FormatHEIC:
+		utiStr = api.utiHEIC
+	default:
+		return nil, fmt.Errorf("unsupported encode format %q on darwin", opts.Format)
+	}
+
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	pool := api.objcAutoreleasePoolPush()
 	defer api.objcAutoreleasePoolPop(pool)
 
-	nrgba, hasAlpha := ToNRGBA(img)
-	pix := make([]byte, len(nrgba.Pix))
-	copy(pix, nrgba.Pix)
-
+	var pix []byte
 	var bitmapInfo uint32 = cgImageAlphaNoneSkipLast
-	if opts.Format == FormatPNG && hasAlpha {
-		bitmapInfo = cgImageAlphaPremultipliedLast
+	if hasAlpha {
+		pix = make([]byte, len(nrgba.Pix))
+		copy(pix, nrgba.Pix)
 		premultiplyInPlace(pix, w, h, nrgba.Stride)
-	} else if hasAlpha {
-		premultiplyInPlace(pix, w, h, nrgba.Stride)
+		if opts.Format == FormatPNG {
+			bitmapInfo = cgImageAlphaPremultipliedLast
+		}
+	} else {
+		// Opaque straight-alpha buffers do not need premultiplication; borrow directly.
+		pix = nrgba.Pix
 	}
-
-	srgb := api.cgColorSpaceCreateWithName(api.kCGColorSpaceSRGB)
-	if srgb == 0 {
-		return nil, errors.New("create sRGB CGColorSpace failed")
-	}
-	defer api.cgColorSpaceRelease(srgb)
 
 	// Keep pix alive past cgImageRelease and cgContextRelease because
 	// CGBitmapContextCreateImage shares the backing buffer until ImageIO finalizes.
@@ -561,7 +615,7 @@ func (darwinBackend) Encode(img image.Image, opts EncodeOptions) ([]byte, error)
 		uintptr(h),
 		8,
 		uintptr(nrgba.Stride),
-		srgb,
+		api.srgbColorSpace,
 		bitmapInfo,
 	)
 	if bmCtx == 0 {
@@ -575,12 +629,6 @@ func (darwinBackend) Encode(img image.Image, opts EncodeOptions) ([]byte, error)
 	}
 	defer api.cgImageRelease(cgImg)
 
-	utiStr := api.newCFString(uti)
-	if utiStr == 0 {
-		return nil, fmt.Errorf("create UTI string for %s failed", uti)
-	}
-	defer api.releaseCF(utiStr)
-
 	outData := api.cfDataCreateMutable(0, 0)
 	if outData == 0 {
 		return nil, errors.New("CFDataCreateMutable failed")
@@ -589,7 +637,7 @@ func (darwinBackend) Encode(img image.Image, opts EncodeOptions) ([]byte, error)
 
 	dest := api.cgImageDestinationCreateWithData(outData, utiStr, 1, 0)
 	if dest == 0 {
-		return nil, fmt.Errorf("CGImageDestinationCreateWithData failed for %s", uti)
+		return nil, fmt.Errorf("CGImageDestinationCreateWithData failed for format %s", opts.Format)
 	}
 	defer api.releaseCF(dest)
 
@@ -706,14 +754,18 @@ func (api *darwinAPIs) newDict(keys, vals []uintptr) uintptr {
 }
 
 func (api *darwinAPIs) readCFString(ref uintptr) (string, bool) {
-	if ref == 0 || api.cfGetTypeID(ref) != api.cfStringGetTypeID() {
+	if ref == 0 || api.cfGetTypeID(ref) != api.cfTypeIDString {
 		return "", false
 	}
 	length := api.cfStringGetLength(ref)
-	if length == 0 {
-		return "", true
+	if length <= 0 {
+		return "", length == 0
 	}
-	maxSize := api.cfStringGetMaxSizeForEncoding(length, cfStringEncodingUTF8) + 1
+	maxLen := api.cfStringGetMaxSizeForEncoding(length, cfStringEncodingUTF8)
+	if maxLen < 0 {
+		return "", false
+	}
+	maxSize := maxLen + 1
 	buf := make([]byte, maxSize)
 	// #nosec G103 -- purego FFI requires passing C buffer pointer to CFStringGetCString.
 	ok := api.cfStringGetCString(ref, unsafe.Pointer(&buf[0]), maxSize, cfStringEncodingUTF8)
@@ -730,7 +782,7 @@ func (api *darwinAPIs) readCFString(ref uintptr) (string, bool) {
 }
 
 func (api *darwinAPIs) readCFInt64(ref uintptr) (int64, bool) {
-	if ref == 0 || api.cfGetTypeID(ref) != api.cfNumberGetTypeID() {
+	if ref == 0 || api.cfGetTypeID(ref) != api.cfTypeIDNumber {
 		return 0, false
 	}
 	var out int64
@@ -740,7 +792,7 @@ func (api *darwinAPIs) readCFInt64(ref uintptr) (int64, bool) {
 }
 
 func (api *darwinAPIs) readCFFloat64(ref uintptr) (float64, bool) {
-	if ref == 0 || api.cfGetTypeID(ref) != api.cfNumberGetTypeID() {
+	if ref == 0 || api.cfGetTypeID(ref) != api.cfTypeIDNumber {
 		return 0, false
 	}
 	var out float64
@@ -750,14 +802,14 @@ func (api *darwinAPIs) readCFFloat64(ref uintptr) (float64, bool) {
 }
 
 func (api *darwinAPIs) readCFBool(ref uintptr) (bool, bool) {
-	if ref == 0 || api.cfGetTypeID(ref) != api.cfBooleanGetTypeID() {
+	if ref == 0 || api.cfGetTypeID(ref) != api.cfTypeIDBoolean {
 		return false, false
 	}
 	return api.cfBooleanGetValue(ref), true
 }
 
 func (api *darwinAPIs) dictValue(dict, key uintptr) uintptr {
-	if dict == 0 || key == 0 || api.cfGetTypeID(dict) != api.cfDictionaryGetTypeID() {
+	if dict == 0 || key == 0 || api.cfGetTypeID(dict) != api.cfTypeIDDict {
 		return 0
 	}
 	return api.cfDictionaryGetValue(dict, key)
@@ -908,7 +960,7 @@ func extractISO(api *darwinAPIs, ref uintptr) (int64, bool) {
 	if ref == 0 {
 		return 0, false
 	}
-	if api.cfGetTypeID(ref) == api.cfArrayGetTypeID() {
+	if api.cfGetTypeID(ref) == api.cfTypeIDArray {
 		if api.cfArrayGetCount(ref) > 0 {
 			return api.readCFInt64(api.cfArrayGetValueAtIndex(ref, 0))
 		}
@@ -918,13 +970,10 @@ func extractISO(api *darwinAPIs, ref uintptr) (int64, bool) {
 }
 
 func mergeXMPFallback(api *darwinAPIs, xmp uintptr, meta *Metadata) {
-	readPath := func(path string) (string, bool) {
-		cfPath := api.newCFString(path)
+	readPath := func(cfPath uintptr) (string, bool) {
 		if cfPath == 0 {
 			return "", false
 		}
-		defer api.releaseCF(cfPath)
-
 		val := api.cgImageMetadataCopyStringWithPath(xmp, 0, cfPath)
 		if val == 0 {
 			return "", false
@@ -934,38 +983,38 @@ func mergeXMPFallback(api *darwinAPIs, xmp uintptr, meta *Metadata) {
 	}
 
 	if !meta.Make.Valid {
-		if v, ok := readPath("tiff:Make"); ok && v != "" {
+		if v, ok := readPath(api.xmpTIFFMake); ok && v != "" {
 			meta.Make = sql.NullString{String: v, Valid: true}
 		}
 	}
 	if !meta.Model.Valid {
-		if v, ok := readPath("tiff:Model"); ok && v != "" {
+		if v, ok := readPath(api.xmpTIFFModel); ok && v != "" {
 			meta.Model = sql.NullString{String: v, Valid: true}
 		}
 	}
 	if !meta.LensModel.Valid {
-		if v, ok := readPath("exifEX:LensModel"); ok && v != "" {
+		if v, ok := readPath(api.xmpLensModel); ok && v != "" {
 			meta.LensModel = sql.NullString{String: v, Valid: true}
-		} else if v, ok := readPath("aux:Lens"); ok && v != "" {
+		} else if v, ok := readPath(api.xmpAuxLens); ok && v != "" {
 			meta.LensModel = sql.NullString{String: v, Valid: true}
 		}
 	}
 	if !meta.CapturedAt.Valid {
-		if v, ok := readPath("exif:DateTimeOriginal"); ok && v != "" {
+		if v, ok := readPath(api.xmpDateTimeOrig); ok && v != "" {
 			if ts, ok := ParseExifDateTime(v, ""); ok {
 				meta.CapturedAt = sql.NullInt64{Int64: ts, Valid: true}
 			}
 		}
 	}
 	if !meta.CameraSerial.Valid {
-		if v, ok := readPath("exifEX:BodySerialNumber"); ok && v != "" {
+		if v, ok := readPath(api.xmpBodySerial); ok && v != "" {
 			meta.CameraSerial = sql.NullString{String: v, Valid: true}
-		} else if v, ok := readPath("aux:SerialNumber"); ok && v != "" {
+		} else if v, ok := readPath(api.xmpAuxSerial); ok && v != "" {
 			meta.CameraSerial = sql.NullString{String: v, Valid: true}
 		}
 	}
 	if !meta.LensSerial.Valid {
-		if v, ok := readPath("exifEX:LensSerialNumber"); ok && v != "" {
+		if v, ok := readPath(api.xmpLensSerial); ok && v != "" {
 			meta.LensSerial = sql.NullString{String: v, Valid: true}
 		}
 	}

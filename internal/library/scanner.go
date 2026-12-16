@@ -84,7 +84,7 @@ type walkFile struct {
 	mime     string
 	size     int64
 	mtimeNs  int64
-	existing *sqlcgen.Asset
+	existing *sqlcgen.ListScanAssetsByRootRow
 }
 
 type preparedFile struct {
@@ -141,7 +141,7 @@ func (s *Session) Scan(ctx context.Context, prober FileProber, opts ScanOptions)
 		return fn()
 	}
 
-	allRoots, err := s.Store.Queries().ListRoots(ctx)
+	allRoots, err := s.readQueries().ListRoots(ctx)
 	if err != nil {
 		return report, fmt.Errorf("list roots: %w", err)
 	}
@@ -238,14 +238,14 @@ func (s *Session) Scan(ctx context.Context, prober FileProber, opts ScanOptions)
 		if isExcluded(root.ID) {
 			continue
 		}
-		existingList, err := s.Store.Queries().ListAssetsByRoot(ctx, root.ID)
+		existingList, err := s.readQueries().ListScanAssetsByRoot(ctx, root.ID)
 		if err != nil {
 			if isExcluded(root.ID) {
 				continue
 			}
 			return report, fmt.Errorf("load root %d assets: %w", root.ID, err)
 		}
-		existingByRel := make(map[string]sqlcgen.Asset, len(existingList))
+		existingByRel := make(map[string]sqlcgen.ListScanAssetsByRootRow, len(existingList))
 		for _, a := range existingList {
 			existingByRel[a.RelPath] = a
 		}
@@ -384,6 +384,30 @@ func (s *Session) Scan(ctx context.Context, prober FileProber, opts ScanOptions)
 	// Running the missing sweep right after discovery preserves cross-root relinking
 	// while allowing subsequent new/changed candidates to stream in micro-batches.
 	var initialBatch *ScanBatch
+	countsByRoot := make(map[int64]*RootCountSnapshot)
+	var orderedRootIDs []int64
+	var totalOnline, totalMissing int64
+	setCountsFromSnapshot := func(snaps []RootCountSnapshot, online, missing int64) {
+		clear(countsByRoot)
+		orderedRootIDs = orderedRootIDs[:0]
+		for i := range snaps {
+			c := snaps[i]
+			countsByRoot[c.RootID] = &c
+			orderedRootIDs = append(orderedRootIDs, c.RootID)
+		}
+		totalOnline = online
+		totalMissing = missing
+	}
+	snapshotCounts := func() []RootCountSnapshot {
+		out := make([]RootCountSnapshot, 0, len(orderedRootIDs))
+		for _, id := range orderedRootIDs {
+			if c := countsByRoot[id]; c != nil {
+				out = append(out, *c)
+			}
+		}
+		return out
+	}
+
 	now := time.Now().UnixNano()
 	maxCommitTime := now
 	if err := withCommitGate(func() error {
@@ -393,7 +417,6 @@ func (s *Session) Scan(ctx context.Context, prober FileProber, opts ScanOptions)
 		var touchedAssets []sqlcgen.Asset
 		var missingIDs []int64
 		var counts []RootCountSnapshot
-		var totalOnline, totalMissing int64
 
 		err := s.Store.WithWriteTx(ctx, func(txCtx context.Context, q *sqlcgen.Queries) error {
 			for _, t := range earlyTouches {
@@ -436,12 +459,13 @@ func (s *Session) Scan(ctx context.Context, prober FileProber, opts ScanOptions)
 				}
 			}
 
-			if opts.OnBatch != nil && (len(touchedAssets) > 0 || len(missingIDs) > 0 || totalWork > 0) {
+			if totalWork > 0 || opts.OnBatch != nil {
 				var snapErr error
 				counts, totalOnline, totalMissing, snapErr = queryCountsSnapshot(txCtx, q)
 				if snapErr != nil {
 					return snapErr
 				}
+				setCountsFromSnapshot(counts, totalOnline, totalMissing)
 			}
 			return nil
 		})
@@ -504,6 +528,7 @@ func (s *Session) Scan(ctx context.Context, prober FileProber, opts ScanOptions)
 
 		for range workers {
 			eg.Go(func() error {
+				fh := newFileHasher()
 				for wf := range workCh {
 					if err := egCtx.Err(); err != nil {
 						return err
@@ -512,7 +537,7 @@ func (s *Session) Scan(ctx context.Context, prober FileProber, opts ScanOptions)
 						continue
 					}
 
-					hashHex, actualSize, err := HashFile(wf.absPath)
+					hashHex, actualSize, err := fh.HashFile(wf.absPath)
 					if err != nil {
 						if isExcluded(wf.rootID) {
 							continue
@@ -636,7 +661,7 @@ func (s *Session) Scan(ctx context.Context, prober FileProber, opts ScanOptions)
 			var committedAssets []sqlcgen.Asset
 			var updatedUUIDs []string
 			var counts []RootCountSnapshot
-			var totalOnline, totalMissing int64
+			var batchOnline, batchMissing int64
 			commitNow := time.Now().UnixNano()
 			if commitNow > maxCommitTime {
 				maxCommitTime = commitNow
@@ -647,8 +672,12 @@ func (s *Session) Scan(ctx context.Context, prober FileProber, opts ScanOptions)
 					return err
 				}
 				var activeItems []preparedFile
+				hasNewCandidate := false
 				for _, item := range toFlush {
 					if !isExcluded(item.file.rootID) {
+						if item.action == actionNewCandidate {
+							hasNewCandidate = true
+						}
 						activeItems = append(activeItems, item)
 					}
 				}
@@ -656,7 +685,61 @@ func (s *Session) Scan(ctx context.Context, prober FileProber, opts ScanOptions)
 					return nil
 				}
 
-				return s.Store.WithWriteTx(ctx, func(txCtx context.Context, q *sqlcgen.Queries) error {
+				const insertAssetIDSQL = `INSERT INTO assets (
+    uuid, rev, root_id, rel_path, filename, status, format, mime,
+    size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash,
+    captured_at, created_at, updated_at
+) VALUES (?, 1, ?, ?, ?, 'online', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id`
+				const upsertExifSQL = `INSERT INTO asset_exif (
+    asset_id, make, model, lens_model, focal_length_mm, focal_length_35mm,
+    aperture, shutter_speed, iso, exposure_bias, captured_at, color_space,
+    gps_lat, gps_lon, gps_alt, camera_serial, lens_serial
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(asset_id) DO UPDATE SET
+    make = excluded.make,
+    model = excluded.model,
+    lens_model = excluded.lens_model,
+    focal_length_mm = excluded.focal_length_mm,
+    focal_length_35mm = excluded.focal_length_35mm,
+    aperture = excluded.aperture,
+    shutter_speed = excluded.shutter_speed,
+    iso = excluded.iso,
+    exposure_bias = excluded.exposure_bias,
+    captured_at = excluded.captured_at,
+    color_space = excluded.color_space,
+    gps_lat = excluded.gps_lat,
+    gps_lon = excluded.gps_lon,
+    gps_alt = excluded.gps_alt,
+    camera_serial = excluded.camera_serial,
+    lens_serial = excluded.lens_serial`
+
+				return s.Store.WithWriteTxConn(ctx, func(txCtx context.Context, conn *sql.Conn, q *sqlcgen.Queries) error {
+					var stmtInsert *sql.Stmt
+					var stmtExif *sql.Stmt
+					if hasNewCandidate {
+						var prepErr error
+						stmtInsert, prepErr = conn.PrepareContext(txCtx, insertAssetIDSQL)
+						if prepErr != nil {
+							return fmt.Errorf("prepare insert asset: %w", prepErr)
+						}
+						defer func() {
+							if stmtInsert != nil {
+								_ = stmtInsert.Close()
+							}
+						}()
+
+						stmtExif, prepErr = conn.PrepareContext(txCtx, upsertExifSQL)
+						if prepErr != nil {
+							return fmt.Errorf("prepare upsert exif: %w", prepErr)
+						}
+						defer func() {
+							if stmtExif != nil {
+								_ = stmtExif.Close()
+							}
+						}()
+					}
+
 					for _, item := range activeItems {
 						switch item.action {
 						case actionTouch:
@@ -667,6 +750,18 @@ func (s *Session) Scan(ctx context.Context, prober FileProber, opts ScanOptions)
 							})
 							if err != nil {
 								return fmt.Errorf("touch asset %d: %w", item.file.existing.ID, err)
+							}
+							if item.file.existing.Status == "missing" {
+								if c := countsByRoot[item.file.rootID]; c != nil {
+									if c.MissingCount > 0 {
+										c.MissingCount--
+									}
+									c.OnlineCount++
+								}
+								if totalMissing > 0 {
+									totalMissing--
+								}
+								totalOnline++
 							}
 							committedAssets = append(committedAssets, updated)
 							report.Touched++
@@ -701,43 +796,118 @@ func (s *Session) Scan(ctx context.Context, prober FileProber, opts ScanOptions)
 							if err := q.UpsertAssetExif(txCtx, upsertExifParams(item.file.existing.ID, item.probe.Exif)); err != nil {
 								return fmt.Errorf("upsert exif %d: %w", item.file.existing.ID, err)
 							}
+							if item.file.existing.Status == "missing" {
+								if c := countsByRoot[item.file.rootID]; c != nil {
+									if c.MissingCount > 0 {
+										c.MissingCount--
+									}
+									c.OnlineCount++
+								}
+								if totalMissing > 0 {
+									totalMissing--
+								}
+								totalOnline++
+							}
 							committedAssets = append(committedAssets, updated)
 							updatedUUIDs = append(updatedUUIDs, updated.Uuid)
 							report.UpdatedUUIDs = append(report.UpdatedUUIDs, updated.Uuid)
 							report.Updated++
 
 						case actionNewCandidate:
-							missingMatches, err := q.FindMissingAssetsByHash(txCtx, item.hash)
-							if err != nil {
-								return fmt.Errorf("find missing by hash %s: %w", item.hash, err)
-							}
-							if match, ok := pickMissingMatch(missingMatches, item.file.rootID, item.file.filename); ok {
-								relinked, err := q.RelinkAsset(txCtx, sqlcgen.RelinkAssetParams{
-									RootID:    item.file.rootID,
-									RelPath:   item.file.relPath,
-									Filename:  item.file.filename,
-									MtimeNs:   item.file.mtimeNs,
-									UpdatedAt: commitNow,
-									ID:        match.ID,
-								})
+							if totalMissing > 0 {
+								missingMatches, err := q.FindMissingAssetsByHash(txCtx, item.hash)
 								if err != nil {
-									return fmt.Errorf("relink asset %d: %w", match.ID, err)
+									return fmt.Errorf("find missing by hash %s: %w", item.hash, err)
 								}
-								committedAssets = append(committedAssets, relinked)
-								report.Relinked++
-								continue
+								if match, ok := pickMissingMatch(missingMatches, item.file.rootID, item.file.filename); ok {
+									relinked, err := q.RelinkAsset(txCtx, sqlcgen.RelinkAssetParams{
+										RootID:    item.file.rootID,
+										RelPath:   item.file.relPath,
+										Filename:  item.file.filename,
+										MtimeNs:   item.file.mtimeNs,
+										UpdatedAt: commitNow,
+										ID:        match.ID,
+									})
+									if err != nil {
+										return fmt.Errorf("relink asset %d: %w", match.ID, err)
+									}
+									if c := countsByRoot[match.RootID]; c != nil && c.MissingCount > 0 {
+										c.MissingCount--
+									}
+									if c := countsByRoot[item.file.rootID]; c != nil {
+										c.OnlineCount++
+									}
+									if totalMissing > 0 {
+										totalMissing--
+									}
+									totalOnline++
+									committedAssets = append(committedAssets, relinked)
+									report.Relinked++
+									continue
+								}
 							}
 
 							id, err := uuid.NewV7()
 							if err != nil {
 								return fmt.Errorf("generate asset uuid: %w", err)
 							}
+							uuidStr := id.String()
 							capturedAt := ResolveCapturedAt(item.file.mtimeNs, item.probe.Exif.CapturedAt, nil)
-							inserted, err := q.InsertAsset(txCtx, sqlcgen.InsertAssetParams{
-								Uuid:        id.String(),
+							var assetID int64
+							if err := stmtInsert.QueryRowContext(txCtx,
+								uuidStr,
+								item.file.rootID,
+								item.file.relPath,
+								item.file.filename,
+								item.file.format,
+								item.file.mime,
+								item.file.size,
+								item.file.mtimeNs,
+								item.hash,
+								item.probe.Width,
+								item.probe.Height,
+								item.probe.Orientation,
+								item.probe.Thumbhash,
+								capturedAt,
+								commitNow,
+								commitNow,
+							).Scan(&assetID); err != nil {
+								return fmt.Errorf("insert asset %s: %w", item.file.relPath, err)
+							}
+							ex := item.probe.Exif
+							if _, err := stmtExif.ExecContext(txCtx,
+								assetID,
+								ex.Make,
+								ex.Model,
+								ex.LensModel,
+								ex.FocalLengthMM,
+								ex.FocalLength35MM,
+								ex.Aperture,
+								ex.ShutterSpeed,
+								ex.ISO,
+								ex.ExposureBias,
+								ex.CapturedAt,
+								ex.ColorSpace,
+								ex.GPSLat,
+								ex.GPSLon,
+								ex.GPSAlt,
+								ex.CameraSerial,
+								ex.LensSerial,
+							); err != nil {
+								return fmt.Errorf("upsert exif %d: %w", assetID, err)
+							}
+							if c := countsByRoot[item.file.rootID]; c != nil {
+								c.OnlineCount++
+							}
+							totalOnline++
+							committedAssets = append(committedAssets, sqlcgen.Asset{
+								ID:          assetID,
+								Uuid:        uuidStr,
+								Rev:         1,
 								RootID:      item.file.rootID,
 								RelPath:     item.file.relPath,
 								Filename:    item.file.filename,
+								Status:      "online",
 								Format:      item.file.format,
 								Mime:        item.file.mime,
 								SizeBytes:   item.file.size,
@@ -747,27 +917,48 @@ func (s *Session) Scan(ctx context.Context, prober FileProber, opts ScanOptions)
 								Height:      item.probe.Height,
 								Orientation: item.probe.Orientation,
 								Thumbhash:   item.probe.Thumbhash,
+								PickStatus:  "none",
 								CapturedAt:  capturedAt,
 								CreatedAt:   commitNow,
 								UpdatedAt:   commitNow,
 							})
-							if err != nil {
-								return fmt.Errorf("insert asset %s: %w", item.file.relPath, err)
-							}
-							if err := q.UpsertAssetExif(txCtx, upsertExifParams(inserted.ID, item.probe.Exif)); err != nil {
-								return fmt.Errorf("upsert exif %d: %w", inserted.ID, err)
-							}
-							committedAssets = append(committedAssets, inserted)
 							report.NewAssets++
 						}
 					}
 
-					if opts.OnBatch != nil && len(committedAssets) > 0 {
-						var snapErr error
-						counts, totalOnline, totalMissing, snapErr = queryCountsSnapshot(txCtx, q)
-						if snapErr != nil {
-							return snapErr
+					if stmtInsert != nil {
+						if err := stmtInsert.Close(); err != nil {
+							return fmt.Errorf("close insert stmt: %w", err)
 						}
+						stmtInsert = nil
+					}
+					if stmtExif != nil {
+						if err := stmtExif.Close(); err != nil {
+							return fmt.Errorf("close exif stmt: %w", err)
+						}
+						stmtExif = nil
+					}
+
+					if opts.OnBatch != nil && len(committedAssets) > 0 {
+						excludedRemoved := false
+						for _, id := range orderedRootIDs {
+							if isExcluded(id) {
+								excludedRemoved = true
+								break
+							}
+						}
+						if excludedRemoved {
+							var snapErr error
+							counts, totalOnline, totalMissing, snapErr = queryCountsSnapshot(txCtx, q)
+							if snapErr != nil {
+								return snapErr
+							}
+							setCountsFromSnapshot(counts, totalOnline, totalMissing)
+						} else {
+							counts = snapshotCounts()
+						}
+						batchOnline = totalOnline
+						batchMissing = totalMissing
 					}
 					return nil
 				})
@@ -776,10 +967,10 @@ func (s *Session) Scan(ctx context.Context, prober FileProber, opts ScanOptions)
 				return err
 			}
 
-			for _, u := range updatedUUIDs {
-				if invErr := cache.InvalidateAsset(u); invErr != nil {
+			if len(updatedUUIDs) > 0 {
+				if invErr := cache.InvalidateAssets(updatedUUIDs); invErr != nil {
 					reportMu.Lock()
-					report.Errors = append(report.Errors, fmt.Sprintf("invalidate thumb %s: %v", u, invErr))
+					report.Errors = append(report.Errors, fmt.Sprintf("invalidate thumbs: %v", invErr))
 					reportMu.Unlock()
 				}
 			}
@@ -789,8 +980,8 @@ func (s *Session) Scan(ctx context.Context, prober FileProber, opts ScanOptions)
 					Scanned:      scannedCount,
 					Total:        totalWork,
 					Roots:        counts,
-					TotalOnline:  totalOnline,
-					TotalMissing: totalMissing,
+					TotalOnline:  batchOnline,
+					TotalMissing: batchMissing,
 				})
 			}
 			return nil
@@ -918,11 +1109,11 @@ func (s *Session) RebindMissingAsset(ctx context.Context, prober FileProber, ass
 		return fmt.Errorf("invalid relative path: %q", relPath)
 	}
 
-	root, err := s.Store.Queries().GetRoot(ctx, rootID)
+	root, err := s.readQueries().GetRoot(ctx, rootID)
 	if err != nil {
 		return fmt.Errorf("get target root %d: %w", rootID, err)
 	}
-	existing, err := s.Store.Queries().GetAssetByID(ctx, assetID)
+	existing, err := s.readQueries().GetAssetByID(ctx, assetID)
 	if err != nil {
 		return fmt.Errorf("get asset %d: %w", assetID, err)
 	}

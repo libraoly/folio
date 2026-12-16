@@ -1,3 +1,70 @@
+-- name: ListGridAssetsByRoot :many
+SELECT
+    id,
+    uuid,
+    rev,
+    root_id,
+    rel_path,
+    filename,
+    status,
+    format,
+    width,
+    height,
+    thumbhash,
+    rating,
+    pick_status,
+    captured_at
+FROM assets
+WHERE root_id = ?
+ORDER BY captured_at DESC, id DESC;
+
+-- name: ListGridAssets :many
+SELECT
+    id,
+    uuid,
+    rev,
+    root_id,
+    rel_path,
+    filename,
+    status,
+    format,
+    width,
+    height,
+    thumbhash,
+    rating,
+    pick_status,
+    captured_at
+FROM assets
+ORDER BY captured_at DESC, id DESC;
+
+-- name: ListScanAssetsByRoot :many
+SELECT
+    id,
+    uuid,
+    rev,
+    rel_path,
+    status,
+    size_bytes,
+    mtime_ns,
+    xxhash
+FROM assets
+WHERE root_id = ?;
+
+-- name: GetThumbSourceByUUID :one
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.status,
+    a.thumbhash,
+    r.abs_path AS root_abs_path,
+    r.status AS root_status
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.uuid = ?;
+
 -- name: ListAssetsByRoot :many
 SELECT * FROM assets
 WHERE root_id = ?
@@ -187,6 +254,132 @@ FROM assets a
 JOIN roots r ON r.id = a.root_id
 WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = ''
 ORDER BY a.captured_at DESC, a.id DESC;
+
+-- name: ListOnlineAssetsWithRootPathByRootPageCapturedFirst :many
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.thumbhash,
+    a.captured_at,
+    r.abs_path AS root_abs_path
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.captured_at IS NOT NULL
+ORDER BY a.captured_at DESC, a.id DESC
+LIMIT ?;
+
+-- name: ListOnlineAssetsWithRootPathByRootPageAfterCaptured :many
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.thumbhash,
+    a.captured_at,
+    r.abs_path AS root_abs_path
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.captured_at IS NOT NULL
+    AND (a.captured_at < ? OR (a.captured_at = ? AND a.id < ?))
+ORDER BY a.captured_at DESC, a.id DESC
+LIMIT ?;
+
+-- name: ListOnlineAssetsWithRootPathByRootPageNullFirst :many
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.thumbhash,
+    a.captured_at,
+    r.abs_path AS root_abs_path
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.captured_at IS NULL
+ORDER BY a.captured_at DESC, a.id DESC
+LIMIT ?;
+
+-- name: ListOnlineAssetsWithRootPathByRootPageAfterNull :many
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.thumbhash,
+    a.captured_at,
+    r.abs_path AS root_abs_path
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.captured_at IS NULL AND a.id < ?
+ORDER BY a.captured_at DESC, a.id DESC
+LIMIT ?;
+
+-- name: ListOnlineAssetsMissingThumbhashByRootPageCapturedFirst :many
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.captured_at,
+    r.abs_path AS root_abs_path
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.captured_at IS NOT NULL
+ORDER BY a.captured_at DESC, a.id DESC
+LIMIT ?;
+
+-- name: ListOnlineAssetsMissingThumbhashByRootPageAfterCaptured :many
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.captured_at,
+    r.abs_path AS root_abs_path
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.captured_at IS NOT NULL
+    AND (a.captured_at < ? OR (a.captured_at = ? AND a.id < ?))
+ORDER BY a.captured_at DESC, a.id DESC
+LIMIT ?;
+
+-- name: ListOnlineAssetsMissingThumbhashByRootPageNullFirst :many
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.captured_at,
+    r.abs_path AS root_abs_path
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.captured_at IS NULL
+ORDER BY a.captured_at DESC, a.id DESC
+LIMIT ?;
+
+-- name: ListOnlineAssetsMissingThumbhashByRootPageAfterNull :many
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.captured_at,
+    r.abs_path AS root_abs_path
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.captured_at IS NULL AND a.id < ?
+ORDER BY a.captured_at DESC, a.id DESC
+LIMIT ?;
 
 -- name: ListAssetUUIDsByRoot :many
 SELECT uuid FROM assets

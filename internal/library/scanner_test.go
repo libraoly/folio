@@ -294,6 +294,129 @@ func TestResolveCapturedAtOrder(t *testing.T) {
 	}
 }
 
+func TestScanBatchIncrementalCountsMatchSnapshot(t *testing.T) {
+	ctx := context.Background()
+	appDir := filepath.Join(t.TempDir(), "app")
+	mgr, err := library.NewManager(ctx, appDir)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() {
+		if err := mgr.Close(ctx); err != nil {
+			t.Errorf("Manager.Close: %v", err)
+		}
+	}()
+	sess := mgr.ActiveSession()
+
+	rootADir := filepath.Join(t.TempDir(), "RootA")
+	rootBDir := filepath.Join(t.TempDir(), "RootB")
+	if err := os.MkdirAll(rootADir, 0o750); err != nil {
+		t.Fatalf("MkdirAll RootA: %v", err)
+	}
+	if err := os.MkdirAll(rootBDir, 0o750); err != nil {
+		t.Fatalf("MkdirAll RootB: %v", err)
+	}
+	rootA, err := sess.AddRoot(ctx, rootADir, "RootA")
+	if err != nil {
+		t.Fatalf("AddRoot A: %v", err)
+	}
+	rootB, err := sess.AddRoot(ctx, rootBDir, "RootB")
+	if err != nil {
+		t.Fatalf("AddRoot B: %v", err)
+	}
+
+	assertLatestBatchMatchesSnapshot := func(label string, batches []library.ScanBatch) {
+		t.Helper()
+		if len(batches) == 0 {
+			t.Fatalf("%s: expected at least 1 ScanBatch", label)
+		}
+		last := batches[len(batches)-1]
+		snap, err := sess.CatalogSnapshot(ctx)
+		if err != nil {
+			t.Fatalf("%s: CatalogSnapshot: %v", label, err)
+		}
+		if last.TotalOnline != snap.TotalOnline || last.TotalMissing != snap.TotalMissing {
+			t.Fatalf("%s: totals mismatch batch=(%d online, %d missing) snap=(%d online, %d missing)",
+				label, last.TotalOnline, last.TotalMissing, snap.TotalOnline, snap.TotalMissing)
+		}
+		if len(last.Roots) != len(snap.Roots) {
+			t.Fatalf("%s: root count mismatch batch=%d snap=%d", label, len(last.Roots), len(snap.Roots))
+		}
+		byRoot := make(map[int64]sqlcgen.ListRootsWithCountsRow, len(snap.Roots))
+		for _, r := range snap.Roots {
+			byRoot[r.ID] = r
+		}
+		for _, br := range last.Roots {
+			sr, ok := byRoot[br.RootID]
+			if !ok || br.OnlineCount != sr.OnlineCount || br.MissingCount != sr.MissingCount {
+				t.Fatalf("%s: root %d count mismatch batch=%+v snap=%+v", label, br.RootID, br, sr)
+			}
+		}
+	}
+
+	runScan := func(label string, rootIDs ...int64) []library.ScanBatch {
+		var batches []library.ScanBatch
+		if _, err := sess.Scan(ctx, nil, library.ScanOptions{
+			RootIDs:   rootIDs,
+			BatchSize: 1,
+			OnBatch: func(b library.ScanBatch) {
+				batches = append(batches, b)
+			},
+		}); err != nil {
+			t.Fatalf("%s: Scan: %v", label, err)
+		}
+		return batches
+	}
+
+	pngOne := makeTestPNG(t, 96, 64, color.RGBA{R: 120, G: 30, B: 200, A: 255})
+	pngTwo := makeTestPNG(t, 80, 60, color.RGBA{R: 20, G: 180, B: 90, A: 255})
+	fileA1 := filepath.Join(rootADir, "one.png")
+	fileA2 := filepath.Join(rootADir, "two.png")
+	writeFileWithParents(t, fileA1, pngOne)
+	writeFileWithParents(t, fileA2, pngTwo)
+
+	// Step 1: initial inserts.
+	assertLatestBatchMatchesSnapshot("inserts", runScan("inserts", rootA.ID, rootB.ID))
+
+	// Step 2: mtime touch on fileA1 -> actionTouch.
+	future := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(fileA1, future, future); err != nil {
+		t.Fatalf("Chtimes fileA1: %v", err)
+	}
+	assertLatestBatchMatchesSnapshot("touch", runScan("touch", rootA.ID))
+
+	// Step 3: in-place content rewrite on fileA2 -> actionUpdateContent.
+	pngTwoUpdated := makeTestPNG(t, 110, 70, color.RGBA{R: 210, G: 120, B: 40, A: 255})
+	writeFileWithParents(t, fileA2, pngTwoUpdated)
+	assertLatestBatchMatchesSnapshot("update", runScan("update", rootA.ID))
+
+	// Step 4: delete fileA1 in RootA -> becomes missing; then move identical bytes to RootB -> cross-root relink.
+	if err := os.Remove(fileA1); err != nil {
+		t.Fatalf("Remove fileA1: %v", err)
+	}
+	if _, err := sess.Scan(ctx, nil, library.ScanOptions{RootIDs: []int64{rootA.ID}}); err != nil {
+		t.Fatalf("Scan mark missing: %v", err)
+	}
+	snapMissing, err := sess.CatalogSnapshot(ctx)
+	if err != nil {
+		t.Fatalf("CatalogSnapshot after delete: %v", err)
+	}
+	if snapMissing.TotalOnline != 1 || snapMissing.TotalMissing != 1 {
+		t.Fatalf("expected 1 online + 1 missing before relink, got %+v", snapMissing)
+	}
+
+	writeFileWithParents(t, filepath.Join(rootBDir, "moved_one.png"), pngOne)
+	relinkBatches := runScan("cross-root-relink", rootA.ID, rootB.ID)
+	assertLatestBatchMatchesSnapshot("cross-root-relink", relinkBatches)
+	finalSnap, err := sess.CatalogSnapshot(ctx)
+	if err != nil {
+		t.Fatalf("CatalogSnapshot final: %v", err)
+	}
+	if finalSnap.TotalOnline != 2 || finalSnap.TotalMissing != 0 {
+		t.Fatalf("expected 2 online + 0 missing after relink, got %+v", finalSnap)
+	}
+}
+
 func writeFileWithParents(t *testing.T, path string, data []byte) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {

@@ -7,7 +7,7 @@ import { defineConfig } from 'vite-plus'
 const frontendDir = import.meta.dirname
 const isTest = Boolean(process.env.VITEST)
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   server: {
     host: '127.0.0.1',
     port: Number(process.env.WAILS_VITE_PORT) || 9245,
@@ -25,11 +25,12 @@ export default defineConfig({
       configPath: 'panda.config.ts',
       cwd: frontendDir,
     }),
-    solid(),
+    solid(mode === 'development' ? { dev: true } : undefined),
     ...(!isTest ? [wails(path.resolve(frontendDir, 'bindings'))] : []),
   ],
   test: {
     environment: 'happy-dom',
+    setupFiles: ['src/test-setup.ts'],
     include: ['src/**/*.test.{ts,tsx}'],
   },
   fmt: {
@@ -246,4 +247,4 @@ export default defineConfig({
       },
     ],
   },
-})
+}))

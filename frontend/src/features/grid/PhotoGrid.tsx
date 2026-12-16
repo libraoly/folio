@@ -1,7 +1,7 @@
-import { createEffect, createMemo, createSignal, For, onSettled, untrack } from 'solid-js'
+import { createEffect, createMemo, createProjection, createSignal, For, onSettled, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
 import { prefersReducedMotion } from '@/lib/media'
-import type { AssetDTO } from '@/stores'
+import type { AssetDTO, ViewSwapHooks } from '@/stores'
 import {
   computeJustifiedLayout,
   getVisibleRowRange,
@@ -68,6 +68,7 @@ interface PositionedTile {
 
 interface PhotoGridProps {
   assets: readonly AssetDTO[]
+  thumbhashes?: Readonly<Record<number, string>>
   targetRowHeight: number
   selectedAssetId: number | null
   showBadges: boolean
@@ -78,6 +79,7 @@ interface PhotoGridProps {
   topInset?: number
   onTargetRowHeightChange?: (height: number) => void
   onRegisterDensityStepper?: (stepper: ((direction: -1 | 1) => void) | null) => void
+  onRegisterViewSwapHooks?: (hooks: ViewSwapHooks | null) => void
   onScrolledChange?: (scrolled: boolean) => void
   onSelectAsset: (id: number | null) => void
 }
@@ -164,6 +166,18 @@ export function PhotoGrid(props: PhotoGridProps) {
   const currentTargetRowHeight = createMemo(() => props.targetRowHeight)
   const currentThumbEpoch = createMemo(() => props.thumbEpoch)
   const currentRetryFailedEpoch = createMemo(() => props.retryFailedEpoch ?? 0)
+
+  let prevSelectedId: number | null = null
+  const selectionMap = createProjection<Record<number, boolean>>((draft) => {
+    const nextId = props.selectedAssetId
+    if (prevSelectedId !== null && prevSelectedId !== nextId) {
+      delete draft[prevSelectedId]
+    }
+    if (nextId !== null) {
+      draft[nextId] = true
+    }
+    prevSelectedId = nextId
+  }, {})
 
   const cancelActiveFlip = () => {
     for (const anim of activeFlipAnims.values()) {
@@ -537,6 +551,22 @@ export function PhotoGrid(props: PhotoGridProps) {
     { defer: true },
   )
 
+  const prepareViewSwap = () => {
+    if (pendingViewSwap) {
+      return
+    }
+    pendingViewSwap = true
+    pendingSwapRects = captureVisualRects()
+    cancelActiveFlip()
+    setPredecodeTargets([])
+    failedUrls.clear()
+  }
+
+  const cancelViewSwap = () => {
+    pendingViewSwap = false
+    pendingSwapRects = null
+  }
+
   let lastViewKey = untrack(currentViewKey)
   createEffect(
     () => currentViewKey(),
@@ -545,11 +575,7 @@ export function PhotoGrid(props: PhotoGridProps) {
         return
       }
       lastViewKey = nextKey
-      pendingViewSwap = true
-      pendingSwapRects = captureVisualRects()
-      cancelActiveFlip()
-      setPredecodeTargets([])
-      failedUrls.clear()
+      prepareViewSwap()
     },
     { defer: true },
   )
@@ -738,9 +764,11 @@ export function PhotoGrid(props: PhotoGridProps) {
     }
 
     props.onRegisterDensityStepper?.(handleDensityStep)
+    props.onRegisterViewSwapHooks?.({ prepare: prepareViewSwap, cancel: cancelViewSwap })
     window.addEventListener('keydown', handleKeyDown)
     return () => {
       props.onRegisterDensityStepper?.(null)
+      props.onRegisterViewSwapHooks?.(null)
       setPredecodeTargets([])
       window.removeEventListener('keydown', handleKeyDown)
       observer.disconnect()
@@ -926,23 +954,30 @@ export function PhotoGrid(props: PhotoGridProps) {
     return out
   })
 
+  const predecodeEnabled = createMemo(() => !isFastScrolling() && !viewportHasColdPending())
+
   createEffect(
-    () => ({
-      rows: layout().rows,
-      assets: currentAssets(),
-      renderedRange: renderedRowRange(),
-      preRange: predecodeRowRange(),
-      dir: scrollDir(),
-      epoch: currentThumbEpoch(),
-      fast: isFastScrolling(),
-      viewportPending: viewportHasColdPending(),
-    }),
-    ({ rows, assets, renderedRange, preRange, dir, epoch, fast, viewportPending }) => {
-      if (fast || viewportPending) {
+    () => {
+      if (!predecodeEnabled()) {
+        return null
+      }
+      return {
+        rows: layout().rows,
+        assets: currentAssets(),
+        renderedRange: renderedRowRange(),
+        preRange: predecodeRowRange(),
+        dir: scrollDir(),
+        epoch: currentThumbEpoch(),
+      }
+    },
+    (input) => {
+      if (!input) {
         setPredecodeTargets([])
         return
       }
-      setPredecodeTargets(collectPredecodeUrls(rows, assets, renderedRange, preRange, dir, epoch))
+      setPredecodeTargets(
+        collectPredecodeUrls(input.rows, input.assets, input.renderedRange, input.preRange, input.dir, input.epoch),
+      )
     },
   )
 
@@ -1054,13 +1089,14 @@ export function PhotoGrid(props: PhotoGridProps) {
             return (
               <PhotoTile
                 asset={tile().asset}
+                thumbhashes={props.thumbhashes}
                 left={tile().left}
                 top={tile().top}
                 width={tile().width}
                 height={tile().height}
                 animateReflow={layoutMode() !== 'idle'}
                 animateEnter={layoutMode() === 'swap'}
-                selected={props.selectedAssetId === tile().id}
+                selected={Boolean(selectionMap[tile().id])}
                 showBadges={props.showBadges}
                 thumbEpoch={currentThumbEpoch()}
                 deferColdLoad={deferColdLoad()}

@@ -2,6 +2,8 @@ package library
 
 import (
 	"encoding/binary"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -14,9 +16,20 @@ import (
 
 const hashChunkBytes = 64 * 1024
 
-// HashFile computes the canonical xxHash64 identity fingerprint over head 64KB,
-// tail 64KB, and 8-byte little-endian file size (or full file + size if <= 128KB).
-func HashFile(path string) (string, int64, error) {
+type fileHasher struct {
+	buf    [hashChunkBytes]byte
+	digest *xxhash.Digest
+	sumBuf [8]byte
+	hexBuf [16]byte
+}
+
+func newFileHasher() *fileHasher {
+	return &fileHasher{
+		digest: xxhash.New(),
+	}
+}
+
+func (fh *fileHasher) HashFile(path string) (string, int64, error) {
 	f, err := os.Open(path) // #nosec G304 -- scanner hashes discovered files inside registered roots.
 	if err != nil {
 		return "", 0, fmt.Errorf("open file for hash: %w", err)
@@ -31,30 +44,66 @@ func HashFile(path string) (string, int64, error) {
 	}
 	size := info.Size()
 
-	h := xxhash.New()
+	fh.digest.Reset()
 	if size <= 2*hashChunkBytes {
-		if _, err := io.Copy(h, f); err != nil {
-			return "", 0, fmt.Errorf("read file for hash: %w", err)
+		for {
+			n, readErr := f.Read(fh.buf[:])
+			if n > 0 {
+				if _, wErr := fh.digest.Write(fh.buf[:n]); wErr != nil {
+					return "", 0, fmt.Errorf("write chunk to hash: %w", wErr)
+				}
+			}
+			if errors.Is(readErr, io.EOF) {
+				break
+			}
+			if readErr != nil {
+				return "", 0, fmt.Errorf("read file for hash: %w", readErr)
+			}
 		}
 	} else {
-		if _, err := io.CopyN(h, f, hashChunkBytes); err != nil {
+		if err := readFullAt(f, fh.buf[:], 0); err != nil {
 			return "", 0, fmt.Errorf("read head chunk: %w", err)
 		}
-		if _, err := f.Seek(size-hashChunkBytes, io.SeekStart); err != nil {
-			return "", 0, fmt.Errorf("seek tail chunk: %w", err)
+		if _, err := fh.digest.Write(fh.buf[:]); err != nil {
+			return "", 0, fmt.Errorf("write head chunk to hash: %w", err)
 		}
-		if _, err := io.CopyN(h, f, hashChunkBytes); err != nil {
+		if err := readFullAt(f, fh.buf[:], size-hashChunkBytes); err != nil {
 			return "", 0, fmt.Errorf("read tail chunk: %w", err)
+		}
+		if _, err := fh.digest.Write(fh.buf[:]); err != nil {
+			return "", 0, fmt.Errorf("write tail chunk to hash: %w", err)
 		}
 	}
 
-	var sizeBuf [8]byte
-	binary.LittleEndian.PutUint64(sizeBuf[:], uint64(size)) // #nosec G115 -- file sizes from Stat are non-negative.
-	if _, err := h.Write(sizeBuf[:]); err != nil {
+	binary.LittleEndian.PutUint64(fh.sumBuf[:], uint64(size)) // #nosec G115 -- file sizes from Stat are non-negative.
+	if _, err := fh.digest.Write(fh.sumBuf[:]); err != nil {
 		return "", 0, fmt.Errorf("write size to hash: %w", err)
 	}
 
-	return fmt.Sprintf("%016x", h.Sum64()), size, nil
+	binary.BigEndian.PutUint64(fh.sumBuf[:], fh.digest.Sum64())
+	hex.Encode(fh.hexBuf[:], fh.sumBuf[:])
+	return string(fh.hexBuf[:]), size, nil
+}
+
+func readFullAt(r io.ReaderAt, buf []byte, off int64) error {
+	read := 0
+	for read < len(buf) {
+		n, err := r.ReadAt(buf[read:], off+int64(read))
+		read += n
+		if err != nil {
+			if errors.Is(err, io.EOF) && read == len(buf) {
+				return nil
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// HashFile computes the canonical xxHash64 identity fingerprint over head 64KB,
+// tail 64KB, and 8-byte little-endian file size (or full file + size if <= 128KB).
+func HashFile(path string) (string, int64, error) {
+	return newFileHasher().HashFile(path)
 }
 
 // ShouldIgnore applies the canonical ignore list for files, directories, and symlinks.

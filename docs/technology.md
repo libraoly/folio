@@ -53,6 +53,11 @@ This document records Folio's technical stack choices, constraints, slice verifi
 
 ## Decision Log & Alternatives
 
+### 2026-12-16: SQLite Dual Pools & Indexes, Batched ThumbHash Persistence, and SolidJS 2.0 Grid Reactivity
+- **SQLite read/write separation & migration `002`**: Added migration `002_assets_query_indexes.sql` (`idx_assets_root_captured`, `idx_assets_root_status_captured`, partial `idx_assets_missing_thumbhash`, dropping `idx_assets_root_status`) and a per-session WAL read-only pool (`store.OpenReader`, `MaxOpenConns(4)`) alongside narrow grid/scan/thumb SQL projections instead of sharing the single `MaxOpenConns(1)` writer pool or scanning full `SELECT *` asset rows.
+- **`MediaScheduler` async ThumbHash batching & paginated queues**: Unblocked `prioHigh` HTTP callers before SQLite persistence by routing ThumbHash updates through a shared asynchronous batch writer (flushing at batch size >= 16, 400ms timer, or worker exit) and keyset-paginating `prioLow`/`prioIdle` refilling instead of issuing per-thumbnail synchronous `BEGIN IMMEDIATE` commits or queuing full-root ID slices up front.
+- **SolidJS 2.0 `thumbhashById` store & `createProjection` selection**: Kept `assets` as an immutable `AssetDTO[]` for zero-proxy layout math while moving incremental ThumbHash updates into a fine-grained `createStore<Record<number, string>>` and tile selection into `createProjection` instead of wrapping the entire asset list in a deep Store proxy or cloning O(N) arrays on every ThumbHash batch.
+
 ### 2026-12-15: Kobalte Retained & `tinykeys` Shortcuts
 - **UI primitives re-evaluated**: Kept `@kobalte/core` after reconsidering `@ark-ui/solid`; UI primitives in `frontend/src/ui/` wrap Kobalte components (including Toast and Alert) instead of raw HTML controls or custom widgets.
 - **Keyboard shortcuts**: Added `tinykeys` 4 (MIT, ~1 kB, zero dependencies) for declarative shortcut tables with cross-platform `$mod` and `event.key`/`event.code` matching. A small guard wrapper filters editable targets, IME composition, and open dialogs, which `tinykeys` does not handle. Rejected hand-written `keydown` matching.

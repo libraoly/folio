@@ -12,7 +12,7 @@ priority: "extra"
 maintainer: ${GIT_COMMITTER_NAME} <${GIT_COMMITTER_EMAIL}>
 description: "Local-first media manager and gallery publisher"
 vendor: "Uyloal"
-homepage: "https://wails.io"
+homepage: "https://github.com/libraoly/folio"
 license: "MIT"
 release: "1"
 

@@ -134,7 +134,9 @@ export function createThumbCache(options: ThumbCacheOptions = {}): ThumbCache {
       }
       const existing = inFlight.get(url)
       if (existing) {
+        inFlight.delete(url)
         putDecoded(url, existing)
+        pump()
         return
       }
       const pin = createImage()

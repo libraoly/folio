@@ -121,6 +121,24 @@ func ParseExifDateTime(raw, offset string) (int64, bool) {
 	}
 	off := strings.TrimSpace(offset)
 
+	// Fast-path standard EXIF timestamps ("2006:01:02 15:04:05[.999999999]")
+	// before trying ISO-8601 RFC3339 formats.
+	if len(s) >= 19 && s[4] == ':' && s[7] == ':' {
+		loc := time.UTC
+		if off != "" {
+			if parsedLoc, ok := parseOffsetLocation(off); ok {
+				loc = parsedLoc
+			}
+		}
+		layout := "2006:01:02 15:04:05.999999999"
+		if len(s) == 19 {
+			layout = "2006:01:02 15:04:05"
+		}
+		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
+			return t.UnixNano(), true
+		}
+	}
+
 	// Try ISO-8601 forms that already embed a zone first.
 	for _, layout := range []string{
 		time.RFC3339Nano,
@@ -185,20 +203,25 @@ func HasTransparentPixel(img *image.NRGBA) bool {
 	return false
 }
 
-// ToNRGBA normalizes any image.Image into a straight-alpha *image.NRGBA and
-// reports whether it contains any non-opaque pixel.
-func ToNRGBA(img image.Image) (*image.NRGBA, bool) {
+func toNRGBAWithoutAlphaScan(img image.Image) *image.NRGBA {
 	if nrgba, ok := img.(*image.NRGBA); ok {
 		if nrgba.Rect.Min == (image.Point{}) {
-			return nrgba, HasTransparentPixel(nrgba)
+			return nrgba
 		}
 		clone := image.NewNRGBA(image.Rect(0, 0, nrgba.Rect.Dx(), nrgba.Rect.Dy()))
 		draw.Draw(clone, clone.Bounds(), nrgba, nrgba.Rect.Min, draw.Src)
-		return clone, HasTransparentPixel(clone)
+		return clone
 	}
 
 	b := img.Bounds()
 	dst := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
 	draw.Draw(dst, dst.Bounds(), img, b.Min, draw.Src)
+	return dst
+}
+
+// ToNRGBA normalizes any image.Image into a straight-alpha *image.NRGBA and
+// reports whether it contains any non-opaque pixel.
+func ToNRGBA(img image.Image) (*image.NRGBA, bool) {
+	dst := toNRGBAWithoutAlphaScan(img)
 	return dst, HasTransparentPixel(dst)
 }

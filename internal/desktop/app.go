@@ -2,8 +2,12 @@ package desktop
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"sync"
 
 	"folio/frontend"
 	"folio/internal/desktop/native"
@@ -37,6 +41,13 @@ func Run(cfg Config) error {
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	rt := NewRuntime(mgr, logger)
+	defer rt.Shutdown()
+
+	var mainWinMu sync.RWMutex
+	var mainWin application.Window
+
+	sum := sha256.Sum256([]byte(filepath.Clean(appDir)))
+	uniqueID := "com.uyloal.folio.d" + hex.EncodeToString(sum[:6])
 
 	app := application.New(application.Options{
 		Name:   "Folio",
@@ -53,10 +64,29 @@ func Run(cfg Config) error {
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
+		Linux: application.LinuxOptions{
+			ApplicationID: "com.uyloal.folio",
+		},
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID: uniqueID,
+			OnSecondInstanceLaunch: func(_ application.SecondInstanceData) {
+				mainWinMu.RLock()
+				w := mainWin
+				mainWinMu.RUnlock()
+				if w != nil {
+					w.UnMinimise()
+					w.Show()
+					w.Focus()
+				}
+			},
+		},
 		OnShutdown: rt.Shutdown,
 	})
 
 	win := app.Window.NewWithOptions(mainWindowOptions())
+	mainWinMu.Lock()
+	mainWin = win
+	mainWinMu.Unlock()
 	rt.Attach(app, win)
 
 	return app.Run()

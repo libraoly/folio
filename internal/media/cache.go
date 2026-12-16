@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -39,12 +40,21 @@ type EvictReport struct {
 
 // ThumbCache manages sharded local thumbnails and Lightbox previews under <libraryDir>/thumbs/.
 type ThumbCache struct {
-	dir string
+	dir         string
+	shardMu     sync.RWMutex
+	knownShards map[string]struct{}
 }
 
 // NewThumbCache returns a cache rooted at thumbsDir.
 func NewThumbCache(thumbsDir string) *ThumbCache {
-	return &ThumbCache{dir: filepath.Clean(thumbsDir)}
+	return &ThumbCache{
+		dir:         filepath.Clean(thumbsDir),
+		knownShards: make(map[string]struct{}),
+	}
+}
+
+type decodedEncoder interface {
+	encodeDecoded(decoded DecodedImage, opts EncodeOptions) ([]byte, error)
 }
 
 // Dir returns the cache root directory path.
@@ -102,10 +112,16 @@ func (c *ThumbCache) GenerateGridThumb(ctx context.Context, backend Backend, sou
 		return ThumbResult{}, err
 	}
 
-	encoded, err := backend.Encode(decoded.Image, EncodeOptions{
+	encOpts := EncodeOptions{
 		Format:  outFormat,
 		Quality: GridThumbJPEGQuality,
-	})
+	}
+	var encoded []byte
+	if decEnc, ok := backend.(decodedEncoder); ok {
+		encoded, err = decEnc.encodeDecoded(decoded, encOpts)
+	} else {
+		encoded, err = backend.Encode(decoded.Image, encOpts)
+	}
 	if err != nil {
 		return ThumbResult{}, err
 	}
@@ -113,7 +129,7 @@ func (c *ThumbCache) GenerateGridThumb(ctx context.Context, backend Backend, sou
 		return ThumbResult{}, err
 	}
 
-	if err := writeBytesAtomic(outPath, encoded); err != nil {
+	if err := c.writeBytesAtomic(outPath, encoded); err != nil {
 		return ThumbResult{}, err
 	}
 
@@ -121,7 +137,7 @@ func (c *ThumbCache) GenerateGridThumb(ctx context.Context, backend Backend, sou
 	return ThumbResult{
 		Path:      outPath,
 		Format:    outFormat,
-		Thumbhash: EncodeThumbHash(decoded.Image),
+		Thumbhash: encodeThumbHashNRGBA(decoded.Image),
 		SizeBytes: int64(len(encoded)),
 		Width:     b.Dx(),
 		Height:    b.Dy(),
@@ -232,6 +248,7 @@ func (c *ThumbCache) EnforceCap(ctx context.Context, maxBytes int64) (EvictRepor
 		return entries[i].path < entries[j].path
 	})
 
+	touchedParents := make(map[string]struct{})
 	for _, e := range entries {
 		if err := ctx.Err(); err != nil {
 			return report, err
@@ -249,7 +266,15 @@ func (c *ThumbCache) EnforceCap(ctx context.Context, maxBytes int64) (EvictRepor
 
 		parent := filepath.Dir(e.path)
 		if parent != c.dir {
-			_ = os.Remove(parent)
+			touchedParents[parent] = struct{}{}
+		}
+	}
+
+	for parent := range touchedParents {
+		if removeErr := os.Remove(parent); removeErr == nil {
+			c.shardMu.Lock()
+			delete(c.knownShards, parent)
+			c.shardMu.Unlock()
 		}
 	}
 
@@ -271,46 +296,110 @@ func (c *ThumbCache) Purge() error {
 			return fmt.Errorf("purge %s: %w", entry.Name(), err)
 		}
 	}
+	c.shardMu.Lock()
+	clear(c.knownShards)
+	c.shardMu.Unlock()
 	return nil
+}
+
+func validateThumbUUID(uuid string) (string, error) {
+	if uuid == "" || strings.ContainsAny(uuid, `/\`) || strings.Contains(uuid, "..") {
+		return "", fmt.Errorf("invalid asset uuid %q", uuid)
+	}
+	if len(uuid) >= 2 {
+		return uuid[:2], nil
+	}
+	return "00", nil
 }
 
 // InvalidateAsset removes all cached thumbnails and previews for uuid.
 func (c *ThumbCache) InvalidateAsset(uuid string) error {
-	if uuid == "" || strings.ContainsAny(uuid, `/\`) || strings.Contains(uuid, "..") {
-		return fmt.Errorf("invalid asset uuid %q", uuid)
+	return c.InvalidateAssets([]string{uuid})
+}
+
+// InvalidateAssets removes all cached thumbnails and previews for uuids,
+// grouping lookups per shard directory to minimize directory scans.
+func (c *ThumbCache) InvalidateAssets(uuids []string) error {
+	if len(uuids) == 0 {
+		return nil
 	}
-	shard := "00"
-	if len(uuid) >= 2 {
-		shard = uuid[:2]
-	}
-	shardDir := filepath.Join(c.dir, shard)
-	entries, err := os.ReadDir(shardDir)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
+	byShard := make(map[string]map[string]struct{})
+	for _, uuid := range uuids {
+		shard, err := validateThumbUUID(uuid)
+		if err != nil {
+			return err
 		}
-		return fmt.Errorf("read shard dir: %w", err)
+		set := byShard[shard]
+		if set == nil {
+			set = make(map[string]struct{})
+			byShard[shard] = set
+		}
+		set[uuid] = struct{}{}
 	}
 
-	prefix := uuid + "_"
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) {
-			continue
+	for shard, uuidSet := range byShard {
+		shardDir := filepath.Join(c.dir, shard)
+		entries, err := os.ReadDir(shardDir)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return fmt.Errorf("read shard dir: %w", err)
 		}
-		if err := os.Remove(filepath.Join(shardDir, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("remove stale thumb %s: %w", entry.Name(), err)
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			assetUUID, _, ok := strings.Cut(entry.Name(), "_")
+			if !ok {
+				continue
+			}
+			if _, match := uuidSet[assetUUID]; !match {
+				continue
+			}
+			if err := os.Remove(filepath.Join(shardDir, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("remove stale thumb %s: %w", entry.Name(), err)
+			}
 		}
 	}
 	return nil
 }
 
-func writeBytesAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
+func (c *ThumbCache) ensureShardDir(dir string) error {
+	c.shardMu.RLock()
+	_, ok := c.knownShards[dir]
+	c.shardMu.RUnlock()
+	if ok {
+		return nil
+	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return fmt.Errorf("create thumb dir: %w", err)
 	}
+	c.shardMu.Lock()
+	if c.knownShards == nil {
+		c.knownShards = make(map[string]struct{})
+	}
+	c.knownShards[dir] = struct{}{}
+	c.shardMu.Unlock()
+	return nil
+}
+
+func (c *ThumbCache) writeBytesAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := c.ensureShardDir(dir); err != nil {
+		return err
+	}
 
 	tmp, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil && errors.Is(err, os.ErrNotExist) {
+		c.shardMu.Lock()
+		delete(c.knownShards, dir)
+		c.shardMu.Unlock()
+		if mkErr := c.ensureShardDir(dir); mkErr != nil {
+			return mkErr
+		}
+		tmp, err = os.CreateTemp(dir, ".tmp-*")
+	}
 	if err != nil {
 		return fmt.Errorf("create temp thumb: %w", err)
 	}
@@ -329,10 +418,6 @@ func writeBytesAtomic(path string, data []byte) error {
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("chmod temp thumb: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("sync temp thumb: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close temp thumb: %w", err)

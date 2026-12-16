@@ -2,12 +2,12 @@ import { FolderX } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
 import type { AssetDTO } from '@/stores'
-import { Button } from '@/ui'
 import { abortImageLoad, buildThumbUrl, evictThumbDecoded, isThumbDecoded, markThumbDecoded } from './thumbCache'
 import { decodeThumbHashDataURL } from './thumbhash'
 
 interface PhotoTileProps {
   asset: AssetDTO
+  thumbhashes?: Readonly<Record<number, string>>
   left: number
   top: number
   width: number
@@ -348,7 +348,13 @@ export function PhotoTile(props: PhotoTileProps) {
   const shouldRenderImg = () => Boolean(!isImgFailed() && thumbSrc() && (isImgLoaded() || !props.deferColdLoad))
   const isFastScrolling = () => props.fastScrolling ?? Boolean(props.deferColdLoad)
 
-  const placeholderUrl = createMemo(() => (showPlaceholder() ? decodeThumbHashDataURL(props.asset.thumbhash) : null))
+  const placeholderUrl = createMemo(() => {
+    if (!showPlaceholder()) {
+      return null
+    }
+    const hash = props.thumbhashes?.[props.asset.id] || props.asset.thumbhash
+    return decodeThumbHashDataURL(hash)
+  })
   const badgeLabel = createMemo(() => formatBadgeLabel(props.asset.format))
   const isRoutineJpg = () => badgeLabel() === 'JPG'
   const isMissing = () => props.asset.status === 'missing'
@@ -474,8 +480,8 @@ export function PhotoTile(props: PhotoTileProps) {
   )
 
   return (
-    <Button
-      unstyled
+    <button
+      type="button"
       ref={(el) => {
         props.onTileEl?.(tileUuid, el)
       }}
@@ -583,6 +589,6 @@ export function PhotoTile(props: PhotoTileProps) {
           </span>
         </Show>
       </div>
-    </Button>
+    </button>
   )
 }

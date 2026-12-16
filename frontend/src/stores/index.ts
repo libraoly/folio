@@ -21,4 +21,10 @@ export {
   type LibraryStoreApi,
   type LibraryStoreDeps,
 } from './library.store'
-export { createWorkspaceStore, useWorkspaceStore, WorkspaceContext, type WorkspaceStore } from './workspace.store'
+export {
+  createWorkspaceStore,
+  useWorkspaceStore,
+  WorkspaceContext,
+  type ViewSwapHooks,
+  type WorkspaceStore,
+} from './workspace.store'

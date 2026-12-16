@@ -151,15 +151,40 @@ func (rt *Runtime) OpContext() context.Context {
 	return context.Background()
 }
 
+// CallContext merges a per-call context with the service lifecycle context so
+// canceling either ends the operation.
+func (rt *Runtime) CallContext(callCtx context.Context) (context.Context, context.CancelFunc) {
+	rt.mu.RLock()
+	runCtx := rt.runCtx
+	rt.mu.RUnlock()
+
+	if callCtx == nil {
+		if runCtx != nil {
+			return runCtx, func() {}
+		}
+		return context.Background(), func() {}
+	}
+	if runCtx == nil || callCtx == runCtx {
+		return callCtx, func() {}
+	}
+
+	merged, cancel := context.WithCancel(callCtx)
+	stop := context.AfterFunc(runCtx, cancel)
+	return merged, func() {
+		stop()
+		cancel()
+	}
+}
+
 // PickDirectory prompts the user to choose a directory via the attached OS picker.
-func (rt *Runtime) PickDirectory(title string) (string, error) {
+func (rt *Runtime) PickDirectory(ctx context.Context, title string) (string, error) {
 	rt.mu.RLock()
 	picker := rt.picker
 	rt.mu.RUnlock()
 	if picker == nil {
 		return "", errors.New("application dialog unavailable")
 	}
-	return picker.Pick(rt.OpContext(), title)
+	return picker.Pick(ctx, title)
 }
 
 // EmitEvent dispatches a named Wails custom event when an application is attached.
@@ -174,13 +199,13 @@ func (rt *Runtime) EmitEvent(name string, payload any) {
 }
 
 // AppState builds the current desktop snapshot from the active library session.
-func (rt *Runtime) AppState() (AppStateDTO, error) {
+func (rt *Runtime) AppState(ctx context.Context) (AppStateDTO, error) {
 	sess, err := rt.ActiveSession()
 	if err != nil {
 		return AppStateDTO{}, err
 	}
 
-	snap, err := sess.CatalogSnapshot(rt.OpContext())
+	snap, err := sess.CatalogSnapshot(ctx)
 	if err != nil {
 		return AppStateDTO{}, err
 	}

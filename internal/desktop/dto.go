@@ -3,9 +3,9 @@ package desktop
 import (
 	"database/sql"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -141,6 +141,10 @@ type ScanSummaryDTO struct {
 	Errors       []string `json:"errors"`
 }
 
+func thumbURL(libUUID, assetUUID string, rev int64) string {
+	return "/thumbs/" + libUUID + "/" + assetUUID + "/" + strconv.FormatInt(rev, 10) + "/grid"
+}
+
 func assetToDTO(libUUID string, a sqlcgen.Asset) AssetDTO {
 	return AssetDTO{
 		ID:         a.ID,
@@ -157,7 +161,27 @@ func assetToDTO(libUUID string, a sqlcgen.Asset) AssetDTO {
 		Rating:     a.Rating,
 		PickStatus: a.PickStatus,
 		CapturedAt: nullableUnixNanoToMilli(a.CapturedAt),
-		ThumbURL:   fmt.Sprintf("/thumbs/%s/%s/%d/grid", libUUID, a.Uuid, a.Rev),
+		ThumbURL:   thumbURL(libUUID, a.Uuid, a.Rev),
+	}
+}
+
+func gridAssetToDTO(libUUID string, a sqlcgen.ListGridAssetsRow) AssetDTO {
+	return AssetDTO{
+		ID:         a.ID,
+		UUID:       a.Uuid,
+		Rev:        a.Rev,
+		RootID:     a.RootID,
+		RelPath:    a.RelPath,
+		Filename:   a.Filename,
+		Status:     a.Status,
+		Format:     a.Format,
+		Width:      a.Width,
+		Height:     a.Height,
+		Thumbhash:  a.Thumbhash,
+		Rating:     a.Rating,
+		PickStatus: a.PickStatus,
+		CapturedAt: nullableUnixNanoToMilli(a.CapturedAt),
+		ThumbURL:   thumbURL(libUUID, a.Uuid, a.Rev),
 	}
 }
 

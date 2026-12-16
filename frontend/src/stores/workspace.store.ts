@@ -6,6 +6,11 @@ import { shouldReserveTrafficLights, subscribeWindowChrome, syncWindowBackground
 
 const COMPACT_SIDEBAR_QUERY = '(max-width: 860px)'
 
+export interface ViewSwapHooks {
+  prepare: () => void
+  cancel: () => void
+}
+
 export interface WorkspaceStore {
   mode: Accessor<AppearanceMode>
   toggleMode: () => void
@@ -17,6 +22,9 @@ export interface WorkspaceStore {
   setTargetRowHeight: (height: number) => void
   stepDensity: (direction: -1 | 1) => void
   registerDensityStepper: (stepper: ((direction: -1 | 1) => void) | null) => void
+  registerViewSwapHooks: (hooks: ViewSwapHooks | null) => void
+  prepareViewSwap: () => void
+  cancelViewSwap: () => void
   showBadges: Accessor<boolean>
   toggleBadges: () => void
   sidebarCollapsed: Accessor<boolean>
@@ -50,6 +58,7 @@ export function createWorkspaceStore(): WorkspaceStore {
   const [selectedAssetId, setSelectedAssetId] = createSignal<number | null>(null)
   const [targetRowHeight, setTargetRowHeightSignal] = createSignal(DEFAULT_TARGET_ROW_HEIGHT)
   let densityStepper: ((direction: -1 | 1) => void) | null = null
+  let viewSwapHooks: ViewSwapHooks | null = null
   const [showBadges, setShowBadges] = createSignal(false)
   const [sidebarCollapsed, setSidebarCollapsed] = createSignal(false)
   const [drawerOpen, setDrawerOpen] = createSignal(false)
@@ -133,6 +142,15 @@ export function createWorkspaceStore(): WorkspaceStore {
     registerDensityStepper: (stepper: ((direction: -1 | 1) => void) | null) => {
       densityStepper = stepper
     },
+    registerViewSwapHooks: (hooks: ViewSwapHooks | null) => {
+      viewSwapHooks = hooks
+    },
+    prepareViewSwap: () => {
+      viewSwapHooks?.prepare()
+    },
+    cancelViewSwap: () => {
+      viewSwapHooks?.cancel()
+    },
     showBadges,
     toggleBadges: () => setShowBadges((prev) => !prev),
     sidebarCollapsed,
@@ -168,9 +186,5 @@ export function createWorkspaceStore(): WorkspaceStore {
 export const WorkspaceContext = createContext<WorkspaceStore>()
 
 export function useWorkspaceStore(): WorkspaceStore {
-  const ctx = useContext(WorkspaceContext)
-  if (!ctx) {
-    throw new Error('useWorkspaceStore must be used inside WorkspaceContext')
-  }
-  return ctx
+  return useContext(WorkspaceContext)
 }
