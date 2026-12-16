@@ -456,3 +456,162 @@ func TestThumbMiddlewareRetiringSessionServesCachedButSkipsUncachedDecode(t *tes
 		t.Fatalf("expected 404 for uncached thumb on retiring session, got %d", recUncached.Code)
 	}
 }
+
+type blockingResponseWriter struct {
+	header       http.Header
+	code         int
+	writeStarted chan struct{}
+	allowWrite   chan struct{}
+	once         sync.Once
+}
+
+func newBlockingResponseWriter() *blockingResponseWriter {
+	return &blockingResponseWriter{
+		header:       make(http.Header),
+		writeStarted: make(chan struct{}),
+		allowWrite:   make(chan struct{}),
+	}
+}
+
+func (w *blockingResponseWriter) Header() http.Header {
+	return w.header
+}
+
+func (w *blockingResponseWriter) WriteHeader(statusCode int) {
+	w.code = statusCode
+	w.once.Do(func() { close(w.writeStarted) })
+	<-w.allowWrite
+}
+
+func (w *blockingResponseWriter) Write(p []byte) (int, error) {
+	if w.code == 0 {
+		w.WriteHeader(http.StatusOK)
+	}
+	return len(p), nil
+}
+
+func TestThumbMiddlewareReleasesJobBeforeResponseWrite(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// 1. Warm cached response blocked in WriteHeader must not block mgr.Close.
+	appDirWarm := filepath.Join(t.TempDir(), "app-warm")
+	mgrWarm, err := library.NewManager(ctx, appDirWarm, library.WithAutoPrewarmBudget(0))
+	if err != nil {
+		t.Fatalf("NewManager warm: %v", err)
+	}
+	sessWarm := mgrWarm.ActiveSession()
+	rootWarm := filepath.Join(t.TempDir(), "PhotosWarm")
+	if err := os.MkdirAll(rootWarm, 0o750); err != nil {
+		t.Fatalf("MkdirAll warm: %v", err)
+	}
+	if _, err := sessWarm.AddRoot(ctx, rootWarm, "PhotosWarm"); err != nil {
+		t.Fatalf("AddRoot warm: %v", err)
+	}
+	writeTestPNGFile(t, filepath.Join(rootWarm, "warm.png"), false)
+	if _, err := sessWarm.Scan(ctx, library.NewMediaProber(media.NewBackend()), library.ScanOptions{}); err != nil {
+		t.Fatalf("Scan warm: %v", err)
+	}
+	assetsWarm, err := sessWarm.ListAssets(ctx, 0)
+	if err != nil || len(assetsWarm) != 1 {
+		t.Fatalf("ListAssets warm: got %d err=%v", len(assetsWarm), err)
+	}
+	cacheWarm := media.NewThumbCache(sessWarm.ThumbsDir)
+	if _, err := cacheWarm.GenerateGridThumb(ctx, media.NewBackend(), filepath.Join(rootWarm, "warm.png"), assetsWarm[0].Uuid, 1); err != nil {
+		t.Fatalf("GenerateGridThumb warm: %v", err)
+	}
+
+	bwWarm := newBlockingResponseWriter()
+	warmDone := make(chan struct{})
+	handlerWarm := newThumbHandler(mgrWarm, nil, nil)
+	go func() {
+		defer close(warmDone)
+		url := "/thumbs/" + sessWarm.Meta.UUID + "/" + assetsWarm[0].Uuid + "/1/grid"
+		handlerWarm.ServeHTTP(bwWarm, httptest.NewRequest(http.MethodGet, url, nil))
+	}()
+
+	select {
+	case <-bwWarm.writeStarted:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for warm WriteHeader")
+	}
+
+	closeWarmCtx, cancelCloseWarm := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancelCloseWarm()
+	if err := mgrWarm.Close(closeWarmCtx); err != nil {
+		t.Fatalf("mgrWarm.Close deadlocked/failed while response write was blocked: %v", err)
+	}
+	close(bwWarm.allowWrite)
+	select {
+	case <-warmDone:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for warm handler return")
+	}
+	if bwWarm.code != http.StatusOK {
+		t.Fatalf("expected warm status 200, got %d", bwWarm.code)
+	}
+
+	// 2. In-flight regeneration canceled by mgr.Close must release job before writing 404.
+	backend := &blockingThumbBackend{started: make(chan struct{})}
+	appDirRegen := filepath.Join(t.TempDir(), "app-regen")
+	mgrRegen, err := library.NewManager(
+		ctx,
+		appDirRegen,
+		library.WithMediaBackend(backend),
+		library.WithAutoPrewarmBudget(0),
+	)
+	if err != nil {
+		t.Fatalf("NewManager regen: %v", err)
+	}
+	sessRegen := mgrRegen.ActiveSession()
+	rootRegen := filepath.Join(t.TempDir(), "PhotosRegen")
+	if err := os.MkdirAll(rootRegen, 0o750); err != nil {
+		t.Fatalf("MkdirAll regen: %v", err)
+	}
+	if _, err := sessRegen.AddRoot(ctx, rootRegen, "PhotosRegen"); err != nil {
+		t.Fatalf("AddRoot regen: %v", err)
+	}
+	writeTestPNGFile(t, filepath.Join(rootRegen, "regen.png"), false)
+	if _, err := sessRegen.Scan(ctx, library.NewMediaProber(media.NewBackend()), library.ScanOptions{}); err != nil {
+		t.Fatalf("Scan regen: %v", err)
+	}
+	assetsRegen, err := sessRegen.ListAssets(ctx, 0)
+	if err != nil || len(assetsRegen) != 1 {
+		t.Fatalf("ListAssets regen: got %d err=%v", len(assetsRegen), err)
+	}
+
+	bwRegen := newBlockingResponseWriter()
+	regenDone := make(chan struct{})
+	handlerRegen := newThumbHandler(mgrRegen, nil, nil)
+	go func() {
+		defer close(regenDone)
+		url := "/thumbs/" + sessRegen.Meta.UUID + "/" + assetsRegen[0].Uuid + "/1/grid"
+		handlerRegen.ServeHTTP(bwRegen, httptest.NewRequest(http.MethodGet, url, nil))
+	}()
+
+	select {
+	case <-backend.started:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for regen Decode")
+	}
+
+	closeRegenCtx, cancelCloseRegen := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancelCloseRegen()
+	if err := mgrRegen.Close(closeRegenCtx); err != nil {
+		t.Fatalf("mgrRegen.Close deadlocked/failed while canceled 404 write was blocked: %v", err)
+	}
+	select {
+	case <-bwRegen.writeStarted:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for 404 WriteHeader")
+	}
+	close(bwRegen.allowWrite)
+	select {
+	case <-regenDone:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for regen handler return")
+	}
+	if bwRegen.code != http.StatusNotFound {
+		t.Fatalf("expected canceled regen status 404, got %d", bwRegen.code)
+	}
+}

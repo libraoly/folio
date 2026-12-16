@@ -13,56 +13,64 @@ func NewRootService(rt *Runtime) *RootService {
 }
 
 // AddRootDialog prompts for a folder, registers it as a library root, and starts scanning it.
-func (s *RootService) AddRootDialog() (AppStateDTO, error) {
+// Returns nil without error when the user cancels the directory picker.
+func (s *RootService) AddRootDialog() (*AppStateDTO, error) {
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return AppStateDTO{}, err
+		return nil, err
 	}
 
 	chosen, err := s.rt.PickDirectory("Add Photo Folder")
 	if err != nil {
-		return AppStateDTO{}, err
+		return nil, err
 	}
 	if chosen == "" {
-		return s.rt.AppState()
+		return nil, nil
 	}
 
 	root, err := sess.AddRoot(s.rt.OpContext(), chosen, filepath.Base(filepath.Clean(chosen)))
 	if err != nil {
-		return AppStateDTO{}, err
+		return nil, err
 	}
-	s.rt.EmitEvent(EventStateChanged, sess.Meta.UUID)
 
 	if err := sess.EnqueueScan([]int64{root.ID}); err != nil {
-		return AppStateDTO{}, err
+		return nil, err
 	}
-	return s.rt.AppState()
+	state, err := s.rt.AppState()
+	if err != nil {
+		return nil, err
+	}
+	return &state, nil
 }
 
 // RelocateRootDialog prompts for a new directory path for rootID and starts rescanning it.
-func (s *RootService) RelocateRootDialog(rootID int64) (AppStateDTO, error) {
+// Returns nil without error when the user cancels the directory picker.
+func (s *RootService) RelocateRootDialog(rootID int64) (*AppStateDTO, error) {
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return AppStateDTO{}, err
+		return nil, err
 	}
 
 	chosen, err := s.rt.PickDirectory("Relocate Photo Folder")
 	if err != nil {
-		return AppStateDTO{}, err
+		return nil, err
 	}
 	if chosen == "" {
-		return s.rt.AppState()
+		return nil, nil
 	}
 
 	if _, err := sess.RelocateRoot(s.rt.OpContext(), rootID, chosen); err != nil {
-		return AppStateDTO{}, err
+		return nil, err
 	}
-	s.rt.EmitEvent(EventStateChanged, sess.Meta.UUID)
 
 	if err := sess.EnqueueScan([]int64{rootID}); err != nil {
-		return AppStateDTO{}, err
+		return nil, err
 	}
-	return s.rt.AppState()
+	state, err := s.rt.AppState()
+	if err != nil {
+		return nil, err
+	}
+	return &state, nil
 }
 
 // RemoveRoot cancels any active scanning and thumbnail generation covering rootID
@@ -75,7 +83,6 @@ func (s *RootService) RemoveRoot(rootID int64) (AppStateDTO, error) {
 	if err := sess.RemoveRoot(s.rt.OpContext(), rootID); err != nil {
 		return AppStateDTO{}, err
 	}
-	s.rt.EmitEvent(EventStateChanged, sess.Meta.UUID)
 	return s.rt.AppState()
 }
 

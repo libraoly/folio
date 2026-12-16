@@ -1,11 +1,13 @@
 package desktop
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"folio/internal/library"
 	"folio/internal/store/sqlcgen"
@@ -14,6 +16,7 @@ import (
 )
 
 // LibraryDTO describes a registered library shown in the library switcher.
+// Timestamps in desktop DTOs use Unix epoch milliseconds so JS numbers stay exact.
 type LibraryDTO struct {
 	UUID       string `json:"uuid"`
 	Name       string `json:"name"`
@@ -23,6 +26,7 @@ type LibraryDTO struct {
 }
 
 // RootDTO describes a registered source folder and its online/missing counts.
+// LastScanAt is Unix epoch milliseconds (0 if never scanned).
 type RootDTO struct {
 	ID           int64  `json:"id"`
 	AbsPath      string `json:"absPath"`
@@ -104,6 +108,7 @@ type ThumbhashBatchDTO struct {
 }
 
 // AssetDTO represents an indexed photo row rendered in the browse grid.
+// CapturedAt is Unix epoch milliseconds (0 when unset).
 type AssetDTO struct {
 	ID         int64  `json:"id"`
 	UUID       string `json:"uuid"`
@@ -151,9 +156,23 @@ func assetToDTO(libUUID string, a sqlcgen.Asset) AssetDTO {
 		Thumbhash:  a.Thumbhash,
 		Rating:     a.Rating,
 		PickStatus: a.PickStatus,
-		CapturedAt: a.CapturedAt.Int64,
+		CapturedAt: nullableUnixNanoToMilli(a.CapturedAt),
 		ThumbURL:   fmt.Sprintf("/thumbs/%s/%s/%d/grid", libUUID, a.Uuid, a.Rev),
 	}
+}
+
+func unixNanoToMilli(ns int64) int64 {
+	if ns == 0 {
+		return 0
+	}
+	return time.Unix(0, ns).UnixMilli()
+}
+
+func nullableUnixNanoToMilli(v sql.NullInt64) int64 {
+	if !v.Valid {
+		return 0
+	}
+	return unixNanoToMilli(v.Int64)
 }
 
 func toScanBatchDTO(batch library.ScanBatchEvent) ScanBatchDTO {

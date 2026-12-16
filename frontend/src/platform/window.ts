@@ -1,6 +1,6 @@
 import { Events, System, Window } from '@wailsio/runtime'
 import type { AppearanceMode } from '@/lib/theme'
-import { detectIsMacDesktop, hasNativeWailsBridge, isWailsRuntime } from './runtime'
+import { detectIsMacDesktop, hasNativeWailsBridge } from './runtime'
 
 export interface TrafficLightState {
   isMac: boolean
@@ -73,7 +73,7 @@ export function subscribeWindowChrome(handlers: {
     window.removeEventListener('wails:runtime-config-ready', handleRuntimeConfigReady)
   })
 
-  if (isWailsRuntime() || hasNativeWailsBridge()) {
+  if (hasNativeWailsBridge()) {
     const enterFullscreenEvents = [
       Events.Types.Mac.WindowWillEnterFullScreen,
       Events.Types.Mac.WindowDidEnterFullScreen,

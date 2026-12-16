@@ -66,7 +66,14 @@ func newThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handle
 			http.NotFound(w, r)
 			return
 		}
-		defer sess.ReleaseJob()
+		jobReleased := false
+		releaseJob := func() {
+			if !jobReleased {
+				jobReleased = true
+				sess.ReleaseJob()
+			}
+		}
+		defer releaseJob()
 
 		thumbsRoot, err := os.OpenRoot(sess.ThumbsDir)
 		if err != nil && errors.Is(err, os.ErrNotExist) && !retiring {
@@ -78,6 +85,7 @@ func newThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handle
 			}
 		}
 		if err != nil {
+			releaseJob()
 			if errors.Is(err, os.ErrNotExist) {
 				http.NotFound(w, r)
 				return
@@ -95,11 +103,13 @@ func newThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handle
 		cache := media.NewThumbCache(sess.ThumbsDir)
 		jpgPath, _, err := cache.GridPath(assetUUID, rev, false)
 		if err != nil {
+			releaseJob()
 			http.NotFound(w, r)
 			return
 		}
 		pngPath, _, err := cache.GridPath(assetUUID, rev, true)
 		if err != nil {
+			releaseJob()
 			http.NotFound(w, r)
 			return
 		}
@@ -112,12 +122,14 @@ func newThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handle
 		f, stat, relPath, contentType, ok := openCachedGridThumb(thumbsRoot, sess.ThumbsDir, candidates, logger)
 		if !ok {
 			if retiring {
+				releaseJob()
 				http.NotFound(w, r)
 				return
 			}
 			var statusCode int
 			relPath, contentType, statusCode, err = regenerateGridThumb(r.Context(), sess, thumbsRoot, candidates, assetUUID, rev, logger)
 			if err != nil {
+				releaseJob()
 				if statusCode >= http.StatusInternalServerError {
 					logger.Error("serve thumbnail failed", "asset_uuid", assetUUID, "rev", rev, "err", err)
 				}
@@ -127,6 +139,7 @@ func newThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handle
 
 			f, err = thumbsRoot.Open(relPath)
 			if err != nil {
+				releaseJob()
 				if errors.Is(err, os.ErrNotExist) {
 					http.NotFound(w, r)
 					return
@@ -140,6 +153,7 @@ func newThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handle
 				if closeErr := f.Close(); closeErr != nil {
 					logger.Warn("close thumbnail file", "rel", relPath, "err", closeErr)
 				}
+				releaseJob()
 				http.NotFound(w, r)
 				return
 			}
@@ -159,6 +173,10 @@ func newThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handle
 				modTime = now
 			}
 		}
+
+		// Release the session job before writing to w because Wails asset responses
+		// hop synchronously to the main thread, which may be blocked in Shutdown.
+		releaseJob()
 
 		w.Header().Set("Content-Type", contentType)
 		w.Header().Set("ETag", fmt.Sprintf(`"%s-%d-%s"`, assetUUID, rev, variant))

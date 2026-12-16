@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
-import { detectIsMacDesktop } from './runtime'
+import { detectIsMacDesktop, isWailsRuntime } from './runtime'
 import { shouldReserveTrafficLights, subscribeWindowChrome, windowBackgroundRGBA } from './window'
 
 interface TestWindowGlobals {
@@ -77,5 +77,25 @@ describe('window chrome helpers', () => {
   it('maps theme appearance modes to matching canvas background RGBA', () => {
     expect(windowBackgroundRGBA('dark')).toEqual({ r: 17, g: 17, b: 17, a: 255 })
     expect(windowBackgroundRGBA('light')).toEqual({ r: 245, g: 245, b: 245, a: 255 })
+  })
+
+  it('detects native Wails runtime without treating bare @wailsio/runtime browser stub as connected', () => {
+    expect(isWailsRuntime()).toBe(false)
+
+    winGlobals._wails = {}
+    expect(isWailsRuntime()).toBe(false)
+
+    winGlobals._wails = { environment: { OS: 'darwin' } }
+    expect(isWailsRuntime()).toBe(true)
+
+    delete winGlobals._wails
+    winGlobals.webkit = {
+      messageHandlers: {
+        external: {
+          postMessage: () => {},
+        },
+      },
+    }
+    expect(isWailsRuntime()).toBe(true)
   })
 })

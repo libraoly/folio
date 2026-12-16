@@ -47,11 +47,7 @@ export function hasNativeWailsBridge(): boolean {
 }
 
 export function isWailsRuntime(): boolean {
-  if (typeof window === 'undefined') {
-    return false
-  }
-  const win = getBridgeWindow()
-  return Boolean(win._wails || win.wails || window.location.protocol === 'wails:')
+  return hasNativeWailsBridge()
 }
 
 export function detectIsMacDesktop(): boolean {

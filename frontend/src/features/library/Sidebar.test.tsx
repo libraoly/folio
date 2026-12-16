@@ -63,7 +63,7 @@ interface StoreOverrides {
   onSwitchLibrary?: (dir: string) => void
   onRescan?: (rootIDs?: number[]) => void
   onPrewarmRoot?: (rootID: number) => void
-  onRemoveRoot?: (rootID: number) => Promise<void>
+  onRemoveRoot?: (rootID: number) => Promise<boolean>
 }
 
 function renderWithStores(ui: () => ReturnType<typeof Sidebar>, overrides: StoreOverrides = {}) {
@@ -102,7 +102,7 @@ function renderWithStores(ui: () => ReturnType<typeof Sidebar>, overrides: Store
     openLibraryDialog: vi.fn(),
     addRoot: vi.fn(),
     relocateRoot: vi.fn(),
-    removeRoot: overrides.onRemoveRoot ?? vi.fn(async () => {}),
+    removeRoot: overrides.onRemoveRoot ?? vi.fn(async () => true),
     rescan: overrides.onRescan ?? vi.fn(),
     prewarmRoot: overrides.onPrewarmRoot ?? vi.fn(),
     cancelPrewarm: vi.fn(),
@@ -457,5 +457,28 @@ describe('EmptyLibraryState add folder pending state', () => {
     expect(cta.getAttribute('aria-busy')).toBe('true')
     expect(cta.textContent).toContain('Opening Folder Picker…')
     expect(cta.querySelector("[data-add-folder-spinner='true']")).not.toBeNull()
+  })
+})
+
+describe('RemoveRootDialog failure handling', () => {
+  it('stays open when removeRoot resolves false', async () => {
+    const onRemoveRoot = vi.fn(async () => false)
+    const view = renderWithStores(() => <Sidebar />, { onRemoveRoot })
+
+    const row = view.getByTitle('/Users/test/Pictures/Wallpaper').parentElement!
+    fireEvent.contextMenu(row)
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: 'Remove Folder…' })).toBeTruthy())
+
+    const removeMenuItem = screen.getByRole('menuitem', { name: 'Remove Folder…' })
+    fireEvent.pointerDown(removeMenuItem, { button: 0, pointerType: 'mouse' })
+    fireEvent.pointerUp(removeMenuItem, { button: 0, pointerType: 'mouse' })
+
+    await waitFor(() => expect(screen.getByText('Remove Folder from Library?')).toBeTruthy())
+
+    const confirmBtn = screen.getByRole('button', { name: 'Remove from Library' })
+    fireEvent.click(confirmBtn)
+
+    await waitFor(() => expect(onRemoveRoot).toHaveBeenCalledWith(1))
+    expect(screen.getByText('Remove Folder from Library?')).toBeTruthy()
   })
 })

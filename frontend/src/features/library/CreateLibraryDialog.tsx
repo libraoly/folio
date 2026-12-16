@@ -29,15 +29,21 @@ export function CreateLibraryDialog() {
     },
   )
 
+  let submitting = false
   const handleSubmit = async (e: SubmitEvent) => {
     e.preventDefault()
     const trimmed = name().trim()
-    if (!trimmed || library.busy()) {
+    if (!trimmed || submitting || library.busy()) {
       return
     }
-    const ok = await library.createLibrary(trimmed, useCustomDir())
-    if (ok) {
-      workspace.setCreateLibOpen(false)
+    submitting = true
+    try {
+      const ok = await library.createLibrary(trimmed, useCustomDir())
+      if (ok) {
+        workspace.setCreateLibOpen(false)
+      }
+    } finally {
+      submitting = false
     }
   }
 

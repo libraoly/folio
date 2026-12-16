@@ -38,25 +38,25 @@ func (s *LibraryService) SwitchLibrary(dir string) (AppStateDTO, error) {
 	if _, err := s.rt.Manager().SwitchLibrary(s.rt.OpContext(), dir); err != nil {
 		return AppStateDTO{}, err
 	}
-	s.rt.EmitEvent(EventStateChanged, s.rt.ActiveLibraryUUID())
 	return s.rt.AppState()
 }
 
 // CreateLibrary creates a new library under ~/.folio/libraries/ or a chosen directory and activates it.
-func (s *LibraryService) CreateLibrary(name string, useCustomDir bool) (AppStateDTO, error) {
+// Returns nil without error when the user cancels the directory picker.
+func (s *LibraryService) CreateLibrary(name string, useCustomDir bool) (*AppStateDTO, error) {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
-		return AppStateDTO{}, errors.New("library name cannot be empty")
+		return nil, errors.New("library name cannot be empty")
 	}
 
 	var targetDir string
 	if useCustomDir {
 		chosen, err := s.rt.PickDirectory("Choose Library Folder")
 		if err != nil {
-			return AppStateDTO{}, err
+			return nil, err
 		}
 		if chosen == "" {
-			return s.rt.AppState()
+			return nil, nil
 		}
 		targetDir = chosen
 	} else {
@@ -64,26 +64,33 @@ func (s *LibraryService) CreateLibrary(name string, useCustomDir bool) (AppState
 	}
 
 	if _, err := s.rt.Manager().CreateLibrary(s.rt.OpContext(), targetDir, trimmed); err != nil {
-		return AppStateDTO{}, err
+		return nil, err
 	}
-	s.rt.EmitEvent(EventStateChanged, s.rt.ActiveLibraryUUID())
-	return s.rt.AppState()
+	state, err := s.rt.AppState()
+	if err != nil {
+		return nil, err
+	}
+	return &state, nil
 }
 
 // OpenLibraryDialog opens a native folder picker to open an existing library directory.
-func (s *LibraryService) OpenLibraryDialog() (AppStateDTO, error) {
+// Returns nil without error when the user cancels the directory picker.
+func (s *LibraryService) OpenLibraryDialog() (*AppStateDTO, error) {
 	chosen, err := s.rt.PickDirectory("Open Folio Library Folder")
 	if err != nil {
-		return AppStateDTO{}, err
+		return nil, err
 	}
 	if chosen == "" {
-		return s.rt.AppState()
+		return nil, nil
 	}
 	if _, err := s.rt.Manager().SwitchLibrary(s.rt.OpContext(), chosen); err != nil {
-		return AppStateDTO{}, err
+		return nil, err
 	}
-	s.rt.EmitEvent(EventStateChanged, s.rt.ActiveLibraryUUID())
-	return s.rt.AppState()
+	state, err := s.rt.AppState()
+	if err != nil {
+		return nil, err
+	}
+	return &state, nil
 }
 
 // PurgeThumbCache deletes cached thumbnails for the active library while preserving Time Machine exclusions.
@@ -92,9 +99,5 @@ func (s *LibraryService) PurgeThumbCache() error {
 	if err != nil {
 		return err
 	}
-	if err := sess.PurgeThumbCache(s.rt.OpContext()); err != nil {
-		return err
-	}
-	s.rt.EmitEvent(EventStateChanged, sess.Meta.UUID)
-	return nil
+	return sess.PurgeThumbCache(s.rt.OpContext())
 }

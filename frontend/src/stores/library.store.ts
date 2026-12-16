@@ -46,10 +46,10 @@ export interface LibraryStoreApi {
   getAppState: () => Promise<AppStateDTO>
   listAssets: (rootID: number) => Promise<AssetDTO[]>
   switchLibrary: (dir: string) => Promise<AppStateDTO>
-  createLibrary: (name: string, useCustomDir: boolean) => Promise<AppStateDTO>
-  openLibraryDialog: () => Promise<AppStateDTO>
-  addRootDialog: () => Promise<AppStateDTO>
-  relocateRootDialog: (rootID: number) => Promise<AppStateDTO>
+  createLibrary: (name: string, useCustomDir: boolean) => Promise<AppStateDTO | null>
+  openLibraryDialog: () => Promise<AppStateDTO | null>
+  addRootDialog: () => Promise<AppStateDTO | null>
+  relocateRootDialog: (rootID: number) => Promise<AppStateDTO | null>
   removeRoot: (rootID: number) => Promise<AppStateDTO>
   triggerScan: (rootIDs?: number[]) => Promise<void>
   prewarmRootThumbs: (rootID: number) => Promise<void>
@@ -113,7 +113,7 @@ export interface LibraryStore {
   openLibraryDialog: () => void
   addRoot: () => void
   relocateRoot: (rootID: number) => void
-  removeRoot: (rootID: number) => Promise<void>
+  removeRoot: (rootID: number) => Promise<boolean>
   rescan: (rootIDs?: number[]) => void
   prewarmRoot: (rootID: number) => void
   cancelPrewarm: () => void
@@ -172,6 +172,10 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     return activeRoots().some((r) => r.id === rid && r.scanning)
   })
 
+  let actionInFlight = false
+  let currentSelectedRootId = 0
+  let mutatingSnapshotInFlight = false
+  let pendingExternalRefresh = false
   let refreshSeq = 0
   let snapshotInFlight = false
   let pendingSnapshotLibUUID = ''
@@ -191,6 +195,11 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     total: number
     rootIds: number[]
   } | null = null
+
+  const updateSelectedRootId = (nextId: number) => {
+    currentSelectedRootId = nextId
+    setSelectedRootId(nextId)
+  }
 
   const beginSnapshot = (libUUID = appState().activeLibrary.uuid) => {
     const seq = ++refreshSeq
@@ -286,7 +295,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     setPrewarm(resolvedPrewarm)
   }
 
-  const refreshData = async (rootID = selectedRootId()) => {
+  const refreshData = async (rootID = currentSelectedRootId) => {
     const seq = beginSnapshot()
     try {
       const nextState = await api.getAppState()
@@ -302,8 +311,8 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         return
       }
       const mergedAssets = applyBufferedUpdates(nextAssets, nextState.activeLibrary.uuid, resolvedRoot)
-      if (resolvedRoot !== selectedRootId()) {
-        setSelectedRootId(resolvedRoot)
+      if (resolvedRoot !== currentSelectedRootId) {
+        updateSelectedRootId(resolvedRoot)
       }
       applyAppStateSnapshot(nextState)
       setAssets(mergedAssets)
@@ -321,42 +330,82 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     }
   }
 
-  const runAction = async (fn: () => Promise<void>): Promise<boolean> => {
-    if (busy()) {
+  const runAction = async (fn: () => Promise<boolean | void>): Promise<boolean> => {
+    if (actionInFlight) {
       return false
     }
+    actionInFlight = true
     setBusy(true)
     setErrorNotice(null)
     try {
-      await fn()
-      return true
+      const result = await fn()
+      return result !== false
     } catch (err) {
       setErrorNotice(errorMessage(err))
       return false
     } finally {
+      actionInFlight = false
       setBusy(false)
     }
   }
 
-  const applyLibrarySwitchSnapshot = async (fetchState: () => Promise<AppStateDTO>, onBeforeAssets?: () => void) => {
-    deps.onViewWillChange?.()
-    const next = await fetchState()
-    const seq = beginSnapshot(next.activeLibrary.uuid)
+  const withMutatingSnapshot = async <T>(fn: () => Promise<T>): Promise<T> => {
+    mutatingSnapshotInFlight = true
     try {
-      const nextAssets = await api.listAssets(0)
-      if (seq !== refreshSeq) {
-        return
-      }
-      const mergedAssets = applyBufferedUpdates(nextAssets, next.activeLibrary.uuid, 0)
-      onBeforeAssets?.()
-      applyAppStateSnapshot(next)
-      setSelectedRootId(0)
-      setWarningsDismissed(false)
-      deps.onViewReset?.()
-      setAssets(mergedAssets)
+      return await fn()
     } finally {
-      finishSnapshot(seq)
+      mutatingSnapshotInFlight = false
+      if (pendingExternalRefresh) {
+        pendingExternalRefresh = false
+        void refreshData(currentSelectedRootId)
+      }
     }
+  }
+
+  const applyLibrarySwitchSnapshot = async (
+    fetchState: () => Promise<AppStateDTO | null>,
+    options: { preBuffer?: boolean } = {},
+  ): Promise<boolean> => {
+    return await withMutatingSnapshot(async () => {
+      let seq = 0
+      let startedSnapshot = false
+      try {
+        let next: AppStateDTO | null
+        if (options.preBuffer) {
+          seq = beginSnapshot('')
+          startedSnapshot = true
+          next = await fetchState()
+          if (next === null || seq !== refreshSeq) {
+            return false
+          }
+          pendingSnapshotLibUUID = next.activeLibrary.uuid
+        } else {
+          next = await fetchState()
+          if (next === null) {
+            return false
+          }
+          seq = beginSnapshot(next.activeLibrary.uuid)
+          startedSnapshot = true
+        }
+
+        deps.onViewWillChange?.()
+        const nextAssets = await api.listAssets(0)
+        if (seq !== refreshSeq) {
+          return false
+        }
+        const mergedAssets = applyBufferedUpdates(nextAssets, next.activeLibrary.uuid, 0)
+        applyAppStateSnapshot(next)
+        updateSelectedRootId(0)
+        setWarningsDismissed(false)
+        deps.onViewReset?.()
+        setAssets(mergedAssets)
+        return true
+      } finally {
+        if (startedSnapshot) {
+          finishSnapshot(seq)
+        }
+      }
+    })
   }
 
   const start = () => {
@@ -368,7 +417,11 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         if (activeUUID && libraryUUID && libraryUUID !== activeUUID) {
           return
         }
-        void refreshData(selectedRootId())
+        if (mutatingSnapshotInFlight) {
+          pendingExternalRefresh = true
+          return
+        }
+        void refreshData(currentSelectedRootId)
       },
       onScanBatch: (batch) => {
         if (!batch) {
@@ -390,7 +443,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         if (activeUUID && batch.libraryUuid && batch.libraryUuid !== activeUUID) {
           return
         }
-        setAssets((prev) => mergeScanBatchAssets(prev, incoming, missingIds, selectedRootId()))
+        setAssets((prev) => mergeScanBatchAssets(prev, incoming, missingIds, currentSelectedRootId))
         setScanProgress({ active: true, scanned: batch.scanned, total: batch.total })
         setAppState((prev) => {
           const countsByRoot = new Map((batch.roots ?? []).map((r) => [r.rootId, r]))
@@ -443,7 +496,11 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         ) {
           setRetryFailedEpoch((n) => n + 1)
         }
-        void refreshData(selectedRootId())
+        if (mutatingSnapshotInFlight) {
+          pendingExternalRefresh = true
+          return
+        }
+        void refreshData(currentSelectedRootId)
       },
       onPrewarmChanged: (st) => {
         if (!st) {
@@ -517,101 +574,106 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     start,
     refreshData,
     selectRoot: (rootID: number) => {
-      if (rootID === selectedRootId()) {
+      if (rootID === currentSelectedRootId) {
         return
       }
       deps.onViewWillChange?.()
-      setSelectedRootId(rootID)
+      updateSelectedRootId(rootID)
       deps.onViewReset?.()
       void refreshData(rootID)
     },
     switchLibrary: (dir: string) => {
-      void runAction(async () => {
-        await applyLibrarySwitchSnapshot(() => api.switchLibrary(dir))
-      })
+      void runAction(() => applyLibrarySwitchSnapshot(() => api.switchLibrary(dir), { preBuffer: true }))
     },
     createLibrary: async (name: string, useCustomDir: boolean) => {
-      let succeeded = false
-      await runAction(async () => {
-        await applyLibrarySwitchSnapshot(
-          () => api.createLibrary(name, useCustomDir),
-          () => {
-            succeeded = true
-          },
-        )
-      })
-      return succeeded
+      return await runAction(() =>
+        applyLibrarySwitchSnapshot(() => api.createLibrary(name, useCustomDir), { preBuffer: !useCustomDir }),
+      )
     },
     openLibraryDialog: () => {
-      void runAction(async () => {
-        await applyLibrarySwitchSnapshot(() => api.openLibraryDialog())
-      })
+      void runAction(() => applyLibrarySwitchSnapshot(() => api.openLibraryDialog(), { preBuffer: false }))
     },
     addRoot: () => {
       void runAction(async () => {
-        const targetRoot = selectedRootId()
         setAddingRoot(true)
-        let next: AppStateDTO
+        let next: AppStateDTO | null
         try {
           next = await api.addRootDialog()
         } finally {
           setAddingRoot(false)
         }
-        const seq = beginSnapshot(next.activeLibrary.uuid)
-        try {
-          const nextAssets = await api.listAssets(targetRoot)
-          if (seq !== refreshSeq) {
-            return
-          }
-          const mergedAssets = applyBufferedUpdates(nextAssets, next.activeLibrary.uuid, targetRoot)
-          applyAppStateSnapshot(next)
-          setAssets(mergedAssets)
-        } finally {
-          finishSnapshot(seq)
+        if (next === null) {
+          return false
         }
+        const resolved = next
+        return await withMutatingSnapshot(async () => {
+          const targetRoot = currentSelectedRootId
+          const seq = beginSnapshot(resolved.activeLibrary.uuid)
+          try {
+            const nextAssets = await api.listAssets(targetRoot)
+            if (seq !== refreshSeq) {
+              return false
+            }
+            const mergedAssets = applyBufferedUpdates(nextAssets, resolved.activeLibrary.uuid, targetRoot)
+            applyAppStateSnapshot(resolved)
+            setAssets(mergedAssets)
+            return true
+          } finally {
+            finishSnapshot(seq)
+          }
+        })
       })
     },
     relocateRoot: (rootID: number) => {
       void runAction(async () => {
-        const targetRoot = selectedRootId()
         const next = await api.relocateRootDialog(rootID)
-        const seq = beginSnapshot(next.activeLibrary.uuid)
-        try {
-          const nextAssets = await api.listAssets(targetRoot)
-          if (seq !== refreshSeq) {
-            return
-          }
-          const mergedAssets = applyBufferedUpdates(nextAssets, next.activeLibrary.uuid, targetRoot)
-          applyAppStateSnapshot(next)
-          setAssets(mergedAssets)
-        } finally {
-          finishSnapshot(seq)
+        if (next === null) {
+          return false
         }
+        return await withMutatingSnapshot(async () => {
+          const targetRoot = currentSelectedRootId
+          const seq = beginSnapshot(next.activeLibrary.uuid)
+          try {
+            const nextAssets = await api.listAssets(targetRoot)
+            if (seq !== refreshSeq) {
+              return false
+            }
+            const mergedAssets = applyBufferedUpdates(nextAssets, next.activeLibrary.uuid, targetRoot)
+            applyAppStateSnapshot(next)
+            setAssets(mergedAssets)
+            return true
+          } finally {
+            finishSnapshot(seq)
+          }
+        })
       })
     },
     removeRoot: async (rootID: number) => {
-      await runAction(async () => {
-        const nextRoot = selectedRootId() === rootID ? 0 : selectedRootId()
-        const seq = beginSnapshot()
-        try {
-          const next = await api.removeRoot(rootID)
-          if (seq !== refreshSeq) {
-            return
+      return await runAction(() =>
+        withMutatingSnapshot(async () => {
+          const nextRoot = currentSelectedRootId === rootID ? 0 : currentSelectedRootId
+          const seq = beginSnapshot()
+          try {
+            const next = await api.removeRoot(rootID)
+            if (seq !== refreshSeq) {
+              return false
+            }
+            pendingSnapshotLibUUID = next.activeLibrary.uuid
+            const nextAssets = await api.listAssets(nextRoot)
+            if (seq !== refreshSeq) {
+              return false
+            }
+            const mergedAssets = applyBufferedUpdates(nextAssets, next.activeLibrary.uuid, nextRoot)
+            updateSelectedRootId(nextRoot)
+            deps.onViewReset?.()
+            applyAppStateSnapshot(next)
+            setAssets(mergedAssets)
+            return true
+          } finally {
+            finishSnapshot(seq)
           }
-          pendingSnapshotLibUUID = next.activeLibrary.uuid
-          const nextAssets = await api.listAssets(nextRoot)
-          if (seq !== refreshSeq) {
-            return
-          }
-          const mergedAssets = applyBufferedUpdates(nextAssets, next.activeLibrary.uuid, nextRoot)
-          setSelectedRootId(nextRoot)
-          deps.onViewReset?.()
-          applyAppStateSnapshot(next)
-          setAssets(mergedAssets)
-        } finally {
-          finishSnapshot(seq)
-        }
-      })
+        }),
+      )
     },
     rescan: (rootIDs: number[] = []) => {
       void runAction(async () => {

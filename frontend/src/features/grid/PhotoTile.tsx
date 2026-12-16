@@ -431,11 +431,12 @@ export function PhotoTile(props: PhotoTileProps) {
         setLoadState('failed')
         return clearPlaceholderTimer
       }
+      let currentState = untrack(loadState)
       if (prev !== undefined && prev.src !== src) {
         clearSettleFadeTimer()
-        setLoadState(resolveInitialState(base, src, defer))
+        currentState = resolveInitialState(base, src, defer)
+        setLoadState(currentState)
       }
-      const currentState = untrack(loadState)
       if (currentState === 'instant' || currentState === 'fading') {
         return clearPlaceholderTimer
       }

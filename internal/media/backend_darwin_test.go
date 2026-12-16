@@ -356,6 +356,10 @@ func write16BitWideGamutPNG(tb testing.TB, path, csSymbol string, w, h int, r, g
 	if err != nil {
 		tb.Fatalf("loadDarwinAPIs: %v", err)
 	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	pool := api.objcAutoreleasePoolPush()
+	defer api.objcAutoreleasePoolPop(pool)
 	cg, err := purego.Dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", purego.RTLD_LAZY|purego.RTLD_GLOBAL)
 	if err != nil {
 		tb.Fatalf("dlopen CG: %v", err)
@@ -382,6 +386,7 @@ func write16BitWideGamutPNG(tb testing.TB, path, csSymbol string, w, h int, r, g
 		}
 	}
 
+	defer runtime.KeepAlive(pix)
 	bmCtx := api.cgBitmapContextCreate(
 		unsafe.Pointer(&pix[0]), // #nosec G103 -- test fixture buffer for CGBitmapContextCreate.
 		uintptr(w),
@@ -391,7 +396,6 @@ func write16BitWideGamutPNG(tb testing.TB, path, csSymbol string, w, h int, r, g
 		cs,
 		cgImageAlphaNoneSkipLast|cgImageByteOrder16Little,
 	)
-	runtime.KeepAlive(pix)
 	if bmCtx == 0 {
 		tb.Fatal("CGBitmapContextCreate 16-bit failed")
 	}
@@ -545,9 +549,14 @@ func writeWithUTIAndProps(tb testing.TB, path string, img *image.NRGBA, uti stri
 	if err != nil {
 		tb.Fatalf("loadDarwinAPIs: %v", err)
 	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	pool := api.objcAutoreleasePoolPush()
+	defer api.objcAutoreleasePoolPop(pool)
 	srgb := api.cgColorSpaceCreateWithName(api.kCGColorSpaceSRGB)
 	defer api.cgColorSpaceRelease(srgb)
 
+	defer runtime.KeepAlive(img.Pix)
 	bmCtx := api.cgBitmapContextCreate(
 		unsafe.Pointer(&img.Pix[0]), // #nosec G103 -- test fixture buffer for CGBitmapContextCreate.
 		uintptr(img.Bounds().Dx()),
@@ -557,7 +566,6 @@ func writeWithUTIAndProps(tb testing.TB, path string, img *image.NRGBA, uti stri
 		srgb,
 		cgImageAlphaNoneSkipLast,
 	)
-	runtime.KeepAlive(img.Pix)
 	if bmCtx == 0 {
 		tb.Fatal("CGBitmapContextCreate failed")
 	}

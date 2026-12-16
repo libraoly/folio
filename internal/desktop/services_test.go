@@ -47,7 +47,7 @@ func TestServicesLibraryLifecycleScanListPurgeAndShutdown(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateLibrary: %v", err)
 	}
-	if state2.ActiveLibrary.Name != "Portrait Portfolio" || len(state2.Libraries) != 2 {
+	if state2 == nil || state2.ActiveLibrary.Name != "Portrait Portfolio" || len(state2.Libraries) != 2 {
 		t.Fatalf("unexpected state after CreateLibrary: %+v", state2)
 	}
 
@@ -80,6 +80,14 @@ func TestServicesLibraryLifecycleScanListPurgeAndShutdown(t *testing.T) {
 		t.Fatalf("unexpected counts after scan: %+v", stateAfterScan)
 	}
 
+	const maxJSSafeInt int64 = (1 << 53) - 1
+	if stateAfterScan.ActiveLibrary.LastOpened <= 0 || stateAfterScan.ActiveLibrary.LastOpened > maxJSSafeInt || stateAfterScan.ActiveLibrary.LastOpened >= 1e15 {
+		t.Fatalf("expected LastOpened as JS-safe Unix ms, got %d", stateAfterScan.ActiveLibrary.LastOpened)
+	}
+	if stateAfterScan.Roots[0].LastScanAt <= 0 || stateAfterScan.Roots[0].LastScanAt > maxJSSafeInt || stateAfterScan.Roots[0].LastScanAt >= 1e15 {
+		t.Fatalf("expected LastScanAt as JS-safe Unix ms, got %d", stateAfterScan.Roots[0].LastScanAt)
+	}
+
 	assets, err := assetSvc.ListAssets(root.ID)
 	if err != nil {
 		t.Fatalf("ListAssets: %v", err)
@@ -90,6 +98,9 @@ func TestServicesLibraryLifecycleScanListPurgeAndShutdown(t *testing.T) {
 	for _, a := range assets {
 		if a.Thumbhash == "" || a.ThumbURL == "" || a.Width != 120 || a.Height != 80 {
 			t.Fatalf("unexpected AssetDTO: %+v", a)
+		}
+		if a.CapturedAt <= 0 || a.CapturedAt > maxJSSafeInt || a.CapturedAt >= 1e15 {
+			t.Fatalf("expected CapturedAt as JS-safe Unix ms, got %d", a.CapturedAt)
 		}
 	}
 
@@ -253,5 +264,66 @@ func TestRootServiceRemoveRootCancelsActiveIndexing(t *testing.T) {
 	}
 	if len(afterRemove.Roots) != 1 || afterRemove.Roots[0].ID != root2.ID {
 		t.Fatalf("expected only root2 remaining, got %+v", afterRemove.Roots)
+	}
+}
+
+type stubDirectoryPicker struct {
+	chosen string
+	err    error
+}
+
+func (s *stubDirectoryPicker) AttachLifecycle() {}
+func (s *stubDirectoryPicker) Pick(_ context.Context, _ string) (string, error) {
+	return s.chosen, s.err
+}
+func (s *stubDirectoryPicker) Close() {}
+
+func TestPickerServicesReturnNilWhenCanceled(t *testing.T) {
+	ctx := context.Background()
+	appDir := filepath.Join(t.TempDir(), "folio-app")
+	mgr, err := library.NewManager(ctx, appDir, library.WithMediaBackend(media.NewBackend()))
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() {
+		if closeErr := mgr.Close(ctx); closeErr != nil {
+			t.Errorf("Manager.Close: %v", closeErr)
+		}
+	}()
+
+	rt := NewRuntime(mgr, nil)
+	rt.picker = &stubDirectoryPicker{}
+
+	libSvc := NewLibraryService(rt)
+	rootSvc := NewRootService(rt)
+
+	rootDir := filepath.Join(t.TempDir(), "Photos")
+	if err := os.MkdirAll(rootDir, 0o750); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	root, err := mgr.ActiveSession().AddRoot(ctx, rootDir, "Photos")
+	if err != nil {
+		t.Fatalf("AddRoot: %v", err)
+	}
+
+	if st, err := libSvc.CreateLibrary("Custom", true); err != nil || st != nil {
+		t.Fatalf("CreateLibrary canceled: got st=%+v err=%v, want nil, nil", st, err)
+	}
+	if st, err := libSvc.OpenLibraryDialog(); err != nil || st != nil {
+		t.Fatalf("OpenLibraryDialog canceled: got st=%+v err=%v, want nil, nil", st, err)
+	}
+	if st, err := rootSvc.AddRootDialog(); err != nil || st != nil {
+		t.Fatalf("AddRootDialog canceled: got st=%+v err=%v, want nil, nil", st, err)
+	}
+	if st, err := rootSvc.RelocateRootDialog(root.ID); err != nil || st != nil {
+		t.Fatalf("RelocateRootDialog canceled: got st=%+v err=%v, want nil, nil", st, err)
+	}
+
+	cur, err := libSvc.GetAppState()
+	if err != nil {
+		t.Fatalf("GetAppState: %v", err)
+	}
+	if len(cur.Libraries) != 1 || len(cur.Roots) != 1 || cur.Roots[0].AbsPath == "" {
+		t.Fatalf("unexpected state mutation after canceled pickers: %+v", cur)
 	}
 }

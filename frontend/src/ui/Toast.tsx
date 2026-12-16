@@ -1,6 +1,6 @@
 import * as KobalteToast from '@kobalte/core/toast'
 import { X } from '@lucide/solid'
-import { createEffect, createSignal, onCleanup } from 'solid-js'
+import { createEffect, createMemo, onSettled } from 'solid-js'
 import { toast } from 'styled-system/recipes'
 import { token } from 'styled-system/tokens'
 import { Button } from './Button'
@@ -35,7 +35,7 @@ export interface ToastProps {
 // Bridges a controlled message into Kobalte's imperative toaster so stores keep owning the
 // notice state; the toast stays until the user closes it.
 export function Toast(props: ToastProps) {
-  const [shownMessage, setShownMessage] = createSignal('')
+  const shownMessage = createMemo<string>((prev) => props.message ?? prev ?? '')
   let activeId: number | undefined
 
   const dismissActive = () => {
@@ -47,7 +47,7 @@ export function Toast(props: ToastProps) {
   }
 
   const renderToast = (toastProps: { toastId: number }) => {
-    onCleanup(() => {
+    onSettled(() => () => {
       if (activeId === toastProps.toastId) {
         activeId = undefined
         props.onDismiss()
@@ -78,7 +78,6 @@ export function Toast(props: ToastProps) {
     () => props.message,
     (message) => {
       if (message) {
-        setShownMessage(message)
         activeId ??= KobalteToast.toaster.show(renderToast)
         return
       }
@@ -86,7 +85,7 @@ export function Toast(props: ToastProps) {
     },
   )
 
-  onCleanup(dismissActive)
+  onSettled(() => dismissActive)
 
   return null
 }

@@ -45,7 +45,7 @@ function renderCreateLibraryDialog(
     openLibraryDialog: vi.fn(),
     addRoot: vi.fn(),
     relocateRoot: vi.fn(),
-    removeRoot: vi.fn(async () => {}),
+    removeRoot: vi.fn(async () => true),
     rescan: vi.fn(),
     prewarmRoot: vi.fn(),
     cancelPrewarm: vi.fn(),

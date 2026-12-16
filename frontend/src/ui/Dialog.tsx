@@ -29,7 +29,7 @@ export function Dialog(props: DialogProps) {
             </div>
 
             <Show when={props.description}>
-              <KobalteDialog.Description class={styles.description}>{props.description}</KobalteDialog.Description>
+              {(desc) => <KobalteDialog.Description class={styles.description}>{desc()}</KobalteDialog.Description>}
             </Show>
 
             {props.children}

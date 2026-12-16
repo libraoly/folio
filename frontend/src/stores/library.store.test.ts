@@ -174,4 +174,150 @@ describe('createLibraryStore', () => {
     flush()
     expect(store.errorNotice()).toBeNull()
   })
+
+  it('protects against same-tick re-entrancy on selectRoot and createLibrary', async () => {
+    const listAssets = vi.fn(async (rootId: number) => [makeAsset(rootId + 1, rootId)])
+    const createLibraryApi = vi.fn(async () =>
+      makeAppState({
+        activeLibrary: makeLib('lib-2', 'Second', '/tmp/second', true),
+      }),
+    )
+
+    const { store, cleanup } = createRoot((dispose) => {
+      const s = createLibraryStore({
+        api: {
+          isWailsRuntime: () => true,
+          getAppState: async () => makeAppState(),
+          listAssets,
+          createLibrary: createLibraryApi,
+          subscribeFolioEvents: () => () => {},
+        },
+      })
+      return { store: s, cleanup: dispose }
+    })
+    disposers.push(cleanup)
+
+    // Same-tick selectRoot(1) -> selectRoot(0) must not treat 0 as unchanged.
+    store.selectRoot(1)
+    store.selectRoot(0)
+    flush()
+    await vi.waitFor(() => expect(listAssets).toHaveBeenCalledWith(0))
+    expect(store.selectedRootId()).toBe(0)
+
+    // Same-tick duplicate createLibrary must invoke the RPC only once.
+    const [ok1, ok2] = await Promise.all([store.createLibrary('A', false), store.createLibrary('B', false)])
+    expect(ok1).toBe(true)
+    expect(ok2).toBe(false)
+    expect(createLibraryApi).toHaveBeenCalledTimes(1)
+  })
+
+  it('treats canceled pickers (null) as no-ops without triggering view reset or listAssets', async () => {
+    const onViewWillChange = vi.fn()
+    const onViewReset = vi.fn()
+    const listAssets = vi.fn(async () => [makeAsset(1, 1)])
+
+    const { store, cleanup } = createRoot((dispose) => {
+      const s = createLibraryStore({
+        api: {
+          isWailsRuntime: () => true,
+          getAppState: async () => makeAppState(),
+          listAssets,
+          createLibrary: async () => null,
+          openLibraryDialog: async () => null,
+          addRootDialog: async () => null,
+          subscribeFolioEvents: () => () => {},
+        },
+        onViewWillChange,
+        onViewReset,
+      })
+      return { store: s, cleanup: dispose }
+    })
+    disposers.push(cleanup)
+
+    const created = await store.createLibrary('Custom', true)
+    expect(created).toBe(false)
+
+    store.openLibraryDialog()
+    await vi.waitFor(() => expect(store.busy()).toBe(false))
+
+    store.addRoot()
+    await vi.waitFor(() => expect(store.busy()).toBe(false))
+
+    expect(onViewWillChange).not.toHaveBeenCalled()
+    expect(onViewReset).not.toHaveBeenCalled()
+    expect(listAssets).not.toHaveBeenCalled()
+  })
+
+  it('keeps removeRoot commit intact across concurrent scan events and returns false on RPC error', async () => {
+    let handlers: FolioEventHandlers | undefined
+    let resolveRemove!: (state: AppStateDTO) => void
+    const onViewReset = vi.fn()
+    let getAppStateCalls = 0
+
+    const { store, cleanup } = createRoot((dispose) => {
+      const s = createLibraryStore({
+        api: {
+          isWailsRuntime: () => true,
+          getAppState: async () => {
+            getAppStateCalls += 1
+            return makeAppState({ roots: [], totalOnline: 0 })
+          },
+          listAssets: async () => [],
+          removeRoot: vi
+            .fn<(id: number) => Promise<AppStateDTO>>()
+            .mockImplementationOnce(
+              () =>
+                new Promise<AppStateDTO>((resolve) => {
+                  resolveRemove = resolve
+                }),
+            )
+            .mockRejectedValueOnce(new Error('remove failed')),
+          subscribeFolioEvents: (h) => {
+            handlers = h
+            return () => {}
+          },
+        },
+        onViewReset,
+      })
+      return { store: s, cleanup: dispose }
+    })
+    disposers.push(cleanup)
+
+    const stop = store.start()
+    disposers.push(stop)
+    await vi.waitFor(() => expect(getAppStateCalls).toBe(1))
+    getAppStateCalls = 0
+
+    const removePromise = store.removeRoot(1)
+    await vi.waitFor(() => expect(resolveRemove).toBeDefined())
+
+    // Events arriving while removeRoot is committing must defer follow-up refresh rather than aborting removeRoot.
+    handlers?.onScanCompleted({
+      libraryUuid: 'lib-1',
+      onlineRoots: 0,
+      offlineRoots: 0,
+      newAssets: 0,
+      relinked: 0,
+      updated: 0,
+      touched: 0,
+      missing: 0,
+      canceled: true,
+      errors: [],
+    })
+    handlers?.onStateChanged('lib-1')
+
+    resolveRemove(makeAppState({ roots: [], totalOnline: 0 }))
+    const ok = await removePromise
+    flush()
+
+    expect(ok).toBe(true)
+    expect(onViewReset).toHaveBeenCalledTimes(1)
+    expect(store.activeRoots()).toHaveLength(0)
+    await vi.waitFor(() => expect(getAppStateCalls).toBe(1))
+
+    const failed = await store.removeRoot(2)
+    flush()
+    expect(failed).toBe(false)
+    expect(store.errorNotice()).toBe('remove failed')
+  })
 })

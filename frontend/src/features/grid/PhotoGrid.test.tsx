@@ -458,6 +458,69 @@ describe('PhotoGrid sidebar reflow and view swap transitions', () => {
     expect(reloadedImg.getAttribute('data-loaded')).toBe('false')
   })
 
+  it('reveals ThumbHash placeholder after 48ms on thumbEpoch bump and retryFailedEpoch bump', () => {
+    vi.useFakeTimers()
+
+    const asset: AssetDTO = {
+      ...makeAsset(1),
+      thumbhash: '1QcSHQRnh493V4dIh4eHh1h4eA==',
+    }
+    const [thumbEpoch, setThumbEpoch] = createSignal(0)
+    const [retryFailedEpoch, setRetryFailedEpoch] = createSignal(0)
+
+    const view = render(() => (
+      <div style={{ width: '1120px', height: '720px' }}>
+        <div style={{ width: '900px', height: '720px' }}>
+          <PhotoGrid
+            assets={[asset]}
+            targetRowHeight={220}
+            selectedAssetId={null}
+            showBadges={true}
+            thumbEpoch={thumbEpoch()}
+            retryFailedEpoch={retryFailedEpoch()}
+            sidebarOpenOnDesktop={true}
+            viewKey="lib-1:0"
+            onSelectAsset={vi.fn()}
+          />
+        </div>
+      </div>
+    ))
+
+    const tile = view.getByLabelText('IMG_1.JPG')
+    const initialImg = tile.querySelector("img[alt='IMG_1.JPG']") as HTMLImageElement
+    fireEvent.load(initialImg)
+    flush()
+    expect(initialImg.getAttribute('data-loaded')).toBe('true')
+    expect(tile.querySelector("img[aria-hidden='true']")).toBeNull()
+
+    // Bumping thumbEpoch on an already-loaded (instant) tile must enter pending and reveal placeholder after 48ms.
+    setThumbEpoch(1)
+    flush()
+    expect(tile.querySelector("img[aria-hidden='true']")).toBeNull()
+    vi.advanceTimersByTime(48)
+    flush()
+
+    expect(tile.querySelector("img[aria-hidden='true']")).not.toBeNull()
+    const reloadedImg = tile.querySelector("img[alt='IMG_1.JPG']") as HTMLImageElement
+    expect(reloadedImg.getAttribute('data-fade')).toBe('true')
+
+    // Simulate failure, then retry via retryFailedEpoch: 48ms placeholder timer must run again.
+    fireEvent.error(reloadedImg)
+    flush()
+    expect(tile.querySelector("img[alt='IMG_1.JPG']")).toBeNull()
+
+    setRetryFailedEpoch(1)
+    flush()
+    expect(tile.querySelector("img[aria-hidden='true']")).toBeNull()
+    const retriedImg = tile.querySelector("img[alt='IMG_1.JPG']") as HTMLImageElement
+    expect(retriedImg).not.toBeNull()
+    expect(retriedImg.getAttribute('data-loaded')).toBe('false')
+    vi.advanceTimersByTime(48)
+    flush()
+    expect(tile.querySelector("img[aria-hidden='true']")).not.toBeNull()
+    expect(retriedImg.getAttribute('data-fade')).toBe('true')
+  })
+
   it('uses inverted-U overscan and defers cold loads on fast scroll, then settles', () => {
     vi.useFakeTimers()
 

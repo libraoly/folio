@@ -25,9 +25,9 @@ export function AlertDialog(props: AlertDialogProps) {
           <KobalteAlertDialog.Content class={styles.content}>
             <KobalteAlertDialog.Title class={styles.title}>{props.title}</KobalteAlertDialog.Title>
             <Show when={props.description}>
-              <KobalteAlertDialog.Description class={styles.description}>
-                {props.description}
-              </KobalteAlertDialog.Description>
+              {(desc) => (
+                <KobalteAlertDialog.Description class={styles.description}>{desc()}</KobalteAlertDialog.Description>
+              )}
             </Show>
 
             {props.children}

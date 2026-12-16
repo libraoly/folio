@@ -84,7 +84,7 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     openLibraryDialog: vi.fn(),
     addRoot: vi.fn(),
     relocateRoot: vi.fn(),
-    removeRoot: vi.fn(async () => {}),
+    removeRoot: vi.fn(async () => true),
     rescan: overrides.onRescanAll ?? vi.fn(),
     prewarmRoot: vi.fn(),
     cancelPrewarm: overrides.onCancelPrewarm ?? vi.fn(),

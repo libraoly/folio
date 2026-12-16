@@ -46,19 +46,19 @@ export async function switchLibrary(dir: string): Promise<AppStateDTO> {
   return await LibraryService.SwitchLibrary(dir)
 }
 
-export async function createLibrary(name: string, useCustomDir: boolean): Promise<AppStateDTO> {
+export async function createLibrary(name: string, useCustomDir: boolean): Promise<AppStateDTO | null> {
   return await LibraryService.CreateLibrary(name, useCustomDir)
 }
 
-export async function openLibraryDialog(): Promise<AppStateDTO> {
+export async function openLibraryDialog(): Promise<AppStateDTO | null> {
   return await LibraryService.OpenLibraryDialog()
 }
 
-export async function addRootDialog(): Promise<AppStateDTO> {
+export async function addRootDialog(): Promise<AppStateDTO | null> {
   return await RootService.AddRootDialog()
 }
 
-export async function relocateRootDialog(rootID: number): Promise<AppStateDTO> {
+export async function relocateRootDialog(rootID: number): Promise<AppStateDTO | null> {
   return await RootService.RelocateRootDialog(rootID)
 }
 

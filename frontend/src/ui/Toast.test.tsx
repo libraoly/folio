@@ -1,3 +1,4 @@
+import * as KobalteToast from '@kobalte/core/toast'
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
@@ -6,17 +7,18 @@ import { Toast, ToastRegion } from './Toast'
 function renderToast(initial: string | null) {
   const [message, setMessage] = createSignal<string | null>(initial)
   const onDismiss = vi.fn(() => setMessage(null))
-  render(() => (
+  const view = render(() => (
     <>
       <ToastRegion />
       <Toast tone="error" message={message()} dismissLabel="Dismiss error" onDismiss={onDismiss} />
     </>
   ))
-  return { setMessage, onDismiss }
+  return { ...view, setMessage, onDismiss }
 }
 
 describe('Toast', () => {
   afterEach(() => {
+    KobalteToast.toaster.clear()
     cleanup()
   })
 
@@ -40,6 +42,22 @@ describe('Toast', () => {
 
     setMessage(null)
     await waitFor(() => expect(screen.queryByText('second')).toBeNull())
+    expect(onDismiss).not.toHaveBeenCalled()
+  })
+
+  it('dismisses the toast on unmount without calling onDismiss', async () => {
+    const [showToast, setShowToast] = createSignal(true)
+    const onDismiss = vi.fn()
+    render(() => (
+      <>
+        <ToastRegion />
+        {showToast() && <Toast tone="error" message="closing" dismissLabel="Dismiss error" onDismiss={onDismiss} />}
+      </>
+    ))
+    expect(await screen.findByText('closing')).toBeTruthy()
+
+    setShowToast(false)
+    await waitFor(() => expect(screen.queryByText('closing')).toBeNull())
     expect(onDismiss).not.toHaveBeenCalled()
   })
 })

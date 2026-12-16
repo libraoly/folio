@@ -20,16 +20,21 @@ export function RemoveRootDialog(props: RemoveRootDialogProps) {
     return library.activeRoots().find((r) => r.id === current.id) ?? current
   })
 
+  let removingInFlight = false
   const handleConfirmRemove = async () => {
     const target = props.root
-    if (!target || removing()) {
+    if (!target || removingInFlight || removing()) {
       return
     }
+    removingInFlight = true
     setRemoving(true)
     try {
-      await library.removeRoot(target.id)
-      props.onClose()
+      const ok = await library.removeRoot(target.id)
+      if (ok) {
+        props.onClose()
+      }
     } finally {
+      removingInFlight = false
       setRemoving(false)
     }
   }

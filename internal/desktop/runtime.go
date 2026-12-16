@@ -194,7 +194,7 @@ func (rt *Runtime) AppState() (AppStateDTO, error) {
 			UUID:       entry.UUID,
 			Name:       entry.Name,
 			Dir:        entry.Dir,
-			LastOpened: entry.LastOpened,
+			LastOpened: unixNanoToMilli(entry.LastOpened),
 			Active:     isActive,
 		}
 		if isActive {
@@ -225,7 +225,7 @@ func (rt *Runtime) AppState() (AppStateDTO, error) {
 			Status:       row.Status,
 			OnlineCount:  row.OnlineCount,
 			MissingCount: row.MissingCount,
-			LastScanAt:   row.LastScanAt.Int64,
+			LastScanAt:   nullableUnixNanoToMilli(row.LastScanAt),
 			Scanning:     isScanning,
 			Prewarming:   isPrewarming,
 		})

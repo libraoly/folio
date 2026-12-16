@@ -36,6 +36,10 @@ type cgRect struct {
 }
 
 type darwinAPIs struct {
+	// Objective-C runtime autorelease pool functions
+	objcAutoreleasePoolPush func() uintptr
+	objcAutoreleasePoolPop  func(uintptr)
+
 	// CoreFoundation functions
 	cfRelease                       func(uintptr)
 	cfGetTypeID                     func(uintptr) uintptr
@@ -154,6 +158,10 @@ var loadDarwinAPIs = sync.OnceValues(func() (*darwinAPIs, error) {
 	if err != nil {
 		return nil, fmt.Errorf("dlopen ImageIO: %w", err)
 	}
+	objcLib, err := purego.Dlopen("/usr/lib/libobjc.A.dylib", purego.RTLD_LAZY|purego.RTLD_GLOBAL)
+	if err != nil {
+		return nil, fmt.Errorf("dlopen libobjc: %w", err)
+	}
 
 	dlsymAddr, err := purego.Dlsym(purego.RTLD_DEFAULT, "dlsym")
 	if err != nil {
@@ -169,6 +177,9 @@ var loadDarwinAPIs = sync.OnceValues(func() (*darwinAPIs, error) {
 		name   string
 		target any
 	}{
+		{objcLib, "objc_autoreleasePoolPush", &api.objcAutoreleasePoolPush},
+		{objcLib, "objc_autoreleasePoolPop", &api.objcAutoreleasePoolPop},
+
 		{cf, "CFRelease", &api.cfRelease},
 		{cf, "CFGetTypeID", &api.cfGetTypeID},
 		{cf, "CFBooleanGetTypeID", &api.cfBooleanGetTypeID},
@@ -317,6 +328,11 @@ func (darwinBackend) ReadMetadata(ctx context.Context, path string) (Metadata, e
 		return Metadata{}, err
 	}
 
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	pool := api.objcAutoreleasePoolPush()
+	defer api.objcAutoreleasePoolPop(pool)
+
 	src, err := api.openImageSource(path)
 	if err != nil {
 		return Metadata{}, err
@@ -353,6 +369,11 @@ func (darwinBackend) Decode(ctx context.Context, path string, opts DecodeOptions
 	if err != nil {
 		return DecodedImage{}, err
 	}
+
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	pool := api.objcAutoreleasePoolPush()
+	defer api.objcAutoreleasePoolPop(pool)
 
 	src, err := api.openImageSource(path)
 	if err != nil {
@@ -447,6 +468,7 @@ func (darwinBackend) Decode(ctx context.Context, path string, opts DecodeOptions
 	defer api.cgColorSpaceRelease(srgb)
 
 	nrgba := image.NewNRGBA(image.Rect(0, 0, w, h))
+	defer runtime.KeepAlive(nrgba.Pix)
 	// #nosec G103 -- purego FFI requires passing the slice backing pointer to CGBitmapContextCreate.
 	bmCtx := api.cgBitmapContextCreate(
 		unsafe.Pointer(&nrgba.Pix[0]),
@@ -458,14 +480,12 @@ func (darwinBackend) Decode(ctx context.Context, path string, opts DecodeOptions
 		bitmapInfo,
 	)
 	if bmCtx == 0 {
-		runtime.KeepAlive(nrgba.Pix)
 		return DecodedImage{}, fmt.Errorf("CGBitmapContextCreate failed for %dx%d", w, h)
 	}
 	defer api.cgContextRelease(bmCtx)
 
 	api.cgContextSetInterpolationQual(bmCtx, cgInterpolationHigh)
 	api.cgContextDrawImage(bmCtx, cgRect{x: 0, y: 0, w: float64(w), h: float64(h)}, cgImg)
-	runtime.KeepAlive(nrgba.Pix)
 
 	var hasAlpha bool
 	if mayHaveAlpha {
@@ -508,6 +528,11 @@ func (darwinBackend) Encode(img image.Image, opts EncodeOptions) ([]byte, error)
 		return nil, err
 	}
 
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	pool := api.objcAutoreleasePoolPush()
+	defer api.objcAutoreleasePoolPop(pool)
+
 	nrgba, hasAlpha := ToNRGBA(img)
 	pix := make([]byte, len(nrgba.Pix))
 	copy(pix, nrgba.Pix)
@@ -526,6 +551,9 @@ func (darwinBackend) Encode(img image.Image, opts EncodeOptions) ([]byte, error)
 	}
 	defer api.cgColorSpaceRelease(srgb)
 
+	// Keep pix alive past cgImageRelease and cgContextRelease because
+	// CGBitmapContextCreateImage shares the backing buffer until ImageIO finalizes.
+	defer runtime.KeepAlive(pix)
 	// #nosec G103 -- purego FFI requires passing the pixel buffer pointer to CGBitmapContextCreate.
 	bmCtx := api.cgBitmapContextCreate(
 		unsafe.Pointer(&pix[0]),
@@ -537,13 +565,11 @@ func (darwinBackend) Encode(img image.Image, opts EncodeOptions) ([]byte, error)
 		bitmapInfo,
 	)
 	if bmCtx == 0 {
-		runtime.KeepAlive(pix)
 		return nil, fmt.Errorf("CGBitmapContextCreate failed for encode %dx%d", w, h)
 	}
 	defer api.cgContextRelease(bmCtx)
 
 	cgImg := api.cgBitmapContextCreateImage(bmCtx)
-	runtime.KeepAlive(pix)
 	if cgImg == 0 {
 		return nil, errors.New("CGBitmapContextCreateImage failed")
 	}
