@@ -1,0 +1,47 @@
+{
+  "skill_name": "kobalte-ui",
+  "evals": [
+    {
+      "id": 1,
+      "eval_name": "folio-select-wrapper",
+      "prompt": "Create a generic Folio UI wrapper `Select.tsx` and matching Panda CSS slot recipe `selectRecipe.ts` for `@kobalte/core/select` (Kobalte 2.1 + SolidJS 2.0). Requirements: (1) support generic object options (`value`, `label`, `disabled`), placeholder, label, and error message; (2) render inside a Portal with trigger-origin transform animation (`--kb-select-content-transform-origin`), highlighted/disabled/placeholder-shown states, and reduced-motion support; (3) follow Folio `frontend/src/ui/` and `frontend/theme/` conventions (`strictTokens: true` — zero raw hex/rgb/px literals, generic props, `omit` from `solid-js`, `JSX` from `@solidjs/web`). Save `Select.tsx` and `selectRecipe.ts` ONLY in the specified output directory; do not modify any repository files.",
+      "expected_output": "Valid SolidJS 2.0 + Kobalte 2.1 Select.tsx wrapper and Panda CSS defineSlotRecipe selectRecipe.ts using strict Folio tokens and Kobalte data-* / --kb-* styling.",
+      "files": [],
+      "expectations": [
+        "Select.tsx imports from '@kobalte/core/select' (subpath import, no root '@kobalte/core' barrel) and uses Solid 2.0 imports ('JSX' from '@solidjs/web', 'omit' from 'solid-js').",
+        "Select.tsx uses collection-driven Select props (options, optionValue, optionTextValue, optionDisabled, itemComponent) with Portal, Listbox, Item, ItemLabel, ItemIndicator, and Value render prop.",
+        "Select.tsx avoids passing explicit undefined defaults and keeps wrapper props generic without business-domain copy.",
+        "selectRecipe.ts uses defineSlotRecipe with Folio semantic/design tokens only (no raw hex colors, rgb/rgba, or raw px literals) and targets --kb-select-content-transform-origin plus _starting/_closed/_highlighted/_disabled/_motionReduce or data-* states.",
+        "Select.tsx passes TypeScript typechecking (`tsc --noEmit`) against Folio's @kobalte/core@2.1.0 and solid-js@2.0.4."
+      ]
+    },
+    {
+      "id": 2,
+      "eval_name": "date-time-i18n",
+      "prompt": "Build a standalone Kobalte 2.1 + SolidJS 2.0 component `ScheduleForm.tsx` with stylesheet `ScheduleForm.css`. Requirements: (1) wrap the form in `I18nProvider` set to `zh-CN`; (2) include a `DatePicker` (single selection mode, `minValue` today, `name=\"eventDate\"`) with full Calendar grid markup and a `TimeField` (`name=\"eventTime\"`, `min` 09:00, `max` 18:00, `forceLeadingZeros`, `HiddenInput`); (3) style `[data-placeholder-shown]`, `[data-selected]`, `[data-today]`, `[data-disabled]`, `[data-expanded]`, `[data-closed]`, and segment `[data-placeholder]` / `[data-separator]` in `ScheduleForm.css`. Save `ScheduleForm.tsx` and `ScheduleForm.css` ONLY in the specified output directory; do not modify any repository files.",
+      "expected_output": "Type-safe Solid 2.0 + Kobalte 2.1 ScheduleForm.tsx using native Date, plain Time object, @kobalte/core/i18n, Accessor render props, and ScheduleForm.css.",
+      "files": [],
+      "expectations": [
+        "ScheduleForm.tsx imports I18nProvider from '@kobalte/core/i18n' (not '@kobalte/core/i18n-provider' or root '@kobalte/core').",
+        "ScheduleForm.tsx uses native JS Date for DatePicker (NOT @internationalized/date) and plain Time object ({ hour, minute }) with TimeField's `min`, `max`, and `forceLeadingZeros` props.",
+        "ScheduleForm.tsx uses compound Kobalte 2 syntax (<DatePicker>, <TimeField>, NOT <DatePicker.Root> / <TimeField.Root> when imported as named exports) and invokes Accessor render-prop arguments (`weekIndex()`, `date()`, `weekDay()`, `segment()`).",
+        "ScheduleForm.tsx includes <TimeField.HiddenInput /> and <DatePicker.Portal> around <DatePicker.Content>.",
+        "ScheduleForm.tsx passes TypeScript typechecking (`tsc --noEmit`) against @kobalte/core@2.1.0 and solid-js@2.0.4."
+      ]
+    },
+    {
+      "id": 3,
+      "eval_name": "color-picker-drawer",
+      "prompt": "Build a standalone Kobalte 2.1 + SolidJS 2.0 component `ThemeColorDrawer.tsx` with stylesheet `ThemeColorDrawer.css`. Requirements: (1) a right-side `Drawer` (`side=\"right\"`) whose `Drawer.Trigger` uses polymorphic `as` with a custom `AccentButton` component; (2) inside the drawer, a `ColorPicker` coordinating a `ColorArea` (saturation x brightness), `ColorSlider` (hue), `ColorField` (hex), and `ColorSwatchPicker` (preset swatches with `ColorSwatch`) without duplicating state on children; (3) use `@kobalte/core/colors` (`parseColor`, `Color`), handle `Drawer.Overlay` + `Drawer.Content` enter/exit states (`[data-side=\"right\"]`, `[data-expanded]`, `[data-closed]`), and style with `--kb-color-current` and `--kb-color-swatch-picker-item-color` in `ThemeColorDrawer.css`. Save `ThemeColorDrawer.tsx` and `ThemeColorDrawer.css` ONLY in the specified output directory; do not modify any repository files.",
+      "expected_output": "Type-safe Solid 2.0 + Kobalte 2.1 ThemeColorDrawer.tsx using Drawer (Overlay, Portal, Content, Trigger with as), ColorPicker + bound ColorArea/ColorSlider/ColorField/ColorSwatchPicker, and ThemeColorDrawer.css.",
+      "files": [],
+      "expectations": [
+        "ThemeColorDrawer.tsx uses Drawer.Overlay and Drawer.Portal (NOT non-existent Drawer.Backdrop) and renders Drawer.Trigger with polymorphic `as` forwarding props to AccentButton.",
+        "ThemeColorDrawer.tsx uses `@kobalte/core/colors` (`parseColor`, `Color`) and coordinates ColorArea, ColorSlider, ColorField, and ColorSwatchPicker inside ColorPicker without setting conflicting `defaultValue` on children.",
+        "ThemeColorDrawer.tsx renders required input/background/thumb sub-parts (`ColorArea.Background`, `ColorArea.Thumb`, `ColorArea.HiddenInputX`, `ColorArea.HiddenInputY`, `ColorSlider.Track`, `ColorSlider.Thumb`, `ColorSlider.Input`).",
+        "ThemeColorDrawer.css styles `--kb-color-current`, `--kb-color-swatch-picker-item-color`, `[data-side=\"right\"]`, `[data-expanded]`, and `[data-closed]`.",
+        "ThemeColorDrawer.tsx passes TypeScript typechecking (`tsc --noEmit`) against @kobalte/core@2.1.0 and solid-js@2.0.4."
+      ]
+    }
+  ]
+}
