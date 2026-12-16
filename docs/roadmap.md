@@ -2,13 +2,15 @@
 
 Folio grows in thin, independently usable vertical slices. Every slice ends in a runnable desktop application before the next layer begins. Deferred ideas outside S1–S6 live in [docs/ideas.md](ideas.md).
 
+Each slice's Deliverables define its scope; every deliverable must be implemented. "Done when" is the acceptance check run after the deliverables are complete. It does not replace or narrow the deliverables, and passing it with deliverables still open does not complete the slice. Every "Done when" also includes interaction acceptance: cancelling a running task, quitting and reopening the app mid-task, and keeping scroll position and selection while data updates must behave correctly for whatever the slice adds.
+
 ## Current Status
 
 | Field | State |
 | :--- | :--- |
 | **Active Stage** | **S1 Complete → Ready for S2 (Lightbox & Metadata Editing)** |
 | **Next Immediate Work** | S2 Lightbox 2560px previews + Inspector metadata & EXIF overrides |
-| **Last Updated** | 2026-12-15 |
+| **Last Updated** | 2026-12-16 |
 
 ---
 
@@ -42,6 +44,8 @@ Folio grows in thin, independently usable vertical slices. Every slice ends in a
 
 **Done when**: You can create or switch libraries, add a real folder of LR/PS-exported PNGs alongside JPEG/HEIC/RAW photos (including on an external SSD), unplug/replug the drive, move or re-export a photo, and scroll thousands of photos smoothly at 60fps with accurate sRGB color.
 
+**Known limitations**: Very fast scrolling and scrollbar dragging can still expose blank grid regions despite ThumbHash placeholders (addressed in S8+). Unplugging and replugging an external drive has not yet been recorded as verified on real hardware.
+
 ---
 
 ## S2: Lightbox & Metadata Editing
@@ -60,35 +64,50 @@ Folio grows in thin, independently usable vertical slices. Every slice ends in a
 
 ---
 
-## S3: Flat Tags & CJK Search / Filtering
+## S3a: Multi-Select, Flat Tags & Batch Actions
 
-**Goal**: Organize large finished-photo libraries with flat tags and locate any photo immediately using CJK/Latin substring search and multi-facet filters.
+**Goal**: Select many photos at once and tag, rate, or flag them in one action, with every action reachable from one command registry.
 
 ### Deliverables
+- **Selection Model (`frontend/`)**
+  - [ ] Replace the single `selectedAssetId` with a selection set plus anchor (click, `Shift`-range, `Cmd`-toggle, `Cmd+A`), shared by grid keyboard navigation, S2 `P`/`X`/`U` triage, and batch actions.
 - **Flat Tags & Batch Editing**
   - [ ] CRUD for `tags` and `asset_tags` keeping `assets.tags_text` synchronized inside transactions.
-  - [ ] Multi-select in grid and batch actions (add/remove tags, rate, flag, relocate/purge `missing` entries).
+  - [ ] Batch actions on the selection (add/remove tags, rate, flag, relocate/purge `missing` entries).
+- **Command Registry (`frontend/`)**
+  - [ ] Unified command registry driving keyboard shortcuts (replacing direct bindings in `frontend/src/app/shortcuts.ts`), grid and sidebar context menus, and batch actions, so each action is defined once.
+
+**Done when**: You can multi-select photos with mouse and keyboard, batch-tag them with Chinese and English tags, rate or flag them, and trigger the same action from a shortcut or a context menu with identical results. Batch operations on large selections keep the grid responsive, and the selection and scroll position survive thumbnail and metadata updates.
+
+---
+
+## S3b: CJK Search & Multi-Facet Filtering
+
+**Goal**: Locate any photo immediately using CJK/Latin substring search and multi-facet filters.
+
+### Deliverables
 - **Search & Multi-Facet Filtering**
   - [ ] SQLite FTS5 `trigram` search across `filename`, `title`, `caption`, `alt`, and `tags_text` with Go-side query sanitization and automatic `< 3` rune parameterized `LIKE` fallback for 1–2 character Chinese terms.
   - [ ] Filter bar: root folder, format, rating threshold, pick/reject status, tag, and capture year.
 
-**Done when**: You can batch-tag a set of photos with Chinese and English tags and locate any subset immediately via short Chinese substrings and combined facet filters.
+**Done when**: You can locate any subset immediately via short Chinese substrings and combined facet filters. Changing a query or filter keeps the grid stable: no jump to the top unless the result set requires it, the selection is kept for assets still in the result, and clearing the filter restores the previous scroll position.
 
 ---
 
 ## S4: Share Curation & Collections
 
-**Goal**: Curate ordered collections of photos ready for batch export (and future web publishing).
+**Goal**: Curate ordered collections of photos ready for batch export (and future web publishing), and reach any command from Cmd+K.
 
 ### Deliverables
 - **Collections (`internal/store`, `frontend/`)**
   - [ ] CRUD for `collections` and `collection_items` (sidebar list, title, description, cover asset selection).
   - [ ] Quick-add shortcut (`B`) to add selected photos to the active target collection.
+  - [ ] Reordering spike before implementation: decide whether ordering happens in the justified layout or in a uniform-grid/list ordering mode, and select a SolidJS 2.0-compatible drag library (ask before adding the dependency; record the decision in [docs/technology.md](technology.md)).
   - [ ] Drag-and-drop manual item ordering inside a collection.
-- **Command Registry**
-  - [ ] Unified command registry driving `Cmd+K` palette, keyboard shortcuts, and context menus.
+- **Command Palette**
+  - [ ] `Cmd+K` palette over the S3a command registry.
 
-**Done when**: You can group selected photos into named collections, arrange their display order, set covers, and switch between collections and folders from the sidebar or `Cmd+K`.
+**Done when**: You can group selected photos into named collections, arrange their display order, set covers, and switch between collections and folders from the sidebar or `Cmd+K`. Dragging tracks the pointer without lag, neighbours make room smoothly, and cancelling a drag with Esc restores the original order.
 
 ---
 
@@ -100,10 +119,11 @@ Folio grows in thin, independently usable vertical slices. Every slice ends in a
 - **Pure-Go Export Pipeline (`internal/export`, `internal/media`)**
   - [ ] Add `ImageEncoder` capability declaration (`SupportedFormats()`), macOS `ImageIO` JPEG/PNG/HEIC encoder, and introduce `gen2brain/webp` (`wazero` WASM in bounded worker pool) for cross-platform WebP encoding (ask before adding dependency; benchmark and record in [docs/technology.md](technology.md)).
   - [ ] Export orchestrator supporting single asset, multi-selection, and entire collection targets; configurable max long-edge resize (never upscale), quality, and filename template; strip all file metadata across all four formats by default.
+  - [ ] Run export as a background job type on the existing `MediaScheduler` and scan-queue task model (progress events, cancellation, top-bar progress) at a priority that never starves visible-grid thumbnails; no separate worker pool.
 - **Desktop Export UI (`frontend/`)**
   - [ ] Export dialog exposing supported formats, sizing, quality, destination picker, filename pattern, and progress/cancellation feedback.
 
-**Done when**: You can export a collection of 16-bit PNGs to JPEG, PNG, HEIC, or WebP in one batch with accurate sRGB color, zero leaked EXIF/GPS/serial metadata, and untouched originals.
+**Done when**: You can export a collection of 16-bit PNGs to JPEG, PNG, HEIC, or WebP in one batch with accurate sRGB color, zero leaked EXIF/GPS/serial metadata, and untouched originals. Cancelling mid-export stops work promptly and leaves no partial files, quitting mid-export does not corrupt the library, and the grid stays responsive while an export runs.
 
 ---
 
@@ -117,9 +137,18 @@ Folio grows in thin, independently usable vertical slices. Every slice ends in a
   - [ ] Text watermark and PNG logo watermark: percentage-of-short-edge sizing, 9-grid anchor positioning, margin, and opacity.
   - [ ] Built-in EXIF border frame templates rendering effective shooting metadata (`asset_exif_overrides` → `asset_exif`), cleanly omitting missing or user-cleared fields.
 - **Live Preview (`frontend/`)**
-  - [ ] Real-time watermark and EXIF frame preview inside the export dialog matching full-resolution export output.
+  - [ ] Live watermark and EXIF frame preview inside the export dialog rendered by the same Go compositor at preview size and streamed through `AssetOptions.Middleware`, so preview and full-resolution output share one layout implementation (no separate frontend Canvas layout).
 
-**Done when**: You can preview and batch-export photos with text watermarks, PNG logos, or shooting-parameter frames (including PNGs whose missing EXIF was manually filled in S2) with consistent layout across portrait, landscape, and resized exports.
+**Done when**: You can preview and batch-export photos with text watermarks, PNG logos, or shooting-parameter frames (including PNGs whose missing EXIF was manually filled in S2) with consistent layout across portrait, landscape, and resized exports. Rapid option changes update the preview without stale frames or UI stalls.
+
+---
+
+## Deferred (S8+): WebGL / Canvas High-Speed Grid Rendering
+
+Retained for desktop rendering optimization when browsing very large libraries. Not ordered after S7+: deferred slices start when they become the main pain point, and S8+ may start first.
+
+- Pair or replace the DOM virtual grid during high-speed scrolling and scrollbar dragging with a viewport-locked WebGL or 2D Canvas rendering layer fed by `computeJustifiedLayout` coordinates, cached decoded thumbnails, and ThumbHash textures/placeholders so asynchronous compositor scrolling never exposes blank canvas regions.
+- Keep resting and low-speed DOM interactions (selection outlines, keyboard focus, context menus, and badges) synchronized cleanly on handoff without layout shift.
 
 ---
 
@@ -130,12 +159,3 @@ Retained for post-desktop milestones (see [docs/spec/public-api.md](spec/public-
 - Forward SQLite migration (`002_*.sql`) adding `collections` publishing columns (`slug`, `share_token`, `visibility`, `include_exif`, `include_gps`, `include_serial`).
 - Background sRGB WebP derivative pipeline (`internal/publish`) or atomic static snapshot publisher targeting a chosen library directory.
 - Read-only `cmd/folio-server` HTTP endpoints, CORS allowlist, immutable cache headers, and optional `kardianos/service` user-service lifecycle.
-
----
-
-## Deferred (S8+): WebGL / Canvas High-Speed Grid Rendering
-
-Retained for post-publishing desktop rendering optimization when browsing very large libraries:
-
-- Pair or replace the DOM virtual grid during high-speed scrolling and scrollbar dragging with a viewport-locked WebGL or 2D Canvas rendering layer fed by `computeJustifiedLayout` coordinates, cached decoded thumbnails, and ThumbHash textures/placeholders so asynchronous compositor scrolling never exposes blank canvas regions.
-- Keep resting and low-speed DOM interactions (selection outlines, keyboard focus, context menus, and badges) synchronized cleanly on handoff without layout shift.

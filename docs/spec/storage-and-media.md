@@ -118,7 +118,7 @@ Export orchestration, resizing, filename templating, watermark compositing, and 
 ### Watermarks & EXIF Photo Frames (S6)
 - **Text & PNG logo watermarks**: Sized as a percentage of the image short edge (keeping proportions consistent across portrait/landscape and varying export sizes), positioned on a 9-grid anchor with configurable margin and opacity.
 - **EXIF shooting-parameter frames**: Built-in border frame layouts rendering effective shooting metadata resolved strictly through `asset_exif_overrides.cleared_fields` → `asset_exif_overrides` → `asset_exif` (camera make/model, lens, focal length, aperture, shutter speed, ISO, capture date). Frames must not read `assets.captured_at` directly (which falls back to file `mtime_ns`), so an un-annotated PNG does not print its file export timestamp. Any field that is missing or explicitly cleared in `cleared_fields` is omitted without leaving blank labels or broken separators.
-- **Preview parity**: The export dialog renders a live preview matching the final full-resolution composited output.
+- **Preview parity**: The export dialog renders a live preview produced by the same Go compositor as the final output, at preview size, served through `AssetOptions.Middleware`. Layout is implemented once in Go; the frontend only displays the result.
 
 ---
 
