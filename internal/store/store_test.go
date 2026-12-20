@@ -62,8 +62,8 @@ func TestOpenWriterMigrateUnicodePathAndPragmas(t *testing.T) {
 	if err := s.DB().QueryRowContext(ctx, "PRAGMA user_version").Scan(&userVersion); err != nil {
 		t.Fatalf("PRAGMA user_version: %v", err)
 	}
-	if userVersion != 2 {
-		t.Fatalf("expected user_version=2, got %d", userVersion)
+	if userVersion != 3 {
+		t.Fatalf("expected user_version=3, got %d", userVersion)
 	}
 
 	if err := s.Close(); err != nil {
@@ -256,10 +256,10 @@ func TestMigration002IndexPlansAndReaderPragmas(t *testing.T) {
 		`SELECT a.id, a.uuid, a.rev, a.root_id, a.rel_path, a.thumbhash, r.abs_path FROM assets a JOIN roots r ON r.id = a.root_id WHERE a.root_id = 1 AND a.status = 'online' AND r.status = 'online' ORDER BY a.captured_at DESC, a.id DESC LIMIT 200`,
 		"idx_assets_root_status_captured")
 	assertPlan("ListMissingThumbhashFirst",
-		`SELECT a.id, a.uuid, a.rev, a.root_id, a.rel_path, a.captured_at, r.abs_path FROM assets a JOIN roots r ON r.id = a.root_id WHERE a.root_id = 1 AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.captured_at IS NOT NULL ORDER BY a.captured_at DESC, a.id DESC LIMIT 256`,
+		`SELECT a.id, a.uuid, a.rev, a.root_id, a.rel_path, a.captured_at, r.abs_path FROM assets a JOIN roots r ON r.id = a.root_id WHERE a.root_id = 1 AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.thumbhash_failed_rev <> a.rev AND a.captured_at IS NOT NULL ORDER BY a.captured_at DESC, a.id DESC LIMIT 256`,
 		"idx_assets_missing_thumbhash")
 	assertPlan("ListMissingThumbhashNull",
-		`SELECT a.id, a.uuid, a.rev, a.root_id, a.rel_path, a.captured_at, r.abs_path FROM assets a JOIN roots r ON r.id = a.root_id WHERE a.root_id = 1 AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.captured_at IS NULL AND a.id < 50 ORDER BY a.captured_at DESC, a.id DESC LIMIT 256`,
+		`SELECT a.id, a.uuid, a.rev, a.root_id, a.rel_path, a.captured_at, r.abs_path FROM assets a JOIN roots r ON r.id = a.root_id WHERE a.root_id = 1 AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.thumbhash_failed_rev <> a.rev AND a.captured_at IS NULL AND a.id < 50 ORDER BY a.captured_at DESC, a.id DESC LIMIT 256`,
 		"idx_assets_missing_thumbhash")
 	assertPlan("GetThumbSourceByUUID",
 		`SELECT a.id, a.uuid, a.rev, a.root_id, a.rel_path, a.status, a.thumbhash, r.abs_path, r.status FROM assets a JOIN roots r ON r.id = a.root_id WHERE a.uuid = 'x'`,
@@ -306,13 +306,16 @@ func TestMigration001To002PreservesData(t *testing.T) {
 	if err := w.DB().QueryRowContext(ctx, "PRAGMA user_version").Scan(&userVersion); err != nil {
 		t.Fatalf("read user_version: %v", err)
 	}
-	if userVersion != 2 {
-		t.Fatalf("expected user_version=2, got %d", userVersion)
+	if userVersion != 3 {
+		t.Fatalf("expected user_version=3, got %d", userVersion)
 	}
 
 	asset, err := w.Queries().GetAssetByUUID(ctx, "01950000-0000-7000-8000-000000000099")
 	if err != nil || asset.Filename != "a.jpg" {
 		t.Fatalf("expected preserved v1 asset row, got %+v err=%v", asset, err)
+	}
+	if asset.ThumbhashFailedRev != 0 {
+		t.Fatalf("expected thumbhash_failed_rev=0 after migration 003, got %d", asset.ThumbhashFailedRev)
 	}
 
 	rows, err := w.DB().QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'assets'`)
@@ -335,5 +338,70 @@ func TestMigration001To002PreservesData(t *testing.T) {
 		if !indexes[wantIdx] {
 			t.Fatalf("expected index %s to exist after migration 002", wantIdx)
 		}
+	}
+}
+
+func TestMigration002To003PreservesData(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "upgrade_v2.db")
+
+	initSQL, err := os.ReadFile(filepath.Join("migrations", "001_init.sql"))
+	if err != nil {
+		t.Fatalf("read 001_init.sql: %v", err)
+	}
+	m2SQL, err := os.ReadFile(filepath.Join("migrations", "002_assets_query_indexes.sql"))
+	if err != nil {
+		t.Fatalf("read 002_assets_query_indexes.sql: %v", err)
+	}
+
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open raw sqlite: %v", err)
+	}
+	if _, err := rawDB.ExecContext(ctx, string(initSQL)+"\n"+string(m2SQL)); err != nil {
+		_ = rawDB.Close()
+		t.Fatalf("exec 001+002: %v", err)
+	}
+	if _, err := rawDB.ExecContext(ctx, `
+		INSERT INTO roots (id, abs_path, label, status, created_at) VALUES (1, '/tmp/v2', 'v2', 'online', 100);
+		INSERT INTO assets (uuid, rev, root_id, rel_path, filename, status, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, captured_at, created_at, updated_at)
+		VALUES ('01950000-0000-7000-8000-000000000088', 2, 1, 'b.jpg', 'b.jpg', 'online', 'jpeg', 'image/jpeg', 123, 100, 'efgh', 100, 100, 1, '', 100, 100, 100);
+		PRAGMA user_version = 2;
+	`); err != nil {
+		_ = rawDB.Close()
+		t.Fatalf("seed v2 data: %v", err)
+	}
+	if err := rawDB.Close(); err != nil {
+		t.Fatalf("close raw sqlite: %v", err)
+	}
+
+	w, err := store.OpenWriter(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("OpenWriter upgrade 002->003: %v", err)
+	}
+	defer func() { _ = w.Close() }()
+
+	var userVersion int
+	if err := w.DB().QueryRowContext(ctx, "PRAGMA user_version").Scan(&userVersion); err != nil {
+		t.Fatalf("read user_version: %v", err)
+	}
+	if userVersion != 3 {
+		t.Fatalf("expected user_version=3, got %d", userVersion)
+	}
+
+	asset, err := w.Queries().GetAssetByUUID(ctx, "01950000-0000-7000-8000-000000000088")
+	if err != nil || asset.Filename != "b.jpg" {
+		t.Fatalf("expected preserved v2 asset row, got %+v err=%v", asset, err)
+	}
+	if asset.ThumbhashFailedRev != 0 {
+		t.Fatalf("expected thumbhash_failed_rev=0, got %d", asset.ThumbhashFailedRev)
+	}
+
+	prog, err := w.Queries().CountThumbhashProgress(ctx)
+	if err != nil {
+		t.Fatalf("CountThumbhashProgress: %v", err)
+	}
+	if prog.Total != 1 || prog.Remaining != 1 {
+		t.Fatalf("expected total=1 remaining=1, got %+v", prog)
 	}
 }

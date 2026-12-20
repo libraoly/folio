@@ -51,8 +51,29 @@ func (q *Queries) CountRootAssetsByStatus(ctx context.Context, arg CountRootAsse
 	return count, err
 }
 
+const countThumbhashProgress = `-- name: CountThumbhashProgress :one
+SELECT
+    COUNT(*) AS total,
+    CAST(COALESCE(SUM(CASE WHEN a.thumbhash = '' AND a.thumbhash_failed_rev <> a.rev THEN 1 ELSE 0 END), 0) AS INTEGER) AS remaining
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.status = 'online' AND r.status = 'online'
+`
+
+type CountThumbhashProgressRow struct {
+	Total     int64 `json:"total"`
+	Remaining int64 `json:"remaining"`
+}
+
+func (q *Queries) CountThumbhashProgress(ctx context.Context) (CountThumbhashProgressRow, error) {
+	row := q.db.QueryRowContext(ctx, countThumbhashProgress)
+	var i CountThumbhashProgressRow
+	err := row.Scan(&i.Total, &i.Remaining)
+	return i, err
+}
+
 const findMissingAssetsByHash = `-- name: FindMissingAssetsByHash :many
-SELECT id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at FROM assets
+SELECT id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at, thumbhash_failed_rev FROM assets
 WHERE xxhash = ? AND status = 'missing'
 ORDER BY missing_since DESC, id ASC
 `
@@ -93,6 +114,7 @@ func (q *Queries) FindMissingAssetsByHash(ctx context.Context, xxhash string) ([
 			&i.CapturedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ThumbhashFailedRev,
 		); err != nil {
 			return nil, err
 		}
@@ -108,7 +130,7 @@ func (q *Queries) FindMissingAssetsByHash(ctx context.Context, xxhash string) ([
 }
 
 const getAssetByID = `-- name: GetAssetByID :one
-SELECT id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at FROM assets
+SELECT id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at, thumbhash_failed_rev FROM assets
 WHERE id = ?
 `
 
@@ -142,12 +164,13 @@ func (q *Queries) GetAssetByID(ctx context.Context, id int64) (Asset, error) {
 		&i.CapturedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ThumbhashFailedRev,
 	)
 	return i, err
 }
 
 const getAssetByRootRelPath = `-- name: GetAssetByRootRelPath :one
-SELECT id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at FROM assets
+SELECT id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at, thumbhash_failed_rev FROM assets
 WHERE root_id = ? AND rel_path = ?
 `
 
@@ -186,12 +209,13 @@ func (q *Queries) GetAssetByRootRelPath(ctx context.Context, arg GetAssetByRootR
 		&i.CapturedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ThumbhashFailedRev,
 	)
 	return i, err
 }
 
 const getAssetByUUID = `-- name: GetAssetByUUID :one
-SELECT id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at FROM assets
+SELECT id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at, thumbhash_failed_rev FROM assets
 WHERE uuid = ?
 `
 
@@ -225,6 +249,7 @@ func (q *Queries) GetAssetByUUID(ctx context.Context, uuid string) (Asset, error
 		&i.CapturedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ThumbhashFailedRev,
 	)
 	return i, err
 }
@@ -297,7 +322,7 @@ INSERT INTO assets (
 ) VALUES (
     ?, 1, ?, ?, ?, 'online', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 )
-RETURNING id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at
+RETURNING id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at, thumbhash_failed_rev
 `
 
 type InsertAssetParams struct {
@@ -366,6 +391,7 @@ func (q *Queries) InsertAsset(ctx context.Context, arg InsertAssetParams) (Asset
 		&i.CapturedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ThumbhashFailedRev,
 	)
 	return i, err
 }
@@ -399,7 +425,7 @@ func (q *Queries) ListAssetUUIDsByRoot(ctx context.Context, rootID int64) ([]str
 }
 
 const listAssets = `-- name: ListAssets :many
-SELECT id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at FROM assets
+SELECT id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at, thumbhash_failed_rev FROM assets
 ORDER BY captured_at DESC, id DESC
 `
 
@@ -439,6 +465,7 @@ func (q *Queries) ListAssets(ctx context.Context) ([]Asset, error) {
 			&i.CapturedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ThumbhashFailedRev,
 		); err != nil {
 			return nil, err
 		}
@@ -454,7 +481,7 @@ func (q *Queries) ListAssets(ctx context.Context) ([]Asset, error) {
 }
 
 const listAssetsByRoot = `-- name: ListAssetsByRoot :many
-SELECT id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at FROM assets
+SELECT id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at, thumbhash_failed_rev FROM assets
 WHERE root_id = ?
 ORDER BY captured_at DESC, id DESC
 `
@@ -495,6 +522,7 @@ func (q *Queries) ListAssetsByRoot(ctx context.Context, rootID int64) ([]Asset, 
 			&i.CapturedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ThumbhashFailedRev,
 		); err != nil {
 			return nil, err
 		}
@@ -704,7 +732,7 @@ SELECT
     r.abs_path AS root_abs_path
 FROM assets a
 JOIN roots r ON r.id = a.root_id
-WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = ''
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.thumbhash_failed_rev <> a.rev
 ORDER BY a.captured_at DESC, a.id DESC
 `
 
@@ -758,7 +786,7 @@ SELECT
     r.abs_path AS root_abs_path
 FROM assets a
 JOIN roots r ON r.id = a.root_id
-WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.captured_at IS NOT NULL
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.thumbhash_failed_rev <> a.rev AND a.captured_at IS NOT NULL
     AND (a.captured_at < ? OR (a.captured_at = ? AND a.id < ?))
 ORDER BY a.captured_at DESC, a.id DESC
 LIMIT ?
@@ -830,7 +858,7 @@ SELECT
     r.abs_path AS root_abs_path
 FROM assets a
 JOIN roots r ON r.id = a.root_id
-WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.captured_at IS NULL AND a.id < ?
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.thumbhash_failed_rev <> a.rev AND a.captured_at IS NULL AND a.id < ?
 ORDER BY a.captured_at DESC, a.id DESC
 LIMIT ?
 `
@@ -893,7 +921,7 @@ SELECT
     r.abs_path AS root_abs_path
 FROM assets a
 JOIN roots r ON r.id = a.root_id
-WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.captured_at IS NOT NULL
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.thumbhash_failed_rev <> a.rev AND a.captured_at IS NOT NULL
 ORDER BY a.captured_at DESC, a.id DESC
 LIMIT ?
 `
@@ -955,7 +983,7 @@ SELECT
     r.abs_path AS root_abs_path
 FROM assets a
 JOIN roots r ON r.id = a.root_id
-WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.captured_at IS NULL
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.thumbhash_failed_rev <> a.rev AND a.captured_at IS NULL
 ORDER BY a.captured_at DESC, a.id DESC
 LIMIT ?
 `
@@ -1471,6 +1499,33 @@ func (q *Queries) MarkAssetMissing(ctx context.Context, arg MarkAssetMissingPara
 	return err
 }
 
+const markAssetThumbhashFailed = `-- name: MarkAssetThumbhashFailed :execrows
+UPDATE assets
+SET thumbhash_failed_rev = ?,
+    updated_at = ?
+WHERE id = ? AND rev = ? AND thumbhash = ''
+`
+
+type MarkAssetThumbhashFailedParams struct {
+	ThumbhashFailedRev int64 `json:"thumbhash_failed_rev"`
+	UpdatedAt          int64 `json:"updated_at"`
+	ID                 int64 `json:"id"`
+	Rev                int64 `json:"rev"`
+}
+
+func (q *Queries) MarkAssetThumbhashFailed(ctx context.Context, arg MarkAssetThumbhashFailedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markAssetThumbhashFailed,
+		arg.ThumbhashFailedRev,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.Rev,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const rebindMissingAsset = `-- name: RebindMissingAsset :exec
 UPDATE assets
 SET rev = rev + 1,
@@ -1542,7 +1597,7 @@ SET root_id = ?,
     missing_since = NULL,
     updated_at = ?
 WHERE id = ?
-RETURNING id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at
+RETURNING id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at, thumbhash_failed_rev
 `
 
 type RelinkAssetParams struct {
@@ -1591,6 +1646,7 @@ func (q *Queries) RelinkAsset(ctx context.Context, arg RelinkAssetParams) (Asset
 		&i.CapturedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ThumbhashFailedRev,
 	)
 	return i, err
 }
@@ -1602,7 +1658,7 @@ SET status = 'online',
     mtime_ns = ?,
     updated_at = ?
 WHERE id = ?
-RETURNING id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at
+RETURNING id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at, thumbhash_failed_rev
 `
 
 type TouchAssetOnlineParams struct {
@@ -1641,6 +1697,7 @@ func (q *Queries) TouchAssetOnline(ctx context.Context, arg TouchAssetOnlinePara
 		&i.CapturedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ThumbhashFailedRev,
 	)
 	return i, err
 }
@@ -1662,7 +1719,7 @@ SET rev = rev + 1,
     captured_at = ?,
     updated_at = ?
 WHERE id = ?
-RETURNING id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at
+RETURNING id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at, thumbhash_failed_rev
 `
 
 type UpdateAssetContentParams struct {
@@ -1723,6 +1780,7 @@ func (q *Queries) UpdateAssetContent(ctx context.Context, arg UpdateAssetContent
 		&i.CapturedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ThumbhashFailedRev,
 	)
 	return i, err
 }

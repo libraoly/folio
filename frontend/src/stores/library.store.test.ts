@@ -106,9 +106,16 @@ describe('createLibraryStore', () => {
     handlers?.onPrewarmChanged({
       libraryUuid: 'lib-1',
       active: true,
+      manual: true,
       completed: 1,
       total: 2,
       rootIds: [1],
+    })
+    handlers?.onThumbhashProgress({
+      libraryUuid: 'lib-1',
+      active: true,
+      completed: 3,
+      total: 10,
     })
 
     resolveList([makeAsset(1, 1)])
@@ -117,8 +124,70 @@ describe('createLibraryStore', () => {
 
     expect(store.wailsConnected()).toBe(true)
     expect(store.assets().find((a) => a.id === 1)?.thumbhash).toBe('hash-1')
-    expect(store.prewarm()).toEqual({ active: true, completed: 1, total: 2 })
+    expect(store.prewarm()).toEqual({ active: true, manual: true, completed: 1, total: 2 })
+    expect(store.thumbhashProgress()).toEqual({ active: true, completed: 3, total: 10 })
     expect(store.activeRoots()[0].prewarming).toBe(true)
+
+    handlers?.onPrewarmChanged({
+      libraryUuid: 'lib-1',
+      active: true,
+      manual: false,
+      completed: 1,
+      total: 2,
+      rootIds: [1],
+    })
+    flush()
+    expect(store.prewarm()).toEqual({ active: true, manual: false, completed: 1, total: 2 })
+
+    store.cancelPrewarm()
+    flush()
+    expect(store.prewarmCancelSeq()).toBe(1)
+  })
+
+  it('hydrates thumbhashProgress from AppState and filters events by active library UUID', async () => {
+    let handlers: FolioEventHandlers | undefined
+
+    const { store, cleanup } = createRoot((dispose) => {
+      const s = createLibraryStore({
+        api: {
+          isWailsRuntime: () => true,
+          getAppState: async () =>
+            makeAppState({
+              thumbhash: { active: true, completed: 4, total: 12 },
+            }),
+          listAssets: async () => [makeAsset(1, 1)],
+          subscribeFolioEvents: (h) => {
+            handlers = h
+            return () => {}
+          },
+        },
+      })
+      return { store: s, cleanup: dispose }
+    })
+    disposers.push(cleanup)
+
+    const stop = store.start()
+    disposers.push(stop)
+
+    await vi.waitFor(() => expect(store.thumbhashProgress()).toEqual({ active: true, completed: 4, total: 12 }))
+
+    handlers?.onThumbhashProgress({
+      libraryUuid: 'lib-other',
+      active: false,
+      completed: 99,
+      total: 99,
+    })
+    flush()
+    expect(store.thumbhashProgress()).toEqual({ active: true, completed: 4, total: 12 })
+
+    handlers?.onThumbhashProgress({
+      libraryUuid: 'lib-1',
+      active: false,
+      completed: 12,
+      total: 12,
+    })
+    flush()
+    expect(store.thumbhashProgress()).toEqual({ active: false, completed: 12, total: 12 })
   })
 
   it('resets view state on library switch and captures RPC errors', async () => {
@@ -311,6 +380,7 @@ describe('createLibraryStore', () => {
     flush()
 
     expect(ok).toBe(true)
+    expect(store.lastScanOutcome()).toEqual({ seq: 1, libraryUuid: 'lib-1', ok: false })
     expect(onViewReset).toHaveBeenCalledTimes(1)
     expect(store.activeRoots()).toHaveLength(0)
     await vi.waitFor(() => expect(getAppStateCalls).toBe(1))

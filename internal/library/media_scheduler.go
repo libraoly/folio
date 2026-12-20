@@ -21,17 +21,19 @@ const (
 	// DefaultAutoPrewarmBudget caps automatic post-scan prewarming per root.
 	DefaultAutoPrewarmBudget = 200
 
-	prewarmCapStopRatio                   = 0.90
-	defaultCapWriteThreshold              = int64(32 << 20) // 32 MiB between background LRU passes
-	prewarmEmitInterval                   = 120 * time.Millisecond
-	highBurstWindow                       = 30 * time.Millisecond
-	thumbhashFlushBatchSize               = 16
-	thumbhashFlushMaxDelay                = 400 * time.Millisecond
-	schedulerPageSize                     = 256
-	schedulerRefillWatermark              = 64
-	orphanCleanupChunkSize                = 1000
-	variantGrid              ThumbVariant = "grid"
-	variantThumbhash         ThumbVariant = "thumbhash"
+	prewarmCapStopRatio                        = 0.90
+	defaultCapWriteThreshold                   = int64(32 << 20) // 32 MiB between background LRU passes
+	prewarmEmitInterval                        = 120 * time.Millisecond
+	highBurstWindow                            = 30 * time.Millisecond
+	thumbhashFlushBatchSize                    = 16
+	thumbhashFlushMaxDelay                     = 400 * time.Millisecond
+	thumbhashFlushTimeout                      = 5 * time.Second
+	thumbhashProgressQueryTimeout              = 2 * time.Second
+	schedulerPageSize                          = 256
+	schedulerRefillWatermark                   = 64
+	orphanCleanupChunkSize                     = 1000
+	variantGrid                   ThumbVariant = "grid"
+	variantThumbhash              ThumbVariant = "thumbhash"
 )
 
 // ErrRootUnavailable indicates that the requested root was removed, relocated,
@@ -68,9 +70,18 @@ type ThumbRequest struct {
 type ThumbPrewarmState struct {
 	LibraryUUID string
 	Active      bool
+	Manual      bool
 	Completed   int
 	Total       int
 	RootIDs     []int64
+}
+
+// ThumbhashState reports library-wide background ThumbHash backfill progress.
+type ThumbhashState struct {
+	LibraryUUID string
+	Active      bool
+	Completed   int
+	Total       int
 }
 
 type thumbPriority int
@@ -215,6 +226,8 @@ type pendingThumbhash struct {
 	gen         uint64
 	thumbhash   string
 	onlyIfEmpty bool
+	failed      bool
+	rev         int64
 }
 
 type mediaScheduler struct {
@@ -257,9 +270,16 @@ type mediaScheduler struct {
 	prewarmTotal         int
 	prewarmCompleted     int
 	prewarmRootPending   map[int64]int
+	prewarmManualRoots   map[int64]struct{}
 	prewarmCursors       map[int64]*rootPageCursor
 	backfillCursors      map[int64]*rootPageCursor
 	lastPrewarmEmit      time.Time
+	thumbhashCompleted   int
+	thumbhashTotal       int
+	thumbhashCountsKnown bool
+	thumbhashRefreshSeq  uint64
+	lastThumbhashEmit    time.Time
+	lastThumbhashActive  bool
 	cacheSizeKnown       bool
 	cachedBytesApprox    int64
 	bytesWrittenSinceCap int64
@@ -310,6 +330,7 @@ func newMediaScheduler(
 		calls:              make(map[thumbKey]*thumbCall),
 		roots:              make(map[int64]*rootMediaState),
 		prewarmRootPending: make(map[int64]int),
+		prewarmManualRoots: make(map[int64]struct{}),
 		prewarmCursors:     make(map[int64]*rootPageCursor),
 		backfillCursors:    make(map[int64]*rootPageCursor),
 		lastHashFlush:      time.Now(),
@@ -348,6 +369,114 @@ func (m *mediaScheduler) state() ThumbPrewarmState {
 	return m.stateLocked()
 }
 
+func (m *mediaScheduler) thumbhashActiveLocked() bool {
+	return len(m.backfillCursors) > 0 || m.idleQueue.len() > 0 || m.idleInFlight > 0
+}
+
+func (m *mediaScheduler) thumbhashStateLocked() ThumbhashState {
+	return ThumbhashState{
+		LibraryUUID: m.sess.Meta.UUID,
+		Active:      m.thumbhashActiveLocked(),
+		Completed:   m.thumbhashCompleted,
+		Total:       m.thumbhashTotal,
+	}
+}
+
+func (m *mediaScheduler) emitThumbhashChanged(st ThumbhashState) {
+	if m.getHooks == nil {
+		return
+	}
+	fn := m.getHooks().OnThumbhashChanged
+	if fn == nil {
+		return
+	}
+	fn(st)
+}
+
+func (m *mediaScheduler) thumbhashState() ThumbhashState {
+	m.mu.Lock()
+	known := m.thumbhashCountsKnown
+	stopping := m.stopping
+	purging := m.purging
+	st := m.thumbhashStateLocked()
+	m.mu.Unlock()
+	if known || stopping || purging || m.sess.IsClosed() {
+		return st
+	}
+	m.refreshThumbhashProgress(false, false)
+	m.mu.Lock()
+	st = m.thumbhashStateLocked()
+	m.mu.Unlock()
+	return st
+}
+
+func (m *mediaScheduler) refreshThumbhashProgress(force bool, emit bool) {
+	m.mu.Lock()
+	if m.stopping || m.purging || m.sess.IsClosed() {
+		m.mu.Unlock()
+		return
+	}
+	if emit && !force && !m.lastThumbhashEmit.IsZero() && time.Since(m.lastThumbhashEmit) < prewarmEmitInterval {
+		m.mu.Unlock()
+		return
+	}
+	m.thumbhashRefreshSeq++
+	seq := m.thumbhashRefreshSeq
+	m.mu.Unlock()
+
+	q := m.sess.readQueries()
+	if q == nil {
+		return
+	}
+	qCtx, cancel := context.WithTimeout(context.Background(), thumbhashProgressQueryTimeout)
+	defer cancel()
+	row, err := q.CountThumbhashProgress(qCtx)
+	if err != nil {
+		return
+	}
+
+	total := int(row.Total)
+	completed := max(0, total-int(row.Remaining))
+
+	m.mu.Lock()
+	if m.stopping || m.purging || m.thumbhashRefreshSeq != seq {
+		m.mu.Unlock()
+		return
+	}
+	m.thumbhashTotal = total
+	m.thumbhashCompleted = completed
+	m.thumbhashCountsKnown = true
+	st := m.thumbhashStateLocked()
+	if !emit {
+		m.mu.Unlock()
+		return
+	}
+	if !force && !m.lastThumbhashEmit.IsZero() && time.Since(m.lastThumbhashEmit) < prewarmEmitInterval && st.Active == m.lastThumbhashActive {
+		m.mu.Unlock()
+		return
+	}
+	m.lastThumbhashEmit = time.Now()
+	m.lastThumbhashActive = st.Active
+	m.mu.Unlock()
+
+	m.emitThumbhashChanged(st)
+}
+
+func (m *mediaScheduler) runAsyncThumbhashRefresh() {
+	defer func() {
+		m.mu.Lock()
+		if m.cleanupInFlight > 0 {
+			m.cleanupInFlight--
+		}
+		shouldRelease := m.releaseActivityTokenIfIdleLocked()
+		m.mu.Unlock()
+		if shouldRelease {
+			m.sess.ReleaseJob()
+		}
+	}()
+	m.refreshThumbhashProgress(true, true)
+}
+
 func (m *mediaScheduler) stateLocked() ThumbPrewarmState {
 	if len(m.prewarmRootPending) == 0 && len(m.prewarmCursors) == 0 {
 		return ThumbPrewarmState{LibraryUUID: m.sess.Meta.UUID}
@@ -374,6 +503,7 @@ func (m *mediaScheduler) stateLocked() ThumbPrewarmState {
 	return ThumbPrewarmState{
 		LibraryUUID: m.sess.Meta.UUID,
 		Active:      true,
+		Manual:      len(m.prewarmManualRoots) > 0,
 		Completed:   m.prewarmCompleted,
 		Total:       m.prewarmTotal,
 		RootIDs:     rootIDs,
@@ -638,21 +768,21 @@ func (m *mediaScheduler) enqueueAutoPrewarm(ctx context.Context, rootID int64) e
 	if m.autoPrewarmBudget == 0 {
 		return nil
 	}
-	return m.enqueuePrewarmWithOptions(ctx, rootID, m.autoPrewarmBudget, false)
+	return m.enqueuePrewarmWithOptions(ctx, rootID, m.autoPrewarmBudget, false, false)
 }
 
 func (m *mediaScheduler) enqueueResumeAutoPrewarm(ctx context.Context, rootID int64) error {
 	if m.autoPrewarmBudget == 0 {
 		return nil
 	}
-	return m.enqueuePrewarmWithOptions(ctx, rootID, m.autoPrewarmBudget, true)
+	return m.enqueuePrewarmWithOptions(ctx, rootID, m.autoPrewarmBudget, true, false)
 }
 
 func (m *mediaScheduler) enqueuePrewarm(ctx context.Context, rootID int64, limit int) error {
-	return m.enqueuePrewarmWithOptions(ctx, rootID, limit, false)
+	return m.enqueuePrewarmWithOptions(ctx, rootID, limit, false, true)
 }
 
-func (m *mediaScheduler) enqueuePrewarmWithOptions(ctx context.Context, rootID int64, limit int, onlyMissingThumbhash bool) error {
+func (m *mediaScheduler) enqueuePrewarmWithOptions(ctx context.Context, rootID int64, limit int, onlyMissingThumbhash bool, manual bool) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -748,6 +878,9 @@ func (m *mediaScheduler) enqueuePrewarmWithOptions(ctx context.Context, rootID i
 	}
 	added := m.enqueuePrewarmBatchLocked(rootID, startGen, requests)
 	if added > 0 {
+		if manual {
+			m.prewarmManualRoots[rootID] = struct{}{}
+		}
 		m.ensureWorkersLocked()
 	}
 	m.mu.Unlock()
@@ -973,6 +1106,9 @@ func (m *mediaScheduler) enqueueThumbhashBackfill(ctx context.Context, rootID in
 		m.ensureWorkersLocked()
 	}
 	m.mu.Unlock()
+	if added > 0 {
+		m.refreshThumbhashProgress(true, true)
+	}
 	return nil
 }
 
@@ -1179,6 +1315,7 @@ func (m *mediaScheduler) refillPrewarmPage(rootID int64, cur *rootPageCursor) {
 		if len(m.prewarmRootPending) == 0 && len(m.prewarmCursors) == 0 {
 			m.prewarmTotal = 0
 			m.prewarmCompleted = 0
+			clear(m.prewarmManualRoots)
 		}
 		prewarmDone = len(m.prewarmRootPending) == 0 && len(m.prewarmCursors) == 0
 		shouldRelease := m.releaseActivityTokenIfIdleLocked()
@@ -1211,12 +1348,18 @@ func (m *mediaScheduler) refillPrewarmPage(rootID int64, cur *rootPageCursor) {
 	if m.prewarmCursors[rootID] != cur || m.stopping || m.purging || !m.isCurrentGenLocked(rootID, cur.gen) || m.isOverPrewarmCapLocked() {
 		if m.prewarmCursors[rootID] == cur {
 			delete(m.prewarmCursors, rootID)
+			if m.prewarmRootPending[rootID] == 0 {
+				delete(m.prewarmManualRoots, rootID)
+			}
 			notifyPrewarm = true
 		}
 		return
 	}
 	if err != nil || !cur.hasMore {
 		delete(m.prewarmCursors, rootID)
+		if m.prewarmRootPending[rootID] == 0 {
+			delete(m.prewarmManualRoots, rootID)
+		}
 		notifyPrewarm = true
 	}
 	if len(reqs) > 0 {
@@ -1229,6 +1372,7 @@ func (m *mediaScheduler) refillPrewarmPage(rootID int64, cur *rootPageCursor) {
 }
 
 func (m *mediaScheduler) refillBackfillPage(rootID int64, cur *rootPageCursor) {
+	var emitThumbhashInactive bool
 	defer func() {
 		m.mu.Lock()
 		cur.refilling = false
@@ -1237,6 +1381,9 @@ func (m *mediaScheduler) refillBackfillPage(rootID int64, cur *rootPageCursor) {
 		}
 		shouldRelease := m.releaseActivityTokenIfIdleLocked()
 		m.mu.Unlock()
+		if emitThumbhashInactive {
+			m.refreshThumbhashProgress(true, true)
+		}
 		if shouldRelease {
 			m.sess.ReleaseJob()
 		}
@@ -1262,6 +1409,7 @@ func (m *mediaScheduler) refillBackfillPage(rootID int64, cur *rootPageCursor) {
 		if m.backfillCursors[rootID] == cur {
 			delete(m.backfillCursors, rootID)
 		}
+		emitThumbhashInactive = !m.stopping && !m.purging && m.lastThumbhashActive && !m.thumbhashActiveLocked() && len(m.pendingHashes) == 0 && m.flushInFlight == 0
 		return
 	}
 	if err != nil || !cur.hasMore {
@@ -1272,6 +1420,7 @@ func (m *mediaScheduler) refillBackfillPage(rootID int64, cur *rootPageCursor) {
 			m.ensureWorkersLocked()
 		}
 	}
+	emitThumbhashInactive = !m.stopping && !m.purging && m.lastThumbhashActive && !m.thumbhashActiveLocked() && len(m.pendingHashes) == 0 && m.flushInFlight == 0
 }
 
 func (m *mediaScheduler) isOverPrewarmCapLocked() bool {
@@ -1315,8 +1464,9 @@ func (m *mediaScheduler) cancelPrewarm() {
 			call.cancel()
 		}
 	}
-	if len(m.prewarmRootPending) > 0 || m.prewarmTotal > 0 || m.prewarmCompleted > 0 {
+	if len(m.prewarmRootPending) > 0 || len(m.prewarmManualRoots) > 0 || m.prewarmTotal > 0 || m.prewarmCompleted > 0 {
 		clear(m.prewarmRootPending)
+		clear(m.prewarmManualRoots)
 		m.prewarmTotal = 0
 		m.prewarmCompleted = 0
 		changed = true
@@ -1336,6 +1486,8 @@ func (m *mediaScheduler) invalidateRoot(rootID int64) <-chan struct{} {
 	m.rootMutationSeq++
 	m.rootInvalidatedAt[rootID] = m.rootMutationSeq
 	delete(m.prewarmCursors, rootID)
+	delete(m.prewarmManualRoots, rootID)
+	hadBackfillCursor := m.backfillCursors[rootID] != nil
 	delete(m.backfillCursors, rootID)
 	rs := m.roots[rootID]
 	if rs == nil {
@@ -1343,7 +1495,16 @@ func (m *mediaScheduler) invalidateRoot(rootID int64) <-chan struct{} {
 			generation: 2,
 			slots:      make(map[uint64]*genSlot),
 		}
+		shouldRefreshThumbhash := !m.stopping && !m.purging && (hadBackfillCursor || m.lastThumbhashActive || m.thumbhashCountsKnown)
+		var refreshStarted bool
+		if shouldRefreshThumbhash && m.acquireActivityTokenLocked() {
+			m.cleanupInFlight++
+			refreshStarted = true
+		}
 		m.mu.Unlock()
+		if refreshStarted {
+			go m.runAsyncThumbhashRefresh()
+		}
 		return nil
 	}
 
@@ -1392,10 +1553,19 @@ func (m *mediaScheduler) invalidateRoot(rootID int64) <-chan struct{} {
 			delete(rs.slots, slotGen)
 		}
 	}
+	shouldRefreshThumbhash := !m.stopping && !m.purging && (hadBackfillCursor || m.lastThumbhashActive || m.thumbhashCountsKnown)
+	var refreshStarted bool
+	if shouldRefreshThumbhash && m.acquireActivityTokenLocked() {
+		m.cleanupInFlight++
+		refreshStarted = true
+	}
 	m.mu.Unlock()
 
 	if changedPrewarm {
 		m.emitPrewarmChanged(true)
+	}
+	if refreshStarted {
+		go m.runAsyncThumbhashRefresh()
 	}
 
 	return mergeWaitChannels(waitChs)
@@ -1531,6 +1701,7 @@ func (m *mediaScheduler) purge(ctx context.Context) error {
 	m.dropAllCallQueueLocked(&m.lowQueue, ErrRootUnavailable)
 	m.dropAllCallQueueLocked(&m.idleQueue, ErrRootUnavailable)
 	clear(m.prewarmRootPending)
+	clear(m.prewarmManualRoots)
 	clear(m.prewarmCursors)
 	clear(m.backfillCursors)
 	m.prewarmTotal = 0
@@ -1581,7 +1752,12 @@ func (m *mediaScheduler) purge(ctx context.Context) error {
 	} else {
 		m.cacheSizeKnown = false
 	}
+	shouldRefreshThumbhash := !m.stopping && m.lastThumbhashActive
 	m.mu.Unlock()
+
+	if shouldRefreshThumbhash {
+		m.refreshThumbhashProgress(true, true)
+	}
 
 	return err
 }
@@ -1725,12 +1901,16 @@ func (m *mediaScheduler) finishPrewarmCallLocked(call *thumbCall) {
 	rootID := call.rootID()
 	if rem := m.prewarmRootPending[rootID]; rem <= 1 {
 		delete(m.prewarmRootPending, rootID)
+		if m.prewarmCursors[rootID] == nil {
+			delete(m.prewarmManualRoots, rootID)
+		}
 	} else {
 		m.prewarmRootPending[rootID] = rem - 1
 	}
 	if len(m.prewarmRootPending) == 0 && len(m.prewarmCursors) == 0 {
 		m.prewarmTotal = 0
 		m.prewarmCompleted = 0
+		clear(m.prewarmManualRoots)
 	}
 }
 
@@ -1823,8 +2003,16 @@ func (m *mediaScheduler) workerLoop() {
 
 		workCancel()
 
+		permanentFailure := call.req.Variant == variantThumbhash &&
+			err != nil &&
+			!errors.Is(err, context.Canceled) &&
+			!errors.Is(err, context.DeadlineExceeded) &&
+			!errors.Is(err, ErrRootUnavailable) &&
+			sourceExists(call.req.SourcePath)
+
 		var notifyPrewarm bool
 		var prewarmDone bool
+		var emitThumbhashInactive bool
 		var flushBatch []pendingThumbhash
 
 		m.mu.Lock()
@@ -1883,6 +2071,17 @@ func (m *mediaScheduler) workerLoop() {
 			if len(m.pendingHashes) == 1 && !m.stopping && !m.purging {
 				m.startHashFlushTimerLocked()
 			}
+		} else if !stale && permanentFailure {
+			m.pendingHashes = append(m.pendingHashes, pendingThumbhash{
+				assetID: call.req.AssetID,
+				rootID:  rootID,
+				gen:     gen,
+				failed:  true,
+				rev:     call.req.Rev,
+			})
+			if len(m.pendingHashes) == 1 && !m.stopping && !m.purging {
+				m.startHashFlushTimerLocked()
+			}
 		}
 		if len(m.pendingHashes) >= thumbhashFlushBatchSize ||
 			(len(m.pendingHashes) > 0 && time.Since(m.lastHashFlush) >= thumbhashFlushMaxDelay) {
@@ -1896,10 +2095,14 @@ func (m *mediaScheduler) workerLoop() {
 		if !m.stopping && !m.purging && (len(m.highQueue) > 0 || m.lowQueue.len() > 0 || m.idleQueue.len() > 0) {
 			m.ensureWorkersLocked()
 		}
+		emitThumbhashInactive = !m.stopping && !m.purging && execPrio == prioIdle && m.lastThumbhashActive && !m.thumbhashActiveLocked() && len(flushBatch) == 0 && len(m.pendingHashes) == 0 && m.flushInFlight == 0
 		m.mu.Unlock()
 
 		if len(flushBatch) > 0 {
 			m.flushThumbhashBatch(flushBatch)
+		}
+		if emitThumbhashInactive {
+			m.refreshThumbhashProgress(true, true)
 		}
 		if notifyPrewarm || prewarmDropped {
 			m.emitPrewarmChanged(prewarmDone)
@@ -1965,9 +2168,15 @@ func dedupePendingThumbhashes(batch []pendingThumbhash) []pendingThumbhash {
 	out := make([]pendingThumbhash, 0, len(batch))
 	for _, h := range batch {
 		if idx, exists := idxByAsset[h.assetID]; exists {
-			if out[idx].onlyIfEmpty && !h.onlyIfEmpty {
+			cur := out[idx]
+			switch {
+			case cur.failed && !h.failed:
 				out[idx] = h
-			} else if out[idx].onlyIfEmpty == h.onlyIfEmpty {
+			case !cur.failed && h.failed:
+				// Non-failed entry always wins over a failed entry.
+			case cur.failed && h.failed:
+				out[idx] = h
+			case cur.onlyIfEmpty && !h.onlyIfEmpty, cur.onlyIfEmpty == h.onlyIfEmpty:
 				out[idx] = h
 			}
 			continue
@@ -1976,6 +2185,14 @@ func dedupePendingThumbhashes(batch []pendingThumbhash) []pendingThumbhash {
 		out = append(out, h)
 	}
 	return out
+}
+
+func sourceExists(path string) bool {
+	if path == "" {
+		return false
+	}
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 func (m *mediaScheduler) stopFlushTimerLocked() {
@@ -2054,27 +2271,32 @@ func (m *mediaScheduler) flushThumbhashBatch(batch []pendingThumbhash) {
 	}
 
 	now := time.Now().UnixNano()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), thumbhashFlushTimeout)
 	defer cancel()
 
-	stopCh := make(chan struct{})
-	defer close(stopCh)
-	go func() {
-		select {
-		case <-m.shutdownCh:
-			cancel()
-		case <-stopCh:
-		}
-	}()
-
 	var written []ThumbhashUpdate
+	var failedMarked int64
 	err := m.sess.Store.WithWriteTx(ctx, func(txCtx context.Context, q *sqlcgen.Queries) error {
 		written = written[:0]
+		failedMarked = 0
 		for _, h := range batch {
 			m.mu.Lock()
-			valid := !m.stopping && !m.purging && m.isCurrentGenLocked(h.rootID, h.gen)
+			valid := !m.purging && m.isCurrentGenLocked(h.rootID, h.gen)
 			m.mu.Unlock()
 			if !valid {
+				continue
+			}
+			if h.failed {
+				n, execErr := q.MarkAssetThumbhashFailed(txCtx, sqlcgen.MarkAssetThumbhashFailedParams{
+					ThumbhashFailedRev: h.rev,
+					UpdatedAt:          now,
+					ID:                 h.assetID,
+					Rev:                h.rev,
+				})
+				if execErr != nil {
+					return execErr
+				}
+				failedMarked += n
 				continue
 			}
 			if h.onlyIfEmpty {
@@ -2108,8 +2330,17 @@ func (m *mediaScheduler) flushThumbhashBatch(batch []pendingThumbhash) {
 		}
 		return nil
 	})
-	if err == nil && len(written) > 0 {
-		m.emitThumbhashesUpdated(written)
+	if err == nil {
+		m.mu.Lock()
+		stopping := m.stopping
+		becameInactive := m.lastThumbhashActive && !m.thumbhashActiveLocked()
+		m.mu.Unlock()
+		if !stopping && len(written) > 0 {
+			m.emitThumbhashesUpdated(written)
+		}
+		if !stopping && (len(written) > 0 || failedMarked > 0 || becameInactive) {
+			m.refreshThumbhashProgress(becameInactive, true)
+		}
 	}
 }
 
@@ -2176,12 +2407,18 @@ func (m *mediaScheduler) shutdown() {
 	m.dropAllCallQueueLocked(&m.lowQueue, ErrRootUnavailable)
 	m.dropAllCallQueueLocked(&m.idleQueue, ErrRootUnavailable)
 	clear(m.prewarmRootPending)
+	clear(m.prewarmManualRoots)
 	clear(m.prewarmCursors)
 	clear(m.backfillCursors)
 	m.prewarmTotal = 0
 	m.prewarmCompleted = 0
-	m.pendingHashes = nil
-	m.stopFlushTimerLocked()
+	var flushBatch []pendingThumbhash
+	if m.hasJobToken {
+		flushBatch = m.takePendingHashesLocked()
+	} else {
+		m.pendingHashes = nil
+		m.stopFlushTimerLocked()
+	}
 
 	for _, rs := range m.roots {
 		for _, slot := range rs.slots {
@@ -2194,6 +2431,10 @@ func (m *mediaScheduler) shutdown() {
 		m.capCancel()
 	}
 	m.mu.Unlock()
+
+	if len(flushBatch) > 0 {
+		go m.flushThumbhashBatch(flushBatch)
+	}
 }
 
 func (m *mediaScheduler) waitIdle(ctx context.Context) error {

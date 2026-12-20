@@ -8,6 +8,7 @@ const (
 	EventScanBatch          = "folio:scan-batch"
 	EventScanCompleted      = "folio:scan-completed"
 	EventPrewarmChanged     = "folio:prewarm-changed"
+	EventThumbhashProgress  = "folio:thumbhash-progress"
 	EventThumbhashesUpdated = "folio:thumbhashes-updated"
 )
 
@@ -16,5 +17,6 @@ func init() {
 	application.RegisterEvent[ScanBatchDTO](EventScanBatch)
 	application.RegisterEvent[ScanSummaryDTO](EventScanCompleted)
 	application.RegisterEvent[PrewarmStateDTO](EventPrewarmChanged)
+	application.RegisterEvent[ThumbhashStateDTO](EventThumbhashProgress)
 	application.RegisterEvent[ThumbhashBatchDTO](EventThumbhashesUpdated)
 }

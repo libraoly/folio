@@ -13,6 +13,8 @@ import type {
   ScanProgressDTO,
   ScanSummaryDTO,
   ThumbhashBatchDTO,
+  ThumbhashProgressDTO,
+  ThumbhashStateDTO,
   ThumbhashUpdateDTO,
 } from '@bindings/folio/internal/desktop/models'
 import * as RootService from '@bindings/folio/internal/desktop/rootservice'
@@ -30,6 +32,8 @@ export type {
   ScanProgressDTO,
   ScanSummaryDTO,
   ThumbhashBatchDTO,
+  ThumbhashProgressDTO,
+  ThumbhashStateDTO,
   ThumbhashUpdateDTO,
 }
 
@@ -86,6 +90,7 @@ export interface FolioEventHandlers {
   onScanBatch: (batch?: ScanBatchDTO) => void
   onScanCompleted: (summary?: ScanSummaryDTO) => void
   onPrewarmChanged: (state?: PrewarmStateDTO) => void
+  onThumbhashProgress: (state?: ThumbhashStateDTO) => void
   onThumbhashesUpdated: (batch?: ThumbhashBatchDTO) => void
 }
 
@@ -102,6 +107,9 @@ export function subscribeFolioEvents(handlers: FolioEventHandlers): () => void {
   const unsubPrewarm = Events.On(FolioEvents.FolioPrewarmChanged, (ev) => {
     handlers.onPrewarmChanged(ev.data ?? undefined)
   })
+  const unsubThumbhashProgress = Events.On(FolioEvents.FolioThumbhashProgress, (ev) => {
+    handlers.onThumbhashProgress(ev.data ?? undefined)
+  })
   const unsubThumbhashes = Events.On(FolioEvents.FolioThumbhashesUpdated, (ev) => {
     handlers.onThumbhashesUpdated(ev.data ?? undefined)
   })
@@ -111,6 +119,7 @@ export function subscribeFolioEvents(handlers: FolioEventHandlers): () => void {
     unsubBatch()
     unsubScan()
     unsubPrewarm()
+    unsubThumbhashProgress()
     unsubThumbhashes()
   }
 }

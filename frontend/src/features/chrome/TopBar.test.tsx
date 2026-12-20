@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal, flush, type Accessor } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import type { AppearanceMode } from '@/lib/theme'
@@ -9,6 +9,7 @@ import {
   type LibraryStore,
   type PrewarmProgressDTO,
   type ScanProgressDTO,
+  type ThumbhashProgressDTO,
   type WorkspaceStore,
 } from '@/stores'
 import { TopBar } from './TopBar'
@@ -19,6 +20,7 @@ interface TopBarTestOverrides {
   scanning?: Accessor<boolean>
   scanProgress?: ScanProgressDTO
   prewarm?: Accessor<PrewarmProgressDTO>
+  thumbhashProgress?: Accessor<ThumbhashProgressDTO>
   hasRoots?: boolean
   wailsConnected?: boolean
   mode?: AppearanceMode
@@ -56,7 +58,10 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     wailsConnected: () => overrides.wailsConnected ?? true,
     appState: () => EMPTY_APP_STATE,
     scanProgress: () => overrides.scanProgress ?? { active: false, scanned: 0, total: 0 },
-    prewarm: overrides.prewarm ?? (() => ({ active: false, completed: 0, total: 0 })),
+    prewarm: overrides.prewarm ?? (() => ({ active: false, manual: false, completed: 0, total: 0 })),
+    thumbhashProgress: overrides.thumbhashProgress ?? (() => ({ active: false, completed: 0, total: 0 })),
+    prewarmCancelSeq: () => 0,
+    lastScanOutcome: () => ({ seq: 0, libraryUuid: '', ok: true }),
     assets: () => fakeAssets,
     thumbhashById: {},
     selectedRootId: () => 0,
@@ -166,7 +171,7 @@ describe('TopBar minimal browse chrome', () => {
     expect(view.container.querySelector("[data-scan-progress-bar='true']")).toBeNull()
   })
 
-  it('marks header data-scrolled when canvas scrolls and renders bottom scan progress bar while scanning', () => {
+  it('marks header data-scrolled when canvas scrolls and renders scan progress in top-bar Activity pill without bottom scan bar', () => {
     const view = renderTopBar({
       scanning: () => true,
       scanProgress: { active: true, scanned: 10, total: 40 },
@@ -176,10 +181,10 @@ describe('TopBar minimal browse chrome', () => {
 
     const header = view.container.querySelector('header')
     expect(header?.getAttribute('data-scrolled')).toBe('true')
-    const progressBar = view.container.querySelector("[data-scan-progress-bar='true']")
-    expect(progressBar).not.toBeNull()
-    const fill = progressBar?.firstElementChild as HTMLElement | null
-    expect(fill?.style.transform).toBe('scaleX(0.25)')
+    expect(view.container.querySelector("[data-scan-progress-bar='true']")).toBeNull()
+    expect(view.getByLabelText('Activity').getAttribute('data-activity-mode')).toBe('pill')
+    expect(view.getByText('Scanning')).toBeTruthy()
+    expect(view.getByText('10 / 40')).toBeTruthy()
   })
 
   it('renders traffic-light spacer and sidebar toggle only when sidebar is collapsed or compact', () => {
@@ -205,20 +210,27 @@ describe('TopBar minimal browse chrome', () => {
     expect(collapsedFullscreen.getByLabelText('Toggle Darkroom / Paper Light theme').className).toContain('folio-btn')
   })
 
-  it('keeps Rescan button enabled with aria-busy during active scan and shows scan/prewarm pills', () => {
+  it('keeps Rescan button enabled with aria-busy during active scan and shows unified Activity control', () => {
     const onRescanAll = vi.fn()
     const onCancelPrewarm = vi.fn()
     const view = renderTopBar({
       scanning: () => true,
       scanProgress: { active: true, scanned: 12, total: 50 },
-      prewarm: () => ({ active: true, completed: 3, total: 10 }),
+      prewarm: () => ({ active: true, manual: true, completed: 3, total: 10 }),
       onRescanAll,
       onCancelPrewarm,
     })
 
-    expect(view.getByText('Scanning 12/50')).toBeTruthy()
-    expect(view.getByText('Thumbnails 3/10')).toBeTruthy()
-    const cancelPrewarmBtn = view.getByLabelText('Cancel thumbnail generation')
+    expect(view.getByText('Scanning')).toBeTruthy()
+    expect(view.getByText('12 / 50')).toBeTruthy()
+    expect(view.getByText('· +1')).toBeTruthy()
+
+    const activityTrigger = view.getByLabelText('Activity')
+    expect(activityTrigger.className).toContain('folio-btn')
+    fireEvent.click(activityTrigger)
+    flush()
+
+    const cancelPrewarmBtn = screen.getByLabelText('Cancel thumbnail generation')
     expect(cancelPrewarmBtn.className).toContain('folio-btn')
     fireEvent.click(cancelPrewarmBtn)
     expect(onCancelPrewarm).toHaveBeenCalledTimes(1)
@@ -235,9 +247,10 @@ describe('TopBar minimal browse chrome', () => {
     const onRescanDuringPrewarm = vi.fn()
     const prewarmOnly = renderTopBar({
       scanning: () => false,
-      prewarm: () => ({ active: true, completed: 3, total: 10 }),
+      prewarm: () => ({ active: true, manual: false, completed: 3, total: 10 }),
       onRescanAll: onRescanDuringPrewarm,
     })
+    expect(prewarmOnly.getByLabelText('Activity').getAttribute('data-activity-mode')).toBe('ring')
     const rescanPrewarm = prewarmOnly.getByLabelText('Rescan folders')
     expect(rescanPrewarm.getAttribute('data-scanning')).toBe('false')
     fireEvent.click(rescanPrewarm)
@@ -286,26 +299,26 @@ describe('TopBar minimal browse chrome', () => {
       scanProgress: { active: true, scanned: 0, total: 0 },
     })
 
-    // Before 180ms, indeterminate scan pill and progress bar stay hidden.
+    // Before 180ms, indeterminate scan pill stays hidden.
     expect(view.queryByText('Scanning…')).toBeNull()
-    expect(view.container.querySelector("[data-scan-progress-bar='true']")).toBeNull()
+    expect(view.queryByLabelText('Activity')).toBeNull()
 
     vi.advanceTimersByTime(179)
     flush()
     expect(view.queryByText('Scanning…')).toBeNull()
-    expect(view.container.querySelector("[data-scan-progress-bar='true']")).toBeNull()
+    expect(view.queryByLabelText('Activity')).toBeNull()
 
-    // At 180ms, both appear.
+    // At 180ms, Activity pill appears.
     vi.advanceTimersByTime(1)
     flush()
     expect(view.getByText('Scanning…')).toBeTruthy()
-    expect(view.container.querySelector("[data-scan-progress-bar='true']")).not.toBeNull()
+    expect(view.getByLabelText('Activity').getAttribute('data-activity-mode')).toBe('pill')
 
-    // Ending scanning before 180ms prevents the indeterminate chrome from ever flashing.
+    // Ending scanning transitions to settled Done, and shorter scans (<180ms) never flash.
     setScanning(false)
     flush()
     expect(view.queryByText('Scanning…')).toBeNull()
-    expect(view.container.querySelector("[data-scan-progress-bar='true']")).toBeNull()
+    expect(view.getByText('Done')).toBeTruthy()
 
     setScanning(true)
     flush()
@@ -316,7 +329,7 @@ describe('TopBar minimal browse chrome', () => {
     vi.advanceTimersByTime(100)
     flush()
     expect(view.queryByText('Scanning…')).toBeNull()
-    expect(view.container.querySelector("[data-scan-progress-bar='true']")).toBeNull()
+    expect(view.queryByLabelText('Activity')).toBeNull()
   })
 
   it('keeps indeterminate 180ms scan delay timer intact across unrelated parent prewarm updates', () => {
@@ -324,6 +337,7 @@ describe('TopBar minimal browse chrome', () => {
 
     const [prewarm, setPrewarm] = createSignal<PrewarmProgressDTO>({
       active: true,
+      manual: false,
       completed: 0,
       total: 10,
     })
@@ -335,17 +349,17 @@ describe('TopBar minimal browse chrome', () => {
 
     vi.advanceTimersByTime(100)
     flush()
-    setPrewarm({ active: true, completed: 1, total: 10 })
+    setPrewarm({ active: true, manual: false, completed: 1, total: 10 })
     flush()
     vi.advanceTimersByTime(50)
     flush()
-    setPrewarm({ active: true, completed: 2, total: 10 })
+    setPrewarm({ active: true, manual: false, completed: 2, total: 10 })
     flush()
     expect(view.queryByText('Scanning…')).toBeNull()
 
     vi.advanceTimersByTime(30)
     flush()
     expect(view.getByText('Scanning…')).toBeTruthy()
-    expect(view.container.querySelector("[data-scan-progress-bar='true']")).not.toBeNull()
+    expect(view.getByLabelText('Activity').getAttribute('data-activity-mode')).toBe('pill')
   })
 })

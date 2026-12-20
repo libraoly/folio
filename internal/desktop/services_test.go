@@ -327,3 +327,130 @@ func TestPickerServicesReturnNilWhenCanceled(t *testing.T) {
 		t.Fatalf("unexpected state mutation after canceled pickers: %+v", cur)
 	}
 }
+
+func TestAppStateAndDTOPrewarmManualFlag(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	autoDTO := toPrewarmStateDTO(library.ThumbPrewarmState{
+		LibraryUUID: "lib-1",
+		Active:      true,
+		Manual:      false,
+		Completed:   1,
+		Total:       4,
+		RootIDs:     []int64{1},
+	})
+	if autoDTO.Manual {
+		t.Fatalf("expected autoDTO.Manual=false, got %+v", autoDTO)
+	}
+	manualDTO := toPrewarmStateDTO(library.ThumbPrewarmState{
+		LibraryUUID: "lib-1",
+		Active:      true,
+		Manual:      true,
+		Completed:   2,
+		Total:       10,
+		RootIDs:     []int64{1},
+	})
+	if !manualDTO.Manual {
+		t.Fatalf("expected manualDTO.Manual=true, got %+v", manualDTO)
+	}
+
+	gate := make(chan struct{})
+	started := make(chan struct{})
+	var startOnce sync.Once
+	backend := &gatedPrewarmBackend{
+		started:   started,
+		gate:      gate,
+		startOnce: &startOnce,
+	}
+
+	appDir := filepath.Join(t.TempDir(), "folio-app")
+	mgr, err := library.NewManager(ctx, appDir, library.WithMediaBackend(backend), library.WithAutoPrewarmBudget(0))
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() {
+		close(gate)
+		if closeErr := mgr.Close(ctx); closeErr != nil {
+			t.Errorf("Manager.Close: %v", closeErr)
+		}
+	}()
+
+	rt := NewRuntime(mgr, nil)
+	libSvc := NewLibraryService(rt)
+	rootSvc := NewRootService(rt)
+
+	rootDir := filepath.Join(t.TempDir(), "ManualPrewarm")
+	if err := os.MkdirAll(rootDir, 0o750); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	writeTestPNGFile(t, filepath.Join(rootDir, "a.png"), false)
+
+	sess := mgr.ActiveSession()
+	root, err := sess.AddRoot(ctx, rootDir, "ManualPrewarm")
+	if err != nil {
+		t.Fatalf("AddRoot: %v", err)
+	}
+	if _, err := sess.Scan(ctx, library.NewMediaProber(media.NewBackend()), library.ScanOptions{RootIDs: []int64{root.ID}}); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if err := sess.WaitIdle(ctx); err != nil {
+		t.Fatalf("WaitIdle: %v", err)
+	}
+
+	if err := rootSvc.PrewarmRootThumbs(ctx, root.ID); err != nil {
+		t.Fatalf("PrewarmRootThumbs: %v", err)
+	}
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for manual prewarm")
+	}
+
+	st, err := libSvc.GetAppState(ctx)
+	if err != nil {
+		t.Fatalf("GetAppState: %v", err)
+	}
+	if !st.Prewarm.Active || !st.Prewarm.Manual {
+		t.Fatalf("expected AppState.Prewarm.Active=true and Manual=true, got %+v", st.Prewarm)
+	}
+
+	if err := rootSvc.CancelPrewarm(ctx); err != nil {
+		t.Fatalf("CancelPrewarm: %v", err)
+	}
+	stAfterCancel, err := libSvc.GetAppState(ctx)
+	if err != nil {
+		t.Fatalf("GetAppState after cancel: %v", err)
+	}
+	if stAfterCancel.Prewarm.Active || stAfterCancel.Prewarm.Manual {
+		t.Fatalf("expected AppState.Prewarm cleared after cancel, got %+v", stAfterCancel.Prewarm)
+	}
+}
+
+type gatedPrewarmBackend struct {
+	started   chan struct{}
+	gate      chan struct{}
+	startOnce *sync.Once
+}
+
+func (b *gatedPrewarmBackend) SupportedFormats() []media.Format {
+	return []media.Format{media.FormatJPEG, media.FormatPNG}
+}
+
+func (b *gatedPrewarmBackend) ReadMetadata(ctx context.Context, path string) (media.Metadata, error) {
+	return media.NewBackend().ReadMetadata(ctx, path)
+}
+
+func (b *gatedPrewarmBackend) Decode(ctx context.Context, path string, opts media.DecodeOptions) (media.DecodedImage, error) {
+	b.startOnce.Do(func() { close(b.started) })
+	select {
+	case <-b.gate:
+		return media.NewBackend().Decode(ctx, path, opts)
+	case <-ctx.Done():
+		return media.DecodedImage{}, ctx.Err()
+	}
+}
+
+func (b *gatedPrewarmBackend) Encode(img image.Image, opts media.EncodeOptions) ([]byte, error) {
+	return media.NewBackend().Encode(img, opts)
+}

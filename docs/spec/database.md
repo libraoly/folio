@@ -65,6 +65,7 @@ One row per indexed physical file (`1:1`). RAW and same-name JPEG files are sepa
 | `height` | `INTEGER` | `NOT NULL` (effective display height after EXIF orientation) |
 | `orientation` | `INTEGER` | `NOT NULL DEFAULT 1` (`1..8` source EXIF orientation) |
 | `thumbhash` | `TEXT` | `NOT NULL DEFAULT ''` (standard base64 ThumbHash) |
+| `thumbhash_failed_rev` | `INTEGER` | `NOT NULL DEFAULT 0` (added in `003`; set to `rev` after a permanent idle ThumbHash decode failure so backfill skips the asset until `rev` increments on content change) |
 | `title` | `TEXT` | `NOT NULL DEFAULT ''` |
 | `caption` | `TEXT` | `NOT NULL DEFAULT ''` |
 | `alt` | `TEXT` | `NOT NULL DEFAULT ''` |
@@ -188,7 +189,7 @@ CREATE VIRTUAL TABLE fts_assets USING fts5(
 
 ## 4. Migration Rules
 
-- Tracked via `PRAGMA user_version` (`1` after `001_init.sql`, `2` after `002_assets_query_indexes.sql`).
+- Tracked via `PRAGMA user_version` (`1` after `001_init.sql`, `2` after `002_assets_query_indexes.sql`, `3` after `003_thumbhash_failed_rev.sql`).
 - Embedded SQL files live in `internal/store/migrations/` (`001_init.sql`, `002_*.sql`, ...), each executed inside a `BEGIN IMMEDIATE` transaction that updates `PRAGMA user_version`.
 - Never edit a committed migration file. Schema evolution is forward-only.
 - Because SQLite virtual tables do not support `ALTER TABLE ADD COLUMN`, changing indexed FTS5 columns requires dropping `fts_assets` and its triggers, recreating them, and running `INSERT INTO fts_assets(fts_assets) VALUES('rebuild');`.

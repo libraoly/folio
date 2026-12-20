@@ -52,6 +52,7 @@ type SessionHooks struct {
 	OnScanBatch          func(batch ScanBatchEvent)
 	OnScanCompleted      func(summary ScanSummary)
 	OnPrewarmChanged     func(state ThumbPrewarmState)
+	OnThumbhashChanged   func(state ThumbhashState)
 	OnThumbhashesUpdated func(batch ThumbhashBatchEvent)
 }
 

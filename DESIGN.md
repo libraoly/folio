@@ -74,9 +74,9 @@ Font families: `fonts.sans` (`-apple-system, BlinkMacSystemFont, "PingFang SC", 
 ### 2.6 Spacing, Sizes, and Radii
 
 - Spacing: `spacing.1` (`4px`), `spacing.1.5` (`6px` grid gutter), `spacing.2` (`8px`), `spacing.3` (`12px` canvas and panel padding), `spacing.4` (`16px`), `spacing.6` (`24px`).
-- Control and row sizes: `sizes.control` (`32px`), `sizes.controlSm` (`28px`), `sizes.chip` (`26px`), `sizes.row` (`30px`), `sizes.icon` (`15px`).
+- Control and row sizes: `sizes.control` (`32px`), `sizes.controlSm` (`28px`), `sizes.chip` (`26px`), `sizes.row` (`30px`), `sizes.icon` (`15px`), `sizes.progressH` (`4px`), `sizes.progressSmH` (`2px`).
 - Shell dimensions: `sizes.topbar` (`44px`), `sizes.topbarLightbox` (`44px`), `sizes.filterbar` (`40px`), `sizes.batchbar` (`44px`), `sizes.filmstrip` (`68px`), `sizes.sidebar` (`220px`), `sizes.inspector` (`280px`), `sizes.inspectorLightbox` (`300px`), `sizes.gridMin` (`560px`).
-- Dialog dimensions: `sizes.cmdk` (`560px`), `sizes.modalSm` (`440px`), `sizes.exportModalW` (`960px`), `sizes.exportModalH` (`640px`), `sizes.exportFooter` (`56px`).
+- Dialog and overlay dimensions: `sizes.popoverW` (`280px`), `sizes.cmdk` (`560px`), `sizes.modalSm` (`440px`), `sizes.exportModalW` (`960px`), `sizes.exportModalH` (`640px`), `sizes.exportFooter` (`56px`).
 - Radii: `radii.none` (`0px`), `radii.photo` (`2px`), `radii.badge` (`3px`), `radii.control` (`6px`), `radii.panel` (`10px`), `radii.modal` (`12px`), `radii.full` (`9999px`).
 
 ### 2.7 Depth, Motion, and Z-Index
@@ -96,8 +96,7 @@ Font families: `fonts.sans` (`-apple-system, BlinkMacSystemFont, "PingFang SC", 
 | `easings.drawer` | `cubic-bezier(0.32, 0.72, 0, 1)` | `cubic-bezier(0.32, 0.72, 0, 1)` | Compact sidebar drawer slide curve |
 | `easings.linear` | `linear` | `linear` | Continuous progress and spinner rotation |
 | `animations.spin` | `spin 800ms linear infinite` | `spin 800ms linear infinite` | Continuous scan indicator rotation |
-| `animations.scanSweep` | `scanSweep 1400ms easings.inOut infinite` | Same | Indeterminate hairline scan progress sweep along top bar bottom edge |
-| `animations.pulseQuiet` | `pulseQuiet 1400ms ease-in-out infinite` | Same | Subtle darkroom safelight dot pulse during indexing |
+| `animations.scanSweep` | `scanSweep 1400ms easings.inOut infinite` | Same | Indeterminate `ProgressBar` sweep |
 | `zIndex` | `base: 0`, `sticky: 10`, `batch: 20`, `drawer: 30`, `popover: 40`, `modal: 50`, `command: 60`, `toast: 70` | Same | Overlay stacking order |
 
 ## 3. Layout Rules
@@ -130,8 +129,10 @@ All views maintain zero horizontal overflow at or below `1024px` and `860px` bre
 - Read-only by default, inline row edit: the 9 editable shooting parameters (`make`, `model`, `lens_model`, `focal_length_mm`, `focal_length_35mm`, `aperture`, `shutter_speed`, `iso`, `exposure_bias`) plus `captured_at` render as compact monospace key-value rows. Clicking a row opens an inline editor with a Hide-in-Frame toggle, Restore, and Save.
 - Resolution precedence and multi-select: evaluate `cleared_fields` (strikethrough + `Hidden`), then non-NULL override (`accent.default` + `Override`), then `asset_exif`, then `—`. Multi-selection shows dashed mixed placeholders and never overwrites unedited fields.
 
-### 4.5 Popovers, Modals, ⌘K, and Toast
-- Motion separation: `⌘K` palette opens at `0ms` with first row focused; Popovers scale from `0.95` to `1` at `160ms` from trigger origin; Modals appear at `220ms` with focus lock and top-layer-first `Esc` dismissal.
+### 4.5 Popovers, Tooltips, Progress Bars, Modals, ⌘K, and Toast
+- Motion separation: `⌘K` palette opens at `0ms` with first row focused; Popovers (`bg.float`, `border.floatTop`, `shadows.float`, `zIndex.popover`) scale from `0.95` to `1` at `160ms` from trigger origin and exit at `140ms`; Tooltips (`bg.float`, `border.floatTop`, `shadows.float`, `textStyle.mono`, `zIndex.toast`) follow the same `160ms`/`140ms` enter/exit curve; Modals appear at `220ms` with focus lock and top-layer-first `Esc` dismissal.
+- Progress bars (`ProgressBar`) and rings (`ProgressRing`): `ProgressBar` renders a `4px` (`sizes.progressH`) or `2px` (`sizes.progressSmH`) rounded `bg.fill` track with a composite-only fill (`tone`: `neutral` `fg.default`, `muted` `fg.muted`, `accent` `accent.default`) driven by `transform: scaleX(...)` from `transformOrigin: left` (`durations.popover`, `easings.out`) or `animations.scanSweep` when indeterminate. `ProgressRing` renders a `15px` SVG circular track and determinate/spinning arc using the same `neutral`, `muted`, and `accent` tones.
+- Top-bar Activity control: placed immediately left of Rescan in the right top-bar chrome group. Ambient background maintenance (auto thumbnail prewarming and ThumbHash backfill) renders as a quiet `iconSm` ghost `ProgressRing` button (`muted`); user-initiated foreground tasks (Exports with `accent`, Catalog Scans, and manual folder thumbnail prewarming, delayed `180ms` while indeterminate) expand on `> 860px` into a `sizes.chip` (`26px`) `bg.fill` pill showing `ProgressRing`, short label, `fonts.mono` counter, and `+N` extra foreground count, folding back to `ProgressRing` at `<= 860px`. Clicking toggles the `sizes.popoverW` (`280px`) Activity popover (dismissed by clicking again, clicking outside, or pressing `Esc`), which displays inline `fonts.mono` counters and inline row cancel buttons without nested tooltips. Clean foreground completion with no remaining tasks shows a `1200ms` `status.pick` `Done` confirmation before fading out.
 - Single-instance Toast host: culling shortcuts (`P`, `X`, `U`, `1`–`5`) never emit toasts. Toasts fire only for batch mutations (with Undo), incremental scan summaries, determinate export progress (with Cancel), and storage/permission errors (persistent until dismissed). Anchored top-right, `16px` below the top chrome, inside a Kobalte toast region (`Alt+T` moves focus to it); toasts close from their close button, `Esc`, or a rightward swipe.
 
 ## 5. Craft and Engineering Guardrails

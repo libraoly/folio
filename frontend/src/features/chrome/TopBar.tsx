@@ -1,25 +1,17 @@
-import { Moon, PanelLeft, RefreshCw, Sun, X } from '@lucide/solid'
+import { Moon, PanelLeft, RefreshCw, Sun } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, Show, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
 import { prefersReducedMotion } from '@/lib/media'
 import { useLibraryStore, useWorkspaceStore } from '@/stores'
 import { Button } from '@/ui'
-
-const SCAN_CHROME_DELAY_MS = 180
+import { ActivityControl } from './ActivityControl'
 
 export function TopBar() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
 
   const [spinning, setSpinning] = createSignal(untrack(() => library.isScanning() && !prefersReducedMotion()))
-  const [scanIndicatorReady, setScanIndicatorReady] = createSignal(false)
 
-  const scanChromeTrigger = createMemo(
-    () => ({ scanning: library.isScanning(), hasTotal: library.scanProgress().total > 0 }),
-    {
-      equals: (a, b) => a.scanning === b.scanning && a.hasTotal === b.hasTotal,
-    },
-  )
   const isScrolled = createMemo(() => library.assets().length > 0 && workspace.gridScrolled())
 
   createEffect(
@@ -36,34 +28,6 @@ export function TopBar() {
       }
     },
   )
-
-  createEffect(
-    () => scanChromeTrigger(),
-    ({ scanning, hasTotal }) => {
-      if (!scanning) {
-        setScanIndicatorReady(false)
-        return
-      }
-      if (hasTotal) {
-        setScanIndicatorReady(true)
-        return
-      }
-      const timer = setTimeout(() => {
-        setScanIndicatorReady(true)
-      }, SCAN_CHROME_DELAY_MS)
-      return () => clearTimeout(timer)
-    },
-  )
-
-  const showScanChrome = () => library.isScanning() && (library.scanProgress().total > 0 || scanIndicatorReady())
-
-  const scanRatio = () => {
-    const total = library.scanProgress().total
-    if (total <= 0) {
-      return 0
-    }
-    return Math.min(1, Math.max(0.04, library.scanProgress().scanned / total))
-  }
 
   return (
     <header
@@ -186,82 +150,6 @@ export function TopBar() {
           >
             {library.assets().length}
           </span>
-          <Show when={showScanChrome()}>
-            <span
-              class={css({
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '1.5',
-                px: '1.5',
-                py: '0.5',
-                borderRadius: 'badge',
-                bg: 'bg.fill',
-                textStyle: 'mono',
-                color: 'fg.secondary',
-                whiteSpace: 'nowrap',
-              })}
-            >
-              <span
-                aria-hidden="true"
-                class={css({
-                  w: 'dotSm',
-                  h: 'dotSm',
-                  borderRadius: 'full',
-                  bg: 'accent.default',
-                  flexShrink: 0,
-                  animation: 'pulseQuiet',
-                  _motionReduce: {
-                    animation: 'none',
-                  },
-                })}
-              />
-              <span>
-                {library.scanProgress().total > 0
-                  ? `Scanning ${library.scanProgress().scanned}/${library.scanProgress().total}`
-                  : 'Scanning…'}
-              </span>
-            </span>
-          </Show>
-          <Show when={library.prewarm().active}>
-            <span
-              style={{ '--wails-draggable': 'no-drag' }}
-              class={css({
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '1',
-                pl: '1.5',
-                pr: '1',
-                py: '0.5',
-                borderRadius: 'badge',
-                bg: 'bg.fill',
-                textStyle: 'mono',
-                color: 'fg.secondary',
-                whiteSpace: 'nowrap',
-              })}
-            >
-              <span>{`Thumbnails ${library.prewarm().completed}/${library.prewarm().total}`}</span>
-              <Button
-                variant="ghost"
-                size="iconXs"
-                aria-label="Cancel thumbnail generation"
-                title="Cancel thumbnail generation"
-                onClick={() => library.cancelPrewarm()}
-                class={css({
-                  w: 'icon',
-                  h: 'icon',
-                  borderRadius: 'badge',
-                  border: 'none',
-                  color: 'fg.muted',
-                  _hover: {
-                    bg: 'bg.raised',
-                    color: 'fg.default',
-                  },
-                })}
-              >
-                <X size={11} />
-              </Button>
-            </span>
-          </Show>
         </div>
       </div>
 
@@ -274,6 +162,7 @@ export function TopBar() {
           flexShrink: 0,
         })}
       >
+        <ActivityControl />
         <Button
           variant="ghost"
           size="iconSm"
@@ -410,57 +299,6 @@ export function TopBar() {
           </span>
         </Button>
       </div>
-
-      <Show when={showScanChrome()}>
-        <div
-          aria-hidden="true"
-          data-scan-progress-bar="true"
-          class={css({
-            position: 'absolute',
-            left: '0',
-            right: '0',
-            bottom: '0',
-            h: 'scanBarH',
-            overflow: 'hidden',
-            pointerEvents: 'none',
-          })}
-        >
-          <Show
-            when={library.scanProgress().total > 0}
-            fallback={
-              <div
-                class={css({
-                  w: 'scanSweepW',
-                  h: 'full',
-                  bg: 'accent.default',
-                  animation: 'scanSweep',
-                  _motionReduce: {
-                    animation: 'none',
-                    w: 'full',
-                    opacity: 0.45,
-                  },
-                })}
-              />
-            }
-          >
-            <div
-              style={{ transform: `scaleX(${scanRatio()})` }}
-              class={css({
-                w: 'full',
-                h: 'full',
-                bg: 'accent.default',
-                transformOrigin: 'left',
-                transitionProperty: 'transform',
-                transitionDuration: 'popover',
-                transitionTimingFunction: 'out',
-                _motionReduce: {
-                  transitionDuration: 'instant',
-                },
-              })}
-            />
-          </Show>
-        </div>
-      </Show>
     </header>
   )
 }

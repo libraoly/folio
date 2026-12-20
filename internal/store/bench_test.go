@@ -276,6 +276,16 @@ func BenchmarkSQLite_HotQueries(b *testing.B) {
 		}
 	})
 
+	b.Run("CountThumbhashProgress", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			prog, err := q200.CountThumbhashProgress(ctx)
+			if err != nil || prog.Total == 0 {
+				b.Fatalf("CountThumbhashProgress: %+v err=%v", prog, err)
+			}
+		}
+	})
+
 	b.Run("BatchInsert50_Unprepared", func(b *testing.B) {
 		dbPath := filepath.Join(b.TempDir(), "insert_unprep.db")
 		w, err := store.OpenWriter(ctx, dbPath)

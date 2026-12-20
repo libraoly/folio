@@ -479,6 +479,173 @@ const radioGroup = defineSlotRecipe({
   },
 })
 
+const popover = defineSlotRecipe({
+  className: 'folio-popover',
+  description: 'Origin-aware floating popover panel with 160ms entrance and 140ms exit',
+  slots: ['content'],
+  base: {
+    content: {
+      w: 'popoverW',
+      bg: 'bg.float',
+      border: 'floatTop',
+      borderRadius: 'panel',
+      boxShadow: 'float',
+      p: '3',
+      zIndex: 'popover',
+      outline: 'none',
+      transformOrigin: 'var(--kb-popover-content-transform-origin, var(--kb-popper-content-transform-origin, center))',
+      opacity: 1,
+      transform: 'scale(1)',
+      transitionProperty: 'opacity, transform',
+      transitionDuration: 'popover',
+      transitionTimingFunction: 'out',
+      _starting: {
+        opacity: 0,
+        transform: 'scale(0.95)',
+      },
+      _closed: {
+        opacity: 0,
+        transform: 'scale(0.97)',
+        transitionDuration: 'exit',
+      },
+      _motionReduce: {
+        transitionProperty: 'opacity',
+        _starting: {
+          opacity: 0,
+          transform: 'none',
+        },
+        _closed: {
+          opacity: 0,
+          transform: 'none',
+        },
+      },
+    },
+  },
+})
+
+const tooltip = defineSlotRecipe({
+  className: 'folio-tooltip',
+  description: 'Compact floating tooltip with monospace value hint',
+  slots: ['content'],
+  base: {
+    content: {
+      bg: 'bg.float',
+      border: 'floatTop',
+      borderRadius: 'badge',
+      boxShadow: 'float',
+      px: '2',
+      py: '1',
+      textStyle: 'mono',
+      color: 'fg.default',
+      zIndex: 'toast',
+      pointerEvents: 'none',
+      transformOrigin: 'var(--kb-tooltip-content-transform-origin, var(--kb-popper-content-transform-origin, center))',
+      opacity: 1,
+      transform: 'scale(1)',
+      transitionProperty: 'opacity, transform',
+      transitionDuration: 'popover',
+      transitionTimingFunction: 'out',
+      _starting: {
+        opacity: 0,
+        transform: 'scale(0.95)',
+      },
+      _closed: {
+        opacity: 0,
+        transform: 'scale(0.97)',
+        transitionDuration: 'exit',
+      },
+      _motionReduce: {
+        transitionProperty: 'opacity',
+        _starting: {
+          opacity: 0,
+          transform: 'none',
+        },
+        _closed: {
+          opacity: 0,
+          transform: 'none',
+        },
+      },
+    },
+  },
+})
+
+const progressBar = defineSlotRecipe({
+  className: 'folio-progress-bar',
+  description: 'Composite-only horizontal progress bar scaled along X from left origin with indeterminate sweep',
+  slots: ['root', 'track', 'fill'],
+  base: {
+    root: {
+      w: 'full',
+    },
+    track: {
+      w: 'full',
+      h: 'progressH',
+      borderRadius: 'full',
+      bg: 'bg.fill',
+      overflow: 'hidden',
+      position: 'relative',
+    },
+    fill: {
+      w: 'full',
+      h: 'full',
+      borderRadius: 'full',
+      bg: 'fg.default',
+      transformOrigin: 'left',
+      transitionProperty: 'transform',
+      transitionDuration: 'popover',
+      transitionTimingFunction: 'out',
+      '&[data-indeterminate]': {
+        w: 'scanSweepW',
+        animation: 'scanSweep',
+        transitionProperty: 'none',
+        _motionReduce: {
+          animation: 'none',
+          w: 'full',
+          opacity: 0.45,
+        },
+      },
+      _motionReduce: {
+        transitionDuration: 'instant',
+      },
+    },
+  },
+  variants: {
+    tone: {
+      neutral: {
+        fill: {
+          bg: 'fg.default',
+        },
+      },
+      muted: {
+        fill: {
+          bg: 'fg.muted',
+        },
+      },
+      accent: {
+        fill: {
+          bg: 'accent.default',
+        },
+      },
+    },
+    size: {
+      md: {
+        track: {
+          h: 'progressH',
+        },
+      },
+      sm: {
+        track: {
+          h: 'progressSmH',
+        },
+      },
+    },
+  },
+  defaultVariants: {
+    tone: 'neutral',
+    size: 'md',
+  },
+})
+
 export const slotRecipes = {
   dialog,
   menu,
@@ -486,4 +653,7 @@ export const slotRecipes = {
   toast,
   textField,
   radioGroup,
+  popover,
+  tooltip,
+  progressBar,
 }

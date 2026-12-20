@@ -1,0 +1,365 @@
+import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
+import { createSignal, flush, type Accessor } from 'solid-js'
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
+import {
+  EMPTY_APP_STATE,
+  LibraryContext,
+  WorkspaceContext,
+  type LibraryStore,
+  type PrewarmProgressDTO,
+  type ScanOutcome,
+  type ScanProgressDTO,
+  type ThumbhashProgressDTO,
+  type WorkspaceStore,
+} from '@/stores'
+import { ActivityControl } from './ActivityControl'
+
+function renderActivityControl(
+  options: {
+    activeLibraryUUID?: Accessor<string>
+    scanning?: Accessor<boolean>
+    scanProgress?: Accessor<ScanProgressDTO>
+    prewarm?: Accessor<PrewarmProgressDTO>
+    thumbhashProgress?: Accessor<ThumbhashProgressDTO>
+    prewarmCancelSeq?: Accessor<number>
+    lastScanOutcome?: Accessor<ScanOutcome>
+    isCompact?: Accessor<boolean>
+    onCancelPrewarm?: () => void
+  } = {},
+) {
+  const libraryStore: LibraryStore = {
+    wailsConnected: () => true,
+    appState: () => EMPTY_APP_STATE,
+    scanProgress: options.scanProgress ?? (() => ({ active: false, scanned: 0, total: 0 })),
+    prewarm: options.prewarm ?? (() => ({ active: false, manual: false, completed: 0, total: 0 })),
+    thumbhashProgress: options.thumbhashProgress ?? (() => ({ active: false, completed: 0, total: 0 })),
+    prewarmCancelSeq: options.prewarmCancelSeq ?? (() => 0),
+    lastScanOutcome: options.lastScanOutcome ?? (() => ({ seq: 0, libraryUuid: '', ok: true })),
+    assets: () => [],
+    thumbhashById: {},
+    selectedRootId: () => 0,
+    thumbEpoch: () => 0,
+    retryFailedEpoch: () => 0,
+    busy: () => false,
+    addingRoot: () => false,
+    errorNotice: () => null,
+    activeLibrary: () => EMPTY_APP_STATE.activeLibrary,
+    activeLibraryUUID: options.activeLibraryUUID ?? (() => 'lib-1'),
+    viewKey: () => ':0',
+    isScanning: options.scanning ?? (() => false),
+    totalOnline: () => 0,
+    totalMissing: () => 0,
+    activeRoots: () => [],
+    hasRoots: () => true,
+    registeredLibraries: () => [],
+    activeWarnings: () => [],
+    currentViewTitle: () => 'All Photos',
+    currentViewScanning: options.scanning ?? (() => false),
+    start: () => () => {},
+    refreshData: async () => {},
+    selectRoot: vi.fn(),
+    switchLibrary: vi.fn(),
+    createLibrary: vi.fn(async () => true),
+    openLibraryDialog: vi.fn(),
+    addRoot: vi.fn(),
+    relocateRoot: vi.fn(),
+    removeRoot: vi.fn(async () => true),
+    rescan: vi.fn(),
+    prewarmRoot: vi.fn(),
+    cancelPrewarm: options.onCancelPrewarm ?? vi.fn(),
+    purgeCache: vi.fn(),
+    dismissWarnings: vi.fn(),
+    dismissError: vi.fn(),
+  }
+
+  const workspaceStore: WorkspaceStore = {
+    mode: () => 'dark',
+    toggleMode: vi.fn(),
+    showGallery: () => false,
+    setShowGallery: vi.fn(),
+    selectedAssetId: () => null,
+    setSelectedAssetId: vi.fn(),
+    targetRowHeight: () => 220,
+    setTargetRowHeight: vi.fn(),
+    stepDensity: vi.fn(),
+    registerDensityStepper: vi.fn(),
+    registerViewSwapHooks: vi.fn(),
+    prepareViewSwap: vi.fn(),
+    cancelViewSwap: vi.fn(),
+    showBadges: () => false,
+    toggleBadges: vi.fn(),
+    sidebarCollapsed: () => false,
+    setSidebarCollapsed: vi.fn(),
+    toggleSidebarCollapse: vi.fn(),
+    drawerOpen: () => false,
+    setDrawerOpen: vi.fn(),
+    closeDrawer: vi.fn(),
+    toggleSidebar: vi.fn(),
+    isCompact: options.isCompact ?? (() => false),
+    isMac: () => true,
+    isFullscreen: () => false,
+    windowFocused: () => true,
+    showTrafficLightInset: () => true,
+    sidebarOpenOnDesktop: () => true,
+    showTopBarSidebarToggle: () => false,
+    createLibOpen: () => false,
+    setCreateLibOpen: vi.fn(),
+    gridScrolled: () => false,
+    setGridScrolled: vi.fn(),
+    topChromeHeight: () => 44,
+    setTopChromeHeight: vi.fn(),
+    start: () => () => {},
+  }
+
+  return render(() => (
+    <WorkspaceContext value={workspaceStore}>
+      <LibraryContext value={libraryStore}>
+        <ActivityControl />
+      </LibraryContext>
+    </WorkspaceContext>
+  ))
+}
+
+describe('ActivityControl', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    cleanup()
+  })
+
+  it('stays hidden when idle, renders a quiet ring for ambient tasks, and a pill for foreground tasks', () => {
+    const [prewarm, setPrewarm] = createSignal<PrewarmProgressDTO>({
+      active: false,
+      manual: false,
+      completed: 0,
+      total: 0,
+    })
+    const [thumbhash, setThumbhash] = createSignal<ThumbhashProgressDTO>({
+      active: false,
+      completed: 0,
+      total: 0,
+    })
+
+    renderActivityControl({ prewarm, thumbhashProgress: thumbhash })
+    expect(screen.queryByLabelText('Activity')).toBeNull()
+
+    // Ambient ThumbHash backfill -> quiet ring without pill label.
+    setThumbhash({ active: true, completed: 1240, total: 4800 })
+    flush()
+    const ringTrigger = screen.getByLabelText('Activity')
+    expect(ringTrigger.getAttribute('data-activity-mode')).toBe('ring')
+    expect(screen.queryByText('1,240 / 4,800')).toBeNull()
+
+    // Manual prewarm -> foreground pill on desktop.
+    setPrewarm({ active: true, manual: true, completed: 12, total: 167 })
+    flush()
+    const pillTrigger = screen.getByLabelText('Activity')
+    expect(pillTrigger.getAttribute('data-activity-mode')).toBe('pill')
+    expect(screen.getByText('Thumbnails')).toBeTruthy()
+    expect(screen.getByText('12 / 167')).toBeTruthy()
+  })
+
+  it('folds foreground pill into a ring on compact viewports', () => {
+    const [isCompact, setIsCompact] = createSignal(false)
+    renderActivityControl({
+      scanning: () => true,
+      scanProgress: () => ({ active: true, scanned: 12, total: 50 }),
+      isCompact,
+    })
+
+    expect(screen.getByLabelText('Activity').getAttribute('data-activity-mode')).toBe('pill')
+    expect(screen.getByText('Scanning')).toBeTruthy()
+
+    setIsCompact(true)
+    flush()
+    expect(screen.getByLabelText('Activity').getAttribute('data-activity-mode')).toBe('ring')
+    expect(screen.queryByText('Scanning')).toBeNull()
+  })
+
+  it('toggles popover on click only (no hover open) and shows inline counts, background divider, and cancel icon', () => {
+    vi.useFakeTimers()
+
+    const onCancelPrewarm = vi.fn()
+    renderActivityControl({
+      scanning: () => true,
+      scanProgress: () => ({ active: true, scanned: 48, total: 167 }),
+      prewarm: () => ({ active: true, manual: true, completed: 12, total: 167 }),
+      thumbhashProgress: () => ({ active: true, completed: 1240, total: 4800 }),
+      onCancelPrewarm,
+    })
+
+    const trigger = screen.getByLabelText('Activity')
+    expect(screen.getByText('· +1')).toBeTruthy()
+
+    // Hovering should NOT open the popover.
+    fireEvent.pointerEnter(trigger, { pointerType: 'mouse' })
+    vi.advanceTimersByTime(500)
+    flush()
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    // Clicking opens the popover with foreground and background sections.
+    fireEvent.click(trigger)
+    flush()
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(screen.getByText('Scanning photos')).toBeTruthy()
+    expect(screen.getByText('Generating thumbnails')).toBeTruthy()
+    expect(screen.getByText('Background')).toBeTruthy()
+    expect(screen.getByText('Optimizing previews')).toBeTruthy()
+    expect(screen.getByText('1,240 / 4,800')).toBeTruthy()
+
+    const cancelBtn = screen.getByLabelText('Cancel thumbnail generation')
+    fireEvent.click(cancelBtn)
+    expect(onCancelPrewarm).toHaveBeenCalledTimes(1)
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    flush()
+    vi.advanceTimersByTime(0)
+    flush()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('delays indeterminate scan chrome by 180ms and preserves timer across unrelated prewarm updates', () => {
+    vi.useFakeTimers()
+
+    const [scanning, setScanning] = createSignal(true)
+    const [prewarm, setPrewarm] = createSignal<PrewarmProgressDTO>({
+      active: true,
+      manual: false,
+      completed: 0,
+      total: 10,
+    })
+
+    renderActivityControl({
+      scanning,
+      scanProgress: () => ({ active: true, scanned: 0, total: 0 }),
+      prewarm,
+    })
+
+    // Before 180ms, only ambient prewarm ring is visible.
+    expect(screen.getByLabelText('Activity').getAttribute('data-activity-mode')).toBe('ring')
+    expect(screen.queryByText('Scanning…')).toBeNull()
+
+    vi.advanceTimersByTime(100)
+    flush()
+    setPrewarm({ active: true, manual: false, completed: 1, total: 10 })
+    flush()
+    vi.advanceTimersByTime(79)
+    flush()
+    expect(screen.queryByText('Scanning…')).toBeNull()
+
+    vi.advanceTimersByTime(1)
+    flush()
+    expect(screen.getByLabelText('Activity').getAttribute('data-activity-mode')).toBe('pill')
+    expect(screen.getByText('Scanning…')).toBeTruthy()
+
+    setScanning(false)
+    flush()
+    expect(screen.queryByText('Scanning…')).toBeNull()
+    expect(screen.getByLabelText('Activity').getAttribute('data-activity-mode')).toBe('ring')
+  })
+
+  it('shows 1200ms Done settled state after clean foreground finish, suppresses on cancel/switch/background, and keeps open popover open', () => {
+    vi.useFakeTimers()
+
+    const [libUUID, setLibUUID] = createSignal('lib-1')
+    const [prewarm, setPrewarm] = createSignal<PrewarmProgressDTO>({
+      active: true,
+      manual: true,
+      completed: 2,
+      total: 10,
+    })
+    const [thumbhash, setThumbhash] = createSignal<ThumbhashProgressDTO>({
+      active: false,
+      completed: 0,
+      total: 0,
+    })
+    const [cancelSeq, setCancelSeq] = createSignal(0)
+
+    renderActivityControl({
+      activeLibraryUUID: libUUID,
+      prewarm,
+      thumbhashProgress: thumbhash,
+      prewarmCancelSeq: cancelSeq,
+      onCancelPrewarm: () => {
+        setCancelSeq((n) => n + 1)
+        setPrewarm({ active: false, manual: false, completed: 0, total: 0 })
+      },
+    })
+
+    // 1) Clean finish -> settled Done for 1200ms then hides.
+    setPrewarm({ active: false, manual: false, completed: 10, total: 10 })
+    flush()
+    expect(screen.getByLabelText('Activity').getAttribute('data-activity-mode')).toBe('settled-pill')
+    expect(screen.getByText('Done')).toBeTruthy()
+
+    vi.advanceTimersByTime(1199)
+    flush()
+    expect(screen.getByText('Done')).toBeTruthy()
+
+    vi.advanceTimersByTime(1)
+    flush()
+    expect(screen.queryByLabelText('Activity')).toBeNull()
+
+    // 2) Cancel manual prewarm -> no Done flash.
+    setPrewarm({ active: true, manual: true, completed: 1, total: 10 })
+    flush()
+    fireEvent.click(screen.getByLabelText('Activity'))
+    flush()
+    fireEvent.click(screen.getByLabelText('Cancel thumbnail generation'))
+    flush()
+    expect(screen.queryByText('Done')).toBeNull()
+    expect(screen.getByText('All tasks finished')).toBeTruthy()
+
+    // Dismissing open popover hides control.
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    flush()
+    vi.advanceTimersByTime(0)
+    flush()
+    expect(screen.queryByLabelText('Activity')).toBeNull()
+
+    // 3) Background task still active when foreground finishes -> quiet ring without Done.
+    setThumbhash({ active: true, completed: 5, total: 20 })
+    setPrewarm({ active: true, manual: true, completed: 5, total: 10 })
+    flush()
+    setPrewarm({ active: false, manual: false, completed: 10, total: 10 })
+    flush()
+    expect(screen.queryByText('Done')).toBeNull()
+    expect(screen.getByLabelText('Activity').getAttribute('data-activity-mode')).toBe('ring')
+
+    // 4) Switching library clears settled Done immediately.
+    setThumbhash({ active: false, completed: 20, total: 20 })
+    setPrewarm({ active: true, manual: true, completed: 1, total: 5 })
+    flush()
+    setPrewarm({ active: false, manual: false, completed: 5, total: 5 })
+    flush()
+    expect(screen.getByText('Done')).toBeTruthy()
+
+    setLibUUID('lib-2')
+    flush()
+    expect(screen.queryByLabelText('Activity')).toBeNull()
+  })
+
+  it('keeps row DOM elements stable across progress updates inside the open popover', () => {
+    const [prewarm, setPrewarm] = createSignal<PrewarmProgressDTO>({
+      active: true,
+      manual: true,
+      completed: 12,
+      total: 167,
+    })
+
+    renderActivityControl({ prewarm })
+
+    fireEvent.click(screen.getByLabelText('Activity'))
+    flush()
+
+    const progressBarEl = screen.getByLabelText('Generating thumbnails progress')
+    const cancelBtnEl = screen.getByLabelText('Cancel thumbnail generation')
+    expect(screen.getAllByText('12 / 167').length).toBeGreaterThanOrEqual(2)
+
+    setPrewarm({ active: true, manual: true, completed: 13, total: 167 })
+    flush()
+
+    expect(screen.getByLabelText('Generating thumbnails progress')).toBe(progressBarEl)
+    expect(screen.getByLabelText('Cancel thumbnail generation')).toBe(cancelBtnEl)
+    expect(screen.getAllByText('13 / 167').length).toBeGreaterThanOrEqual(2)
+  })
+})

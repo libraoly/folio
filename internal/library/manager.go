@@ -463,6 +463,14 @@ func (s *Session) PrewarmState() ThumbPrewarmState {
 	return s.media.state()
 }
 
+// ThumbhashState returns the current background ThumbHash backfill status.
+func (s *Session) ThumbhashState() ThumbhashState {
+	if s.media == nil {
+		return ThumbhashState{LibraryUUID: s.Meta.UUID}
+	}
+	return s.media.thumbhashState()
+}
+
 // WaitIdle blocks until all active scans, thumbnail generation, cap eviction,
 // and orphan cleanups finish or ctx is canceled.
 func (s *Session) WaitIdle(ctx context.Context) error {

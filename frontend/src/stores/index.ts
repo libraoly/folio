@@ -10,6 +10,8 @@ export type {
   ScanProgressDTO,
   ScanSummaryDTO,
   ThumbhashBatchDTO,
+  ThumbhashProgressDTO,
+  ThumbhashStateDTO,
   ThumbhashUpdateDTO,
 } from '@/platform/bindings'
 export {
@@ -20,6 +22,7 @@ export {
   type LibraryStore,
   type LibraryStoreApi,
   type LibraryStoreDeps,
+  type ScanOutcome,
 } from './library.store'
 export {
   createWorkspaceStore,

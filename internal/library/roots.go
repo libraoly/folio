@@ -182,6 +182,7 @@ func (s *Session) RemoveRoot(ctx context.Context, rootID int64) error {
 		s.scans.clearAllPending()
 	}
 	s.media.scheduleOrphanCleanup(waitDrained, uuids)
+	s.media.refreshThumbhashProgress(true, true)
 	return nil
 }
 

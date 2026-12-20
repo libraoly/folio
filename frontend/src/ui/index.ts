@@ -18,6 +18,16 @@ export {
   type MenuItemProps,
 } from './Menu'
 export {
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+  PopoverTrigger,
+  type PopoverContentProps,
+  type PopoverProps,
+} from './Popover'
+export { ProgressBar, type ProgressBarProps, type ProgressBarSize, type ProgressBarTone } from './ProgressBar'
+export { ProgressRing, type ProgressRingProps, type ProgressRingTone } from './ProgressRing'
+export {
   RadioGroup,
   RadioGroupItem,
   RadioGroupLabel,
@@ -34,3 +44,4 @@ export {
   type TextFieldProps,
 } from './TextField'
 export { Toast, ToastRegion, type ToastProps, type ToastRegionProps, type ToastTone } from './Toast'
+export { Tooltip, TooltipContent, TooltipTrigger, type TooltipContentProps, type TooltipProps } from './Tooltip'

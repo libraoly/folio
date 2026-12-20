@@ -1,0 +1,1 @@
+ALTER TABLE assets ADD COLUMN thumbhash_failed_rev INTEGER NOT NULL DEFAULT 0;

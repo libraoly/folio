@@ -21,6 +21,7 @@ import (
 
 	"folio/internal/library"
 	"folio/internal/media"
+	"folio/internal/store/sqlcgen"
 )
 
 type fakeMediaBackend struct {
@@ -2351,5 +2352,546 @@ func TestScanWithSingleFileErrorStillRunsPostScanMedia(t *testing.T) {
 	}
 	if thumbs := countThumbFiles(t, sess.ThumbsDir); thumbs != 1 {
 		t.Fatalf("expected 1 grid thumb for good.jpg, got %d", thumbs)
+	}
+}
+
+func TestShutdownFlushesPendingThumbhashes(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	appDir := filepath.Join(t.TempDir(), "app")
+	rootDir := filepath.Join(t.TempDir(), "FlushOnClose")
+	for i := 1; i <= 8; i++ {
+		writeDummyPhoto(t, filepath.Join(rootDir, "p_"+strconv.Itoa(i)+".jpg"))
+	}
+
+	var mu sync.Mutex
+	decodedOK := make(map[string]bool)
+	fiveDone := make(chan struct{})
+	var closedFive bool
+	backend1 := &fakeMediaBackend{
+		onDecodeOpts: func(decCtx context.Context, path string, opts media.DecodeOptions) error {
+			mu.Lock()
+			if len(decodedOK) < 5 {
+				decodedOK[path] = true
+				if len(decodedOK) == 5 && !closedFive {
+					closedFive = true
+					close(fiveDone)
+				}
+				mu.Unlock()
+				return nil
+			}
+			mu.Unlock()
+			<-decCtx.Done()
+			return decCtx.Err()
+		},
+	}
+
+	mgr1, err := library.NewManager(ctx, appDir, library.WithMediaBackend(backend1), library.WithAutoPrewarmBudget(0))
+	if err != nil {
+		t.Fatalf("NewManager 1: %v", err)
+	}
+	sess1 := mgr1.ActiveSession()
+	root, err := sess1.AddRoot(ctx, rootDir, "FlushOnClose")
+	if err != nil {
+		t.Fatalf("AddRoot: %v", err)
+	}
+	if err := sess1.EnqueueScan([]int64{root.ID}); err != nil {
+		t.Fatalf("EnqueueScan: %v", err)
+	}
+
+	select {
+	case <-fiveDone:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for 5 thumbhash decodes")
+	}
+	// Brief yield so workerLoop appends the 5th pending hash before Close (still well under 400ms flush timer).
+	time.Sleep(30 * time.Millisecond)
+
+	if err := mgr1.Close(ctx); err != nil {
+		t.Fatalf("Manager.Close 1: %v", err)
+	}
+
+	mu.Lock()
+	flushedPaths := make(map[string]bool, len(decodedOK))
+	for p := range decodedOK {
+		flushedPaths[p] = true
+	}
+	mu.Unlock()
+	if len(flushedPaths) != 5 {
+		t.Fatalf("expected 5 decoded paths before close, got %d", len(flushedPaths))
+	}
+
+	backend2 := &fakeMediaBackend{}
+	mgr2, err := library.NewManager(ctx, appDir, library.WithMediaBackend(backend2), library.WithAutoPrewarmBudget(0))
+	if err != nil {
+		t.Fatalf("NewManager 2: %v", err)
+	}
+	defer func() {
+		if err := mgr2.Close(ctx); err != nil {
+			t.Errorf("Manager.Close 2: %v", err)
+		}
+	}()
+
+	sess2 := mgr2.ActiveSession()
+	if err := sess2.WaitIdle(ctx); err != nil {
+		t.Fatalf("WaitIdle 2: %v", err)
+	}
+
+	backend2.mu.Lock()
+	redecoded := slices.Clone(backend2.decodePaths)
+	backend2.mu.Unlock()
+	for _, p := range redecoded {
+		if flushedPaths[p] {
+			t.Fatalf("expected already-flushed path %s not to be re-decoded after reopen", p)
+		}
+	}
+
+	assets, err := sess2.Store.Queries().ListAssetsByRoot(ctx, root.ID)
+	if err != nil || len(assets) != 8 {
+		t.Fatalf("ListAssetsByRoot: len=%d err=%v", len(assets), err)
+	}
+	for _, a := range assets {
+		if a.Thumbhash == "" {
+			t.Fatalf("expected non-empty thumbhash for %s", a.Filename)
+		}
+	}
+}
+
+func TestPermanentThumbhashFailureSkippedUntilRevChanges(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	appDir := filepath.Join(t.TempDir(), "app")
+	rootDir := filepath.Join(t.TempDir(), "PermFail")
+	goodPath := filepath.Join(rootDir, "good.jpg")
+	corruptPath := filepath.Join(rootDir, "corrupt.jpg")
+	writeDummyPhoto(t, goodPath)
+	writeDummyPhoto(t, corruptPath)
+
+	backend1 := &fakeMediaBackend{
+		onDecode: func(_ context.Context, path string) error {
+			if filepath.Base(path) == "corrupt.jpg" {
+				return errors.New("corrupt jpeg payload")
+			}
+			return nil
+		},
+	}
+
+	mgr1, err := library.NewManager(ctx, appDir, library.WithMediaBackend(backend1), library.WithAutoPrewarmBudget(0))
+	if err != nil {
+		t.Fatalf("NewManager 1: %v", err)
+	}
+	sess1 := mgr1.ActiveSession()
+	root, err := sess1.AddRoot(ctx, rootDir, "PermFail")
+	if err != nil {
+		t.Fatalf("AddRoot: %v", err)
+	}
+	if err := sess1.EnqueueScan([]int64{root.ID}); err != nil {
+		t.Fatalf("EnqueueScan: %v", err)
+	}
+	if err := sess1.WaitIdle(ctx); err != nil {
+		t.Fatalf("WaitIdle 1: %v", err)
+	}
+
+	assets1, err := sess1.Store.Queries().ListAssetsByRoot(ctx, root.ID)
+	if err != nil || len(assets1) != 2 {
+		t.Fatalf("ListAssetsByRoot 1: len=%d err=%v", len(assets1), err)
+	}
+	for _, a := range assets1 {
+		if a.Filename == "corrupt.jpg" {
+			if a.Thumbhash != "" {
+				t.Fatalf("expected corrupt.jpg thumbhash empty, got %q", a.Thumbhash)
+			}
+			if a.ThumbhashFailedRev != a.Rev || a.Rev != 1 {
+				t.Fatalf("expected corrupt.jpg thumbhash_failed_rev == rev == 1, got failed=%d rev=%d", a.ThumbhashFailedRev, a.Rev)
+			}
+		} else if a.Thumbhash == "" || a.ThumbhashFailedRev != 0 {
+			t.Fatalf("expected good.jpg thumbhash populated and failed_rev=0, got %+v", a)
+		}
+	}
+	if err := mgr1.Close(ctx); err != nil {
+		t.Fatalf("Manager.Close 1: %v", err)
+	}
+
+	var allowCorrupt sync.Mutex
+	corruptFixed := false
+	backend2 := &fakeMediaBackend{
+		onDecode: func(_ context.Context, path string) error {
+			allowCorrupt.Lock()
+			fixed := corruptFixed
+			allowCorrupt.Unlock()
+			if filepath.Base(path) == "corrupt.jpg" && !fixed {
+				return errors.New("still corrupt")
+			}
+			return nil
+		},
+	}
+	mgr2, err := library.NewManager(ctx, appDir, library.WithMediaBackend(backend2), library.WithAutoPrewarmBudget(0))
+	if err != nil {
+		t.Fatalf("NewManager 2: %v", err)
+	}
+	defer func() {
+		if err := mgr2.Close(ctx); err != nil {
+			t.Errorf("Manager.Close 2: %v", err)
+		}
+	}()
+
+	sess2 := mgr2.ActiveSession()
+	if err := sess2.WaitIdle(ctx); err != nil {
+		t.Fatalf("WaitIdle 2: %v", err)
+	}
+
+	backend2.mu.Lock()
+	for _, p := range backend2.decodePaths {
+		if filepath.Base(p) == "corrupt.jpg" {
+			backend2.mu.Unlock()
+			t.Fatalf("expected corrupt.jpg not to be retried on reopen")
+		}
+	}
+	backend2.mu.Unlock()
+
+	if err := os.WriteFile(corruptPath, []byte("fixed-jpeg-bytes-v2"), 0o600); err != nil {
+		t.Fatalf("rewrite corrupt.jpg: %v", err)
+	}
+	allowCorrupt.Lock()
+	corruptFixed = true
+	allowCorrupt.Unlock()
+
+	if err := sess2.EnqueueScan([]int64{root.ID}); err != nil {
+		t.Fatalf("EnqueueScan 2: %v", err)
+	}
+	if err := sess2.WaitIdle(ctx); err != nil {
+		t.Fatalf("WaitIdle 2 after fix: %v", err)
+	}
+
+	assets2, err := sess2.Store.Queries().ListAssetsByRoot(ctx, root.ID)
+	if err != nil {
+		t.Fatalf("ListAssetsByRoot 2: %v", err)
+	}
+	for _, a := range assets2 {
+		if a.Filename == "corrupt.jpg" {
+			if a.Rev != 2 || a.Thumbhash == "" {
+				t.Fatalf("expected corrupt.jpg retried at rev=2 with thumbhash, got rev=%d hash=%q", a.Rev, a.Thumbhash)
+			}
+		}
+	}
+}
+
+func TestMissingFileDuringBackfillIsNotMarkedPermanentFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	appDir := filepath.Join(t.TempDir(), "app")
+	rootDir := filepath.Join(t.TempDir(), "TransientMissing")
+	gonePath := filepath.Join(rootDir, "gone.jpg")
+	writeDummyPhoto(t, gonePath)
+
+	backend1 := &fakeMediaBackend{}
+	mgr1, err := library.NewManager(ctx, appDir, library.WithMediaBackend(backend1), library.WithAutoPrewarmBudget(0))
+	if err != nil {
+		t.Fatalf("NewManager 1: %v", err)
+	}
+	sess1 := mgr1.ActiveSession()
+	root, err := sess1.AddRoot(ctx, rootDir, "TransientMissing")
+	if err != nil {
+		t.Fatalf("AddRoot: %v", err)
+	}
+	if _, err := sess1.Scan(ctx, library.NewMediaProber(backend1), library.ScanOptions{RootIDs: []int64{root.ID}}); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if err := os.Remove(gonePath); err != nil {
+		t.Fatalf("Remove gone.jpg: %v", err)
+	}
+	if err := mgr1.Close(ctx); err != nil {
+		t.Fatalf("Manager.Close 1: %v", err)
+	}
+
+	backend2 := &fakeMediaBackend{
+		onDecode: func(_ context.Context, path string) error {
+			if filepath.Base(path) == "gone.jpg" {
+				return os.ErrNotExist
+			}
+			return nil
+		},
+	}
+	mgr2, err := library.NewManager(ctx, appDir, library.WithMediaBackend(backend2), library.WithAutoPrewarmBudget(0))
+	if err != nil {
+		t.Fatalf("NewManager 2: %v", err)
+	}
+	sess2 := mgr2.ActiveSession()
+	if err := sess2.WaitIdle(ctx); err != nil {
+		t.Fatalf("WaitIdle 2: %v", err)
+	}
+	assets2, err := sess2.Store.Queries().ListAssetsByRoot(ctx, root.ID)
+	if err != nil || len(assets2) != 1 {
+		t.Fatalf("ListAssetsByRoot 2: len=%d err=%v", len(assets2), err)
+	}
+	if assets2[0].ThumbhashFailedRev != 0 || assets2[0].Thumbhash != "" {
+		t.Fatalf("expected transient missing file not to set thumbhash_failed_rev, got %+v", assets2[0])
+	}
+	if err := mgr2.Close(ctx); err != nil {
+		t.Fatalf("Manager.Close 2: %v", err)
+	}
+
+	writeDummyPhoto(t, gonePath)
+	mgr3, err := library.NewManager(ctx, appDir, library.WithMediaBackend(&fakeMediaBackend{}), library.WithAutoPrewarmBudget(0))
+	if err != nil {
+		t.Fatalf("NewManager 3: %v", err)
+	}
+	defer func() {
+		if err := mgr3.Close(ctx); err != nil {
+			t.Errorf("Manager.Close 3: %v", err)
+		}
+	}()
+	sess3 := mgr3.ActiveSession()
+	if err := sess3.WaitIdle(ctx); err != nil {
+		t.Fatalf("WaitIdle 3: %v", err)
+	}
+	assets3, err := sess3.Store.Queries().ListAssetsByRoot(ctx, root.ID)
+	if err != nil || len(assets3) != 1 || assets3[0].Thumbhash == "" {
+		t.Fatalf("expected restored file to get thumbhash on reopen, got %+v err=%v", assets3, err)
+	}
+}
+
+func TestThumbhashStateReportsReopenProgressAndCompletion(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	appDir := filepath.Join(t.TempDir(), "app")
+	rootDir := filepath.Join(t.TempDir(), "Progress")
+	for i := 1; i <= 5; i++ {
+		writeDummyPhoto(t, filepath.Join(rootDir, "img_"+strconv.Itoa(i)+".jpg"))
+	}
+
+	mgr1, err := library.NewManager(ctx, appDir, library.WithMediaBackend(&fakeMediaBackend{}), library.WithAutoPrewarmBudget(0))
+	if err != nil {
+		t.Fatalf("NewManager 1: %v", err)
+	}
+	sess1 := mgr1.ActiveSession()
+	root, err := sess1.AddRoot(ctx, rootDir, "Progress")
+	if err != nil {
+		t.Fatalf("AddRoot: %v", err)
+	}
+	if _, err := sess1.Scan(ctx, library.NewMediaProber(&fakeMediaBackend{}), library.ScanOptions{RootIDs: []int64{root.ID}}); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	assets1, err := sess1.Store.Queries().ListAssetsByRoot(ctx, root.ID)
+	if err != nil || len(assets1) != 5 {
+		t.Fatalf("ListAssetsByRoot 1: len=%d err=%v", len(assets1), err)
+	}
+	now := time.Now().UnixNano()
+	for i := range 2 {
+		if err := sess1.Store.Queries().UpdateAssetThumbhash(ctx, sqlcgen.UpdateAssetThumbhashParams{
+			Thumbhash: "seeded-hash",
+			UpdatedAt: now,
+			ID:        assets1[i].ID,
+		}); err != nil {
+			t.Fatalf("UpdateAssetThumbhash: %v", err)
+		}
+	}
+	if err := mgr1.Close(ctx); err != nil {
+		t.Fatalf("Manager.Close 1: %v", err)
+	}
+
+	gate := make(chan struct{})
+	startedDecode := make(chan struct{})
+	var closeStarted sync.Once
+	backend2 := &fakeMediaBackend{
+		onDecode: func(decCtx context.Context, _ string) error {
+			closeStarted.Do(func() { close(startedDecode) })
+			select {
+			case <-gate:
+				return nil
+			case <-decCtx.Done():
+				return decCtx.Err()
+			}
+		},
+	}
+
+	var mu sync.Mutex
+	var events []library.ThumbhashState
+	mgr2, err := library.NewManager(
+		ctx,
+		appDir,
+		library.WithMediaBackend(backend2),
+		library.WithAutoPrewarmBudget(0),
+		library.WithSessionHooks(library.SessionHooks{
+			OnThumbhashChanged: func(st library.ThumbhashState) {
+				mu.Lock()
+				events = append(events, st)
+				mu.Unlock()
+			},
+		}),
+	)
+	if err != nil {
+		t.Fatalf("NewManager 2: %v", err)
+	}
+	defer func() {
+		if err := mgr2.Close(ctx); err != nil {
+			t.Errorf("Manager.Close 2: %v", err)
+		}
+	}()
+
+	select {
+	case <-startedDecode:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for reopen backfill to start")
+	}
+
+	sess2 := mgr2.ActiveSession()
+	activeState := sess2.ThumbhashState()
+	if !activeState.Active || activeState.Completed != 2 || activeState.Total != 5 {
+		t.Fatalf("expected active reopen state completed=2 total=5, got %+v", activeState)
+	}
+
+	close(gate)
+	if err := sess2.WaitIdle(ctx); err != nil {
+		t.Fatalf("WaitIdle 2: %v", err)
+	}
+
+	doneState := sess2.ThumbhashState()
+	if doneState.Active || doneState.Completed != 5 || doneState.Total != 5 {
+		t.Fatalf("expected completed state active=false completed=5 total=5, got %+v", doneState)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(events) == 0 {
+		t.Fatal("expected OnThumbhashChanged events")
+	}
+	last := events[len(events)-1]
+	if last.Active || last.Completed != 5 || last.Total != 5 {
+		t.Fatalf("expected final event active=false completed=5 total=5, got %+v", last)
+	}
+}
+
+func TestPrewarmStateDistinguishesAutoAndManual(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	gate := make(chan struct{})
+	started := make(chan struct{})
+	var startOnce sync.Once
+	backend := &fakeMediaBackend{
+		onDecode: func(decCtx context.Context, _ string) error {
+			startOnce.Do(func() { close(started) })
+			select {
+			case <-gate:
+				return nil
+			case <-decCtx.Done():
+				return decCtx.Err()
+			}
+		},
+	}
+
+	var mu sync.Mutex
+	var prewarmEvents []library.ThumbPrewarmState
+	mgr, err := library.NewManager(
+		ctx,
+		filepath.Join(t.TempDir(), "app"),
+		library.WithMediaBackend(backend),
+		library.WithAutoPrewarmBudget(2),
+		library.WithSessionHooks(library.SessionHooks{
+			OnPrewarmChanged: func(st library.ThumbPrewarmState) {
+				mu.Lock()
+				prewarmEvents = append(prewarmEvents, st)
+				mu.Unlock()
+			},
+		}),
+	)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() {
+		if err := mgr.Close(ctx); err != nil {
+			t.Errorf("Manager.Close: %v", err)
+		}
+	}()
+
+	sess := mgr.ActiveSession()
+	rootDir := filepath.Join(t.TempDir(), "Album")
+	writeDummyPhoto(t, filepath.Join(rootDir, "a.jpg"))
+	writeDummyPhoto(t, filepath.Join(rootDir, "b.jpg"))
+
+	root, err := sess.AddRoot(ctx, rootDir, "Album")
+	if err != nil {
+		t.Fatalf("AddRoot: %v", err)
+	}
+	if err := sess.EnqueueScan([]int64{root.ID}); err != nil {
+		t.Fatalf("EnqueueScan: %v", err)
+	}
+
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for auto prewarm decode")
+	}
+
+	autoSt := sess.PrewarmState()
+	if !autoSt.Active || autoSt.Manual {
+		t.Fatalf("expected active auto prewarm with Manual=false, got %+v", autoSt)
+	}
+
+	close(gate)
+	if err := sess.WaitIdle(ctx); err != nil {
+		t.Fatalf("WaitIdle after auto prewarm: %v", err)
+	}
+
+	if err := sess.PurgeThumbCache(ctx); err != nil {
+		t.Fatalf("PurgeThumbCache: %v", err)
+	}
+
+	gate2 := make(chan struct{})
+	started2 := make(chan struct{})
+	var startOnce2 sync.Once
+	backend.onDecode = func(decCtx context.Context, _ string) error {
+		startOnce2.Do(func() { close(started2) })
+		select {
+		case <-gate2:
+			return nil
+		case <-decCtx.Done():
+			return decCtx.Err()
+		}
+	}
+
+	if err := sess.PrewarmRootThumbs(ctx, root.ID); err != nil {
+		t.Fatalf("PrewarmRootThumbs: %v", err)
+	}
+	select {
+	case <-started2:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for manual prewarm decode")
+	}
+
+	manualSt := sess.PrewarmState()
+	if !manualSt.Active || !manualSt.Manual {
+		t.Fatalf("expected active manual prewarm with Manual=true, got %+v", manualSt)
+	}
+
+	sess.CancelPrewarm()
+	canceledSt := sess.PrewarmState()
+	if canceledSt.Active || canceledSt.Manual {
+		t.Fatalf("expected inactive prewarm with Manual=false after cancel, got %+v", canceledSt)
+	}
+
+	close(gate2)
+	if err := sess.WaitIdle(ctx); err != nil {
+		t.Fatalf("WaitIdle after cancel: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	var sawAuto, sawManual bool
+	for _, ev := range prewarmEvents {
+		if ev.Active && !ev.Manual {
+			sawAuto = true
+		}
+		if ev.Active && ev.Manual {
+			sawManual = true
+		}
+	}
+	if !sawAuto || !sawManual {
+		t.Fatalf("expected both auto and manual OnPrewarmChanged events, got %+v", prewarmEvents)
 	}
 }

@@ -10,7 +10,7 @@ Each slice's Deliverables define its scope; every deliverable must be implemente
 | :--- | :--- |
 | **Active Stage** | **S1 Complete → Ready for S2 (Lightbox & Metadata Editing)** |
 | **Next Immediate Work** | S2 Lightbox 2560px previews + Inspector metadata & EXIF overrides |
-| **Last Updated** | 2026-12-16 |
+| **Last Updated** | 2026-12-20 |
 
 ---
 
@@ -36,10 +36,10 @@ Each slice's Deliverables define its scope; every deliverable must be implemente
   - [x] Implement root folder management (reject nested/overlapping roots, relocate root, rebind missing asset, confirmation before root removal) and the two-phase `xxhash` scanner state machine (`online` / `missing` / `offline` root).
 - **Media Pipeline & Local Thumbnails (`internal/media`)**
   - [x] **S1 Spike**: Test fixture corpus (16-bit Display P3 / AdobeRGB PNGs, JPEG, HEIC, Orientation `1–8`, TIFF, premultiplied alpha, EXIF/GPS/serials) against `darwin` `purego` `ImageIO`/`CoreGraphics` sRGB decode + native JPEG/PNG/HEIC encode; record throughput and peak RSS in [docs/technology.md](technology.md) (real camera `CR3`/`RAF`/`ARW`/`NEF`/`DNG` samples remain for local spot-check).
-  - [x] Three-tier `MediaScheduler` bounded worker pool handling on-demand `~800px` native JPEG (or PNG for alpha) grid thumbnails, 200-asset background prewarm, and idle full-library `<=100px` ThumbHash backfill with incremental UI updates (`folio:thumbhashes-updated`); keep `!darwin` buildable behind `internal/media` interfaces; enforce `thumbs/` LRU disk cap and manual purge.
+  - [x] Three-tier `MediaScheduler` bounded worker pool handling on-demand `~800px` native JPEG (or PNG for alpha) grid thumbnails, 200-asset background prewarm, and idle full-library `<=100px` ThumbHash backfill with incremental UI updates (`folio:thumbhashes-updated`), shutdown pending-hash flush, and `thumbhash_failed_rev` skip tracking (`003_thumbhash_failed_rev.sql`); keep `!darwin` buildable behind `internal/media` interfaces; enforce `thumbs/` LRU disk cap and manual purge.
 - **Desktop UI — Browse (`frontend/`)**
   - [x] Wails `AssetOptions.Middleware` streaming cached thumbnails via `http.ServeContent` (`Range`, `ETag`, path-jail check).
-  - [x] Complete `panda.config.ts` `sizes` and `zIndex` tokens; build sidebar (`All Photos`, `Folders`, library switcher, offline root badge, missing asset indicator).
+  - [x] Complete `panda.config.ts` `sizes` and `zIndex` tokens; build sidebar (`All Photos`, `Folders`, library switcher, offline root badge, missing asset indicator) and unified top-bar Activity control (`folio:scan-batch`, `folio:prewarm-changed`, `folio:thumbhash-progress`).
   - [x] Pure-TS aspect-preserving justified virtual grid with density slider, format badges (`PNG` / `JPEG` / `HEIC` / `RAW`), and ThumbHash transitions.
 
 **Done when**: You can create or switch libraries, add a real folder of LR/PS-exported PNGs alongside JPEG/HEIC/RAW photos (including on an external SSD), unplug/replug the drive, move or re-export a photo, and scroll thousands of photos smoothly at 60fps with accurate sRGB color.

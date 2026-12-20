@@ -201,6 +201,20 @@ SET thumbhash = ?,
     updated_at = ?
 WHERE id = ? AND thumbhash = '';
 
+-- name: MarkAssetThumbhashFailed :execrows
+UPDATE assets
+SET thumbhash_failed_rev = ?,
+    updated_at = ?
+WHERE id = ? AND rev = ? AND thumbhash = '';
+
+-- name: CountThumbhashProgress :one
+SELECT
+    COUNT(*) AS total,
+    CAST(COALESCE(SUM(CASE WHEN a.thumbhash = '' AND a.thumbhash_failed_rev <> a.rev THEN 1 ELSE 0 END), 0) AS INTEGER) AS remaining
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.status = 'online' AND r.status = 'online';
+
 -- name: CountOnlineAssets :one
 SELECT COUNT(*) FROM assets
 WHERE status = 'online';
@@ -252,7 +266,7 @@ SELECT
     r.abs_path AS root_abs_path
 FROM assets a
 JOIN roots r ON r.id = a.root_id
-WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = ''
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.thumbhash_failed_rev <> a.rev
 ORDER BY a.captured_at DESC, a.id DESC;
 
 -- name: ListOnlineAssetsWithRootPathByRootPageCapturedFirst :many
@@ -331,7 +345,7 @@ SELECT
     r.abs_path AS root_abs_path
 FROM assets a
 JOIN roots r ON r.id = a.root_id
-WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.captured_at IS NOT NULL
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.thumbhash_failed_rev <> a.rev AND a.captured_at IS NOT NULL
 ORDER BY a.captured_at DESC, a.id DESC
 LIMIT ?;
 
@@ -346,7 +360,7 @@ SELECT
     r.abs_path AS root_abs_path
 FROM assets a
 JOIN roots r ON r.id = a.root_id
-WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.captured_at IS NOT NULL
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.thumbhash_failed_rev <> a.rev AND a.captured_at IS NOT NULL
     AND (a.captured_at < ? OR (a.captured_at = ? AND a.id < ?))
 ORDER BY a.captured_at DESC, a.id DESC
 LIMIT ?;
@@ -362,7 +376,7 @@ SELECT
     r.abs_path AS root_abs_path
 FROM assets a
 JOIN roots r ON r.id = a.root_id
-WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.captured_at IS NULL
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.thumbhash_failed_rev <> a.rev AND a.captured_at IS NULL
 ORDER BY a.captured_at DESC, a.id DESC
 LIMIT ?;
 
@@ -377,7 +391,7 @@ SELECT
     r.abs_path AS root_abs_path
 FROM assets a
 JOIN roots r ON r.id = a.root_id
-WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.captured_at IS NULL AND a.id < ?
+WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.thumbhash_failed_rev <> a.rev AND a.captured_at IS NULL AND a.id < ?
 ORDER BY a.captured_at DESC, a.id DESC
 LIMIT ?;
 

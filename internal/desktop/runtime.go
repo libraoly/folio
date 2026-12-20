@@ -54,6 +54,9 @@ func NewRuntime(mgr *library.Manager, logger *slog.Logger) *Runtime {
 			OnPrewarmChanged: func(st library.ThumbPrewarmState) {
 				rt.EmitEvent(EventPrewarmChanged, toPrewarmStateDTO(st))
 			},
+			OnThumbhashChanged: func(st library.ThumbhashState) {
+				rt.EmitEvent(EventThumbhashProgress, toThumbhashStateDTO(st))
+			},
 			OnThumbhashesUpdated: func(batch library.ThumbhashBatchEvent) {
 				rt.EmitEvent(EventThumbhashesUpdated, toThumbhashBatchDTO(batch))
 			},
@@ -238,6 +241,7 @@ func (rt *Runtime) AppState(ctx context.Context) (AppStateDTO, error) {
 
 	scanState := sess.ScanState()
 	prewarmState := sess.PrewarmState()
+	thumbhashState := sess.ThumbhashState()
 
 	roots := make([]RootDTO, 0, len(snap.Roots))
 	for _, row := range snap.Roots {
@@ -271,8 +275,14 @@ func (rt *Runtime) AppState(ctx context.Context) (AppStateDTO, error) {
 		},
 		Prewarm: PrewarmProgressDTO{
 			Active:    prewarmState.Active,
+			Manual:    prewarmState.Manual,
 			Completed: prewarmState.Completed,
 			Total:     prewarmState.Total,
+		},
+		Thumbhash: ThumbhashProgressDTO{
+			Active:    thumbhashState.Active,
+			Completed: thumbhashState.Completed,
+			Total:     thumbhashState.Total,
 		},
 	}, nil
 }

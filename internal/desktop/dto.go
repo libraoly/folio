@@ -49,21 +49,30 @@ type ScanProgressDTO struct {
 // PrewarmProgressDTO describes background thumbnail prewarming progress.
 type PrewarmProgressDTO struct {
 	Active    bool `json:"active"`
+	Manual    bool `json:"manual"`
+	Completed int  `json:"completed"`
+	Total     int  `json:"total"`
+}
+
+// ThumbhashProgressDTO describes library-wide background ThumbHash backfill progress.
+type ThumbhashProgressDTO struct {
+	Active    bool `json:"active"`
 	Completed int  `json:"completed"`
 	Total     int  `json:"total"`
 }
 
 // AppStateDTO captures active library state, registered folders, and warnings.
 type AppStateDTO struct {
-	ActiveLibrary LibraryDTO         `json:"activeLibrary"`
-	Libraries     []LibraryDTO       `json:"libraries"`
-	Roots         []RootDTO          `json:"roots"`
-	TotalOnline   int64              `json:"totalOnline"`
-	TotalMissing  int64              `json:"totalMissing"`
-	Warnings      []string           `json:"warnings"`
-	Scanning      bool               `json:"scanning"`
-	ScanProgress  ScanProgressDTO    `json:"scanProgress"`
-	Prewarm       PrewarmProgressDTO `json:"prewarm"`
+	ActiveLibrary LibraryDTO           `json:"activeLibrary"`
+	Libraries     []LibraryDTO         `json:"libraries"`
+	Roots         []RootDTO            `json:"roots"`
+	TotalOnline   int64                `json:"totalOnline"`
+	TotalMissing  int64                `json:"totalMissing"`
+	Warnings      []string             `json:"warnings"`
+	Scanning      bool                 `json:"scanning"`
+	ScanProgress  ScanProgressDTO      `json:"scanProgress"`
+	Prewarm       PrewarmProgressDTO   `json:"prewarm"`
+	Thumbhash     ThumbhashProgressDTO `json:"thumbhash"`
 }
 
 // RootCountDTO carries updated counts for a folder after a streaming scan commit.
@@ -90,9 +99,18 @@ type ScanBatchDTO struct {
 type PrewarmStateDTO struct {
 	LibraryUUID string  `json:"libraryUuid"`
 	Active      bool    `json:"active"`
+	Manual      bool    `json:"manual"`
 	Completed   int     `json:"completed"`
 	Total       int     `json:"total"`
 	RootIDs     []int64 `json:"rootIds"`
+}
+
+// ThumbhashStateDTO describes library-wide background ThumbHash backfill progress.
+type ThumbhashStateDTO struct {
+	LibraryUUID string `json:"libraryUuid"`
+	Active      bool   `json:"active"`
+	Completed   int    `json:"completed"`
+	Total       int    `json:"total"`
 }
 
 // ThumbhashUpdateDTO carries an updated base64 ThumbHash for a single asset.
@@ -229,9 +247,19 @@ func toPrewarmStateDTO(st library.ThumbPrewarmState) PrewarmStateDTO {
 	return PrewarmStateDTO{
 		LibraryUUID: st.LibraryUUID,
 		Active:      st.Active,
+		Manual:      st.Manual,
 		Completed:   st.Completed,
 		Total:       st.Total,
 		RootIDs:     st.RootIDs,
+	}
+}
+
+func toThumbhashStateDTO(st library.ThumbhashState) ThumbhashStateDTO {
+	return ThumbhashStateDTO{
+		LibraryUUID: st.LibraryUUID,
+		Active:      st.Active,
+		Completed:   st.Completed,
+		Total:       st.Total,
 	}
 }
 

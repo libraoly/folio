@@ -21,13 +21,15 @@ import {
   type PrewarmProgressDTO,
   type RootDTO,
   type ScanProgressDTO,
+  type ThumbhashProgressDTO,
   type ThumbhashUpdateDTO,
 } from '@/platform/bindings'
 import { isWailsRuntime } from '@/platform/runtime'
 import { mergeScanBatchAssets, patchAssetThumbhashes } from './assetMerge'
 
 const EMPTY_SCAN_PROGRESS: ScanProgressDTO = { active: false, scanned: 0, total: 0 }
-const EMPTY_PREWARM: PrewarmProgressDTO = { active: false, completed: 0, total: 0 }
+const EMPTY_PREWARM: PrewarmProgressDTO = { active: false, manual: false, completed: 0, total: 0 }
+const EMPTY_THUMBHASH: ThumbhashProgressDTO = { active: false, completed: 0, total: 0 }
 const EMPTY_LIBRARIES: LibraryDTO[] = []
 const EMPTY_ROOTS: RootDTO[] = []
 const EMPTY_WARNINGS: string[] = []
@@ -42,6 +44,7 @@ export const EMPTY_APP_STATE: AppStateDTO = {
   scanning: false,
   scanProgress: EMPTY_SCAN_PROGRESS,
   prewarm: EMPTY_PREWARM,
+  thumbhash: EMPTY_THUMBHASH,
 }
 
 export interface LibraryStoreApi {
@@ -85,11 +88,20 @@ export interface LibraryStoreDeps {
   onViewReset?: () => void
 }
 
+export interface ScanOutcome {
+  seq: number
+  libraryUuid: string
+  ok: boolean
+}
+
 export interface LibraryStore {
   wailsConnected: Accessor<boolean>
   appState: Accessor<AppStateDTO>
   scanProgress: Accessor<ScanProgressDTO>
   prewarm: Accessor<PrewarmProgressDTO>
+  thumbhashProgress: Accessor<ThumbhashProgressDTO>
+  prewarmCancelSeq: Accessor<number>
+  lastScanOutcome: Accessor<ScanOutcome>
   assets: Accessor<AssetDTO[]>
   thumbhashById: Readonly<Record<number, string>>
   selectedRootId: Accessor<number>
@@ -136,8 +148,14 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     equals: (a, b) => a.active === b.active && a.scanned === b.scanned && a.total === b.total,
   })
   const [prewarm, setPrewarm] = createSignal<PrewarmProgressDTO>(EMPTY_PREWARM, {
+    equals: (a, b) =>
+      a.active === b.active && a.manual === b.manual && a.completed === b.completed && a.total === b.total,
+  })
+  const [thumbhashProgress, setThumbhashProgress] = createSignal<ThumbhashProgressDTO>(EMPTY_THUMBHASH, {
     equals: (a, b) => a.active === b.active && a.completed === b.completed && a.total === b.total,
   })
+  const [prewarmCancelSeq, setPrewarmCancelSeq] = createSignal(0)
+  const [lastScanOutcome, setLastScanOutcome] = createSignal<ScanOutcome>({ seq: 0, libraryUuid: '', ok: true })
   const [assets, setAssets] = createSignal<AssetDTO[]>([])
   const [thumbhashById, setThumbhashById] = createStore<Record<number, string>>({})
   const [selectedRootId, setSelectedRootId] = createSignal(0)
@@ -199,9 +217,16 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
   let bufferedPrewarm: {
     libraryUuid: string
     active: boolean
+    manual: boolean
     completed: number
     total: number
     rootIds: number[]
+  } | null = null
+  let bufferedThumbhashProgress: {
+    libraryUuid: string
+    active: boolean
+    completed: number
+    total: number
   } | null = null
 
   const updateSelectedRootId = (nextId: number) => {
@@ -224,6 +249,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     bufferedScanBatches = []
     bufferedThumbhashes = []
     bufferedPrewarm = null
+    bufferedThumbhashProgress = null
     return seq
   }
 
@@ -251,11 +277,18 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
       bufferedScanBatches = []
       bufferedThumbhashes = []
       bufferedPrewarm = null
+      bufferedThumbhashProgress = null
     }
   }
 
-  const applyPrewarmUpdate = (active: boolean, completed: number, total: number, rootIds: readonly number[]) => {
-    setPrewarm({ active, completed, total })
+  const applyPrewarmUpdate = (
+    active: boolean,
+    manual: boolean,
+    completed: number,
+    total: number,
+    rootIds: readonly number[],
+  ) => {
+    setPrewarm({ active, manual, completed, total })
     const activeIds = new Set(rootIds)
     setAppState((prev) => {
       const prevRoots = prev.roots ?? []
@@ -297,6 +330,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
       })
       resolvedPrewarm = {
         active: bufferedPrewarm.active,
+        manual: bufferedPrewarm.manual,
         completed: bufferedPrewarm.completed,
         total: bufferedPrewarm.total,
       }
@@ -306,9 +340,27 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         prewarm: resolvedPrewarm,
       }
     }
+    let resolvedThumbhash = next.thumbhash ?? EMPTY_THUMBHASH
+    if (
+      bufferedThumbhashProgress &&
+      (!next.activeLibrary.uuid ||
+        !bufferedThumbhashProgress.libraryUuid ||
+        bufferedThumbhashProgress.libraryUuid === next.activeLibrary.uuid)
+    ) {
+      resolvedThumbhash = {
+        active: bufferedThumbhashProgress.active,
+        completed: bufferedThumbhashProgress.completed,
+        total: bufferedThumbhashProgress.total,
+      }
+      resolvedState = {
+        ...resolvedState,
+        thumbhash: resolvedThumbhash,
+      }
+    }
     setAppState(resolvedState)
     setScanProgress(resolvedState.scanProgress ?? EMPTY_SCAN_PROGRESS)
     setPrewarm(resolvedPrewarm)
+    setThumbhashProgress(resolvedThumbhash)
   }
 
   const refreshData = async (rootID = currentSelectedRootId, options: { isViewSwap?: boolean } = {}) => {
@@ -531,6 +583,12 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         if (activeUUID && summary?.libraryUuid && summary.libraryUuid !== activeUUID) {
           return
         }
+        const ok = !summary?.canceled && !(summary?.errors && summary.errors.length > 0)
+        setLastScanOutcome((prev) => ({
+          seq: prev.seq + 1,
+          libraryUuid: summary?.libraryUuid || activeUUID,
+          ok,
+        }))
         if (!summary?.canceled && summary?.errors && summary.errors.length > 0) {
           setErrorNotice(summary.errors[0])
         }
@@ -555,6 +613,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
             bufferedPrewarm = {
               libraryUuid: st.libraryUuid,
               active: st.active,
+              manual: Boolean(st.manual),
               completed: st.completed,
               total: st.total,
               rootIds: st.rootIds ?? [],
@@ -566,7 +625,28 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         if (activeUUID && st.libraryUuid && st.libraryUuid !== activeUUID) {
           return
         }
-        applyPrewarmUpdate(st.active, st.completed, st.total, st.rootIds ?? [])
+        applyPrewarmUpdate(st.active, Boolean(st.manual), st.completed, st.total, st.rootIds ?? [])
+      },
+      onThumbhashProgress: (st) => {
+        if (!st) {
+          return
+        }
+        if (snapshotInFlight) {
+          if (!pendingSnapshotLibUUID || !st.libraryUuid || st.libraryUuid === pendingSnapshotLibUUID) {
+            bufferedThumbhashProgress = {
+              libraryUuid: st.libraryUuid,
+              active: st.active,
+              completed: st.completed,
+              total: st.total,
+            }
+          }
+          return
+        }
+        const activeUUID = appState().activeLibrary.uuid
+        if (activeUUID && st.libraryUuid && st.libraryUuid !== activeUUID) {
+          return
+        }
+        setThumbhashProgress({ active: st.active, completed: st.completed, total: st.total })
       },
       onThumbhashesUpdated: (batch) => {
         if (!batch?.updates || batch.updates.length === 0) {
@@ -602,6 +682,9 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     appState,
     scanProgress,
     prewarm,
+    thumbhashProgress,
+    prewarmCancelSeq,
+    lastScanOutcome,
     assets,
     thumbhashById,
     selectedRootId,
@@ -740,6 +823,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
       })
     },
     cancelPrewarm: () => {
+      setPrewarmCancelSeq((n) => n + 1)
       void runAction(async () => {
         await api.cancelPrewarm()
       })
