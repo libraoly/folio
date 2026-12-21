@@ -1,4 +1,4 @@
-import { Moon, PanelLeft, RefreshCw, Sun } from '@lucide/solid'
+import { Moon, PanelLeft, PanelRight, RefreshCw, Sun } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, Show, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
 import { prefersReducedMotion } from '@/lib/media'
@@ -297,6 +297,18 @@ export function TopBar() {
               <Moon size={14} />
             </span>
           </span>
+        </Button>
+
+        <Button
+          variant="ghost"
+          size="iconSm"
+          disabled={library.assets().length === 0}
+          aria-label="Toggle inspector"
+          aria-pressed={workspace.browseInspectorOpen() ? 'true' : 'false'}
+          title="Toggle inspector (I)"
+          onClick={() => workspace.toggleBrowseInspector()}
+        >
+          <PanelRight size={14} />
         </Button>
       </div>
     </header>

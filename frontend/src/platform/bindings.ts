@@ -4,6 +4,11 @@ import * as LibraryService from '@bindings/folio/internal/desktop/libraryservice
 import type {
   AppStateDTO,
   AssetDTO,
+  AssetDetailDTO,
+  AssetMetadataPatchDTO,
+  ExifOverridePatchDTO,
+  ExifReadOnlyDTO,
+  ExifValuesDTO,
   LibraryDTO,
   PrewarmProgressDTO,
   PrewarmStateDTO,
@@ -23,6 +28,11 @@ import { Events, type CancellablePromise } from '@wailsio/runtime'
 export type {
   AppStateDTO,
   AssetDTO,
+  AssetDetailDTO,
+  AssetMetadataPatchDTO,
+  ExifOverridePatchDTO,
+  ExifReadOnlyDTO,
+  ExifValuesDTO,
   LibraryDTO,
   PrewarmProgressDTO,
   PrewarmStateDTO,
@@ -43,6 +53,21 @@ export function getAppState(): CancellablePromise<AppStateDTO> {
 
 export function listAssets(rootID: number): CancellablePromise<AssetDTO[]> {
   return AssetService.ListAssets(rootID).then((rows) => rows ?? [])
+}
+
+export function getAssetDetail(assetID: number): CancellablePromise<AssetDetailDTO> {
+  return AssetService.GetAssetDetail(assetID)
+}
+
+export function updateAssetMetadata(assetID: number, patch: AssetMetadataPatchDTO): CancellablePromise<AssetDetailDTO> {
+  return AssetService.UpdateAssetMetadata(assetID, patch)
+}
+
+export function updateAssetExifOverride(
+  assetID: number,
+  patch: ExifOverridePatchDTO,
+): CancellablePromise<AssetDetailDTO> {
+  return AssetService.UpdateAssetExifOverride(assetID, patch)
 }
 
 export function switchLibrary(dir: string): CancellablePromise<AppStateDTO> {

@@ -10,6 +10,16 @@ import (
 	"database/sql"
 )
 
+const deleteAssetExifOverride = `-- name: DeleteAssetExifOverride :exec
+DELETE FROM asset_exif_overrides
+WHERE asset_id = ?
+`
+
+func (q *Queries) DeleteAssetExifOverride(ctx context.Context, assetID int64) error {
+	_, err := q.db.ExecContext(ctx, deleteAssetExifOverride, assetID)
+	return err
+}
+
 const getAssetExif = `-- name: GetAssetExif :one
 SELECT asset_id, make, model, lens_model, focal_length_mm, focal_length_35mm, aperture, shutter_speed, iso, exposure_bias, captured_at, color_space, gps_lat, gps_lon, gps_alt, camera_serial, lens_serial FROM asset_exif
 WHERE asset_id = ?
@@ -148,4 +158,89 @@ func (q *Queries) UpsertAssetExif(ctx context.Context, arg UpsertAssetExifParams
 		arg.LensSerial,
 	)
 	return err
+}
+
+const upsertAssetExifOverride = `-- name: UpsertAssetExifOverride :one
+INSERT INTO asset_exif_overrides (
+    asset_id,
+    make,
+    model,
+    lens_model,
+    focal_length_mm,
+    focal_length_35mm,
+    aperture,
+    shutter_speed,
+    iso,
+    exposure_bias,
+    captured_at,
+    cleared_fields,
+    updated_at
+) VALUES (
+    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+)
+ON CONFLICT(asset_id) DO UPDATE SET
+    make = excluded.make,
+    model = excluded.model,
+    lens_model = excluded.lens_model,
+    focal_length_mm = excluded.focal_length_mm,
+    focal_length_35mm = excluded.focal_length_35mm,
+    aperture = excluded.aperture,
+    shutter_speed = excluded.shutter_speed,
+    iso = excluded.iso,
+    exposure_bias = excluded.exposure_bias,
+    captured_at = excluded.captured_at,
+    cleared_fields = excluded.cleared_fields,
+    updated_at = excluded.updated_at
+RETURNING asset_id, make, model, lens_model, focal_length_mm, focal_length_35mm, aperture, shutter_speed, iso, exposure_bias, captured_at, cleared_fields, updated_at
+`
+
+type UpsertAssetExifOverrideParams struct {
+	AssetID         int64           `json:"asset_id"`
+	Make            sql.NullString  `json:"make"`
+	Model           sql.NullString  `json:"model"`
+	LensModel       sql.NullString  `json:"lens_model"`
+	FocalLengthMm   sql.NullFloat64 `json:"focal_length_mm"`
+	FocalLength35mm sql.NullInt64   `json:"focal_length_35mm"`
+	Aperture        sql.NullFloat64 `json:"aperture"`
+	ShutterSpeed    sql.NullString  `json:"shutter_speed"`
+	Iso             sql.NullInt64   `json:"iso"`
+	ExposureBias    sql.NullFloat64 `json:"exposure_bias"`
+	CapturedAt      sql.NullInt64   `json:"captured_at"`
+	ClearedFields   string          `json:"cleared_fields"`
+	UpdatedAt       int64           `json:"updated_at"`
+}
+
+func (q *Queries) UpsertAssetExifOverride(ctx context.Context, arg UpsertAssetExifOverrideParams) (AssetExifOverride, error) {
+	row := q.db.QueryRowContext(ctx, upsertAssetExifOverride,
+		arg.AssetID,
+		arg.Make,
+		arg.Model,
+		arg.LensModel,
+		arg.FocalLengthMm,
+		arg.FocalLength35mm,
+		arg.Aperture,
+		arg.ShutterSpeed,
+		arg.Iso,
+		arg.ExposureBias,
+		arg.CapturedAt,
+		arg.ClearedFields,
+		arg.UpdatedAt,
+	)
+	var i AssetExifOverride
+	err := row.Scan(
+		&i.AssetID,
+		&i.Make,
+		&i.Model,
+		&i.LensModel,
+		&i.FocalLengthMm,
+		&i.FocalLength35mm,
+		&i.Aperture,
+		&i.ShutterSpeed,
+		&i.Iso,
+		&i.ExposureBias,
+		&i.CapturedAt,
+		&i.ClearedFields,
+		&i.UpdatedAt,
+	)
+	return i, err
 }

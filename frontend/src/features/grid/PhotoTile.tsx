@@ -23,6 +23,7 @@ interface PhotoTileProps {
   onTileEl?: (uuid: string, el: HTMLButtonElement | null) => void
   onThumbSettled?: (url: string, ok: boolean) => void
   onSelect: (id: number) => void
+  onOpenLightbox?: (id: number) => void
 }
 
 const RAW_FORMATS = new Set(['cr3', 'raf', 'arw', 'nef', 'dng', 'cr2', 'raw'])
@@ -260,6 +261,56 @@ const formatBadgeClass = css({
   },
 })
 
+const triagePickPillClass = css({
+  position: 'absolute',
+  top: '1.5',
+  right: '1.5',
+  px: '1.5',
+  py: '0.5',
+  borderRadius: 'badge',
+  bg: 'bg.badge',
+  backdropFilter: 'auto',
+  backdropBlur: 'badge',
+  textStyle: 'badge',
+  pointerEvents: 'none',
+  "[data-grid-surface='true'][data-scrolling='true'] &, [data-grid-surface='true'][data-reflowing='true'] &": {
+    backdropFilter: 'none',
+  },
+  _reducedTransparency: {
+    bg: 'bg.float',
+    backdropBlur: 'none',
+  },
+  "&[data-tone='pick']": {
+    color: 'status.pick',
+  },
+  "&[data-tone='reject']": {
+    color: 'status.reject',
+  },
+})
+
+const ratingPillClass = css({
+  position: 'absolute',
+  bottom: '1.5',
+  left: '1.5',
+  px: '1.5',
+  py: '0.5',
+  borderRadius: 'badge',
+  bg: 'bg.badge',
+  backdropFilter: 'auto',
+  backdropBlur: 'badge',
+  color: 'status.warn',
+  textStyle: 'badge',
+  letterSpacing: 'meta',
+  pointerEvents: 'none',
+  "[data-grid-surface='true'][data-scrolling='true'] &, [data-grid-surface='true'][data-reflowing='true'] &": {
+    backdropFilter: 'none',
+  },
+  _reducedTransparency: {
+    bg: 'bg.float',
+    backdropBlur: 'none',
+  },
+})
+
 function formatBadgeLabel(format: string): string {
   const lower = format.toLowerCase()
   if (lower === 'jpeg') {
@@ -485,6 +536,7 @@ export function PhotoTile(props: PhotoTileProps) {
       ref={(el) => {
         props.onTileEl?.(tileUuid, el)
       }}
+      data-photo-tile="true"
       data-selected={props.selected ? 'true' : 'false'}
       data-missing={isMissing() ? 'true' : 'false'}
       data-rejected={isRejected() ? 'true' : 'false'}
@@ -493,6 +545,7 @@ export function PhotoTile(props: PhotoTileProps) {
       aria-label={props.asset.filename}
       aria-pressed={props.selected ? 'true' : 'false'}
       onClick={() => props.onSelect(props.asset.id)}
+      onDblClick={() => props.onOpenLightbox?.(props.asset.id)}
       style={{
         transform: props.animateReflow
           ? `translate3d(${props.left}px, ${props.top}px, 0)`
@@ -586,6 +639,19 @@ export function PhotoTile(props: PhotoTileProps) {
         <Show when={props.showBadges && !isFastScrolling()}>
           <span data-routine={isRoutineJpg() ? 'true' : 'false'} class={formatBadgeClass}>
             {badgeLabel()}
+          </span>
+        </Show>
+
+        {/* Triage Pick / Reject pill and star rating indicator (zero SVGs on normal tiles) */}
+        <Show when={(props.asset.pickStatus === 'pick' || props.asset.pickStatus === 'reject') && !isFastScrolling()}>
+          <span data-tone={props.asset.pickStatus} class={triagePickPillClass}>
+            {props.asset.pickStatus === 'pick' ? 'Pick' : 'Reject'}
+          </span>
+        </Show>
+
+        <Show when={props.asset.rating > 0 && !isFastScrolling()}>
+          <span class={ratingPillClass} aria-label={`${props.asset.rating} stars`}>
+            {'★'.repeat(Math.min(5, props.asset.rating))}
           </span>
         </Show>
       </div>

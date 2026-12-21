@@ -33,6 +33,7 @@ const (
 	schedulerRefillWatermark                   = 64
 	orphanCleanupChunkSize                     = 1000
 	variantGrid                   ThumbVariant = "grid"
+	variantPreview                ThumbVariant = "preview"
 	variantThumbhash              ThumbVariant = "thumbhash"
 )
 
@@ -62,6 +63,12 @@ type ThumbRequest struct {
 	SourcePath          string
 	UUID                string
 	Rev                 int64
+	Format              string
+	SizeBytes           int64
+	Width               int
+	Height              int
+	Orientation         int
+	ColorSpace          string
 	Variant             ThumbVariant
 	ExpectedMutationSeq uint64
 }
@@ -660,6 +667,13 @@ func (m *mediaScheduler) hasPendingThumbhashLocked(assetID, rootID int64, gen ui
 }
 
 func (m *mediaScheduler) ensureGridThumb(ctx context.Context, req ThumbRequest) (media.ThumbResult, error) {
+	if req.Variant == "" {
+		req.Variant = variantGrid
+	}
+	return m.ensureHighThumb(ctx, req)
+}
+
+func (m *mediaScheduler) ensureHighThumb(ctx context.Context, req ThumbRequest) (media.ThumbResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -681,7 +695,9 @@ func (m *mediaScheduler) ensureGridThumb(ctx context.Context, req ThumbRequest) 
 		return media.ThumbResult{}, ErrRootUnavailable
 	}
 	gen := m.currentGenLocked(req.RootID)
-	m.supersedeIdleThumbhashLocked(req.UUID, req.Rev, req.RootID, gen)
+	if req.Variant == variantGrid {
+		m.supersedeIdleThumbhashLocked(req.UUID, req.Rev, req.RootID, gen)
+	}
 	call, exists := m.calls[key]
 	if exists && (call.dropped || call.rootID() != req.RootID || call.gen != gen) {
 		exists = false
@@ -2115,7 +2131,8 @@ func (m *mediaScheduler) executeCall(workCtx context.Context, call *thumbCall) (
 		return media.ThumbResult{}, err
 	}
 
-	if call.req.Variant == variantThumbhash {
+	switch call.req.Variant {
+	case variantThumbhash:
 		hash, err := media.GenerateThumbHash(workCtx, m.backend, call.req.SourcePath)
 		if workCtx.Err() != nil {
 			return media.ThumbResult{}, workCtx.Err()
@@ -2127,21 +2144,43 @@ func (m *mediaScheduler) executeCall(workCtx context.Context, call *thumbCall) (
 			return media.ThumbResult{}, ErrRootUnavailable
 		}
 		return media.ThumbResult{Thumbhash: hash}, nil
-	}
+	case variantPreview:
+		res, err := m.cache.GenerateLightboxPreview(workCtx, m.backend, media.PreviewGenerateOptions{
+			SourcePath:  call.req.SourcePath,
+			UUID:        call.req.UUID,
+			Rev:         call.req.Rev,
+			Format:      call.req.Format,
+			SizeBytes:   call.req.SizeBytes,
+			Width:       call.req.Width,
+			Height:      call.req.Height,
+			Orientation: call.req.Orientation,
+			ColorSpace:  call.req.ColorSpace,
+		})
+		if workCtx.Err() != nil {
+			return media.ThumbResult{}, workCtx.Err()
+		}
+		if err != nil {
+			return media.ThumbResult{}, err
+		}
+		if !m.isCurrentGen(call.req.RootID, call.gen) {
+			return media.ThumbResult{}, ErrRootUnavailable
+		}
+		return res, nil
+	default:
+		res, err := m.cache.GenerateGridThumb(workCtx, m.backend, call.req.SourcePath, call.req.UUID, call.req.Rev)
+		if workCtx.Err() != nil {
+			return media.ThumbResult{}, workCtx.Err()
+		}
+		if err != nil {
+			return media.ThumbResult{}, err
+		}
 
-	res, err := m.cache.GenerateGridThumb(workCtx, m.backend, call.req.SourcePath, call.req.UUID, call.req.Rev)
-	if workCtx.Err() != nil {
-		return media.ThumbResult{}, workCtx.Err()
-	}
-	if err != nil {
-		return media.ThumbResult{}, err
-	}
+		if !m.isCurrentGen(call.req.RootID, call.gen) {
+			return media.ThumbResult{}, ErrRootUnavailable
+		}
 
-	if !m.isCurrentGen(call.req.RootID, call.gen) {
-		return media.ThumbResult{}, ErrRootUnavailable
+		return res, nil
 	}
-
-	return res, nil
 }
 
 func (m *mediaScheduler) emitThumbhashesUpdated(updates []ThumbhashUpdate) {

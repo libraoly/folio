@@ -35,13 +35,18 @@ export {
   type RadioGroupLabelProps,
   type RadioGroupProps,
 } from './RadioGroup'
+export { StarRating, type StarRatingProps } from './StarRating'
+export { Switch, type SwitchProps } from './Switch'
 export {
   TextField,
   TextFieldInput,
   TextFieldLabel,
+  TextFieldTextArea,
   type TextFieldInputProps,
   type TextFieldLabelProps,
   type TextFieldProps,
+  type TextFieldSize,
+  type TextFieldTextAreaProps,
 } from './TextField'
 export { Toast, ToastRegion, type ToastProps, type ToastRegionProps, type ToastTone } from './Toast'
 export { Tooltip, TooltipContent, TooltipTrigger, type TooltipContentProps, type TooltipProps } from './Tooltip'

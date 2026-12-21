@@ -443,6 +443,12 @@ func (s *Session) EnsureGridThumb(ctx context.Context, req ThumbRequest) (media.
 	return s.media.ensureGridThumb(ctx, req)
 }
 
+// EnsureLightboxPreview ensures a cached <=2560px sRGB Lightbox preview exists for req at high priority.
+func (s *Session) EnsureLightboxPreview(ctx context.Context, req ThumbRequest) (media.ThumbResult, error) {
+	req.Variant = variantPreview
+	return s.media.ensureHighThumb(ctx, req)
+}
+
 // PrewarmRootThumbs schedules low-priority thumbnail prewarming for all online
 // assets in rootID.
 func (s *Session) PrewarmRootThumbs(ctx context.Context, rootID int64) error {

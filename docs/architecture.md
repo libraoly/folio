@@ -24,11 +24,11 @@ frontend/              Wails desktop UI (SolidJS + Panda CSS) + embed.go
   ├── theme/           split Panda CSS tokens, semantic tokens, recipes, and slot recipes
   └── src/
       ├── app/         root App, AppShell layout, and global shortcut handlers
-      ├── ui/          design-system primitives (Button, Dialog, AlertDialog, Menu, Badge, Banner, Toast, TextField, RadioGroup, FolioMark)
+      ├── ui/          design-system primitives (Button, Dialog, AlertDialog, Menu, Badge, Banner, Toast, TextField, Switch, StarRating, Tooltip, RadioGroup, ProgressRing, FolioMark)
       ├── stores/      SolidJS 2.0 context stores (library catalog state, workspace UI state)
-      ├── features/    vertical domain slices (library, chrome, grid)
+      ├── features/    vertical domain slices (library, chrome, grid, inspector, lightbox)
       ├── platform/    Wails runtime detection, typed bindings/events, window chrome sync
-      ├── lib/         pure utilities (text truncation, error formatting, theme transition, media queries)
+      ├── lib/         pure utilities (text truncation, EXIF formatting/override patch math, error formatting, theme transition, media queries)
       └── devtools/    design-system TokenGallery and token catalog
 build/                 Wails build assets and platform Taskfiles
 ```
@@ -56,7 +56,7 @@ Exact schemas, SQLite connection rules, scan state transitions, ignore lists, an
 ## Frontend
 
 - Single Wails desktop frontend in `frontend/` using `pnpm`, Vite+ (Vite 8 / Rolldown, Vitest 5, Oxlint, Oxfmt), TypeScript 7.0, SolidJS 2.0 (`@solidjs/vite-plugin`), `@kobalte/core`, `@lucide/solid`, and Panda CSS (`@pandacss/vite`, `strictTokens: true`, neutral monochrome palette and recipes split under `frontend/theme/` and assembled by `frontend/panda.config.ts`).
-- `frontend/src/` enforces downward layer boundaries via `@/` and `@bindings/` path aliases and Oxlint `no-restricted-imports` overrides (`lib/` → pure utilities; `ui/` → stateless design-system primitives encapsulating `@kobalte/core`; `platform/` → Wails runtime and typed event/service bindings; `stores/` → SolidJS 2.0 context stores; `features/` → vertical slices such as `library/`, `chrome/`, and `grid/`; `app/` → root shell and global shortcuts; `devtools/` → `TokenGallery`).
+- `frontend/src/` enforces downward layer boundaries via `@/` and `@bindings/` path aliases and Oxlint `no-restricted-imports` overrides (`lib/` → pure utilities; `ui/` → stateless design-system primitives encapsulating `@kobalte/core`; `platform/` → Wails runtime and typed event/service bindings; `stores/` → SolidJS 2.0 context stores; `features/` → vertical slices such as `library/`, `chrome/`, `grid/`, `inspector/`, and `lightbox/`; `app/` → root shell and global shortcuts; `devtools/` → `TokenGallery`).
 - Pure-TypeScript justified virtual grid (unit-tested with Vitest) with density control and ThumbHash (`thumbhash`) placeholders; Lightbox viewer backed by cached sRGB previews; inspector panel for metadata, flat tags, and EXIF overrides; collection management with drag-and-drop ordering; export dialog with live watermark and EXIF frame preview.
 - Navigation uses a view stack (`push` / `present` / `window`) keeping background views alive while hidden. A single command registry drives `Cmd+K`, keyboard shortcuts, and context menus.
 - State uses SolidJS 2.0 signals, stores, and `createContext` providers directly without a router or external state library.

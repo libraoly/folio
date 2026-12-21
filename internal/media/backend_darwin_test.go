@@ -605,3 +605,75 @@ func writeCGImage(tb testing.TB, api *darwinAPIs, cgImg uintptr, path, uti strin
 		tb.Fatalf("WriteFile %s: %v", path, err)
 	}
 }
+
+func TestDarwinLightboxPreviewWideGamutAndOrientation(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	thumbsDir := filepath.Join(t.TempDir(), "thumbs")
+	backend := NewBackend()
+	cache := NewThumbCache(thumbsDir)
+
+	// 1. Wide-gamut 16-bit Display P3 PNG (>2560px) converts to <=2560px sRGB JPEG.
+	p3Path := filepath.Join(dir, "wide_p3.png")
+	write16BitWideGamutPNG(t, p3Path, "kCGColorSpaceDisplayP3", 3000, 2000, 60000, 24000, 4000)
+	infoP3, err := os.Stat(p3Path)
+	if err != nil {
+		t.Fatalf("Stat p3: %v", err)
+	}
+	resP3, err := cache.GenerateLightboxPreview(ctx, backend, PreviewGenerateOptions{
+		SourcePath:  p3Path,
+		UUID:        "22000000-0000-7000-8000-000000000001",
+		Rev:         1,
+		Format:      "png",
+		SizeBytes:   infoP3.Size(),
+		Width:       3000,
+		Height:      2000,
+		Orientation: 1,
+		ColorSpace:  "Display P3",
+	})
+	if err != nil {
+		t.Fatalf("GenerateLightboxPreview P3 PNG: %v", err)
+	}
+	if resP3.Format != FormatJPEG || resP3.Width != PreviewMaxEdge || resP3.Height != 1707 {
+		t.Fatalf("unexpected P3 preview result: %+v", resP3)
+	}
+	metaP3, err := backend.ReadMetadata(ctx, resP3.Path)
+	if err != nil {
+		t.Fatalf("ReadMetadata P3 preview: %v", err)
+	}
+	if !IsSRGBColorSpace(metaP3.ColorSpace) {
+		t.Fatalf("expected sRGB preview output color space, got %q", metaP3.ColorSpace)
+	}
+
+	// 2. Oriented JPEG (orientation 6) must re-encode upright instead of direct-copying.
+	orientPath := filepath.Join(dir, "orient6.jpg")
+	writeOrientedJPEG(t, orientPath, 240, 120, 6)
+	infoOrient, err := os.Stat(orientPath)
+	if err != nil {
+		t.Fatalf("Stat orient6: %v", err)
+	}
+	resOrient, err := cache.GenerateLightboxPreview(ctx, backend, PreviewGenerateOptions{
+		SourcePath:  orientPath,
+		UUID:        "22000000-0000-7000-8000-000000000002",
+		Rev:         1,
+		Format:      "jpeg",
+		SizeBytes:   infoOrient.Size(),
+		Width:       120,
+		Height:      240,
+		Orientation: 6,
+		ColorSpace:  "sRGB",
+	})
+	if err != nil {
+		t.Fatalf("GenerateLightboxPreview oriented JPEG: %v", err)
+	}
+	if resOrient.Width != 120 || resOrient.Height != 240 {
+		t.Fatalf("expected upright 120x240 preview, got %dx%d", resOrient.Width, resOrient.Height)
+	}
+	metaOrient, err := backend.ReadMetadata(ctx, resOrient.Path)
+	if err != nil {
+		t.Fatalf("ReadMetadata oriented preview: %v", err)
+	}
+	if metaOrient.Orientation != 1 || metaOrient.Width != 120 || metaOrient.Height != 240 {
+		t.Fatalf("expected normalized orientation=1 120x240, got %+v", metaOrient)
+	}
+}

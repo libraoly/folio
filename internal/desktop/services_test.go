@@ -96,12 +96,60 @@ func TestServicesLibraryLifecycleScanListPurgeAndShutdown(t *testing.T) {
 		t.Fatalf("expected 2 listed assets, got %d", len(assets))
 	}
 	for _, a := range assets {
-		if a.Thumbhash == "" || a.ThumbURL == "" || a.Width != 120 || a.Height != 80 {
+		if a.Thumbhash == "" || a.ThumbURL == "" || a.PreviewURL == "" || a.Width != 120 || a.Height != 80 {
 			t.Fatalf("unexpected AssetDTO: %+v", a)
 		}
 		if a.CapturedAt <= 0 || a.CapturedAt > maxJSSafeInt || a.CapturedAt >= 1e15 {
 			t.Fatalf("expected CapturedAt as JS-safe Unix ms, got %d", a.CapturedAt)
 		}
+	}
+
+	firstID := assets[0].ID
+	detail, err := assetSvc.GetAssetDetail(ctx, firstID)
+	if err != nil {
+		t.Fatalf("GetAssetDetail: %v", err)
+	}
+	if detail.Asset.ID != firstID || detail.RootLabel != "Portraits" {
+		t.Fatalf("unexpected GetAssetDetail: %+v", detail)
+	}
+
+	title := "Studio Frame"
+	rating := int64(5)
+	pick := "pick"
+	updatedMeta, err := assetSvc.UpdateAssetMetadata(ctx, firstID, AssetMetadataPatchDTO{
+		Title:      &title,
+		Rating:     &rating,
+		PickStatus: &pick,
+	})
+	if err != nil {
+		t.Fatalf("UpdateAssetMetadata: %v", err)
+	}
+	if updatedMeta.Title != title || updatedMeta.Asset.Rating != 5 || updatedMeta.Asset.PickStatus != "pick" {
+		t.Fatalf("unexpected UpdateAssetMetadata: %+v", updatedMeta)
+	}
+
+	ap := 2.0
+	overrideAt := time.Date(2025, 5, 1, 10, 0, 0, 0, time.UTC).UnixMilli()
+	updatedExif, err := assetSvc.UpdateAssetExifOverride(ctx, firstID, ExifOverridePatchDTO{
+		Field:      "aperture",
+		FloatValue: &ap,
+	})
+	if err != nil {
+		t.Fatalf("UpdateAssetExifOverride aperture: %v", err)
+	}
+	if updatedExif.Overrides.Aperture == nil || *updatedExif.Overrides.Aperture != 2.0 {
+		t.Fatalf("expected aperture override 2.0, got %+v", updatedExif.Overrides)
+	}
+
+	updatedCaptured, err := assetSvc.UpdateAssetExifOverride(ctx, firstID, ExifOverridePatchDTO{
+		Field:        "captured_at",
+		CapturedAtMs: &overrideAt,
+	})
+	if err != nil {
+		t.Fatalf("UpdateAssetExifOverride captured_at: %v", err)
+	}
+	if updatedCaptured.Asset.CapturedAt != overrideAt {
+		t.Fatalf("expected CapturedAt=%d, got %d", overrideAt, updatedCaptured.Asset.CapturedAt)
 	}
 
 	if err := libSvc.PurgeThumbCache(ctx); err != nil {

@@ -38,6 +38,7 @@ function makeAsset(id: number, rootId = 1, thumbhash = ''): AssetDTO {
     pickStatus: 'none',
     capturedAt: 1700000000 + id,
     thumbUrl: `/thumbs/lib-1/asset-${id}/1/grid`,
+    previewUrl: `/thumbs/lib-1/asset-${id}/1/preview`,
   }
 }
 
@@ -467,5 +468,77 @@ describe('createLibraryStore', () => {
     store.selectRoot(1)
     await vi.waitFor(() => expect(onViewSwapFailed).toHaveBeenCalledTimes(1))
     expect(onViewWillChange).toHaveBeenCalledTimes(1)
+  })
+
+  it('performs 0ms optimistic triage, serializes rapid mutations, and rolls back on failure', async () => {
+    const base = makeAsset(1, 1)
+    let serverAsset = { ...base }
+    const calls: Array<{ rating?: number | null; pickStatus?: string | null }> = []
+    let rejectNext = false
+
+    const { store, cleanup } = createRoot((dispose) => {
+      const s = createLibraryStore({
+        api: {
+          isWailsRuntime: () => true,
+          getAppState: async () => makeAppState(),
+          listAssets: async () => [base],
+          updateAssetMetadata: async (_id, patch) => {
+            calls.push({ rating: patch.rating, pickStatus: patch.pickStatus })
+            if (rejectNext) {
+              throw new Error('sqlite busy')
+            }
+            serverAsset = {
+              ...serverAsset,
+              rating: patch.rating ?? serverAsset.rating,
+              pickStatus: patch.pickStatus ?? serverAsset.pickStatus,
+            }
+            return {
+              asset: serverAsset,
+              title: '',
+              caption: '',
+              alt: '',
+              sizeBytes: 100,
+              mtimeMs: 100,
+              orientation: 1,
+              rootLabel: 'Photos',
+              rootStatus: 'online',
+              exif: {},
+              exifMeta: { colorSpace: 'sRGB', cameraSerial: '', lensSerial: '' },
+              overrides: {},
+              clearedFields: [],
+            }
+          },
+          subscribeFolioEvents: () => () => {},
+        },
+      })
+      return { store: s, cleanup: dispose }
+    })
+    disposers.push(cleanup)
+
+    const stop = store.start()
+    disposers.push(stop)
+    await vi.waitFor(() => expect(store.assets()).toHaveLength(1))
+    flush()
+
+    store.setAssetPickStatus(1, 'pick')
+    store.setAssetRating(1, 5)
+    flush()
+
+    // Immediate optimistic update at 0ms.
+    expect(store.assets()[0].pickStatus).toBe('pick')
+    expect(store.assets()[0].rating).toBe(5)
+
+    await vi.waitFor(() => expect(calls).toHaveLength(2))
+    flush()
+    expect(store.assets()[0].rating).toBe(5)
+
+    // Subsequent failure rolls back to last confirmed state and surfaces errorNotice.
+    rejectNext = true
+    store.setAssetRating(1, 2)
+    flush()
+    expect(store.assets()[0].rating).toBe(2)
+    await vi.waitFor(() => expect(store.errorNotice()).toBe('sqlite busy'))
+    flush()
+    expect(store.assets()[0].rating).toBe(5)
   })
 })

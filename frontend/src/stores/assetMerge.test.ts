@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
 import type { AssetDTO } from '@/platform/bindings'
-import { mergeScanBatchAssets, patchAssetThumbhashes } from './assetMerge'
+import { mergeScanBatchAssets, patchAssetInList, patchAssetThumbhashes } from './assetMerge'
 
 function makeAsset(id: number, rootId: number, capturedAt: number, status = 'online'): AssetDTO {
   return {
@@ -19,6 +19,7 @@ function makeAsset(id: number, rootId: number, capturedAt: number, status = 'onl
     pickStatus: 'none',
     capturedAt,
     thumbUrl: `/thumbs/lib/uuid-${id}/1/grid`,
+    previewUrl: `/thumbs/lib/uuid-${id}/1/preview`,
   }
 }
 
@@ -78,5 +79,35 @@ describe('patchAssetThumbhashes', () => {
     expect(patched[0].thumbhash).toBe('idleHash==')
     expect(patched[1].thumbhash).toBe('gridHash==')
     expect(patched[2]).toBe(a3)
+  })
+})
+
+describe('patchAssetInList', () => {
+  it('returns the same reference when the asset id is absent', () => {
+    const current = [makeAsset(1, 1, 300), makeAsset(2, 1, 200)]
+    const result = patchAssetInList(current, makeAsset(99, 1, 100))
+    expect(result).toBe(current)
+  })
+
+  it('replaces an asset in place without re-sorting when capturedAt is unchanged', () => {
+    const a1 = makeAsset(1, 1, 300)
+    const a2 = makeAsset(2, 1, 200)
+    const current = [a1, a2]
+    const updated = { ...a2, rating: 4, pickStatus: 'pick' }
+    const result = patchAssetInList(current, updated)
+    expect(result).not.toBe(current)
+    expect(result.map((a) => a.id)).toEqual([1, 2])
+    expect(result[1]).toBe(updated)
+    expect(result[0]).toBe(a1)
+  })
+
+  it('re-sorts by capture time descending with unknown dates last when capturedAt changes', () => {
+    const a1 = makeAsset(1, 1, 300)
+    const a2 = makeAsset(2, 1, 200)
+    const a3 = makeAsset(3, 1, 0)
+    const current = [a1, a2, a3]
+    const updated = { ...a3, capturedAt: 500 }
+    const result = patchAssetInList(current, updated)
+    expect(result.map((a) => a.id)).toEqual([3, 1, 2])
   })
 })

@@ -24,12 +24,18 @@ type CatalogSnapshot struct {
 // ThumbSource pairs an online asset's minimal identity and cache fields with its
 // resolved absolute source file path.
 type ThumbSource struct {
-	AssetID    int64
-	UUID       string
-	Rev        int64
-	RootID     int64
-	Thumbhash  string
-	SourcePath string
+	AssetID     int64
+	UUID        string
+	Rev         int64
+	RootID      int64
+	Format      string
+	SizeBytes   int64
+	Width       int
+	Height      int
+	Orientation int
+	ColorSpace  string
+	Thumbhash   string
+	SourcePath  string
 }
 
 // CatalogSnapshot returns root counts and aggregate online/missing counts for the session.
@@ -105,11 +111,17 @@ func (s *Session) ResolveThumbSource(ctx context.Context, assetUUID string, rev 
 	}
 
 	return ThumbSource{
-		AssetID:    row.ID,
-		UUID:       row.Uuid,
-		Rev:        row.Rev,
-		RootID:     row.RootID,
-		Thumbhash:  row.Thumbhash,
-		SourcePath: filepath.Join(row.RootAbsPath, relNative),
+		AssetID:     row.ID,
+		UUID:        row.Uuid,
+		Rev:         row.Rev,
+		RootID:      row.RootID,
+		Format:      row.Format,
+		SizeBytes:   row.SizeBytes,
+		Width:       int(row.Width),
+		Height:      int(row.Height),
+		Orientation: int(row.Orientation),
+		ColorSpace:  row.ColorSpace.String,
+		Thumbhash:   row.Thumbhash,
+		SourcePath:  filepath.Join(row.RootAbsPath, relNative),
 	}, nil
 }

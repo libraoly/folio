@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createProjection, createSignal, For, onSettled, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
 import { prefersReducedMotion } from '@/lib/media'
-import type { AssetDTO, ViewSwapHooks } from '@/stores'
+import type { AssetDTO, GridBridgeHooks, ViewSwapHooks } from '@/stores'
 import {
   computeJustifiedLayout,
   getVisibleRowRange,
@@ -12,6 +12,7 @@ import { buildThumbUrl, clearThumbCache, collectPredecodeUrls, isThumbDecoded, s
 import { PhotoTile } from './PhotoTile'
 
 const SIDEBAR_WIDTH = 220
+const INSPECTOR_WIDTH = 280
 const LAYOUT_SETTLE_MS = 260
 const FLIP_DURATION_MS = 220
 const FLIP_EASING = 'cubic-bezier(0.32, 0.72, 0, 1)'
@@ -75,13 +76,17 @@ interface PhotoGridProps {
   thumbEpoch: number
   retryFailedEpoch?: number
   sidebarOpenOnDesktop: boolean
+  inspectorOpenOnDesktop?: boolean
+  lightboxOpen?: boolean
   viewKey: string
   topInset?: number
   onTargetRowHeightChange?: (height: number) => void
   onRegisterDensityStepper?: (stepper: ((direction: -1 | 1) => void) | null) => void
   onRegisterViewSwapHooks?: (hooks: ViewSwapHooks | null) => void
+  onRegisterGridBridgeHooks?: (hooks: GridBridgeHooks | null) => void
   onScrolledChange?: (scrolled: boolean) => void
   onSelectAsset: (id: number | null) => void
+  onOpenLightbox?: (id: number) => void
 }
 
 const scrollContainerClass = css({
@@ -133,7 +138,7 @@ export function PhotoGrid(props: PhotoGridProps) {
   const [settledVersion, setSettledVersion] = createSignal(0)
   const [flipSeq, setFlipSeq] = createSignal(0)
 
-  let sidebarAnimating = false
+  let panelAnimating = false
   let lockedRootWidth = 0
   let pendingViewSwap = false
   let viewportPendingCached = false
@@ -160,6 +165,7 @@ export function PhotoGrid(props: PhotoGridProps) {
   let scrollSettleTimer: ReturnType<typeof setTimeout> | undefined
 
   const sidebarOpen = createMemo(() => props.sidebarOpenOnDesktop)
+  const inspectorOpen = createMemo(() => Boolean(props.inspectorOpenOnDesktop))
   const currentViewKey = createMemo(() => props.viewKey)
   const currentAssets = createMemo(() => props.assets)
   const layoutAssets = createMemo(() => props.assets, { equals: sameLayoutGeometry })
@@ -371,7 +377,7 @@ export function PhotoGrid(props: PhotoGridProps) {
     }
     settleTimer = setTimeout(() => {
       settleTimer = undefined
-      sidebarAnimating = false
+      panelAnimating = false
       pendingFlip = null
       pendingTargetRowHeight = null
       cachedPrecomputedLayout = null
@@ -433,7 +439,7 @@ export function PhotoGrid(props: PhotoGridProps) {
         clearTimeout(settleTimer)
         settleTimer = undefined
       }
-      sidebarAnimating = false
+      panelAnimating = false
       pendingFlip = null
       pendingTargetRowHeight = null
       cachedPrecomputedLayout = null
@@ -509,15 +515,16 @@ export function PhotoGrid(props: PhotoGridProps) {
   }
 
   createEffect(
-    () => sidebarOpen(),
-    (open) => {
+    () => [sidebarOpen(), inspectorOpen()] as const,
+    ([openSidebar, openInspector]) => {
       if (!scrollEl) {
         return
       }
       const rootWidth = scrollEl.parentElement?.parentElement?.clientWidth || window.innerWidth || 0
       if (rootWidth > 0) {
         const scrollbarWidth = Math.max(0, scrollEl.offsetWidth - scrollEl.clientWidth)
-        const targetWidth = Math.max(320, Math.floor((open ? rootWidth - SIDEBAR_WIDTH : rootWidth) - scrollbarWidth))
+        const chromeOffset = (openSidebar ? SIDEBAR_WIDTH : 0) + (openInspector ? INSPECTOR_WIDTH : 0)
+        const targetWidth = Math.max(320, Math.floor(rootWidth - chromeOffset - scrollbarWidth))
         if (targetWidth !== untrack(containerWidth)) {
           const rects = pendingFlip ? pendingFlip.rects : captureVisualRects()
           const anchorState = pendingFlip?.anchorState ?? captureScrollAnchor()
@@ -534,7 +541,7 @@ export function PhotoGrid(props: PhotoGridProps) {
             fadeNewTiles: true,
           }
           lockedRootWidth = rootWidth
-          sidebarAnimating = true
+          panelAnimating = true
           setContainerWidth(targetWidth)
           commitScrollTop(targetScrollTop)
           setLayoutMode('reflow')
@@ -543,7 +550,7 @@ export function PhotoGrid(props: PhotoGridProps) {
           return
         }
         lockedRootWidth = rootWidth
-        sidebarAnimating = true
+        panelAnimating = true
       }
       setLayoutMode('reflow')
       scheduleIdleReset()
@@ -583,7 +590,7 @@ export function PhotoGrid(props: PhotoGridProps) {
   createEffect(
     () => currentAssets(),
     () => {
-      if (scrollEl && scrollEl.clientWidth > 0 && !sidebarAnimating) {
+      if (scrollEl && scrollEl.clientWidth > 0 && !panelAnimating) {
         setContainerWidth(Math.max(320, scrollEl.clientWidth))
         setViewportHeight(Math.max(200, scrollEl.clientHeight || 720))
       }
@@ -635,11 +642,11 @@ export function PhotoGrid(props: PhotoGridProps) {
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const currentRootWidth = scrollEl?.parentElement?.parentElement?.clientWidth || window.innerWidth || 0
-        if (sidebarAnimating && Math.abs(currentRootWidth - lockedRootWidth) <= 1) {
+        if (panelAnimating && Math.abs(currentRootWidth - lockedRootWidth) <= 1) {
           setViewportHeight(Math.max(200, Math.floor(entry.contentRect.height)))
           continue
         }
-        sidebarAnimating = false
+        panelAnimating = false
         setContainerWidth(Math.max(320, Math.floor(entry.contentRect.width)))
         setViewportHeight(Math.max(200, Math.floor(entry.contentRect.height)))
       }
@@ -671,7 +678,7 @@ export function PhotoGrid(props: PhotoGridProps) {
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) {
+      if (props.lightboxOpen || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) {
         return
       }
       const target = e.target
@@ -686,6 +693,20 @@ export function PhotoGrid(props: PhotoGridProps) {
       }
       if (document.querySelector("[role='dialog'], [role='alertdialog'], [role='menu']")) {
         return
+      }
+
+      if ((e.key === 'Enter' || e.key === ' ') && props.selectedAssetId !== null) {
+        const isOtherInteractive =
+          target instanceof HTMLElement &&
+          target.dataset.photoTile !== 'true' &&
+          Boolean(
+            target.closest("button, a, summary, [role='button'], [role='radio'], [role='switch'], [role='menuitem']"),
+          )
+        if (!isOtherInteractive) {
+          e.preventDefault()
+          props.onOpenLightbox?.(props.selectedAssetId)
+          return
+        }
       }
 
       if (e.key === 'Escape') {
@@ -765,10 +786,15 @@ export function PhotoGrid(props: PhotoGridProps) {
 
     props.onRegisterDensityStepper?.(handleDensityStep)
     props.onRegisterViewSwapHooks?.({ prepare: prepareViewSwap, cancel: cancelViewSwap })
+    props.onRegisterGridBridgeHooks?.({
+      getTileRect: (uuid) => tileEls.get(uuid)?.getBoundingClientRect() ?? null,
+      ensureAssetVisible: ensureRowVisible,
+    })
     window.addEventListener('keydown', handleKeyDown)
     return () => {
       props.onRegisterDensityStepper?.(null)
       props.onRegisterViewSwapHooks?.(null)
+      props.onRegisterGridBridgeHooks?.(null)
       setPredecodeTargets([])
       window.removeEventListener('keydown', handleKeyDown)
       observer.disconnect()
@@ -954,7 +980,7 @@ export function PhotoGrid(props: PhotoGridProps) {
     return out
   })
 
-  const predecodeEnabled = createMemo(() => !isFastScrolling() && !viewportHasColdPending())
+  const predecodeEnabled = createMemo(() => !props.lightboxOpen && !isFastScrolling() && !viewportHasColdPending())
 
   createEffect(
     () => {
@@ -1105,6 +1131,7 @@ export function PhotoGrid(props: PhotoGridProps) {
                 onTileEl={handleTileEl}
                 onThumbSettled={handleThumbSettled}
                 onSelect={props.onSelectAsset}
+                onOpenLightbox={props.onOpenLightbox}
               />
             )
           }}

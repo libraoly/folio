@@ -143,6 +143,69 @@ type AssetDTO struct {
 	PickStatus string `json:"pickStatus"`
 	CapturedAt int64  `json:"capturedAt"`
 	ThumbURL   string `json:"thumbUrl"`
+	PreviewURL string `json:"previewUrl"`
+}
+
+// ExifValuesDTO holds nullable extracted or overridden shooting parameters.
+// CapturedAt is Unix epoch milliseconds when present.
+type ExifValuesDTO struct {
+	Make            *string  `json:"make,omitempty"`
+	Model           *string  `json:"model,omitempty"`
+	LensModel       *string  `json:"lensModel,omitempty"`
+	FocalLengthMM   *float64 `json:"focalLengthMm,omitempty"`
+	FocalLength35MM *int64   `json:"focalLength35mm,omitempty"`
+	Aperture        *float64 `json:"aperture,omitempty"`
+	ShutterSpeed    *string  `json:"shutterSpeed,omitempty"`
+	ISO             *int64   `json:"iso,omitempty"`
+	ExposureBias    *float64 `json:"exposureBias,omitempty"`
+	CapturedAt      *int64   `json:"capturedAt,omitempty"`
+}
+
+// ExifReadOnlyDTO carries read-only diagnostic EXIF/GPS/serial fields.
+type ExifReadOnlyDTO struct {
+	ColorSpace   string   `json:"colorSpace"`
+	GPSLat       *float64 `json:"gpsLat,omitempty"`
+	GPSLon       *float64 `json:"gpsLon,omitempty"`
+	GPSAlt       *float64 `json:"gpsAlt,omitempty"`
+	CameraSerial string   `json:"cameraSerial"`
+	LensSerial   string   `json:"lensSerial"`
+}
+
+// AssetDetailDTO captures full inspector metadata, extracted EXIF, and manual overrides.
+type AssetDetailDTO struct {
+	Asset         AssetDTO        `json:"asset"`
+	Title         string          `json:"title"`
+	Caption       string          `json:"caption"`
+	Alt           string          `json:"alt"`
+	SizeBytes     int64           `json:"sizeBytes"`
+	MtimeMs       int64           `json:"mtimeMs"`
+	Orientation   int64           `json:"orientation"`
+	RootLabel     string          `json:"rootLabel"`
+	RootStatus    string          `json:"rootStatus"`
+	Exif          ExifValuesDTO   `json:"exif"`
+	ExifMeta      ExifReadOnlyDTO `json:"exifMeta"`
+	Overrides     ExifValuesDTO   `json:"overrides"`
+	ClearedFields []string        `json:"clearedFields"`
+}
+
+// AssetMetadataPatchDTO carries partial metadata edits from the Inspector or keyboard triage.
+type AssetMetadataPatchDTO struct {
+	Title      *string `json:"title,omitempty"`
+	Caption    *string `json:"caption,omitempty"`
+	Alt        *string `json:"alt,omitempty"`
+	Rating     *int64  `json:"rating,omitempty"`
+	PickStatus *string `json:"pickStatus,omitempty"`
+}
+
+// ExifOverridePatchDTO updates, hides, or restores one EXIF shooting parameter override.
+type ExifOverridePatchDTO struct {
+	Field        string   `json:"field"`
+	Restore      bool     `json:"restore"`
+	Hidden       bool     `json:"hidden"`
+	StringValue  *string  `json:"stringValue,omitempty"`
+	FloatValue   *float64 `json:"floatValue,omitempty"`
+	IntValue     *int64   `json:"intValue,omitempty"`
+	CapturedAtMs *int64   `json:"capturedAtMs,omitempty"`
 }
 
 // ScanSummaryDTO summarizes a completed or canceled catalog scan pass.
@@ -163,6 +226,10 @@ func thumbURL(libUUID, assetUUID string, rev int64) string {
 	return "/thumbs/" + libUUID + "/" + assetUUID + "/" + strconv.FormatInt(rev, 10) + "/grid"
 }
 
+func previewURL(libUUID, assetUUID string, rev int64) string {
+	return "/thumbs/" + libUUID + "/" + assetUUID + "/" + strconv.FormatInt(rev, 10) + "/preview"
+}
+
 func assetToDTO(libUUID string, a sqlcgen.Asset) AssetDTO {
 	return AssetDTO{
 		ID:         a.ID,
@@ -180,6 +247,7 @@ func assetToDTO(libUUID string, a sqlcgen.Asset) AssetDTO {
 		PickStatus: a.PickStatus,
 		CapturedAt: nullableUnixNanoToMilli(a.CapturedAt),
 		ThumbURL:   thumbURL(libUUID, a.Uuid, a.Rev),
+		PreviewURL: previewURL(libUUID, a.Uuid, a.Rev),
 	}
 }
 
@@ -200,7 +268,104 @@ func gridAssetToDTO(libUUID string, a sqlcgen.ListGridAssetsRow) AssetDTO {
 		PickStatus: a.PickStatus,
 		CapturedAt: nullableUnixNanoToMilli(a.CapturedAt),
 		ThumbURL:   thumbURL(libUUID, a.Uuid, a.Rev),
+		PreviewURL: previewURL(libUUID, a.Uuid, a.Rev),
 	}
+}
+
+func assetDetailToDTO(libUUID string, d library.AssetDetail) AssetDetailDTO {
+	cleared := d.ClearedFields
+	if cleared == nil {
+		cleared = []string{}
+	}
+
+	var exifValues ExifValuesDTO
+	var exifMeta ExifReadOnlyDTO
+	if d.Exif != nil {
+		exifValues = ExifValuesDTO{
+			Make:            nullStringPtr(d.Exif.Make),
+			Model:           nullStringPtr(d.Exif.Model),
+			LensModel:       nullStringPtr(d.Exif.LensModel),
+			FocalLengthMM:   nullFloatPtr(d.Exif.FocalLengthMm),
+			FocalLength35MM: nullIntPtr(d.Exif.FocalLength35mm),
+			Aperture:        nullFloatPtr(d.Exif.Aperture),
+			ShutterSpeed:    nullStringPtr(d.Exif.ShutterSpeed),
+			ISO:             nullIntPtr(d.Exif.Iso),
+			ExposureBias:    nullFloatPtr(d.Exif.ExposureBias),
+			CapturedAt:      nullableUnixNanoToMilliPtr(d.Exif.CapturedAt),
+		}
+		exifMeta = ExifReadOnlyDTO{
+			ColorSpace:   d.Exif.ColorSpace.String,
+			GPSLat:       nullFloatPtr(d.Exif.GpsLat),
+			GPSLon:       nullFloatPtr(d.Exif.GpsLon),
+			GPSAlt:       nullFloatPtr(d.Exif.GpsAlt),
+			CameraSerial: d.Exif.CameraSerial.String,
+			LensSerial:   d.Exif.LensSerial.String,
+		}
+	}
+
+	var overrideValues ExifValuesDTO
+	if d.Override != nil {
+		overrideValues = ExifValuesDTO{
+			Make:            nullStringPtr(d.Override.Make),
+			Model:           nullStringPtr(d.Override.Model),
+			LensModel:       nullStringPtr(d.Override.LensModel),
+			FocalLengthMM:   nullFloatPtr(d.Override.FocalLengthMm),
+			FocalLength35MM: nullIntPtr(d.Override.FocalLength35mm),
+			Aperture:        nullFloatPtr(d.Override.Aperture),
+			ShutterSpeed:    nullStringPtr(d.Override.ShutterSpeed),
+			ISO:             nullIntPtr(d.Override.Iso),
+			ExposureBias:    nullFloatPtr(d.Override.ExposureBias),
+			CapturedAt:      nullableUnixNanoToMilliPtr(d.Override.CapturedAt),
+		}
+	}
+
+	return AssetDetailDTO{
+		Asset:         assetToDTO(libUUID, d.Asset),
+		Title:         d.Asset.Title,
+		Caption:       d.Asset.Caption,
+		Alt:           d.Asset.Alt,
+		SizeBytes:     d.Asset.SizeBytes,
+		MtimeMs:       unixNanoToMilli(d.Asset.MtimeNs),
+		Orientation:   d.Asset.Orientation,
+		RootLabel:     d.RootLabel,
+		RootStatus:    d.RootStatus,
+		Exif:          exifValues,
+		ExifMeta:      exifMeta,
+		Overrides:     overrideValues,
+		ClearedFields: cleared,
+	}
+}
+
+func nullStringPtr(v sql.NullString) *string {
+	if !v.Valid {
+		return nil
+	}
+	val := v.String
+	return &val
+}
+
+func nullFloatPtr(v sql.NullFloat64) *float64 {
+	if !v.Valid {
+		return nil
+	}
+	val := v.Float64
+	return &val
+}
+
+func nullIntPtr(v sql.NullInt64) *int64 {
+	if !v.Valid {
+		return nil
+	}
+	val := v.Int64
+	return &val
+}
+
+func nullableUnixNanoToMilliPtr(v sql.NullInt64) *int64 {
+	if !v.Valid {
+		return nil
+	}
+	ms := time.Unix(0, v.Int64).UnixMilli()
+	return &ms
 }
 
 func unixNanoToMilli(ns int64) int64 {

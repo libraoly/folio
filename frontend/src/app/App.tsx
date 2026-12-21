@@ -17,6 +17,7 @@ export default function App() {
     },
     onViewSwapFailed: () => workspace.cancelViewSwap(),
     onViewReset: () => {
+      workspace.closeLightbox()
       workspace.setSelectedAssetId(null)
       workspace.setGridScrolled(false)
     },
@@ -25,7 +26,11 @@ export default function App() {
   onSettled(() => {
     const stopWorkspace = workspace.start()
     const stopLibrary = library.start()
-    const stopShortcuts = attachGlobalShortcuts(workspace)
+    const stopShortcuts = attachGlobalShortcuts(workspace, {
+      setAssetRating: library.setAssetRating,
+      setAssetPickStatus: library.setAssetPickStatus,
+      canToggleBrowseInspector: () => library.assets().length > 0,
+    })
 
     return () => {
       stopShortcuts()

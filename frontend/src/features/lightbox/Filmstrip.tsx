@@ -1,0 +1,256 @@
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import { css } from 'styled-system/css'
+import { buildThumbUrl } from '@/features/grid/thumbCache'
+import { decodeThumbHashDataURL } from '@/features/grid/thumbhash'
+import type { AssetDTO } from '@/platform/bindings'
+import { computeFilmstripLayout, computeFilmstripScrollTarget, findVisibleFilmstripRange } from './filmstripLayout'
+
+export interface FilmstripProps {
+  assets: readonly AssetDTO[]
+  activeAssetId: number
+  thumbEpoch: number
+  hidden?: boolean
+  onSelectAsset: (assetId: number) => void
+}
+
+const stripRootClass = css({
+  h: 'filmstrip',
+  flexShrink: 0,
+  bg: 'bg.surface',
+  borderTop: 'hairline',
+  overflowX: 'auto',
+  overflowY: 'hidden',
+  display: 'flex',
+  alignItems: 'center',
+  scrollbarWidth: 'none',
+  '&::-webkit-scrollbar': {
+    display: 'none',
+  },
+  "&[data-hidden='true']": {
+    display: 'none',
+  },
+})
+
+const stripTrackClass = css({
+  position: 'relative',
+  h: 'filmstripThumbH',
+  flexShrink: 0,
+})
+
+const thumbBtnClass = css({
+  position: 'absolute',
+  top: '0',
+  h: 'filmstripThumbH',
+  p: '0',
+  border: 'none',
+  borderRadius: 'photo',
+  overflow: 'hidden',
+  bg: 'bg.fill',
+  cursor: 'pointer',
+  opacity: 0.62,
+  transitionProperty: 'opacity, transform',
+  transitionDuration: 'press',
+  transitionTimingFunction: 'out',
+  _hover: {
+    opacity: 0.9,
+  },
+  _focusVisible: {
+    outlineStyle: 'solid',
+    outlineWidth: 'selection',
+    outlineColor: 'accent.default',
+    outlineOffset: '0.5',
+    opacity: 1,
+  },
+  "&[data-active='true']": {
+    opacity: 1,
+    outlineStyle: 'solid',
+    outlineWidth: 'selection',
+    outlineColor: 'accent.default',
+    outlineOffset: '0.5',
+  },
+  _motionReduce: {
+    transitionDuration: 'instant',
+  },
+})
+
+const thumbImgClass = css({
+  w: 'full',
+  h: 'full',
+  objectFit: 'cover',
+  display: 'block',
+  pointerEvents: 'none',
+})
+
+const pickDotClass = css({
+  position: 'absolute',
+  top: '1',
+  right: '1',
+  w: 'dot',
+  h: 'dot',
+  borderRadius: 'full',
+  pointerEvents: 'none',
+  "&[data-tone='pick']": {
+    bg: 'status.pick',
+  },
+  "&[data-tone='reject']": {
+    bg: 'status.reject',
+  },
+})
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+}
+
+export function Filmstrip(props: FilmstripProps) {
+  let scrollEl: HTMLDivElement | undefined
+  let didInitialCenter = false
+
+  const [scrollLeft, setScrollLeft] = createSignal(0)
+  const [viewportWidth, setViewportWidth] = createSignal(800)
+
+  const layout = createMemo(() => computeFilmstripLayout(props.assets))
+
+  const visibleItems = createMemo(() => {
+    const currentLayout = layout()
+    const range = findVisibleFilmstripRange(currentLayout.items, scrollLeft(), viewportWidth())
+    if (range.end < range.start) {
+      return []
+    }
+    return currentLayout.items.slice(range.start, range.end + 1)
+  })
+
+  onSettled(() => {
+    if (!scrollEl) {
+      return
+    }
+    let rafId: number | null = null
+    const syncViewport = () => {
+      if (scrollEl && scrollEl.clientWidth > 0) {
+        setViewportWidth(scrollEl.clientWidth)
+      }
+    }
+    syncViewport()
+
+    const handleScroll = () => {
+      if (rafId !== null) {
+        return
+      }
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null
+        if (scrollEl) {
+          setScrollLeft(scrollEl.scrollLeft)
+        }
+      })
+    }
+
+    const observer =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            syncViewport()
+          })
+        : null
+    observer?.observe(scrollEl)
+    scrollEl.addEventListener('scroll', handleScroll, { passive: true })
+
+    return () => {
+      didInitialCenter = false
+      scrollEl?.removeEventListener('scroll', handleScroll)
+      observer?.disconnect()
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId)
+      }
+    }
+  })
+
+  createEffect(
+    () => ({ activeId: props.activeAssetId, hidden: Boolean(props.hidden), vw: viewportWidth(), layout: layout() }),
+    (next) => {
+      if (next.hidden || !scrollEl) {
+        return
+      }
+      const idx = next.layout.indexById.get(next.activeId)
+      if (idx === undefined) {
+        return
+      }
+      const item = next.layout.items[idx]
+      const targetLeft = computeFilmstripScrollTarget(item, next.vw, next.layout.totalWidth)
+      const instant = !didInitialCenter || prefersReducedMotion()
+      didInitialCenter = true
+      if (typeof scrollEl.scrollTo === 'function') {
+        scrollEl.scrollTo({
+          left: targetLeft,
+          behavior: instant ? 'auto' : 'smooth',
+        })
+      } else {
+        scrollEl.scrollLeft = targetLeft
+      }
+      setScrollLeft(targetLeft)
+    },
+  )
+
+  return (
+    <div
+      ref={(el) => {
+        scrollEl = el
+      }}
+      role="region"
+      aria-label="Filmstrip"
+      data-hidden={props.hidden ? 'true' : 'false'}
+      inert={props.hidden}
+      class={stripRootClass}
+      onWheel={(e) => {
+        if (scrollEl && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+          scrollEl.scrollLeft += e.deltaY
+          e.preventDefault()
+        }
+      }}
+    >
+      <div class={stripTrackClass} style={{ width: `${layout().totalWidth}px` }}>
+        <For each={visibleItems()}>
+          {(item) => {
+            const isActive = () => item.asset.id === props.activeAssetId
+            const thumbUrl = () => buildThumbUrl(item.asset.thumbUrl, props.thumbEpoch)
+            const placeholderUrl = () => decodeThumbHashDataURL(item.asset.thumbhash)
+
+            return (
+              <button
+                type="button"
+                class={thumbBtnClass}
+                aria-label={item.asset.filename}
+                aria-current={isActive() ? 'true' : undefined}
+                data-active={isActive() ? 'true' : 'false'}
+                style={{
+                  left: `${item.left}px`,
+                  width: `${item.width}px`,
+                  'background-image': placeholderUrl() ? `url("${placeholderUrl()}")` : undefined,
+                  'background-size': 'cover',
+                  'background-position': 'center',
+                }}
+                onClick={() => props.onSelectAsset(item.asset.id)}
+              >
+                <Show when={item.asset.status === 'online' && thumbUrl()}>
+                  {(src) => (
+                    <img
+                      src={src()}
+                      alt={item.asset.filename}
+                      class={thumbImgClass}
+                      draggable={false}
+                      decoding="async"
+                    />
+                  )}
+                </Show>
+                <Show when={item.asset.pickStatus === 'pick' || item.asset.pickStatus === 'reject'}>
+                  <span class={pickDotClass} data-tone={item.asset.pickStatus} aria-hidden="true" />
+                </Show>
+              </button>
+            )
+          }}
+        </For>
+      </div>
+    </div>
+  )
+}

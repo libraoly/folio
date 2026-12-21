@@ -85,7 +85,7 @@ func TestThumbMiddlewareRoutesCacheHeadersAndRegeneration(t *testing.T) {
 		"/thumbs/" + sess.Meta.UUID + "/bad..uuid/1/grid",
 		"/thumbs/00000000-0000-0000-0000-000000000000/" + uuidByName["opaque.png"] + "/1/grid",
 		"/thumbs/" + sess.Meta.UUID + "/" + uuidByName["opaque.png"] + "/0/grid",
-		"/thumbs/" + sess.Meta.UUID + "/" + uuidByName["opaque.png"] + "/1/preview",
+		"/thumbs/" + sess.Meta.UUID + "/" + uuidByName["opaque.png"] + "/1/original",
 	}
 	for _, p := range badPaths {
 		rec := httptest.NewRecorder()
@@ -616,5 +616,98 @@ func TestThumbMiddlewareReleasesJobBeforeResponseWrite(t *testing.T) {
 	}
 	if bwRegen.code != http.StatusNotFound {
 		t.Fatalf("expected canceled regen status 404, got %d", bwRegen.code)
+	}
+}
+
+func TestThumbMiddlewareLightboxPreviewsAndDirectCopy(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	appDir := filepath.Join(t.TempDir(), "app")
+	mgr, err := library.NewManager(ctx, appDir, library.WithAutoPrewarmBudget(0))
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() {
+		if closeErr := mgr.Close(ctx); closeErr != nil {
+			t.Errorf("Manager.Close: %v", closeErr)
+		}
+	}()
+
+	sess := mgr.ActiveSession()
+	rootDir := filepath.Join(t.TempDir(), "Photos")
+	if err := os.MkdirAll(rootDir, 0o750); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if _, err := sess.AddRoot(ctx, rootDir, "Photos"); err != nil {
+		t.Fatalf("AddRoot: %v", err)
+	}
+
+	writeTestPNGFile(t, filepath.Join(rootDir, "opaque.png"), false)
+	writeTestPNGFile(t, filepath.Join(rootDir, "alpha.png"), true)
+	// Write a tiny valid JPEG that qualifies for direct copy.
+	var jpgBuf bytes.Buffer
+	img := image.NewNRGBA(image.Rect(0, 0, 160, 100))
+	for y := range 100 {
+		for x := range 160 {
+			img.SetNRGBA(x, y, color.NRGBA{R: 50, G: 120, B: 200, A: 255})
+		}
+	}
+	encodedJPG, err := media.NewBackend().Encode(img, media.EncodeOptions{Format: media.FormatJPEG, Quality: 90})
+	if err != nil {
+		t.Fatalf("Encode jpg: %v", err)
+	}
+	jpgBuf.Write(encodedJPG)
+	if err := os.WriteFile(filepath.Join(rootDir, "direct.jpg"), jpgBuf.Bytes(), 0o600); err != nil {
+		t.Fatalf("WriteFile direct.jpg: %v", err)
+	}
+
+	if _, err := sess.Scan(ctx, library.NewMediaProber(media.NewBackend()), library.ScanOptions{}); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	assets, err := sess.ListAssets(ctx, 0)
+	if err != nil || len(assets) != 3 {
+		t.Fatalf("ListAssets: got %d err=%v", len(assets), err)
+	}
+	byName := make(map[string]string, len(assets))
+	for _, a := range assets {
+		byName[a.Filename] = a.Uuid
+	}
+
+	handler := newThumbHandler(mgr, nil, nil)
+
+	// 1. Opaque PNG preview generates on demand as image/jpeg with ETag, 304, and Range.
+	opaquePreviewURL := "/thumbs/" + sess.Meta.UUID + "/" + byName["opaque.png"] + "/1/preview"
+	recOpaque := httptest.NewRecorder()
+	handler.ServeHTTP(recOpaque, httptest.NewRequest(http.MethodGet, opaquePreviewURL, nil))
+	if recOpaque.Code != http.StatusOK || recOpaque.Header().Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("expected 200 image/jpeg for opaque PNG preview, got %d ct=%q", recOpaque.Code, recOpaque.Header().Get("Content-Type"))
+	}
+	etag := recOpaque.Header().Get("ETag")
+	if etag == "" || !strings.Contains(etag, "-preview") {
+		t.Fatalf("expected preview ETag, got %q", etag)
+	}
+	req304 := httptest.NewRequest(http.MethodGet, opaquePreviewURL, nil)
+	req304.Header.Set("If-None-Match", etag)
+	rec304 := httptest.NewRecorder()
+	handler.ServeHTTP(rec304, req304)
+	if rec304.Code != http.StatusNotModified {
+		t.Fatalf("expected 304 on preview ETag match, got %d", rec304.Code)
+	}
+
+	// 2. Alpha PNG preview generates as image/png.
+	alphaPreviewURL := "/thumbs/" + sess.Meta.UUID + "/" + byName["alpha.png"] + "/1/preview"
+	recAlpha := httptest.NewRecorder()
+	handler.ServeHTTP(recAlpha, httptest.NewRequest(http.MethodGet, alphaPreviewURL, nil))
+	if recAlpha.Code != http.StatusOK || recAlpha.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("expected 200 image/png for alpha PNG preview, got %d ct=%q", recAlpha.Code, recAlpha.Header().Get("Content-Type"))
+	}
+
+	// 3. Direct-copy sRGB JPEG preview returns exact bytes of source file.
+	directPreviewURL := "/thumbs/" + sess.Meta.UUID + "/" + byName["direct.jpg"] + "/1/preview"
+	recDirect := httptest.NewRecorder()
+	handler.ServeHTTP(recDirect, httptest.NewRequest(http.MethodGet, directPreviewURL, nil))
+	if recDirect.Code != http.StatusOK || !bytes.Equal(recDirect.Body.Bytes(), jpgBuf.Bytes()) {
+		t.Fatalf("expected byte-identical direct copy preview, code=%d len=%d want=%d", recDirect.Code, recDirect.Body.Len(), jpgBuf.Len())
 	}
 }

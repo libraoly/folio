@@ -5,6 +5,7 @@ import {
   cancelPrewarm,
   createLibrary,
   getAppState,
+  getAssetDetail,
   listAssets,
   openLibraryDialog,
   prewarmRootThumbs,
@@ -14,8 +15,13 @@ import {
   subscribeFolioEvents,
   switchLibrary,
   triggerScan,
+  updateAssetExifOverride,
+  updateAssetMetadata,
   type AppStateDTO,
   type AssetDTO,
+  type AssetDetailDTO,
+  type AssetMetadataPatchDTO,
+  type ExifOverridePatchDTO,
   type FolioEventHandlers,
   type LibraryDTO,
   type PrewarmProgressDTO,
@@ -25,7 +31,7 @@ import {
   type ThumbhashUpdateDTO,
 } from '@/platform/bindings'
 import { isWailsRuntime } from '@/platform/runtime'
-import { mergeScanBatchAssets, patchAssetThumbhashes } from './assetMerge'
+import { mergeScanBatchAssets, patchAssetInList, patchAssetThumbhashes } from './assetMerge'
 
 const EMPTY_SCAN_PROGRESS: ScanProgressDTO = { active: false, scanned: 0, total: 0 }
 const EMPTY_PREWARM: PrewarmProgressDTO = { active: false, manual: false, completed: 0, total: 0 }
@@ -51,6 +57,9 @@ export interface LibraryStoreApi {
   isWailsRuntime: () => boolean
   getAppState: () => Promise<AppStateDTO>
   listAssets: (rootID: number) => Promise<AssetDTO[]>
+  getAssetDetail: (assetID: number) => Promise<AssetDetailDTO>
+  updateAssetMetadata: (assetID: number, patch: AssetMetadataPatchDTO) => Promise<AssetDetailDTO>
+  updateAssetExifOverride: (assetID: number, patch: ExifOverridePatchDTO) => Promise<AssetDetailDTO>
   switchLibrary: (dir: string) => Promise<AppStateDTO>
   createLibrary: (name: string, useCustomDir: boolean) => Promise<AppStateDTO | null>
   openLibraryDialog: () => Promise<AppStateDTO | null>
@@ -68,6 +77,9 @@ const defaultApi: LibraryStoreApi = {
   isWailsRuntime,
   getAppState,
   listAssets,
+  getAssetDetail,
+  updateAssetMetadata,
+  updateAssetExifOverride,
   switchLibrary,
   createLibrary,
   openLibraryDialog,
@@ -104,6 +116,8 @@ export interface LibraryStore {
   lastScanOutcome: Accessor<ScanOutcome>
   assets: Accessor<AssetDTO[]>
   thumbhashById: Readonly<Record<number, string>>
+  detailById: Readonly<Record<number, AssetDetailDTO>>
+  detailLoadingId: Accessor<number | null>
   selectedRootId: Accessor<number>
   thumbEpoch: Accessor<number>
   retryFailedEpoch: Accessor<number>
@@ -137,6 +151,14 @@ export interface LibraryStore {
   purgeCache: () => void
   dismissWarnings: () => void
   dismissError: () => void
+  loadAssetDetail: (assetID: number, options?: { force?: boolean }) => Promise<AssetDetailDTO | null>
+  setAssetRating: (assetID: number, rating: number) => void
+  setAssetPickStatus: (assetID: number, pickStatus: 'none' | 'pick' | 'reject') => void
+  updateAssetTextMetadata: (
+    assetID: number,
+    patch: { title?: string; caption?: string; alt?: string },
+  ) => Promise<boolean>
+  updateAssetExifOverride: (assetID: number, patch: ExifOverridePatchDTO) => Promise<boolean>
 }
 
 export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
@@ -158,6 +180,8 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
   const [lastScanOutcome, setLastScanOutcome] = createSignal<ScanOutcome>({ seq: 0, libraryUuid: '', ok: true })
   const [assets, setAssets] = createSignal<AssetDTO[]>([])
   const [thumbhashById, setThumbhashById] = createStore<Record<number, string>>({})
+  const [detailById, setDetailById] = createStore<Record<number, AssetDetailDTO>>({})
+  const [detailLoadingId, setDetailLoadingId] = createSignal<number | null>(null)
   const [selectedRootId, setSelectedRootId] = createSignal(0)
   const [thumbEpoch, setThumbEpoch] = createSignal(0)
   const [retryFailedEpoch, setRetryFailedEpoch] = createSignal(0)
@@ -203,6 +227,10 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
   let mutatingSnapshotInFlight = false
   let pendingExternalRefresh = false
   let refreshSeq = 0
+  let detailReqSeq = 0
+  const assetWriteChain = new Map<number, Promise<void>>()
+  const assetWriteVersion = new Map<number, number>()
+  const confirmedAssetState = new Map<number, AssetDTO>()
   let snapshotInFlight = false
   let pendingSnapshotLibUUID = ''
   let bufferedScanBatches: Array<{
@@ -240,6 +268,46 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         delete draft[Number(key)]
       }
     })
+  }
+
+  const resetDetailCache = () => {
+    detailReqSeq += 1
+    setDetailLoadingId(null)
+    confirmedAssetState.clear()
+    setDetailById((draft) => {
+      for (const key of Object.keys(draft)) {
+        delete draft[Number(key)]
+      }
+    })
+  }
+
+  const syncConfirmedAssets = (list: readonly AssetDTO[]) => {
+    confirmedAssetState.clear()
+    for (const item of list) {
+      confirmedAssetState.set(item.id, item)
+    }
+    const nextById = new Map(list.map((item) => [item.id, item]))
+    setDetailById((draft) => {
+      for (const key of Object.keys(draft)) {
+        const id = Number(key)
+        const latest = nextById.get(id)
+        if (!latest || draft[id].asset.rev !== latest.rev) {
+          delete draft[id]
+        }
+      }
+    })
+  }
+
+  const enqueueAssetWrite = (assetID: number, task: () => Promise<void>): Promise<void> => {
+    const prev = assetWriteChain.get(assetID) ?? Promise.resolve()
+    const next = prev.catch(() => undefined).then(task)
+    const tracked = next.finally(() => {
+      if (assetWriteChain.get(assetID) === tracked) {
+        assetWriteChain.delete(assetID)
+      }
+    })
+    assetWriteChain.set(assetID, tracked)
+    return tracked
   }
 
   const beginSnapshot = (libUUID = appState().activeLibrary.uuid) => {
@@ -390,6 +458,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
       }
       applyAppStateSnapshot(nextState)
       resetThumbhashOverrides()
+      syncConfirmedAssets(mergedAssets)
       setAssets(mergedAssets)
     } catch (err) {
       if (seq !== refreshSeq) {
@@ -480,6 +549,8 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         setWarningsDismissed(false)
         deps.onViewReset?.()
         resetThumbhashOverrides()
+        resetDetailCache()
+        syncConfirmedAssets(mergedAssets)
         setAssets(mergedAssets)
         return true
       } catch (err) {
@@ -535,6 +606,18 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
             for (const asset of incoming) {
               if (draft[asset.id] !== undefined) {
                 delete draft[asset.id]
+              }
+            }
+          })
+          setDetailById((draft) => {
+            for (const asset of incoming) {
+              const cached = draft[asset.id]
+              if (cached && cached.asset.rev !== asset.rev) {
+                delete draft[asset.id]
+              }
+              const confirmed = confirmedAssetState.get(asset.id)
+              if (confirmed && confirmed.rev !== asset.rev) {
+                confirmedAssetState.set(asset.id, asset)
               }
             }
           })
@@ -677,6 +760,215 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     })
   }
 
+  const loadAssetDetail = async (
+    assetID: number,
+    options: { force?: boolean } = {},
+  ): Promise<AssetDetailDTO | null> => {
+    if (!api.isWailsRuntime() || assetID <= 0) {
+      return null
+    }
+    const curAsset = assets().find((a) => a.id === assetID)
+    const cached = detailById[assetID]
+    if (!options.force && cached && (!curAsset || cached.asset.rev === curAsset.rev)) {
+      return cached
+    }
+
+    const seq = ++detailReqSeq
+    const libUUID = activeLibraryUUID()
+    setDetailLoadingId(assetID)
+    try {
+      const detail = await api.getAssetDetail(assetID)
+      if (seq !== detailReqSeq && detailLoadingId() === assetID) {
+        return detail
+      }
+      if (activeLibraryUUID() !== libUUID) {
+        return null
+      }
+      confirmedAssetState.set(assetID, detail.asset)
+      const versionPending = (assetWriteVersion.get(assetID) ?? 0) > 0
+      const currentRow = assets().find((a) => a.id === assetID)
+      const resolvedDetail =
+        versionPending && currentRow
+          ? {
+              ...detail,
+              asset: {
+                ...detail.asset,
+                rating: currentRow.rating,
+                pickStatus: currentRow.pickStatus,
+              },
+            }
+          : detail
+      setDetailById((draft) => {
+        draft[assetID] = resolvedDetail
+      })
+      if (!versionPending) {
+        setAssets((prev) => patchAssetInList(prev, detail.asset))
+      }
+      return resolvedDetail
+    } catch (err) {
+      if (seq === detailReqSeq) {
+        setErrorNotice(errorMessage(err))
+      }
+      return null
+    } finally {
+      if (detailLoadingId() === assetID && seq === detailReqSeq) {
+        setDetailLoadingId(null)
+      }
+    }
+  }
+
+  const runOptimisticTriage = (
+    assetID: number,
+    patch: { rating?: number; pickStatus?: 'none' | 'pick' | 'reject' },
+  ) => {
+    let optimistic: AssetDTO | null = null
+    setAssets((prev) => {
+      const cur = prev.find((a) => a.id === assetID)
+      if (!cur) {
+        return prev
+      }
+      if (!confirmedAssetState.has(assetID)) {
+        confirmedAssetState.set(assetID, cur)
+      }
+      const nextRating = patch.rating ?? cur.rating
+      const nextPick = patch.pickStatus ?? cur.pickStatus
+      if (nextRating === cur.rating && nextPick === cur.pickStatus) {
+        return prev
+      }
+      optimistic = {
+        ...cur,
+        rating: nextRating,
+        pickStatus: nextPick,
+      }
+      return patchAssetInList(prev, optimistic)
+    })
+
+    if (!optimistic) {
+      return
+    }
+    const nextAsset: AssetDTO = optimistic
+    const nextVer = (assetWriteVersion.get(assetID) ?? 0) + 1
+    assetWriteVersion.set(assetID, nextVer)
+
+    if (detailById[assetID]) {
+      setDetailById((draft) => {
+        if (draft[assetID]) {
+          draft[assetID] = {
+            ...draft[assetID],
+            asset: {
+              ...draft[assetID].asset,
+              rating: nextAsset.rating,
+              pickStatus: nextAsset.pickStatus,
+            },
+          }
+        }
+      })
+    }
+
+    if (!api.isWailsRuntime()) {
+      return
+    }
+    const libUUID = activeLibraryUUID()
+    void enqueueAssetWrite(assetID, async () => {
+      try {
+        const updated = await api.updateAssetMetadata(assetID, {
+          rating: patch.rating,
+          pickStatus: patch.pickStatus,
+        })
+        if (activeLibraryUUID() !== libUUID) {
+          return
+        }
+        confirmedAssetState.set(assetID, updated.asset)
+        if (assetWriteVersion.get(assetID) === nextVer) {
+          assetWriteVersion.delete(assetID)
+          setAssets((prev) => patchAssetInList(prev, updated.asset))
+          setDetailById((draft) => {
+            draft[assetID] = updated
+          })
+        }
+      } catch (err) {
+        if (activeLibraryUUID() !== libUUID) {
+          return
+        }
+        setErrorNotice(errorMessage(err))
+        if (assetWriteVersion.get(assetID) === nextVer) {
+          assetWriteVersion.delete(assetID)
+          const fallback = confirmedAssetState.get(assetID)
+          if (fallback) {
+            setAssets((prev) => patchAssetInList(prev, fallback))
+            if (detailById[assetID]) {
+              setDetailById((draft) => {
+                if (draft[assetID]) {
+                  draft[assetID] = {
+                    ...draft[assetID],
+                    asset: fallback,
+                  }
+                }
+              })
+            }
+          }
+        }
+      }
+    })
+  }
+
+  const updateAssetTextMetadata = async (
+    assetID: number,
+    patch: { title?: string; caption?: string; alt?: string },
+  ): Promise<boolean> => {
+    if (!api.isWailsRuntime() || assetID <= 0) {
+      return false
+    }
+    const libUUID = activeLibraryUUID()
+    let ok = false
+    await enqueueAssetWrite(assetID, async () => {
+      try {
+        const updated = await api.updateAssetMetadata(assetID, patch)
+        if (activeLibraryUUID() !== libUUID) {
+          return
+        }
+        confirmedAssetState.set(assetID, updated.asset)
+        setDetailById((draft) => {
+          draft[assetID] = updated
+        })
+        setAssets((prev) => patchAssetInList(prev, updated.asset))
+        ok = true
+      } catch (err) {
+        if (activeLibraryUUID() === libUUID) {
+          setErrorNotice(errorMessage(err))
+        }
+      }
+    })
+    return ok
+  }
+
+  const updateAssetExifOverride = async (assetID: number, patch: ExifOverridePatchDTO): Promise<boolean> => {
+    if (!api.isWailsRuntime() || assetID <= 0) {
+      return false
+    }
+    const libUUID = activeLibraryUUID()
+    let ok = false
+    await enqueueAssetWrite(assetID, async () => {
+      try {
+        const updated = await api.updateAssetExifOverride(assetID, patch)
+        if (activeLibraryUUID() !== libUUID) {
+          return
+        }
+        confirmedAssetState.set(assetID, updated.asset)
+        setDetailById((draft) => {
+          draft[assetID] = updated
+        })
+        setAssets((prev) => patchAssetInList(prev, updated.asset))
+        ok = true
+      } catch (err) {
+        if (activeLibraryUUID() === libUUID) {
+          setErrorNotice(errorMessage(err))
+        }
+      }
+    })
+    return ok
+  }
+
   return {
     wailsConnected,
     appState,
@@ -687,6 +979,8 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     lastScanOutcome,
     assets,
     thumbhashById,
+    detailById,
+    detailLoadingId,
     selectedRootId,
     thumbEpoch,
     retryFailedEpoch,
@@ -751,6 +1045,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
             const mergedAssets = applyBufferedUpdates(nextAssets, resolved.activeLibrary.uuid, targetRoot)
             applyAppStateSnapshot(resolved)
             resetThumbhashOverrides()
+            syncConfirmedAssets(mergedAssets)
             setAssets(mergedAssets)
             return true
           } finally {
@@ -776,6 +1071,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
             const mergedAssets = applyBufferedUpdates(nextAssets, next.activeLibrary.uuid, targetRoot)
             applyAppStateSnapshot(next)
             resetThumbhashOverrides()
+            syncConfirmedAssets(mergedAssets)
             setAssets(mergedAssets)
             return true
           } finally {
@@ -804,6 +1100,8 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
             deps.onViewReset?.()
             applyAppStateSnapshot(next)
             resetThumbhashOverrides()
+            resetDetailCache()
+            syncConfirmedAssets(mergedAssets)
             setAssets(mergedAssets)
             return true
           } finally {
@@ -836,6 +1134,18 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     },
     dismissWarnings: () => setWarningsDismissed(true),
     dismissError: () => setErrorNotice(null),
+    loadAssetDetail,
+    setAssetRating: (assetID: number, rating: number) => {
+      if (rating < 0 || rating > 5) {
+        return
+      }
+      runOptimisticTriage(assetID, { rating })
+    },
+    setAssetPickStatus: (assetID: number, pickStatus: 'none' | 'pick' | 'reject') => {
+      runOptimisticTriage(assetID, { pickStatus })
+    },
+    updateAssetTextMetadata,
+    updateAssetExifOverride,
   }
 }
 

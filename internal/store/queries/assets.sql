@@ -58,11 +58,18 @@ SELECT
     a.root_id,
     a.rel_path,
     a.status,
+    a.format,
+    a.size_bytes,
+    a.width,
+    a.height,
+    a.orientation,
     a.thumbhash,
+    e.color_space,
     r.abs_path AS root_abs_path,
     r.status AS root_status
 FROM assets a
 JOIN roots r ON r.id = a.root_id
+LEFT JOIN asset_exif e ON e.asset_id = a.id
 WHERE a.uuid = ?;
 
 -- name: ListAssetsByRoot :many
@@ -82,6 +89,40 @@ ORDER BY id ASC;
 -- name: GetAssetByID :one
 SELECT * FROM assets
 WHERE id = ?;
+
+-- name: GetAssetWithRootByID :one
+SELECT
+    a.*,
+    r.label AS root_label,
+    r.abs_path AS root_abs_path,
+    r.status AS root_status
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.id = ?;
+
+-- name: UpdateAssetTriage :one
+UPDATE assets
+SET rating = ?,
+    pick_status = ?,
+    updated_at = ?
+WHERE id = ?
+RETURNING *;
+
+-- name: UpdateAssetTextMetadata :one
+UPDATE assets
+SET title = ?,
+    caption = ?,
+    alt = ?,
+    updated_at = ?
+WHERE id = ?
+RETURNING *;
+
+-- name: UpdateAssetCapturedAt :one
+UPDATE assets
+SET captured_at = ?,
+    updated_at = ?
+WHERE id = ?
+RETURNING *;
 
 -- name: GetAssetByUUID :one
 SELECT * FROM assets

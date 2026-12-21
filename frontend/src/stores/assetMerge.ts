@@ -1,5 +1,31 @@
 import type { AssetDTO, ThumbhashUpdateDTO } from '@/platform/bindings'
 
+export function compareAssetsByCaptureDesc(a: AssetDTO, b: AssetDTO): number {
+  const aHas = a.capturedAt !== 0
+  const bHas = b.capturedAt !== 0
+  if (aHas !== bHas) {
+    return aHas ? -1 : 1
+  }
+  if (a.capturedAt !== b.capturedAt) {
+    return b.capturedAt - a.capturedAt
+  }
+  return b.id - a.id
+}
+
+export function patchAssetInList(current: readonly AssetDTO[], updated: AssetDTO): AssetDTO[] {
+  const idx = current.findIndex((item) => item.id === updated.id)
+  if (idx === -1) {
+    return current as AssetDTO[]
+  }
+  const prev = current[idx]
+  const next = current.slice()
+  next[idx] = updated
+  if (prev.capturedAt !== updated.capturedAt) {
+    next.sort(compareAssetsByCaptureDesc)
+  }
+  return next
+}
+
 export function mergeScanBatchAssets(
   current: readonly AssetDTO[],
   incoming: readonly AssetDTO[],
@@ -41,12 +67,7 @@ export function mergeScanBatchAssets(
   }
 
   const merged = Array.from(byId.values())
-  merged.sort((a, b) => {
-    if (b.capturedAt !== a.capturedAt) {
-      return b.capturedAt - a.capturedAt
-    }
-    return b.id - a.id
-  })
+  merged.sort(compareAssetsByCaptureDesc)
   return merged
 }
 

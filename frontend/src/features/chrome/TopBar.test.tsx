@@ -32,6 +32,8 @@ interface TopBarTestOverrides {
   onRescanAll?: () => void
   onCancelPrewarm?: () => void
   onToggleMode?: () => void
+  browseInspectorOpen?: Accessor<boolean>
+  onToggleBrowseInspector?: () => void
 }
 
 function renderTopBar(overrides: TopBarTestOverrides = {}) {
@@ -52,6 +54,7 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     pickStatus: 'none',
     capturedAt: 100,
     thumbUrl: `/thumbs/lib/asset-${idx + 1}/1/grid`,
+    previewUrl: `/thumbs/lib/asset-${idx + 1}/1/preview`,
   }))
 
   const libraryStore: LibraryStore = {
@@ -64,6 +67,8 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     lastScanOutcome: () => ({ seq: 0, libraryUuid: '', ok: true }),
     assets: () => fakeAssets,
     thumbhashById: {},
+    detailById: {},
+    detailLoadingId: () => null,
     selectedRootId: () => 0,
     thumbEpoch: () => 0,
     retryFailedEpoch: () => 0,
@@ -97,6 +102,11 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     purgeCache: vi.fn(),
     dismissWarnings: vi.fn(),
     dismissError: vi.fn(),
+    loadAssetDetail: vi.fn(async () => null),
+    setAssetRating: vi.fn(),
+    setAssetPickStatus: vi.fn(),
+    updateAssetTextMetadata: vi.fn(async () => true),
+    updateAssetExifOverride: vi.fn(async () => true),
   }
 
   const workspaceStore: WorkspaceStore = {
@@ -106,6 +116,13 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     setShowGallery: vi.fn(),
     selectedAssetId: () => null,
     setSelectedAssetId: vi.fn(),
+    lightboxAssetId: () => null,
+    lightboxOpen: () => false,
+    lightboxChromeHidden: () => false,
+    openLightbox: vi.fn(),
+    selectLightboxAsset: vi.fn(),
+    closeLightbox: vi.fn(),
+    toggleLightboxChrome: vi.fn(),
     targetRowHeight: () => 220,
     setTargetRowHeight: vi.fn(),
     stepDensity: vi.fn(),
@@ -113,6 +130,9 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     registerViewSwapHooks: vi.fn(),
     prepareViewSwap: vi.fn(),
     cancelViewSwap: vi.fn(),
+    registerGridBridgeHooks: vi.fn(),
+    getGridTileRect: () => null,
+    ensureGridAssetVisible: vi.fn(),
     showBadges: () => false,
     toggleBadges: vi.fn(),
     sidebarCollapsed: () => false,
@@ -123,6 +143,13 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     closeDrawer: vi.fn(),
     toggleSidebar: overrides.onToggleSidebar ?? vi.fn(),
     isCompact: () => false,
+    isCompactInspector: () => false,
+    browseInspectorOpen: overrides.browseInspectorOpen ?? (() => false),
+    toggleBrowseInspector: overrides.onToggleBrowseInspector ?? vi.fn(),
+    closeBrowseInspector: vi.fn(),
+    lightboxInspectorOpen: () => false,
+    toggleLightboxInspector: vi.fn(),
+    closeLightboxInspector: vi.fn(),
     isMac: () => true,
     isFullscreen: () => false,
     windowFocused: () => overrides.windowFocused ?? true,
@@ -161,6 +188,8 @@ describe('TopBar minimal browse chrome', () => {
     expect(view.queryByText('Rescan')).toBeNull()
     expect(view.queryByLabelText('Open Design System Gallery')).toBeNull()
     expect(view.queryByLabelText('Grid thumbnail size')).toBeNull()
+    const inspectorBtn = view.getByLabelText('Toggle inspector')
+    expect(inspectorBtn.getAttribute('aria-pressed')).toBe('false')
     expect(view.getByText('Wallpaper')).toBeTruthy()
     expect(view.getByText('4')).toBeTruthy()
     expect(view.getByLabelText('Rescan folders')).toBeTruthy()
@@ -208,6 +237,25 @@ describe('TopBar minimal browse chrome', () => {
     expect(sidebarToggle.className).toContain('folio-btn')
     expect(collapsedFullscreen.getByLabelText('Rescan folders').className).toContain('folio-btn')
     expect(collapsedFullscreen.getByLabelText('Toggle Darkroom / Paper Light theme').className).toContain('folio-btn')
+  })
+
+  it('toggles Browse Inspector from TopBar button and disables it when no photos exist', () => {
+    const emptyView = renderTopBar({ photoCount: 0, hasRoots: false })
+    expect((emptyView.getByLabelText('Toggle inspector') as HTMLButtonElement).disabled).toBe(true)
+    cleanup()
+
+    const [open, setOpen] = createSignal(false)
+    const view = renderTopBar({
+      browseInspectorOpen: open,
+      onToggleBrowseInspector: () => setOpen((v) => !v),
+    })
+    const btn = view.getByLabelText('Toggle inspector') as HTMLButtonElement
+    expect(btn.disabled).toBe(false)
+    expect(btn.getAttribute('aria-pressed')).toBe('false')
+
+    fireEvent.click(btn)
+    flush()
+    expect(btn.getAttribute('aria-pressed')).toBe('true')
   })
 
   it('keeps Rescan button enabled with aria-busy during active scan and shows unified Activity control', () => {

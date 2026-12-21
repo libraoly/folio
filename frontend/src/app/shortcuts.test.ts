@@ -4,18 +4,29 @@ import { attachGlobalShortcuts } from './shortcuts'
 
 const isMacPlatform = typeof navigator === 'object' && /Mac|iPod|iPhone|iPad/.test(navigator.platform)
 
-function makeWorkspaceStub() {
+function makeWorkspaceStub(opts?: {
+  lightboxOpen?: boolean
+  selectedAssetId?: number | null
+  lightboxAssetId?: number | null
+}) {
   const toggleSidebar = vi.fn()
   const stepDensity = vi.fn()
   const toggleBadges = vi.fn()
+  const toggleBrowseInspector = vi.fn()
+  const toggleLightboxInspector = vi.fn()
 
   const workspace = {
     toggleSidebar,
     stepDensity,
     toggleBadges,
+    toggleBrowseInspector,
+    toggleLightboxInspector,
+    lightboxOpen: () => Boolean(opts?.lightboxOpen),
+    selectedAssetId: () => opts?.selectedAssetId ?? null,
+    lightboxAssetId: () => opts?.lightboxAssetId ?? null,
   } as unknown as WorkspaceStore
 
-  return { workspace, toggleSidebar, stepDensity, toggleBadges }
+  return { workspace, toggleSidebar, stepDensity, toggleBadges, toggleBrowseInspector, toggleLightboxInspector }
 }
 
 function dispatchKey(
@@ -168,5 +179,99 @@ describe('attachGlobalShortcuts', () => {
     stop()
     dispatchKey(window, { key: 'j', code: 'KeyJ' })
     expect(toggleBadges).toHaveBeenCalledTimes(2)
+  })
+
+  it('handles KeyI lightbox inspector toggle and blocks grid-only shortcuts while Lightbox is open', () => {
+    const { workspace, toggleSidebar, stepDensity, toggleBadges, toggleLightboxInspector } = makeWorkspaceStub({
+      lightboxOpen: true,
+      selectedAssetId: 10,
+      lightboxAssetId: 12,
+    })
+    const setAssetPickStatus = vi.fn()
+    const setAssetRating = vi.fn()
+    cleanups.push(attachGlobalShortcuts(workspace, { setAssetPickStatus, setAssetRating }))
+
+    const lightbox = document.createElement('div')
+    lightbox.setAttribute('role', 'dialog')
+    lightbox.setAttribute('data-lightbox', 'true')
+    document.body.appendChild(lightbox)
+
+    const modOpts = isMacPlatform ? { metaKey: true } : { ctrlKey: true }
+    dispatchKey(window, { key: '\\', code: 'Backslash', ...modOpts })
+    dispatchKey(window, { key: '[', code: 'BracketLeft' })
+    dispatchKey(window, { key: ']', code: 'BracketRight' })
+    dispatchKey(window, { key: 'j', code: 'KeyJ' })
+    expect(toggleSidebar).not.toHaveBeenCalled()
+    expect(stepDensity).not.toHaveBeenCalled()
+    expect(toggleBadges).not.toHaveBeenCalled()
+
+    dispatchKey(window, { key: 'i', code: 'KeyI' })
+    expect(toggleLightboxInspector).toHaveBeenCalledTimes(1)
+
+    dispatchKey(window, { key: 'p', code: 'KeyP' })
+    dispatchKey(window, { key: 'x', code: 'KeyX' })
+    dispatchKey(window, { key: 'u', code: 'KeyU' })
+    dispatchKey(window, { key: '4', code: 'Digit4' })
+    dispatchKey(window, { key: '0', code: 'Digit0' })
+
+    expect(setAssetPickStatus.mock.calls).toEqual([
+      [12, 'pick'],
+      [12, 'reject'],
+      [12, 'none'],
+    ])
+    expect(setAssetRating.mock.calls).toEqual([
+      [12, 4],
+      [12, 0],
+    ])
+  })
+
+  it('targets selectedAssetId in Browse mode, routes KeyI to toggleBrowseInspector, and blocks triage when modal is open', () => {
+    const emptyStub = makeWorkspaceStub({ selectedAssetId: null })
+    const emptyPick = vi.fn()
+    const emptyRating = vi.fn()
+    cleanups.push(
+      attachGlobalShortcuts(emptyStub.workspace, {
+        setAssetPickStatus: emptyPick,
+        setAssetRating: emptyRating,
+        canToggleBrowseInspector: () => false,
+      }),
+    )
+    dispatchKey(window, { key: 'i', code: 'KeyI' })
+    dispatchKey(window, { key: 'p', code: 'KeyP' })
+    dispatchKey(window, { key: '3', code: 'Digit3' })
+    expect(emptyStub.toggleBrowseInspector).not.toHaveBeenCalled()
+    expect(emptyPick).not.toHaveBeenCalled()
+    expect(emptyRating).not.toHaveBeenCalled()
+    cleanups.pop()?.()
+
+    const browseStub = makeWorkspaceStub({ selectedAssetId: 7 })
+    const pickFn = vi.fn()
+    const ratingFn = vi.fn()
+    cleanups.push(
+      attachGlobalShortcuts(browseStub.workspace, {
+        setAssetPickStatus: pickFn,
+        setAssetRating: ratingFn,
+        canToggleBrowseInspector: () => true,
+      }),
+    )
+
+    dispatchKey(window, { key: 'i', code: 'KeyI' })
+    expect(browseStub.toggleBrowseInspector).toHaveBeenCalledTimes(1)
+    expect(browseStub.toggleLightboxInspector).not.toHaveBeenCalled()
+
+    dispatchKey(window, { key: 'p', code: 'KeyP' })
+    dispatchKey(window, { key: '5', code: 'Digit5' })
+    expect(pickFn).toHaveBeenCalledWith(7, 'pick')
+    expect(ratingFn).toHaveBeenCalledWith(7, 5)
+
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'dialog')
+    document.body.appendChild(dialog)
+    dispatchKey(window, { key: 'i', code: 'KeyI' })
+    dispatchKey(window, { key: 'x', code: 'KeyX' })
+    dialog.remove()
+    expect(browseStub.toggleBrowseInspector).toHaveBeenCalledTimes(1)
+    expect(browseStub.toggleLightboxInspector).not.toHaveBeenCalled()
+    expect(pickFn).toHaveBeenCalledTimes(1)
   })
 })

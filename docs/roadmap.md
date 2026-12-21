@@ -8,9 +8,9 @@ Each slice's Deliverables define its scope; every deliverable must be implemente
 
 | Field | State |
 | :--- | :--- |
-| **Active Stage** | **S1 Complete → Ready for S2 (Lightbox & Metadata Editing)** |
-| **Next Immediate Work** | S2 Lightbox 2560px previews + Inspector metadata & EXIF overrides |
-| **Last Updated** | 2026-12-20 |
+| **Active Stage** | **S2 Complete → Ready for S3a (Multi-Select, Flat Tags & Batch Actions)** |
+| **Next Immediate Work** | S3a selection set, flat tags CRUD, batch editing, and command registry |
+| **Last Updated** | 2026-12-21 |
 
 ---
 
@@ -53,12 +53,12 @@ Each slice's Deliverables define its scope; every deliverable must be implemente
 **Goal**: Inspect photos in detail at high resolution, view and supplement EXIF shooting parameters, and edit core photo metadata.
 
 ### Deliverables
-- **High-Res Lightbox Previews (`internal/media`, `frontend/`)**
-  - [ ] Generate and cache ~`2560px` sRGB Lightbox previews in `thumbs/` (native JPEG, or PNG when alpha is present) for large PNG, HEIC, RAW, TIFF, and non-sRGB files; stream via `AssetOptions.Middleware`.
-  - [ ] Lightbox view with keyboard navigation (arrow keys, Esc) and smooth transition from grid.
-- **Metadata & EXIF Overrides (`internal/store`, `frontend/`)**
-  - [ ] Inspector panel for `Title`, `Caption`, `Alt`, `1–5` ratings, and `Pick` / `Reject` / `Unflag` (`P`/`X`/`U` keyboard triage in grid and Lightbox).
-  - [ ] Display extracted EXIF/XMP shooting parameters (`asset_exif`) and support manual override or explicit field hiding in `asset_exif_overrides` (including `captured_at` sync to `assets.captured_at`), stored in SQLite only.
+- **High-Res Lightbox Previews (`internal/media`, `internal/library`, `internal/desktop`, `frontend/`)**
+  - [x] Generate and cache ~`2560px` sRGB Lightbox previews in `thumbs/` (JPEG Q90, PNG for alpha, and direct-copy fast path for upright `<=2560px` & `<=8 MiB` sRGB JPEG/WebP) via `MediaScheduler` priority preemption; stream via `AssetOptions.Middleware` (`/thumbs/<lib>/<uuid>/<rev>/preview`).
+  - [x] Lightbox viewer with zero-blank progressive `800px`→`2560px` loading (unmounting `800px` fallback on load and aborting stale requests on rapid navigation), virtualized `68px` `Filmstrip`, `16`-entry neighbor predecode cache, WAAPI FLIP open/close transitions, `Fit`↔`100%` zoom & pointer pan (`Z`/double-click), persistent `Tab` `0ms` chrome toggle across navigation, and keyboard navigation (`ArrowLeft`/`ArrowRight`/`Esc`).
+- **Metadata & EXIF Overrides (`internal/store`, `internal/library`, `internal/desktop`, `frontend/`)**
+  - [x] User-triggered Browse Inspector (`280px` desktop dock / `<1024px` overlay drawer, closed by default and decoupled from selection) and collapsed-by-default Lightbox Inspector (`I` / toolbar toggle) with `50ms` debounced detail fetch, `Title`/`Caption`/`Alt` draft isolation and flush on selection change, `1–5` star ratings, and `Pick`/`Reject`/`Unflag` (`P`/`X`/`U` `0ms` optimistic triage with rollback in Grid and Lightbox).
+  - [x] Display extracted EXIF/XMP parameters (`asset_exif`) and support inline single-row editing, `Hide in frame` toggles, and `Restore` in `asset_exif_overrides` (including `captured_at` sync to `assets.captured_at`), keeping `File Modified` separated from `Captured`.
 
 **Done when**: You can open any 16-bit PNG or RAW photo in Lightbox without lag or color shift, inspect and fill in missing camera/lens/date parameters without touching the file, and rate or annotate photos quickly.
 

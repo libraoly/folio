@@ -5,10 +5,16 @@ import { detectIsMacDesktop } from '@/platform/runtime'
 import { shouldReserveTrafficLights, subscribeWindowChrome, syncWindowBackground } from '@/platform/window'
 
 const COMPACT_SIDEBAR_QUERY = '(max-width: 860px)'
+const COMPACT_INSPECTOR_QUERY = '(max-width: 1023px)'
 
 export interface ViewSwapHooks {
   prepare: () => void
   cancel: () => void
+}
+
+export interface GridBridgeHooks {
+  getTileRect: (uuid: string) => DOMRect | null
+  ensureAssetVisible: (assetId: number) => void
 }
 
 export interface WorkspaceStore {
@@ -18,6 +24,13 @@ export interface WorkspaceStore {
   setShowGallery: (show: boolean) => void
   selectedAssetId: Accessor<number | null>
   setSelectedAssetId: (id: number | null) => void
+  lightboxAssetId: Accessor<number | null>
+  lightboxOpen: Accessor<boolean>
+  lightboxChromeHidden: Accessor<boolean>
+  openLightbox: (id: number) => void
+  selectLightboxAsset: (id: number) => void
+  closeLightbox: () => void
+  toggleLightboxChrome: () => void
   targetRowHeight: Accessor<number>
   setTargetRowHeight: (height: number) => void
   stepDensity: (direction: -1 | 1) => void
@@ -25,6 +38,9 @@ export interface WorkspaceStore {
   registerViewSwapHooks: (hooks: ViewSwapHooks | null) => void
   prepareViewSwap: () => void
   cancelViewSwap: () => void
+  registerGridBridgeHooks: (hooks: GridBridgeHooks | null) => void
+  getGridTileRect: (uuid: string) => DOMRect | null
+  ensureGridAssetVisible: (assetId: number) => void
   showBadges: Accessor<boolean>
   toggleBadges: () => void
   sidebarCollapsed: Accessor<boolean>
@@ -35,6 +51,13 @@ export interface WorkspaceStore {
   closeDrawer: () => void
   toggleSidebar: () => void
   isCompact: Accessor<boolean>
+  isCompactInspector: Accessor<boolean>
+  browseInspectorOpen: Accessor<boolean>
+  toggleBrowseInspector: () => void
+  closeBrowseInspector: () => void
+  lightboxInspectorOpen: Accessor<boolean>
+  toggleLightboxInspector: () => void
+  closeLightboxInspector: () => void
   isMac: Accessor<boolean>
   isFullscreen: Accessor<boolean>
   windowFocused: Accessor<boolean>
@@ -56,9 +79,13 @@ export function createWorkspaceStore(): WorkspaceStore {
     typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('gallery') === '1',
   )
   const [selectedAssetId, setSelectedAssetId] = createSignal<number | null>(null)
+  const [lightboxAssetId, setLightboxAssetId] = createSignal<number | null>(null)
+  const [lightboxChromeHidden, setLightboxChromeHidden] = createSignal(false)
+  const [lightboxInspectorOpen, setLightboxInspectorOpen] = createSignal(false)
   const [targetRowHeight, setTargetRowHeightSignal] = createSignal(DEFAULT_TARGET_ROW_HEIGHT)
   let densityStepper: ((direction: -1 | 1) => void) | null = null
   let viewSwapHooks: ViewSwapHooks | null = null
+  let gridBridgeHooks: GridBridgeHooks | null = null
   const [showBadges, setShowBadges] = createSignal(false)
   const [sidebarCollapsed, setSidebarCollapsed] = createSignal(false)
   const [drawerOpen, setDrawerOpen] = createSignal(false)
@@ -67,6 +94,12 @@ export function createWorkspaceStore(): WorkspaceStore {
       ? window.matchMedia(COMPACT_SIDEBAR_QUERY).matches
       : false,
   )
+  const [isCompactInspector, setIsCompactInspector] = createSignal(
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(COMPACT_INSPECTOR_QUERY).matches
+      : false,
+  )
+  const [browseInspectorOpen, setBrowseInspectorOpen] = createSignal(false)
   const [isMac, setIsMac] = createSignal(detectIsMacDesktop())
   const [isFullscreen, setIsFullscreen] = createSignal(false)
   const [windowFocused, setWindowFocused] = createSignal(true)
@@ -84,6 +117,7 @@ export function createWorkspaceStore(): WorkspaceStore {
     },
   )
 
+  const lightboxOpen = createMemo(() => lightboxAssetId() !== null)
   const showTrafficLightInset = createMemo(() =>
     shouldReserveTrafficLights({ isMac: isMac(), isFullscreen: isFullscreen() }),
   )
@@ -106,6 +140,18 @@ export function createWorkspaceStore(): WorkspaceStore {
     }
     mediaQuery?.addEventListener('change', handleMediaChange)
 
+    const inspectorQuery =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia(COMPACT_INSPECTOR_QUERY)
+        : null
+    if (inspectorQuery) {
+      setIsCompactInspector(inspectorQuery.matches)
+    }
+    const handleInspectorChange = (e: MediaQueryListEvent) => {
+      setIsCompactInspector(e.matches)
+    }
+    inspectorQuery?.addEventListener('change', handleInspectorChange)
+
     const unsubChrome = subscribeWindowChrome({
       onMacChange: setIsMac,
       onFullscreenChange: setIsFullscreen,
@@ -114,6 +160,7 @@ export function createWorkspaceStore(): WorkspaceStore {
 
     return () => {
       mediaQuery?.removeEventListener('change', handleMediaChange)
+      inspectorQuery?.removeEventListener('change', handleInspectorChange)
       unsubChrome()
     }
   }
@@ -128,6 +175,33 @@ export function createWorkspaceStore(): WorkspaceStore {
     setShowGallery,
     selectedAssetId,
     setSelectedAssetId,
+    lightboxAssetId,
+    lightboxOpen,
+    lightboxChromeHidden,
+    openLightbox: (id: number) => {
+      setSelectedAssetId(id)
+      setLightboxAssetId(id)
+      setLightboxChromeHidden(false)
+      setLightboxInspectorOpen(false)
+    },
+    selectLightboxAsset: (id: number) => {
+      if (lightboxAssetId() === null) {
+        return
+      }
+      setSelectedAssetId(id)
+      setLightboxAssetId(id)
+    },
+    closeLightbox: () => {
+      setLightboxAssetId(null)
+      setLightboxChromeHidden(false)
+      setLightboxInspectorOpen(false)
+    },
+    toggleLightboxChrome: () => {
+      if (lightboxAssetId() === null) {
+        return
+      }
+      setLightboxChromeHidden((prev) => !prev)
+    },
     targetRowHeight,
     setTargetRowHeight: (height: number) => {
       setTargetRowHeightSignal(clampTargetRowHeight(height))
@@ -151,6 +225,13 @@ export function createWorkspaceStore(): WorkspaceStore {
     cancelViewSwap: () => {
       viewSwapHooks?.cancel()
     },
+    registerGridBridgeHooks: (hooks: GridBridgeHooks | null) => {
+      gridBridgeHooks = hooks
+    },
+    getGridTileRect: (uuid: string) => gridBridgeHooks?.getTileRect(uuid) ?? null,
+    ensureGridAssetVisible: (assetId: number) => {
+      gridBridgeHooks?.ensureAssetVisible(assetId)
+    },
     showBadges,
     toggleBadges: () => setShowBadges((prev) => !prev),
     sidebarCollapsed,
@@ -167,6 +248,23 @@ export function createWorkspaceStore(): WorkspaceStore {
       }
     },
     isCompact,
+    isCompactInspector,
+    browseInspectorOpen,
+    toggleBrowseInspector: () => setBrowseInspectorOpen((prev) => !prev),
+    closeBrowseInspector: () => setBrowseInspectorOpen(false),
+    lightboxInspectorOpen,
+    toggleLightboxInspector: () => {
+      if (lightboxAssetId() === null) {
+        return
+      }
+      if (lightboxChromeHidden()) {
+        setLightboxChromeHidden(false)
+        setLightboxInspectorOpen(true)
+        return
+      }
+      setLightboxInspectorOpen((prev) => !prev)
+    },
+    closeLightboxInspector: () => setLightboxInspectorOpen(false),
     isMac,
     isFullscreen,
     windowFocused,

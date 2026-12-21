@@ -1,6 +1,11 @@
 export type {
   AppStateDTO,
   AssetDTO,
+  AssetDetailDTO,
+  AssetMetadataPatchDTO,
+  ExifOverridePatchDTO,
+  ExifReadOnlyDTO,
+  ExifValuesDTO,
   LibraryDTO,
   PrewarmProgressDTO,
   PrewarmStateDTO,
@@ -28,6 +33,7 @@ export {
   createWorkspaceStore,
   useWorkspaceStore,
   WorkspaceContext,
+  type GridBridgeHooks,
   type ViewSwapHooks,
   type WorkspaceStore,
 } from './workspace.store'

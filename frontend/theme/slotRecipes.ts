@@ -236,6 +236,9 @@ const drawer = defineSlotRecipe({
         pointerEvents: 'none',
         transitionDuration: 'exit',
       },
+      "&[data-instant='true']": {
+        transitionDuration: 'instant',
+      },
     },
     panel: {
       w: 'sidebar',
@@ -376,8 +379,8 @@ const toast = defineSlotRecipe({
 
 const textField = defineSlotRecipe({
   className: 'folio-text-field',
-  description: 'Labeled text input using Folio control height and hairline border',
-  slots: ['root', 'label', 'input'],
+  description: 'Labeled text input and auto-resizing textarea using Folio control height and hairline border',
+  slots: ['root', 'label', 'input', 'textarea'],
   base: {
     root: {
       display: 'flex',
@@ -414,6 +417,232 @@ const textField = defineSlotRecipe({
         cursor: 'not-allowed',
       },
     },
+    textarea: {
+      minH: 'textareaMinH',
+      py: '2',
+      px: '2.5',
+      bg: 'bg.surface',
+      border: 'hairline',
+      borderRadius: 'control',
+      textStyle: 'body',
+      color: 'fg.default',
+      resize: 'none',
+      _placeholder: {
+        color: 'fg.muted',
+      },
+      _focus: {
+        borderColor: 'accent.default',
+        outline: 'none',
+      },
+      _focusVisible: {
+        borderColor: 'accent.default',
+        outlineStyle: 'solid',
+        outlineWidth: 'selection',
+        outlineColor: 'accent.default',
+      },
+      _disabled: {
+        opacity: 0.42,
+        cursor: 'not-allowed',
+      },
+    },
+  },
+  variants: {
+    size: {
+      md: {},
+      sm: {
+        input: {
+          h: 'controlSm',
+          px: '2.5',
+          textStyle: 'meta',
+        },
+        textarea: {
+          textStyle: 'meta',
+        },
+      },
+    },
+  },
+  defaultVariants: {
+    size: 'md',
+  },
+})
+
+const switchControl = defineSlotRecipe({
+  className: 'folio-switch',
+  description: 'Compact switch toggle with composite-only thumb transform',
+  slots: ['root', 'control', 'thumb', 'label'],
+  base: {
+    root: {
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: '2',
+      cursor: 'pointer',
+      userSelect: 'none',
+      _disabled: {
+        opacity: 0.42,
+        cursor: 'not-allowed',
+      },
+    },
+    control: {
+      w: 'switchW',
+      h: 'switchH',
+      p: '0.5',
+      borderRadius: 'full',
+      bg: 'bg.raised',
+      border: 'hairline',
+      display: 'inline-flex',
+      alignItems: 'center',
+      flexShrink: 0,
+      transitionProperty: 'background-color, border-color',
+      transitionDuration: 'press',
+      transitionTimingFunction: 'out',
+      '&[data-checked]': {
+        bg: 'accent.default',
+        borderColor: 'accent.default',
+      },
+      'input:focus-visible + &': {
+        outlineStyle: 'solid',
+        outlineWidth: 'selection',
+        outlineColor: 'accent.default',
+        outlineOffset: '0.5',
+      },
+      _motionReduce: {
+        transitionDuration: 'instant',
+      },
+    },
+    thumb: {
+      w: 'switchThumb',
+      h: 'switchThumb',
+      borderRadius: 'full',
+      bg: 'fg.onAccent',
+      transform: 'translateX(0)',
+      transitionProperty: 'transform',
+      transitionDuration: 'press',
+      transitionTimingFunction: 'out',
+      '&[data-checked]': {
+        transform: 'translateX(100%)',
+      },
+      _motionReduce: {
+        transitionDuration: 'instant',
+      },
+    },
+    label: {
+      textStyle: 'meta',
+      color: 'fg.secondary',
+      cursor: 'pointer',
+    },
+  },
+})
+
+const inspectorDrawer = defineSlotRecipe({
+  className: 'folio-inspector-drawer',
+  description: 'Right-docked inspector panel and compact overlay drawer using 220ms drawer easing',
+  slots: ['shell', 'backdrop', 'panel'],
+  base: {
+    shell: {
+      w: '0',
+      h: 'full',
+      flexShrink: 0,
+      overflow: 'hidden',
+      transitionProperty: 'width',
+      transitionDuration: 'panel',
+      transitionTimingFunction: 'drawer',
+      "&[data-open='false']": {
+        pointerEvents: 'none',
+      },
+      "&[data-compact='true']": {
+        overflow: 'visible',
+        transitionDuration: 'instant',
+      },
+      "&[data-instant='true']": {
+        transitionDuration: 'instant',
+      },
+      _motionReduce: {
+        transitionDuration: 'instant',
+      },
+    },
+    backdrop: {
+      position: 'fixed',
+      inset: '0',
+      bg: 'bg.scrim',
+      zIndex: 'drawer',
+      opacity: 1,
+      pointerEvents: 'auto',
+      transitionProperty: 'opacity',
+      transitionDuration: 'panel',
+      transitionTimingFunction: 'out',
+      _starting: {
+        opacity: 0,
+      },
+      "&[data-open='false']": {
+        opacity: 0,
+        pointerEvents: 'none',
+        transitionDuration: 'exit',
+      },
+      "&[data-instant='true']": {
+        transitionDuration: 'instant',
+      },
+    },
+    panel: {
+      w: 'inspector',
+      h: 'full',
+      flexShrink: 0,
+      bg: 'bg.surface',
+      borderLeft: 'hairline',
+      display: 'flex',
+      flexDirection: 'column',
+      overflow: 'hidden',
+      transform: 'translateX(0)',
+      opacity: 1,
+      transitionProperty: 'transform, opacity',
+      transitionDuration: 'panel',
+      transitionTimingFunction: 'drawer',
+      "&[data-compact='true']": {
+        position: 'fixed',
+        top: '0',
+        bottom: '0',
+        right: '0',
+        zIndex: 'drawer',
+        boxShadow: 'float',
+      },
+      "&[data-open='false']": {
+        transform: 'translateX(100%)',
+        opacity: 0,
+        pointerEvents: 'none',
+      },
+      "&[data-instant='true']": {
+        transitionDuration: 'instant',
+      },
+      _motionReduce: {
+        transitionProperty: 'opacity',
+        transitionDuration: 'press',
+        "&[data-open='false']": {
+          transform: 'none',
+        },
+      },
+    },
+  },
+  variants: {
+    mode: {
+      browse: {
+        shell: {
+          "&[data-open='true'][data-compact='false']": {
+            w: 'inspector',
+          },
+        },
+        panel: { w: 'inspector' },
+      },
+      lightbox: {
+        shell: {
+          "&[data-open='true'][data-compact='false']": {
+            w: 'inspectorLightbox',
+          },
+        },
+        panel: { w: 'inspectorLightbox' },
+      },
+    },
+  },
+  defaultVariants: {
+    mode: 'browse',
   },
 })
 
@@ -650,8 +879,10 @@ export const slotRecipes = {
   dialog,
   menu,
   drawer,
+  inspectorDrawer,
   toast,
   textField,
+  switchControl,
   radioGroup,
   popover,
   tooltip,

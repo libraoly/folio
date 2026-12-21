@@ -254,6 +254,88 @@ func (q *Queries) GetAssetByUUID(ctx context.Context, uuid string) (Asset, error
 	return i, err
 }
 
+const getAssetWithRootByID = `-- name: GetAssetWithRootByID :one
+SELECT
+    a.id, a.uuid, a.rev, a.root_id, a.rel_path, a.filename, a.status, a.missing_since, a.format, a.mime, a.size_bytes, a.mtime_ns, a.xxhash, a.width, a.height, a.orientation, a.thumbhash, a.title, a.caption, a.alt, a.tags_text, a.rating, a.pick_status, a.captured_at, a.created_at, a.updated_at, a.thumbhash_failed_rev,
+    r.label AS root_label,
+    r.abs_path AS root_abs_path,
+    r.status AS root_status
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.id = ?
+`
+
+type GetAssetWithRootByIDRow struct {
+	ID                 int64         `json:"id"`
+	Uuid               string        `json:"uuid"`
+	Rev                int64         `json:"rev"`
+	RootID             int64         `json:"root_id"`
+	RelPath            string        `json:"rel_path"`
+	Filename           string        `json:"filename"`
+	Status             string        `json:"status"`
+	MissingSince       sql.NullInt64 `json:"missing_since"`
+	Format             string        `json:"format"`
+	Mime               string        `json:"mime"`
+	SizeBytes          int64         `json:"size_bytes"`
+	MtimeNs            int64         `json:"mtime_ns"`
+	Xxhash             string        `json:"xxhash"`
+	Width              int64         `json:"width"`
+	Height             int64         `json:"height"`
+	Orientation        int64         `json:"orientation"`
+	Thumbhash          string        `json:"thumbhash"`
+	Title              string        `json:"title"`
+	Caption            string        `json:"caption"`
+	Alt                string        `json:"alt"`
+	TagsText           string        `json:"tags_text"`
+	Rating             int64         `json:"rating"`
+	PickStatus         string        `json:"pick_status"`
+	CapturedAt         sql.NullInt64 `json:"captured_at"`
+	CreatedAt          int64         `json:"created_at"`
+	UpdatedAt          int64         `json:"updated_at"`
+	ThumbhashFailedRev int64         `json:"thumbhash_failed_rev"`
+	RootLabel          string        `json:"root_label"`
+	RootAbsPath        string        `json:"root_abs_path"`
+	RootStatus         string        `json:"root_status"`
+}
+
+func (q *Queries) GetAssetWithRootByID(ctx context.Context, id int64) (GetAssetWithRootByIDRow, error) {
+	row := q.db.QueryRowContext(ctx, getAssetWithRootByID, id)
+	var i GetAssetWithRootByIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.Uuid,
+		&i.Rev,
+		&i.RootID,
+		&i.RelPath,
+		&i.Filename,
+		&i.Status,
+		&i.MissingSince,
+		&i.Format,
+		&i.Mime,
+		&i.SizeBytes,
+		&i.MtimeNs,
+		&i.Xxhash,
+		&i.Width,
+		&i.Height,
+		&i.Orientation,
+		&i.Thumbhash,
+		&i.Title,
+		&i.Caption,
+		&i.Alt,
+		&i.TagsText,
+		&i.Rating,
+		&i.PickStatus,
+		&i.CapturedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ThumbhashFailedRev,
+		&i.RootLabel,
+		&i.RootAbsPath,
+		&i.RootStatus,
+	)
+	return i, err
+}
+
 const getThumbSourceByUUID = `-- name: GetThumbSourceByUUID :one
 SELECT
     a.id,
@@ -262,24 +344,37 @@ SELECT
     a.root_id,
     a.rel_path,
     a.status,
+    a.format,
+    a.size_bytes,
+    a.width,
+    a.height,
+    a.orientation,
     a.thumbhash,
+    e.color_space,
     r.abs_path AS root_abs_path,
     r.status AS root_status
 FROM assets a
 JOIN roots r ON r.id = a.root_id
+LEFT JOIN asset_exif e ON e.asset_id = a.id
 WHERE a.uuid = ?
 `
 
 type GetThumbSourceByUUIDRow struct {
-	ID          int64  `json:"id"`
-	Uuid        string `json:"uuid"`
-	Rev         int64  `json:"rev"`
-	RootID      int64  `json:"root_id"`
-	RelPath     string `json:"rel_path"`
-	Status      string `json:"status"`
-	Thumbhash   string `json:"thumbhash"`
-	RootAbsPath string `json:"root_abs_path"`
-	RootStatus  string `json:"root_status"`
+	ID          int64          `json:"id"`
+	Uuid        string         `json:"uuid"`
+	Rev         int64          `json:"rev"`
+	RootID      int64          `json:"root_id"`
+	RelPath     string         `json:"rel_path"`
+	Status      string         `json:"status"`
+	Format      string         `json:"format"`
+	SizeBytes   int64          `json:"size_bytes"`
+	Width       int64          `json:"width"`
+	Height      int64          `json:"height"`
+	Orientation int64          `json:"orientation"`
+	Thumbhash   string         `json:"thumbhash"`
+	ColorSpace  sql.NullString `json:"color_space"`
+	RootAbsPath string         `json:"root_abs_path"`
+	RootStatus  string         `json:"root_status"`
 }
 
 func (q *Queries) GetThumbSourceByUUID(ctx context.Context, uuid string) (GetThumbSourceByUUIDRow, error) {
@@ -292,7 +387,13 @@ func (q *Queries) GetThumbSourceByUUID(ctx context.Context, uuid string) (GetThu
 		&i.RootID,
 		&i.RelPath,
 		&i.Status,
+		&i.Format,
+		&i.SizeBytes,
+		&i.Width,
+		&i.Height,
+		&i.Orientation,
 		&i.Thumbhash,
+		&i.ColorSpace,
 		&i.RootAbsPath,
 		&i.RootStatus,
 	)
@@ -1702,6 +1803,55 @@ func (q *Queries) TouchAssetOnline(ctx context.Context, arg TouchAssetOnlinePara
 	return i, err
 }
 
+const updateAssetCapturedAt = `-- name: UpdateAssetCapturedAt :one
+UPDATE assets
+SET captured_at = ?,
+    updated_at = ?
+WHERE id = ?
+RETURNING id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at, thumbhash_failed_rev
+`
+
+type UpdateAssetCapturedAtParams struct {
+	CapturedAt sql.NullInt64 `json:"captured_at"`
+	UpdatedAt  int64         `json:"updated_at"`
+	ID         int64         `json:"id"`
+}
+
+func (q *Queries) UpdateAssetCapturedAt(ctx context.Context, arg UpdateAssetCapturedAtParams) (Asset, error) {
+	row := q.db.QueryRowContext(ctx, updateAssetCapturedAt, arg.CapturedAt, arg.UpdatedAt, arg.ID)
+	var i Asset
+	err := row.Scan(
+		&i.ID,
+		&i.Uuid,
+		&i.Rev,
+		&i.RootID,
+		&i.RelPath,
+		&i.Filename,
+		&i.Status,
+		&i.MissingSince,
+		&i.Format,
+		&i.Mime,
+		&i.SizeBytes,
+		&i.MtimeNs,
+		&i.Xxhash,
+		&i.Width,
+		&i.Height,
+		&i.Orientation,
+		&i.Thumbhash,
+		&i.Title,
+		&i.Caption,
+		&i.Alt,
+		&i.TagsText,
+		&i.Rating,
+		&i.PickStatus,
+		&i.CapturedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ThumbhashFailedRev,
+	)
+	return i, err
+}
+
 const updateAssetContent = `-- name: UpdateAssetContent :one
 UPDATE assets
 SET rev = rev + 1,
@@ -1785,6 +1935,65 @@ func (q *Queries) UpdateAssetContent(ctx context.Context, arg UpdateAssetContent
 	return i, err
 }
 
+const updateAssetTextMetadata = `-- name: UpdateAssetTextMetadata :one
+UPDATE assets
+SET title = ?,
+    caption = ?,
+    alt = ?,
+    updated_at = ?
+WHERE id = ?
+RETURNING id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at, thumbhash_failed_rev
+`
+
+type UpdateAssetTextMetadataParams struct {
+	Title     string `json:"title"`
+	Caption   string `json:"caption"`
+	Alt       string `json:"alt"`
+	UpdatedAt int64  `json:"updated_at"`
+	ID        int64  `json:"id"`
+}
+
+func (q *Queries) UpdateAssetTextMetadata(ctx context.Context, arg UpdateAssetTextMetadataParams) (Asset, error) {
+	row := q.db.QueryRowContext(ctx, updateAssetTextMetadata,
+		arg.Title,
+		arg.Caption,
+		arg.Alt,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	var i Asset
+	err := row.Scan(
+		&i.ID,
+		&i.Uuid,
+		&i.Rev,
+		&i.RootID,
+		&i.RelPath,
+		&i.Filename,
+		&i.Status,
+		&i.MissingSince,
+		&i.Format,
+		&i.Mime,
+		&i.SizeBytes,
+		&i.MtimeNs,
+		&i.Xxhash,
+		&i.Width,
+		&i.Height,
+		&i.Orientation,
+		&i.Thumbhash,
+		&i.Title,
+		&i.Caption,
+		&i.Alt,
+		&i.TagsText,
+		&i.Rating,
+		&i.PickStatus,
+		&i.CapturedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ThumbhashFailedRev,
+	)
+	return i, err
+}
+
 const updateAssetThumbhash = `-- name: UpdateAssetThumbhash :exec
 UPDATE assets
 SET thumbhash = ?,
@@ -1822,4 +2031,60 @@ func (q *Queries) UpdateAssetThumbhashIfEmpty(ctx context.Context, arg UpdateAss
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const updateAssetTriage = `-- name: UpdateAssetTriage :one
+UPDATE assets
+SET rating = ?,
+    pick_status = ?,
+    updated_at = ?
+WHERE id = ?
+RETURNING id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at, thumbhash_failed_rev
+`
+
+type UpdateAssetTriageParams struct {
+	Rating     int64  `json:"rating"`
+	PickStatus string `json:"pick_status"`
+	UpdatedAt  int64  `json:"updated_at"`
+	ID         int64  `json:"id"`
+}
+
+func (q *Queries) UpdateAssetTriage(ctx context.Context, arg UpdateAssetTriageParams) (Asset, error) {
+	row := q.db.QueryRowContext(ctx, updateAssetTriage,
+		arg.Rating,
+		arg.PickStatus,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	var i Asset
+	err := row.Scan(
+		&i.ID,
+		&i.Uuid,
+		&i.Rev,
+		&i.RootID,
+		&i.RelPath,
+		&i.Filename,
+		&i.Status,
+		&i.MissingSince,
+		&i.Format,
+		&i.Mime,
+		&i.SizeBytes,
+		&i.MtimeNs,
+		&i.Xxhash,
+		&i.Width,
+		&i.Height,
+		&i.Orientation,
+		&i.Thumbhash,
+		&i.Title,
+		&i.Caption,
+		&i.Alt,
+		&i.TagsText,
+		&i.Rating,
+		&i.PickStatus,
+		&i.CapturedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ThumbhashFailedRev,
+	)
+	return i, err
 }

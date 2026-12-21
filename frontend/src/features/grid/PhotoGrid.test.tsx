@@ -24,6 +24,7 @@ function makeAsset(id: number, width = 3000, height = 2000): AssetDTO {
     rev: 1,
     thumbhash: '',
     thumbUrl: `/thumbs/${id}.jpg`,
+    previewUrl: `/thumbs/${id}_preview.jpg`,
   }
 }
 
@@ -1726,5 +1727,65 @@ describe('PhotoGrid reactivity and predecode gating regressions', () => {
     setAssets([makeAsset(3)])
     flush()
     expect(view.getByLabelText('IMG_3.JPG').getAttribute('data-enter')).toBe('true')
+  })
+
+  it('opens Lightbox via double-click and Enter/Space while keeping default online tiles SVG-free and showing triage pills', () => {
+    const onOpenLightbox = vi.fn()
+    const assets: AssetDTO[] = [
+      makeAsset(1),
+      { ...makeAsset(2), pickStatus: 'pick', rating: 4 },
+      { ...makeAsset(3), pickStatus: 'reject', rating: 0 },
+    ]
+    const [selectedId, setSelectedId] = createSignal<number | null>(1)
+    const [inspectorOpen, setInspectorOpen] = createSignal(false)
+
+    const view = render(() => (
+      <div style={{ width: '1200px', height: '420px' }}>
+        <div style={{ width: '1200px', height: '420px' }}>
+          <PhotoGrid
+            assets={assets}
+            targetRowHeight={200}
+            selectedAssetId={selectedId()}
+            showBadges={false}
+            thumbEpoch={0}
+            sidebarOpenOnDesktop={false}
+            inspectorOpenOnDesktop={inspectorOpen()}
+            viewKey="lib-1:0"
+            onSelectAsset={setSelectedId}
+            onOpenLightbox={onOpenLightbox}
+          />
+        </div>
+      </div>
+    ))
+    flush()
+
+    const tile1 = view.getByLabelText('IMG_1.JPG')
+    const tile2 = view.getByLabelText('IMG_2.JPG')
+    const tile3 = view.getByLabelText('IMG_3.JPG')
+
+    expect(tile1.querySelector('svg')).toBeNull()
+    expect(tile2.querySelector('svg')).toBeNull()
+    expect(tile2.textContent).toContain('Pick')
+    expect(tile2.textContent).toContain('★★★★')
+    expect(tile3.textContent).toContain('Reject')
+
+    fireEvent.dblClick(tile1)
+    expect(onOpenLightbox).toHaveBeenCalledWith(1)
+
+    fireEvent.keyDown(window, { key: 'Enter', code: 'Enter' })
+    expect(onOpenLightbox).toHaveBeenCalledTimes(2)
+    expect(onOpenLightbox).toHaveBeenLastCalledWith(1)
+
+    // Reflow triggers cleanly when desktop inspector opens.
+    const rootEl = view.container.firstElementChild as HTMLDivElement
+    const scrollEl = rootEl.firstElementChild!.firstElementChild as HTMLDivElement
+    Object.defineProperty(rootEl, 'clientWidth', { configurable: true, value: 1200 })
+    Object.defineProperty(scrollEl, 'clientWidth', { configurable: true, value: 1200 })
+    Object.defineProperty(scrollEl, 'offsetWidth', { configurable: true, value: 1200 })
+
+    setInspectorOpen(true)
+    flush()
+    const surface = scrollEl.querySelector("[data-grid-surface='true']") as HTMLElement
+    expect(surface.getAttribute('data-reflowing')).toBe('true')
   })
 })

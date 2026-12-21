@@ -7,6 +7,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -254,5 +255,126 @@ func writeSolidPNG(t *testing.T, path string, w, h int, c color.NRGBA) {
 	}
 	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
 		t.Fatalf("WriteFile %s: %v", path, err)
+	}
+}
+
+func TestThumbCacheGenerateLightboxPreview(t *testing.T) {
+	ctx := context.Background()
+	srcDir := t.TempDir()
+	thumbsDir := filepath.Join(t.TempDir(), "thumbs")
+	if err := os.MkdirAll(thumbsDir, 0o750); err != nil {
+		t.Fatalf("MkdirAll thumbsDir: %v", err)
+	}
+
+	backend := media.NewBackend()
+	cache := media.NewThumbCache(thumbsDir)
+
+	// 1. Large opaque PNG (>2560px) downscales to <=2560px JPEG.
+	largePNG := filepath.Join(srcDir, "large.png")
+	writeSolidPNG(t, largePNG, 3200, 1600, color.NRGBA{R: 180, G: 80, B: 50, A: 255})
+	resLarge, err := cache.GenerateLightboxPreview(ctx, backend, media.PreviewGenerateOptions{
+		SourcePath:  largePNG,
+		UUID:        "11000000-0000-7000-8000-000000000001",
+		Rev:         1,
+		Format:      "png",
+		SizeBytes:   1024,
+		Width:       3200,
+		Height:      1600,
+		Orientation: 1,
+		ColorSpace:  "sRGB",
+	})
+	if err != nil {
+		t.Fatalf("GenerateLightboxPreview large PNG: %v", err)
+	}
+	if resLarge.Format != media.FormatJPEG || resLarge.Width != media.PreviewMaxEdge || resLarge.Height != 1280 {
+		t.Fatalf("unexpected large PNG preview result: %+v", resLarge)
+	}
+	if resLarge.Thumbhash != "" {
+		t.Fatalf("expected empty Thumbhash for preview generation, got %q", resLarge.Thumbhash)
+	}
+
+	// 2. Alpha PNG preserves transparency as PNG and never upscales smaller images.
+	alphaPNG := filepath.Join(srcDir, "alpha.png")
+	writeSolidPNG(t, alphaPNG, 640, 480, color.NRGBA{R: 40, G: 140, B: 200, A: 120})
+	resAlpha, err := cache.GenerateLightboxPreview(ctx, backend, media.PreviewGenerateOptions{
+		SourcePath:  alphaPNG,
+		UUID:        "11000000-0000-7000-8000-000000000002",
+		Rev:         1,
+		Format:      "png",
+		SizeBytes:   512,
+		Width:       640,
+		Height:      480,
+		Orientation: 1,
+		ColorSpace:  "sRGB",
+	})
+	if err != nil {
+		t.Fatalf("GenerateLightboxPreview alpha PNG: %v", err)
+	}
+	if resAlpha.Format != media.FormatPNG || resAlpha.Width != 640 || resAlpha.Height != 480 {
+		t.Fatalf("unexpected alpha PNG preview result: %+v", resAlpha)
+	}
+
+	// 3. In-threshold sRGB JPEG and WebP are direct-copied byte-identically.
+	srgbJPG := filepath.Join(srcDir, "srgb.jpg")
+	img := image.NewNRGBA(image.Rect(0, 0, 800, 600))
+	var jpgBuf bytes.Buffer
+	if err := jpeg.Encode(&jpgBuf, img, &jpeg.Options{Quality: 92}); err != nil {
+		t.Fatalf("jpeg.Encode: %v", err)
+	}
+	if err := os.WriteFile(srgbJPG, jpgBuf.Bytes(), 0o600); err != nil {
+		t.Fatalf("WriteFile jpg: %v", err)
+	}
+	resJPG, err := cache.GenerateLightboxPreview(ctx, backend, media.PreviewGenerateOptions{
+		SourcePath:  srgbJPG,
+		UUID:        "11000000-0000-7000-8000-000000000003",
+		Rev:         1,
+		Format:      "jpeg",
+		SizeBytes:   int64(jpgBuf.Len()),
+		Width:       800,
+		Height:      600,
+		Orientation: 1,
+		ColorSpace:  "sRGB IEC61966-2.1",
+	})
+	if err != nil {
+		t.Fatalf("GenerateLightboxPreview direct-copy JPEG: %v", err)
+	}
+	copiedJPG, err := os.ReadFile(resJPG.Path)
+	if err != nil || !bytes.Equal(copiedJPG, jpgBuf.Bytes()) {
+		t.Fatalf("expected byte-identical direct copy for sRGB JPEG, err=%v", err)
+	}
+
+	fakeWebP := filepath.Join(srcDir, "srgb.webp")
+	webpBytes := []byte("RIFF\x18\x00\x00\x00WEBPVP8 \x0c\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+	if err := os.WriteFile(fakeWebP, webpBytes, 0o600); err != nil {
+		t.Fatalf("WriteFile webp: %v", err)
+	}
+	resWebP, err := cache.GenerateLightboxPreview(ctx, backend, media.PreviewGenerateOptions{
+		SourcePath:  fakeWebP,
+		UUID:        "11000000-0000-7000-8000-000000000004",
+		Rev:         1,
+		Format:      "webp",
+		SizeBytes:   int64(len(webpBytes)),
+		Width:       1200,
+		Height:      800,
+		Orientation: 1,
+		ColorSpace:  "sRGB",
+	})
+	if err != nil {
+		t.Fatalf("GenerateLightboxPreview direct-copy WebP: %v", err)
+	}
+	if resWebP.Format != media.FormatWebP {
+		t.Fatalf("expected FormatWebP, got %s", resWebP.Format)
+	}
+	copiedWebP, err := os.ReadFile(resWebP.Path)
+	if err != nil || !bytes.Equal(copiedWebP, webpBytes) {
+		t.Fatalf("expected byte-identical direct copy for sRGB WebP, err=%v", err)
+	}
+
+	// 4. ColorSpace check rejects wide-gamut profiles from direct copy.
+	if media.IsSRGBColorSpace("Display P3") || media.IsSRGBColorSpace("Adobe RGB (1998)") || media.IsSRGBColorSpace("ProPhoto RGB") {
+		t.Fatal("expected wide-gamut color spaces not to match IsSRGBColorSpace")
+	}
+	if !media.IsSRGBColorSpace("sRGB") || !media.IsSRGBColorSpace("sRGB IEC61966-2.1") || !media.IsSRGBColorSpace("") {
+		t.Fatal("expected sRGB and empty baseline to match IsSRGBColorSpace")
 	}
 }
