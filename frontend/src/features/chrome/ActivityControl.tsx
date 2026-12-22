@@ -139,10 +139,19 @@ export function ActivityControl() {
 
   const scanVisible = () => library.isScanning() && (library.scanProgress().total > 0 || scanIndicatorReady())
 
+  const scanningRootLabels = createMemo(() =>
+    library
+      .activeRoots()
+      .filter((r) => r.scanning)
+      .map((r) => r.label.trim())
+      .filter((label) => label.length > 0),
+  )
+
   const model = createMemo(() =>
     deriveActivityModel({
       scanVisible: scanVisible(),
       scanProgress: library.scanProgress(),
+      scanningRootLabels: scanningRootLabels(),
       prewarm: library.prewarm(),
       thumbhashProgress: library.thumbhashProgress(),
       isCompact: workspace.isCompact(),
@@ -265,6 +274,7 @@ export function ActivityControl() {
     <div class={taskRowClass} data-task-id={task().id} data-task-tier={task().tier}>
       <div class={taskRowHeaderClass}>
         <span
+          title={task().label}
           class={css({
             textStyle: isBackground ? 'meta' : 'control',
             color: isBackground ? 'fg.secondary' : 'fg.default',

@@ -374,7 +374,7 @@ describe('Sidebar split header and bottom library switcher', () => {
     expect(onRescan).toHaveBeenCalledWith([1])
   })
 
-  it('shows scanning indicator per root, keeps rescan enabled during prewarm, and warns on remove', async () => {
+  it('keeps folder row icon static during scan, keeps rescan enabled during prewarm, and warns on remove', async () => {
     const stateRoots: RootDTO[] = [
       {
         id: 1,
@@ -406,7 +406,7 @@ describe('Sidebar split header and bottom library switcher', () => {
       scanning: true,
     })
 
-    expect(view.getByLabelText('Scanning Wallpaper')).toBeTruthy()
+    expect(view.queryByLabelText('Scanning Wallpaper')).toBeNull()
     expect(view.queryByLabelText('Scanning Portraits')).toBeNull()
 
     const portraitsRow = view.getByTitle('/Users/test/Pictures/Portraits').parentElement!
@@ -512,7 +512,7 @@ describe('Sidebar split header and bottom library switcher', () => {
     })
   })
 
-  it('disables Add photo folder and shows spinner while addingRoot or busy is active', () => {
+  it('disables Add photo folder and shows sidebar spinner only when library is non-empty', () => {
     const [addingRoot, setAddingRoot] = createSignal(false)
     const [busy, setBusy] = createSignal(false)
 
@@ -538,6 +538,22 @@ describe('Sidebar split header and bottom library switcher', () => {
     expect(addBtn.disabled).toBe(true)
     expect(addBtn.getAttribute('aria-busy')).toBeNull()
     expect(addBtn.querySelector("[data-add-folder-spinner='true']")).toBeNull()
+    cleanup()
+
+    // When library is empty, EmptyLibraryState owns the add-folder spinner; Sidebar stays static.
+    const [emptyAddingRoot, setEmptyAddingRoot] = createSignal(false)
+    const emptyView = renderWithStores(() => <Sidebar />, {
+      roots: () => [],
+      totalOnline: () => 0,
+      addingRoot: emptyAddingRoot,
+    })
+    const emptyAddBtn = emptyView.getByLabelText('Add photo folder') as HTMLButtonElement
+    setEmptyAddingRoot(true)
+    flush()
+
+    expect(emptyAddBtn.disabled).toBe(true)
+    expect(emptyAddBtn.getAttribute('aria-busy')).toBeNull()
+    expect(emptyAddBtn.querySelector("[data-add-folder-spinner='true']")).toBeNull()
   })
 })
 

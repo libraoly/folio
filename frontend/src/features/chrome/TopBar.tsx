@@ -1,8 +1,7 @@
 import { Moon, PanelLeft, PanelRight, RefreshCw, SlidersHorizontal, Sun } from '@lucide/solid'
-import { createEffect, createMemo, createSignal, Show, untrack } from 'solid-js'
+import { createMemo, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { SearchInput } from '@/features/filter'
-import { prefersReducedMotion } from '@/lib/media'
 import { useLibraryStore, useWorkspaceStore } from '@/stores'
 import { Button } from '@/ui'
 import { ActivityControl } from './ActivityControl'
@@ -11,25 +10,8 @@ export function TopBar() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
 
-  const [spinning, setSpinning] = createSignal(untrack(() => library.isScanning() && !prefersReducedMotion()))
-
   const isScrolled = createMemo(
     () => library.assets().length > 0 && workspace.gridScrolled() && !workspace.filterBarOpen(),
-  )
-
-  createEffect(
-    () => library.isScanning(),
-    (scanning) => {
-      if (scanning) {
-        if (!prefersReducedMotion()) {
-          setSpinning(true)
-        }
-        return
-      }
-      if (prefersReducedMotion()) {
-        setSpinning(false)
-      }
-    },
   )
 
   return (
@@ -194,51 +176,18 @@ export function TopBar() {
         <Button
           variant="ghost"
           size="iconSm"
-          class={css({
-            "&[data-scanning='true']": {
-              color: 'fg.default',
-              cursor: 'progress',
-            },
-          })}
-          disabled={!library.wailsConnected() || !library.hasRoots()}
+          disabled={!library.wailsConnected() || !library.hasRoots() || library.isScanning()}
           aria-busy={library.isScanning() ? 'true' : undefined}
           data-scanning={library.isScanning() ? 'true' : 'false'}
           onClick={() => {
             if (!library.isScanning()) {
-              if (!prefersReducedMotion()) {
-                setSpinning(true)
-              }
               library.rescan([])
             }
           }}
           aria-label="Rescan folders"
           title={library.isScanning() ? 'Scanning folders…' : 'Rescan folders'}
         >
-          <span
-            data-rescan-spinner="true"
-            data-spinning={spinning() ? 'true' : 'false'}
-            onAnimationIteration={() => {
-              if (!library.isScanning()) {
-                setSpinning(false)
-              }
-            }}
-            onAnimationCancel={() => {
-              if (!library.isScanning()) {
-                setSpinning(false)
-              }
-            }}
-            class={css({
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              "&[data-spinning='true']": {
-                animation: 'spin',
-                _motionReduce: { animation: 'none' },
-              },
-            })}
-          >
-            <RefreshCw size={14} />
-          </span>
+          <RefreshCw size={14} />
         </Button>
 
         <Button

@@ -8,6 +8,7 @@ import {
   WorkspaceContext,
   type LibraryStore,
   type PrewarmProgressDTO,
+  type RootDTO,
   type ScanOutcome,
   type ScanProgressDTO,
   type ThumbhashProgressDTO,
@@ -18,6 +19,7 @@ import { ActivityControl } from './ActivityControl'
 function renderActivityControl(
   options: {
     activeLibraryUUID?: Accessor<string>
+    activeRoots?: Accessor<RootDTO[]>
     scanning?: Accessor<boolean>
     scanProgress?: Accessor<ScanProgressDTO>
     prewarm?: Accessor<PrewarmProgressDTO>
@@ -62,7 +64,7 @@ function renderActivityControl(
     isScanning: options.scanning ?? (() => false),
     totalOnline: () => 0,
     totalMissing: () => 0,
-    activeRoots: () => [],
+    activeRoots: options.activeRoots ?? (() => []),
     tags: () => [],
     hasRoots: () => true,
     registeredLibraries: () => [],
@@ -444,5 +446,43 @@ describe('ActivityControl', () => {
     expect(screen.getByLabelText('Generating thumbnails progress')).toBe(progressBarEl)
     expect(screen.getByLabelText('Cancel thumbnail generation')).toBe(cancelBtnEl)
     expect(screen.getAllByText('13 / 167').length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('displays the scanning folder name inside Activity popover when a single root is scanning', () => {
+    renderActivityControl({
+      scanning: () => true,
+      scanProgress: () => ({ active: true, scanned: 500, total: 1937 }),
+      activeRoots: () => [
+        {
+          id: 1,
+          absPath: '/Users/test/Pictures/Wallpaper',
+          label: 'Wallpaper',
+          status: 'online',
+          onlineCount: 4,
+          missingCount: 0,
+          lastScanAt: 100,
+          scanning: false,
+          prewarming: false,
+        },
+        {
+          id: 2,
+          absPath: '/Users/test/Pictures/2026.10',
+          label: '2026.10 新都桥',
+          status: 'online',
+          onlineCount: 500,
+          missingCount: 0,
+          lastScanAt: 100,
+          scanning: true,
+          prewarming: false,
+        },
+      ],
+    })
+
+    const trigger = screen.getByLabelText('Activity')
+    expect(screen.getByText('Scanning')).toBeTruthy()
+    fireEvent.click(trigger)
+    flush()
+
+    expect(screen.getByText('Scanning 2026.10 新都桥')).toBeTruthy()
   })
 })

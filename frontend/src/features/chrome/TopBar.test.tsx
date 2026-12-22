@@ -323,7 +323,7 @@ describe('TopBar minimal browse chrome', () => {
     expect(btn.getAttribute('aria-pressed')).toBe('true')
   })
 
-  it('keeps Rescan button enabled with aria-busy during active scan and shows unified Activity control', () => {
+  it('disables Rescan button with aria-busy during active scan and shows unified Activity control', () => {
     const onRescanAll = vi.fn()
     const onCancelPrewarm = vi.fn()
     const view = renderTopBar({
@@ -348,10 +348,11 @@ describe('TopBar minimal browse chrome', () => {
     fireEvent.click(cancelPrewarmBtn)
     expect(onCancelPrewarm).toHaveBeenCalledTimes(1)
 
-    const rescanBtn = view.getByLabelText('Rescan folders')
-    expect(rescanBtn.hasAttribute('disabled')).toBe(false)
+    const rescanBtn = view.getByLabelText('Rescan folders') as HTMLButtonElement
+    expect(rescanBtn.disabled).toBe(true)
     expect(rescanBtn.getAttribute('aria-busy')).toBe('true')
     expect(rescanBtn.getAttribute('data-scanning')).toBe('true')
+    expect(rescanBtn.querySelector("[data-rescan-spinner='true']")).toBeNull()
     fireEvent.click(rescanBtn)
     expect(onRescanAll).not.toHaveBeenCalled()
 
@@ -364,43 +365,38 @@ describe('TopBar minimal browse chrome', () => {
       onRescanAll: onRescanDuringPrewarm,
     })
     expect(prewarmOnly.getByLabelText('Activity').getAttribute('data-activity-mode')).toBe('ring')
-    const rescanPrewarm = prewarmOnly.getByLabelText('Rescan folders')
+    const rescanPrewarm = prewarmOnly.getByLabelText('Rescan folders') as HTMLButtonElement
+    expect(rescanPrewarm.disabled).toBe(false)
     expect(rescanPrewarm.getAttribute('data-scanning')).toBe('false')
     fireEvent.click(rescanPrewarm)
     expect(onRescanDuringPrewarm).toHaveBeenCalledTimes(1)
   })
 
-  it('completes the current Rescan spin turn on animationiteration when scanning ends', () => {
+  it('keeps Rescan icon static across trigger, active scan, and scan completion', () => {
     const [scanning, setScanning] = createSignal(false)
     const onRescanAll = vi.fn()
     const view = renderTopBar({ scanning, onRescanAll })
 
-    const rescanBtn = view.getByLabelText('Rescan folders')
-    const spinner = rescanBtn.querySelector("[data-rescan-spinner='true']") as HTMLElement
-    expect(spinner).not.toBeNull()
-    expect(spinner.getAttribute('data-spinning')).toBe('false')
+    const rescanBtn = view.getByLabelText('Rescan folders') as HTMLButtonElement
+    expect(rescanBtn.disabled).toBe(false)
+    expect(rescanBtn.querySelector("[data-rescan-spinner='true']")).toBeNull()
 
-    // Clicking Rescan starts spinning immediately even before scanning turns true.
     fireEvent.click(rescanBtn)
     flush()
     expect(onRescanAll).toHaveBeenCalledTimes(1)
-    expect(spinner.getAttribute('data-spinning')).toBe('true')
+    expect(rescanBtn.querySelector("[data-rescan-spinner='true']")).toBeNull()
 
-    // While scanning is true, animationiteration keeps spinning active.
     setScanning(true)
     flush()
-    fireEvent(spinner, new Event('animationiteration'))
-    flush()
-    expect(spinner.getAttribute('data-spinning')).toBe('true')
+    expect(rescanBtn.disabled).toBe(true)
+    expect(rescanBtn.getAttribute('aria-busy')).toBe('true')
+    expect(rescanBtn.querySelector("[data-rescan-spinner='true']")).toBeNull()
 
-    // Once scanning finishes, spinning stays active until animationiteration completes the turn.
     setScanning(false)
     flush()
-    expect(spinner.getAttribute('data-spinning')).toBe('true')
-
-    fireEvent(spinner, new Event('animationiteration'))
-    flush()
-    expect(spinner.getAttribute('data-spinning')).toBe('false')
+    expect(rescanBtn.disabled).toBe(false)
+    expect(rescanBtn.getAttribute('aria-busy')).toBeNull()
+    expect(rescanBtn.querySelector("[data-rescan-spinner='true']")).toBeNull()
   })
 
   it('delays indeterminate scan chrome by 180ms and suppresses it for shorter scans', () => {

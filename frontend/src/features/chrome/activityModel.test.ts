@@ -82,4 +82,24 @@ describe('deriveActivityModel', () => {
     expect(model.ringIndeterminate).toBe(true)
     expect(formatTaskCount(1240, 4800)).toBe('1,240 / 4,800')
   })
+
+  it('uses single scanning root label in popover task row and falls back to generic label for multiple roots', () => {
+    const singleRoot = deriveActivityModel({
+      ...baseInput,
+      scanVisible: true,
+      scanProgress: { active: true, scanned: 500, total: 1937 },
+      scanningRootLabels: ['2026.10 新都桥'],
+    })
+    expect(singleRoot.primaryForeground?.label).toBe('Scanning 2026.10 新都桥')
+    expect(singleRoot.primaryForeground?.shortLabel).toBe('Scanning')
+
+    const multiRoot = deriveActivityModel({
+      ...baseInput,
+      scanVisible: true,
+      scanProgress: { active: true, scanned: 500, total: 1937 },
+      scanningRootLabels: ['Wallpaper', '2026.10 新都桥'],
+    })
+    expect(multiRoot.primaryForeground?.label).toBe('Scanning photos')
+    expect(multiRoot.primaryForeground?.shortLabel).toBe('Scanning')
+  })
 })

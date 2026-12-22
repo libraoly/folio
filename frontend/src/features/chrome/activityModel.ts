@@ -27,6 +27,7 @@ export interface ActivityTask {
 export interface ActivityModelInput {
   scanVisible: boolean
   scanProgress: ScanProgressDTO
+  scanningRootLabels?: readonly string[]
   prewarm: PrewarmProgressDTO
   thumbhashProgress: ThumbhashProgressDTO
   isCompact: boolean
@@ -77,11 +78,13 @@ export function deriveActivityModel(input: ActivityModelInput): ActivityModel {
   }
 
   if (input.scanVisible) {
+    const scanLabel =
+      input.scanningRootLabels?.length === 1 ? `Scanning ${input.scanningRootLabels[0]}` : 'Scanning photos'
     foreground.push({
       id: 'scan',
       tier: 'foreground',
       tone: 'neutral',
-      label: 'Scanning photos',
+      label: scanLabel,
       shortLabel: 'Scanning',
       completed: input.scanProgress.scanned,
       total: input.scanProgress.total,

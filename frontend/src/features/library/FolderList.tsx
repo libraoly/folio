@@ -20,6 +20,7 @@ import {
 export function FolderList() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
+  const showAddSpinner = () => library.addingRoot() && (library.hasRoots() || library.assets().length > 0)
 
   const renderRootMenuItems = (root: () => RootDTO) => (
     <>
@@ -57,12 +58,12 @@ export function FolderList() {
           variant="ghost"
           size="iconXs"
           aria-label="Add photo folder"
-          aria-busy={library.addingRoot() ? 'true' : undefined}
+          aria-busy={showAddSpinner() ? 'true' : undefined}
           title={library.addingRoot() ? 'Opening folder picker…' : 'Add photo folder'}
           disabled={!library.wailsConnected() || library.busy() || library.addingRoot()}
           onClick={() => library.addRoot()}
         >
-          <Show when={library.addingRoot()} fallback={<FolderPlus size={14} />}>
+          <Show when={showAddSpinner()} fallback={<FolderPlus size={14} />}>
             <LoaderCircle
               size={14}
               aria-hidden="true"
@@ -130,23 +131,8 @@ export function FolderList() {
                         },
                       })}
                     >
-                      <Show
-                        when={!isOffline() && root().scanning}
-                        fallback={
-                          <Show when={isOffline()} fallback={<Folder size={15} class={css({ flexShrink: 0 })} />}>
-                            <HardDrive size={15} class={css({ flexShrink: 0 })} />
-                          </Show>
-                        }
-                      >
-                        <RefreshCw
-                          size={15}
-                          aria-label={`Scanning ${root().label}`}
-                          class={css({
-                            flexShrink: 0,
-                            animation: 'spin',
-                            _motionReduce: { animation: 'none' },
-                          })}
-                        />
+                      <Show when={isOffline()} fallback={<Folder size={15} class={css({ flexShrink: 0 })} />}>
+                        <HardDrive size={15} class={css({ flexShrink: 0 })} />
                       </Show>
                       <span
                         class={css({
