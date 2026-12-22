@@ -3,9 +3,11 @@ package desktop
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -113,4 +115,33 @@ func (s *LibraryService) PurgeThumbCache(ctx context.Context) error {
 		return err
 	}
 	return sess.PurgeThumbCache(ctx)
+}
+
+func resolveUniqueLibraryDir(librariesDir, name string) string {
+	slug := sanitizeSlug(name)
+	candidate := filepath.Join(librariesDir, slug)
+	if _, err := os.Stat(candidate); errors.Is(err, os.ErrNotExist) {
+		return candidate
+	}
+	short := uuid.NewString()[:8]
+	return filepath.Join(librariesDir, slug+"-"+short)
+}
+
+func sanitizeSlug(name string) string {
+	var b strings.Builder
+	prevDash := false
+	for _, r := range strings.ToLower(strings.TrimSpace(name)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			prevDash = false
+		} else if !prevDash && b.Len() > 0 {
+			b.WriteByte('-')
+			prevDash = true
+		}
+	}
+	slug := strings.Trim(b.String(), "-")
+	if slug == "" {
+		return "library"
+	}
+	return slug
 }

@@ -1,7 +1,17 @@
 import { FolderX } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
-import { css } from 'styled-system/css'
 import type { AssetDTO } from '@/stores'
+import {
+  cornerTickRecipe,
+  frostedBadgeRecipe,
+  missingBadgeClass,
+  missingBorderClass,
+  placeholderImgClass,
+  selectionOverlayClass,
+  thumbImgClass,
+  tileButtonClass,
+  tileFrameClass,
+} from './photoTile.styles'
 import { abortImageLoad, buildThumbUrl, evictThumbDecoded, isThumbDecoded, markThumbDecoded } from './thumbCache'
 import { decodeThumbHashDataURL } from './thumbhash'
 
@@ -30,286 +40,15 @@ const RAW_FORMATS = new Set(['cr3', 'raf', 'arw', 'nef', 'dng', 'cr2', 'raw'])
 const PLACEHOLDER_REVEAL_MS = 48
 const FADE_SETTLE_MS = 180
 
+const topLeftTickClass = cornerTickRecipe({ corner: 'topLeft' })
+const topRightTickClass = cornerTickRecipe({ corner: 'topRight' })
+const bottomLeftTickClass = cornerTickRecipe({ corner: 'bottomLeft' })
+const bottomRightTickClass = cornerTickRecipe({ corner: 'bottomRight' })
+const formatBadgeClass = frostedBadgeRecipe({ kind: 'format' })
+const triagePickPillClass = frostedBadgeRecipe({ kind: 'triagePick' })
+const ratingPillClass = frostedBadgeRecipe({ kind: 'rating' })
+
 type ThumbLoadState = 'instant' | 'pending' | 'placeholder' | 'fading' | 'failed'
-
-const tileButtonClass = css({
-  position: 'absolute',
-  top: '0',
-  left: '0',
-  transformOrigin: 'top left',
-  p: '0',
-  bg: 'transparent',
-  borderRadius: 'photo',
-  border: 'none',
-  overflow: 'hidden',
-  contain: 'strict',
-  cursor: 'pointer',
-  userSelect: 'none',
-  opacity: 1,
-  "&[data-enter='true']": {
-    transitionProperty: 'opacity',
-    transitionDuration: 'popover',
-    transitionTimingFunction: 'out',
-    _starting: {
-      opacity: 0,
-    },
-  },
-  "&[data-rejected='true']": {
-    opacity: 0.42,
-  },
-  _focusVisible: {
-    outlineStyle: 'solid',
-    outlineWidth: 'selection',
-    outlineColor: 'accent.default',
-  },
-  _motionReduce: {
-    "&[data-enter='true']": {
-      transitionProperty: 'opacity',
-      transitionDuration: 'press',
-      transitionTimingFunction: 'out',
-    },
-  },
-})
-
-const tileFrameClass = css({
-  position: 'relative',
-  w: 'full',
-  h: 'full',
-  bg: 'bg.raised',
-  borderRadius: 'photo',
-  overflow: 'hidden',
-  transitionProperty: 'transform',
-  transitionDuration: 'press',
-  transitionTimingFunction: 'out',
-  'button:active &': {
-    transform: 'scale(0.985)',
-  },
-  _motionReduce: {
-    transitionDuration: 'instant',
-    'button:active &': {
-      transform: 'none',
-    },
-  },
-})
-
-const placeholderImgClass = css({
-  position: 'absolute',
-  inset: '0',
-  w: 'full',
-  h: 'full',
-  objectFit: 'cover',
-  pointerEvents: 'none',
-})
-
-const thumbImgClass = css({
-  position: 'relative',
-  display: 'block',
-  w: 'full',
-  h: 'full',
-  objectFit: 'cover',
-  opacity: 0,
-  transform: 'none',
-  transitionProperty: 'opacity, transform',
-  transitionDuration: 'instant',
-  transitionTimingFunction: 'out',
-  pointerEvents: 'none',
-  "&[data-fade='true']": {
-    transitionDuration: 'popover',
-  },
-  "&[data-fade='true'][data-loaded='false']": {
-    transform: 'scale(1.015)',
-  },
-  "&[data-fade='true'][data-loaded='true']": {
-    transform: 'scale(1)',
-  },
-  "&[data-loaded='true']": {
-    opacity: 1,
-  },
-  _motionReduce: {
-    transitionProperty: 'opacity',
-    "&[data-fade='true'][data-loaded='false']": {
-      transform: 'none',
-    },
-    "&[data-fade='true'][data-loaded='true']": {
-      transform: 'none',
-    },
-  },
-})
-
-const selectionOverlayClass = css({
-  position: 'absolute',
-  inset: '0',
-  borderRadius: 'photo',
-  borderStyle: 'solid',
-  borderWidth: 'selection',
-  borderColor: 'accent.default',
-  pointerEvents: 'none',
-})
-
-const topLeftTickClass = css({
-  position: 'absolute',
-  top: '1.5',
-  left: '1.5',
-  w: 'cornerTick',
-  h: 'cornerTick',
-  borderTopWidth: 'hairline',
-  borderTopStyle: 'solid',
-  borderLeftWidth: 'hairline',
-  borderLeftStyle: 'solid',
-  borderColor: 'accent.default',
-  opacity: 0.88,
-})
-
-const topRightTickClass = css({
-  position: 'absolute',
-  top: '1.5',
-  right: '1.5',
-  w: 'cornerTick',
-  h: 'cornerTick',
-  borderTopWidth: 'hairline',
-  borderTopStyle: 'solid',
-  borderRightWidth: 'hairline',
-  borderRightStyle: 'solid',
-  borderColor: 'accent.default',
-  opacity: 0.88,
-})
-
-const bottomLeftTickClass = css({
-  position: 'absolute',
-  bottom: '1.5',
-  left: '1.5',
-  w: 'cornerTick',
-  h: 'cornerTick',
-  borderBottomWidth: 'hairline',
-  borderBottomStyle: 'solid',
-  borderLeftWidth: 'hairline',
-  borderLeftStyle: 'solid',
-  borderColor: 'accent.default',
-  opacity: 0.88,
-})
-
-const bottomRightTickClass = css({
-  position: 'absolute',
-  bottom: '1.5',
-  right: '1.5',
-  w: 'cornerTick',
-  h: 'cornerTick',
-  borderBottomWidth: 'hairline',
-  borderBottomStyle: 'solid',
-  borderRightWidth: 'hairline',
-  borderRightStyle: 'solid',
-  borderColor: 'accent.default',
-  opacity: 0.88,
-})
-
-const missingBorderClass = css({
-  position: 'absolute',
-  inset: '0',
-  borderRadius: 'photo',
-  border: 'warn',
-  pointerEvents: 'none',
-})
-
-const missingBadgeClass = css({
-  position: 'absolute',
-  top: '1.5',
-  left: '1.5',
-  px: '1.5',
-  py: '0.5',
-  borderRadius: 'badge',
-  bg: 'bg.badge',
-  color: 'status.warn',
-  textStyle: 'badge',
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: '1',
-  pointerEvents: 'none',
-})
-
-const formatBadgeClass = css({
-  position: 'absolute',
-  bottom: '1.5',
-  right: '1.5',
-  px: '1.5',
-  py: '0.5',
-  borderRadius: 'badge',
-  bg: 'bg.badge',
-  backdropFilter: 'auto',
-  backdropBlur: 'badge',
-  color: 'fg.badge',
-  textStyle: 'badge',
-  letterSpacing: 'kicker',
-  pointerEvents: 'none',
-  opacity: 1,
-  transitionProperty: 'opacity',
-  transitionDuration: 'press',
-  transitionTimingFunction: 'out',
-  "[data-grid-surface='true'][data-scrolling='true'] &, [data-grid-surface='true'][data-reflowing='true'] &": {
-    backdropFilter: 'none',
-  },
-  _reducedTransparency: {
-    bg: 'bg.float',
-    backdropBlur: 'none',
-  },
-  "&[data-routine='true']": {
-    opacity: 0.72,
-    _canHover: {
-      'button:hover &': {
-        opacity: 1,
-      },
-    },
-  },
-})
-
-const triagePickPillClass = css({
-  position: 'absolute',
-  top: '1.5',
-  right: '1.5',
-  px: '1.5',
-  py: '0.5',
-  borderRadius: 'badge',
-  bg: 'bg.badge',
-  backdropFilter: 'auto',
-  backdropBlur: 'badge',
-  textStyle: 'badge',
-  pointerEvents: 'none',
-  "[data-grid-surface='true'][data-scrolling='true'] &, [data-grid-surface='true'][data-reflowing='true'] &": {
-    backdropFilter: 'none',
-  },
-  _reducedTransparency: {
-    bg: 'bg.float',
-    backdropBlur: 'none',
-  },
-  "&[data-tone='pick']": {
-    color: 'status.pick',
-  },
-  "&[data-tone='reject']": {
-    color: 'status.reject',
-  },
-})
-
-const ratingPillClass = css({
-  position: 'absolute',
-  bottom: '1.5',
-  left: '1.5',
-  px: '1.5',
-  py: '0.5',
-  borderRadius: 'badge',
-  bg: 'bg.badge',
-  backdropFilter: 'auto',
-  backdropBlur: 'badge',
-  color: 'status.warn',
-  textStyle: 'badge',
-  letterSpacing: 'meta',
-  pointerEvents: 'none',
-  "[data-grid-surface='true'][data-scrolling='true'] &, [data-grid-surface='true'][data-reflowing='true'] &": {
-    backdropFilter: 'none',
-  },
-  _reducedTransparency: {
-    bg: 'bg.float',
-    backdropBlur: 'none',
-  },
-})
 
 function formatBadgeLabel(format: string): string {
   const lower = format.toLowerCase()
@@ -556,7 +295,6 @@ export function PhotoTile(props: PhotoTileProps) {
       class={tileButtonClass}
     >
       <div data-tile-frame="true" class={tileFrameClass}>
-        {/* ThumbHash crisp placeholder underneath full thumbnail */}
         <Show when={placeholderUrl()}>
           {(url) => <img src={url()} alt="" aria-hidden="true" decoding="sync" class={placeholderImgClass} />}
         </Show>
@@ -614,7 +352,6 @@ export function PhotoTile(props: PhotoTileProps) {
           />
         </Show>
 
-        {/* Single-selected 2px inner accent outline with optical viewfinder corner ticks */}
         <Show when={props.selected}>
           <div aria-hidden="true" data-selection-overlay="true" class={selectionOverlayClass}>
             <span data-corner-tick="top-left" class={topLeftTickClass} />
@@ -624,7 +361,6 @@ export function PhotoTile(props: PhotoTileProps) {
           </div>
         </Show>
 
-        {/* Missing file indicator */}
         <Show when={isMissing() && !isFastScrolling()}>
           <>
             <div aria-hidden="true" class={missingBorderClass} />
@@ -635,14 +371,12 @@ export function PhotoTile(props: PhotoTileProps) {
           </>
         </Show>
 
-        {/* Resting format corner badge toggled in 0ms via J */}
         <Show when={props.showBadges && !isFastScrolling()}>
           <span data-routine={isRoutineJpg() ? 'true' : 'false'} class={formatBadgeClass}>
             {badgeLabel()}
           </span>
         </Show>
 
-        {/* Triage Pick / Reject pill and star rating indicator (zero SVGs on normal tiles) */}
         <Show when={(props.asset.pickStatus === 'pick' || props.asset.pickStatus === 'reject') && !isFastScrolling()}>
           <span data-tone={props.asset.pickStatus} class={triagePickPillClass}>
             {props.asset.pickStatus === 'pick' ? 'Pick' : 'Reject'}

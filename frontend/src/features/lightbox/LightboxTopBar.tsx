@@ -1,0 +1,223 @@
+import { ArrowLeft, Ban, Eye, EyeOff, Flag, Maximize2, Minimize2, PanelRight } from '@lucide/solid'
+import { Show } from 'solid-js'
+import { css } from 'styled-system/css'
+import { middleTruncate } from '@/lib/text'
+import type { AssetDTO } from '@/platform/bindings'
+import { Badge, Button, StarRating } from '@/ui'
+
+export interface LightboxTopBarProps {
+  asset: AssetDTO
+  activeIndex: number
+  totalAssets: number
+  chromeHidden: boolean
+  inspectorOpen: boolean
+  zoomMode: 'fit' | 'actual'
+  showTrafficLightInset?: boolean
+  onRequestClose: () => void
+  onSetRating: (assetId: number, rating: number) => void
+  onSetPickStatus: (assetId: number, pickStatus: 'none' | 'pick' | 'reject') => void
+  onToggleZoom: () => void
+  onToggleChrome: () => void
+  onToggleInspector: () => void
+}
+
+const topBarClass = css({
+  h: 'topbarLightbox',
+  flexShrink: 0,
+  px: '3',
+  bg: 'bg.surface',
+  borderBottom: 'hairline',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: '3',
+  "&[data-hidden='true']": {
+    display: 'none',
+  },
+})
+
+const trafficLightsSpacerClass = css({
+  w: 'trafficLights',
+  h: 'controlSm',
+  flexShrink: 0,
+})
+
+const topLeftClass = css({
+  display: 'flex',
+  alignItems: 'center',
+  gap: '2.5',
+  minW: '0',
+  flex: '1',
+})
+
+const filenameClass = css({
+  textStyle: 'control',
+  color: 'fg.default',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+  minW: '0',
+})
+
+const counterClass = css({
+  textStyle: 'mono',
+  color: 'fg.secondary',
+  flexShrink: 0,
+})
+
+const topRightClass = css({
+  display: 'flex',
+  alignItems: 'center',
+  gap: '1.5',
+  flexShrink: 0,
+})
+
+const triageQuickGroupClass = css({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '1',
+  pr: '1',
+  borderRight: 'hairline',
+})
+
+const flagPillBtnClass = css({
+  h: 'controlSm',
+  w: 'controlSm',
+  borderRadius: 'control',
+  border: 'none',
+  bg: 'transparent',
+  color: 'fg.secondary',
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  cursor: 'pointer',
+  transitionProperty: 'background-color, color',
+  transitionDuration: 'press',
+  transitionTimingFunction: 'out',
+  _hover: {
+    bg: 'bg.fill',
+    color: 'fg.default',
+  },
+  "&[data-tone='pick'][data-active='true']": {
+    bg: 'status.pickSoft',
+    color: 'status.pick',
+  },
+  "&[data-tone='reject'][data-active='true']": {
+    bg: 'status.rejectSoft',
+    color: 'status.reject',
+  },
+})
+
+export function LightboxTopBar(props: LightboxTopBarProps) {
+  return (
+    <header class={topBarClass} data-hidden={props.chromeHidden ? 'true' : 'false'} inert={props.chromeHidden}>
+      <div class={topLeftClass}>
+        <Show when={props.showTrafficLightInset}>
+          <div data-traffic-lights-spacer="true" class={trafficLightsSpacerClass} />
+        </Show>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label="Back to grid"
+          title="Back to grid (Esc)"
+          onClick={() => props.onRequestClose()}
+        >
+          <ArrowLeft size={14} />
+          <span>Back</span>
+        </Button>
+
+        <span class={filenameClass} title={props.asset.filename}>
+          {middleTruncate(props.asset.filename, 36)}
+        </span>
+
+        <span class={counterClass}>
+          {props.activeIndex + 1} / {props.totalAssets}
+        </span>
+
+        <Show when={props.asset.width > 0 && props.asset.height > 0}>
+          <span class={counterClass}>
+            {props.asset.width} × {props.asset.height}
+          </span>
+        </Show>
+
+        <Badge tone="neutral" pad="sm">
+          2560px sRGB
+        </Badge>
+      </div>
+
+      <div class={topRightClass}>
+        <div class={triageQuickGroupClass}>
+          <StarRating
+            value={props.asset.rating}
+            onChange={(rating) => props.onSetRating(props.asset.id, rating)}
+            label="Lightbox rating"
+          />
+          <button
+            type="button"
+            class={flagPillBtnClass}
+            data-tone="pick"
+            data-active={props.asset.pickStatus === 'pick' ? 'true' : 'false'}
+            aria-label="Pick photo"
+            aria-pressed={props.asset.pickStatus === 'pick' ? 'true' : 'false'}
+            title="Pick (P)"
+            onClick={() => props.onSetPickStatus(props.asset.id, props.asset.pickStatus === 'pick' ? 'none' : 'pick')}
+          >
+            <Flag size={13} />
+          </button>
+          <button
+            type="button"
+            class={flagPillBtnClass}
+            data-tone="reject"
+            data-active={props.asset.pickStatus === 'reject' ? 'true' : 'false'}
+            aria-label="Reject photo"
+            aria-pressed={props.asset.pickStatus === 'reject' ? 'true' : 'false'}
+            title="Reject (X)"
+            onClick={() =>
+              props.onSetPickStatus(props.asset.id, props.asset.pickStatus === 'reject' ? 'none' : 'reject')
+            }
+          >
+            <Ban size={13} />
+          </button>
+        </div>
+
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label={props.zoomMode === 'fit' ? 'Zoom to 100%' : 'Zoom to fit'}
+          aria-pressed={props.zoomMode === 'actual' ? 'true' : 'false'}
+          title="Zoom Fit / 100% (Z)"
+          onClick={() => props.onToggleZoom()}
+        >
+          <Show when={props.zoomMode === 'fit'} fallback={<Minimize2 size={13} />}>
+            <Maximize2 size={13} />
+          </Show>
+          <span>{props.zoomMode === 'fit' ? 'Fit' : '100%'}</span>
+        </Button>
+
+        <Button
+          variant="ghost"
+          size="iconSm"
+          aria-label="Toggle chrome"
+          aria-pressed={!props.chromeHidden ? 'true' : 'false'}
+          title="Hide chrome (Tab)"
+          onClick={() => props.onToggleChrome()}
+        >
+          <Show when={props.chromeHidden} fallback={<EyeOff size={14} />}>
+            <Eye size={14} />
+          </Show>
+        </Button>
+
+        <Button
+          variant="ghost"
+          size="iconSm"
+          aria-label="Toggle inspector"
+          aria-pressed={props.inspectorOpen ? 'true' : 'false'}
+          title="Toggle inspector (I)"
+          onClick={() => props.onToggleInspector()}
+        >
+          <PanelRight size={14} />
+        </Button>
+      </div>
+    </header>
+  )
+}

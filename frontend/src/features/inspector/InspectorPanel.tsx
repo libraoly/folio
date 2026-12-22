@@ -1,12 +1,13 @@
-import { Flag, X, Ban } from '@lucide/solid'
+import { Ban, Flag, X } from '@lucide/solid'
 import { createEffect, createMemo, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { inspectorDrawer } from 'styled-system/recipes'
-import { formatCapturedAt, formatFileSize, formatGPS, formatMegapixels } from '@/lib/exif'
+import { formatMegapixels } from '@/lib/exif'
 import { middleTruncate } from '@/lib/text'
 import type { AssetDTO, AssetDetailDTO, ExifOverridePatchDTO } from '@/platform/bindings'
 import { Badge, Button, StarRating } from '@/ui'
 import { ExifSection } from './ExifSection'
+import { FileDetailsSection } from './FileDetailsSection'
 import { MetadataFields, type TextMetadataPatch } from './MetadataFields'
 
 export interface InspectorPanelProps {
@@ -154,49 +155,6 @@ const flagBtnClass = css({
   },
 })
 
-const infoTableClass = css({
-  borderTop: 'hairline',
-  display: 'flex',
-  flexDirection: 'column',
-})
-
-const infoRowClass = css({
-  minH: 'row',
-  py: '1.5',
-  px: '1',
-  borderBottom: 'hairline',
-  display: 'flex',
-  alignItems: 'baseline',
-  justifyContent: 'space-between',
-  gap: '2',
-})
-
-const infoKeyClass = css({
-  w: 'inspectorKeyW',
-  flexShrink: 0,
-  textStyle: 'meta',
-  color: 'fg.secondary',
-})
-
-const infoValueClass = css({
-  flex: '1',
-  minW: '0',
-  textAlign: 'right',
-  textStyle: 'mono',
-  color: 'fg.default',
-  wordBreak: 'break-word',
-})
-
-const infoMonoValueClass = css({
-  flex: '1',
-  minW: '0',
-  textAlign: 'right',
-  textStyle: 'meta',
-  fontFamily: 'mono',
-  color: 'fg.secondary',
-  wordBreak: 'break-all',
-})
-
 const emptyStateClass = css({
   flex: '1',
   display: 'flex',
@@ -241,13 +199,6 @@ export function InspectorPanel(props: InspectorPanelProps) {
 
   const currentRating = () => props.asset?.rating ?? 0
   const currentPick = () => props.asset?.pickStatus ?? 'none'
-  const gpsText = createMemo(() => {
-    const d = matchedDetail()
-    if (!d) {
-      return ''
-    }
-    return formatGPS(d.exifMeta.gpsLat, d.exifMeta.gpsLon, d.exifMeta.gpsAlt)
-  })
 
   return (
     <>
@@ -413,55 +364,7 @@ export function InspectorPanel(props: InspectorPanelProps) {
                           <ExifSection detail={detail()} onSaveOverride={props.onUpdateExifOverride} />
                         </section>
 
-                        <section class={sectionBlockClass} aria-label="File details">
-                          <span class={sectionTitleClass}>File & Device</span>
-                          <div class={infoTableClass}>
-                            <div class={infoRowClass}>
-                              <span class={infoKeyClass}>Folder</span>
-                              <span class={infoValueClass}>{detail().rootLabel || '—'}</span>
-                            </div>
-                            <div class={infoRowClass}>
-                              <span class={infoKeyClass}>Path</span>
-                              <span class={infoMonoValueClass}>{detail().asset.relPath}</span>
-                            </div>
-                            <div class={infoRowClass}>
-                              <span class={infoKeyClass}>Size</span>
-                              <span class={infoValueClass}>{formatFileSize(detail().sizeBytes)}</span>
-                            </div>
-                            <div class={infoRowClass}>
-                              <span class={infoKeyClass}>File Modified</span>
-                              <span class={infoValueClass}>{formatCapturedAt(detail().mtimeMs)}</span>
-                            </div>
-                            <div class={infoRowClass}>
-                              <span class={infoKeyClass}>Color Space</span>
-                              <span class={infoValueClass}>{detail().exifMeta.colorSpace || '—'}</span>
-                            </div>
-                            <Show when={gpsText()}>
-                              {(gps) => (
-                                <div class={infoRowClass}>
-                                  <span class={infoKeyClass}>Location</span>
-                                  <span class={infoValueClass}>{gps()}</span>
-                                </div>
-                              )}
-                            </Show>
-                            <Show when={detail().exifMeta.cameraSerial}>
-                              {(serial) => (
-                                <div class={infoRowClass}>
-                                  <span class={infoKeyClass}>Body Serial</span>
-                                  <span class={infoMonoValueClass}>{serial()}</span>
-                                </div>
-                              )}
-                            </Show>
-                            <Show when={detail().exifMeta.lensSerial}>
-                              {(serial) => (
-                                <div class={infoRowClass}>
-                                  <span class={infoKeyClass}>Lens Serial</span>
-                                  <span class={infoMonoValueClass}>{serial()}</span>
-                                </div>
-                              )}
-                            </Show>
-                          </div>
-                        </section>
+                        <FileDetailsSection detail={detail()} />
                       </>
                     )}
                   </Show>

@@ -286,3 +286,21 @@ func (rt *Runtime) AppState(ctx context.Context) (AppStateDTO, error) {
 		},
 	}, nil
 }
+
+func mergeWarnings(groups ...[]string) []string {
+	seen := make(map[string]struct{})
+	out := make([]string, 0)
+	for _, group := range groups {
+		for _, w := range group {
+			if w == "" {
+				continue
+			}
+			if _, ok := seen[w]; ok {
+				continue
+			}
+			seen[w] = struct{}{}
+			out = append(out, w)
+		}
+	}
+	return out
+}

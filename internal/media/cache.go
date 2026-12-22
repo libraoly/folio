@@ -28,30 +28,6 @@ const (
 	PreviewDirectCopyMaxBytes int64 = 8 << 20
 )
 
-// PreviewGenerateOptions supplies source asset properties used to decide whether
-// a Lightbox preview can be direct-copied or must be decoded and color-converted.
-type PreviewGenerateOptions struct {
-	SourcePath  string
-	UUID        string
-	Rev         int64
-	Format      string
-	SizeBytes   int64
-	Width       int
-	Height      int
-	Orientation int
-	ColorSpace  string
-}
-
-// ThumbResult describes a generated local grid thumbnail and its ThumbHash.
-type ThumbResult struct {
-	Path      string
-	Format    Format
-	Thumbhash string
-	SizeBytes int64
-	Width     int
-	Height    int
-}
-
 // EvictReport summarizes LRU cache enforcement on <libraryDir>/thumbs/.
 type EvictReport struct {
 	RemovedFiles int
@@ -72,10 +48,6 @@ func NewThumbCache(thumbsDir string) *ThumbCache {
 		dir:         filepath.Clean(thumbsDir),
 		knownShards: make(map[string]struct{}),
 	}
-}
-
-type decodedEncoder interface {
-	encodeDecoded(decoded DecodedImage, opts EncodeOptions) ([]byte, error)
 }
 
 // Dir returns the cache root directory path.
@@ -127,168 +99,6 @@ func (c *ThumbCache) variantPathForFormat(uuid string, rev int64, variant string
 	}
 	name := uuid + "_" + strconv.FormatInt(rev, 10) + "_" + variant + ext
 	return filepath.Join(c.dir, shard, name), format, nil
-}
-
-// IsSRGBColorSpace reports whether colorSpace represents sRGB or an untagged RGB baseline.
-func IsSRGBColorSpace(colorSpace string) bool {
-	norm := strings.ToLower(strings.TrimSpace(colorSpace))
-	if norm == "" || norm == "rgb" || norm == "srgb" {
-		return true
-	}
-	return strings.HasPrefix(norm, "srgb ")
-}
-
-// CanDirectCopyPreview reports whether a source file is an upright, <=2560px,
-// sRGB JPEG or WebP within PreviewDirectCopyMaxBytes that can be copied without re-encoding.
-func CanDirectCopyPreview(opts PreviewGenerateOptions) (Format, bool) {
-	var fmtOut Format
-	switch strings.ToLower(strings.TrimSpace(opts.Format)) {
-	case string(FormatJPEG):
-		fmtOut = FormatJPEG
-	case string(FormatWebP):
-		fmtOut = FormatWebP
-	default:
-		return "", false
-	}
-	if opts.Width <= 0 || opts.Height <= 0 || max(opts.Width, opts.Height) > PreviewMaxEdge {
-		return "", false
-	}
-	if opts.Orientation != 1 {
-		return "", false
-	}
-	if !IsSRGBColorSpace(opts.ColorSpace) {
-		return "", false
-	}
-	if opts.SizeBytes <= 0 || opts.SizeBytes > PreviewDirectCopyMaxBytes {
-		return "", false
-	}
-	return fmtOut, true
-}
-
-// GenerateLightboxPreview prepares a cached <=2560px sRGB Lightbox preview in thumbs/.
-// In-threshold sRGB JPEG/WebP files are copied directly; all others decode and convert to sRGB.
-func (c *ThumbCache) GenerateLightboxPreview(ctx context.Context, backend Backend, opts PreviewGenerateOptions) (ThumbResult, error) {
-	if err := ctx.Err(); err != nil {
-		return ThumbResult{}, err
-	}
-
-	if copyFmt, ok := CanDirectCopyPreview(opts); ok {
-		outPath, outFormat, err := c.PreviewPathForFormat(opts.UUID, opts.Rev, copyFmt)
-		if err != nil {
-			return ThumbResult{}, err
-		}
-		written, err := c.copyFileAtomic(ctx, opts.SourcePath, outPath)
-		if err != nil {
-			return ThumbResult{}, err
-		}
-		return ThumbResult{
-			Path:      outPath,
-			Format:    outFormat,
-			SizeBytes: written,
-			Width:     opts.Width,
-			Height:    opts.Height,
-		}, nil
-	}
-
-	decoded, err := backend.Decode(ctx, opts.SourcePath, DecodeOptions{MaxEdge: PreviewMaxEdge})
-	if err != nil {
-		return ThumbResult{}, err
-	}
-	if err := ctx.Err(); err != nil {
-		return ThumbResult{}, err
-	}
-	if decoded.Image == nil {
-		return ThumbResult{}, fmt.Errorf("decode %s returned nil image", opts.SourcePath)
-	}
-
-	outPath, outFormat, err := c.PreviewPath(opts.UUID, opts.Rev, decoded.HasAlpha)
-	if err != nil {
-		return ThumbResult{}, err
-	}
-
-	encOpts := EncodeOptions{
-		Format:  outFormat,
-		Quality: PreviewJPEGQuality,
-	}
-	var encoded []byte
-	if decEnc, ok := backend.(decodedEncoder); ok {
-		encoded, err = decEnc.encodeDecoded(decoded, encOpts)
-	} else {
-		encoded, err = backend.Encode(decoded.Image, encOpts)
-	}
-	if err != nil {
-		return ThumbResult{}, err
-	}
-	if err := ctx.Err(); err != nil {
-		return ThumbResult{}, err
-	}
-
-	if err := c.writeBytesAtomic(outPath, encoded); err != nil {
-		return ThumbResult{}, err
-	}
-
-	b := decoded.Image.Bounds()
-	return ThumbResult{
-		Path:      outPath,
-		Format:    outFormat,
-		SizeBytes: int64(len(encoded)),
-		Width:     b.Dx(),
-		Height:    b.Dy(),
-	}, nil
-}
-
-// GenerateGridThumb decodes sourcePath to at most 800px sRGB, encodes a native
-// JPEG (or PNG when source has transparency), writes atomically, and computes ThumbHash.
-func (c *ThumbCache) GenerateGridThumb(ctx context.Context, backend Backend, sourcePath, uuid string, rev int64) (ThumbResult, error) {
-	if err := ctx.Err(); err != nil {
-		return ThumbResult{}, err
-	}
-	decoded, err := backend.Decode(ctx, sourcePath, DecodeOptions{MaxEdge: GridThumbMaxEdge})
-	if err != nil {
-		return ThumbResult{}, err
-	}
-	if err := ctx.Err(); err != nil {
-		return ThumbResult{}, err
-	}
-	if decoded.Image == nil {
-		return ThumbResult{}, fmt.Errorf("decode %s returned nil image", sourcePath)
-	}
-
-	outPath, outFormat, err := c.GridPath(uuid, rev, decoded.HasAlpha)
-	if err != nil {
-		return ThumbResult{}, err
-	}
-
-	encOpts := EncodeOptions{
-		Format:  outFormat,
-		Quality: GridThumbJPEGQuality,
-	}
-	var encoded []byte
-	if decEnc, ok := backend.(decodedEncoder); ok {
-		encoded, err = decEnc.encodeDecoded(decoded, encOpts)
-	} else {
-		encoded, err = backend.Encode(decoded.Image, encOpts)
-	}
-	if err != nil {
-		return ThumbResult{}, err
-	}
-	if err := ctx.Err(); err != nil {
-		return ThumbResult{}, err
-	}
-
-	if err := c.writeBytesAtomic(outPath, encoded); err != nil {
-		return ThumbResult{}, err
-	}
-
-	b := decoded.Image.Bounds()
-	return ThumbResult{
-		Path:      outPath,
-		Format:    outFormat,
-		Thumbhash: encodeThumbHashNRGBA(decoded.Image),
-		SizeBytes: int64(len(encoded)),
-		Width:     b.Dx(),
-		Height:    b.Dy(),
-	}, nil
 }
 
 // Touch updates the access and modification timestamps on a cached thumbnail for LRU tracking.
@@ -531,22 +341,25 @@ func (c *ThumbCache) ensureShardDir(dir string) error {
 	return nil
 }
 
-func (c *ThumbCache) writeBytesAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
+func (c *ThumbCache) createTempInShard(dir string) (*os.File, error) {
 	if err := c.ensureShardDir(dir); err != nil {
-		return err
+		return nil, err
 	}
-
 	tmp, err := os.CreateTemp(dir, ".tmp-*")
 	if err != nil && errors.Is(err, os.ErrNotExist) {
 		c.shardMu.Lock()
 		delete(c.knownShards, dir)
 		c.shardMu.Unlock()
 		if mkErr := c.ensureShardDir(dir); mkErr != nil {
-			return mkErr
+			return nil, mkErr
 		}
 		tmp, err = os.CreateTemp(dir, ".tmp-*")
 	}
+	return tmp, err
+}
+
+func (c *ThumbCache) writeBytesAtomic(path string, data []byte) error {
+	tmp, err := c.createTempInShard(filepath.Dir(path))
 	if err != nil {
 		return fmt.Errorf("create temp thumb: %w", err)
 	}
@@ -588,21 +401,7 @@ func (c *ThumbCache) copyFileAtomic(ctx context.Context, srcPath, dstPath string
 		_ = src.Close()
 	}()
 
-	dir := filepath.Dir(dstPath)
-	if err := c.ensureShardDir(dir); err != nil {
-		return 0, err
-	}
-
-	tmp, err := os.CreateTemp(dir, ".tmp-*")
-	if err != nil && errors.Is(err, os.ErrNotExist) {
-		c.shardMu.Lock()
-		delete(c.knownShards, dir)
-		c.shardMu.Unlock()
-		if mkErr := c.ensureShardDir(dir); mkErr != nil {
-			return 0, mkErr
-		}
-		tmp, err = os.CreateTemp(dir, ".tmp-*")
-	}
+	tmp, err := c.createTempInShard(filepath.Dir(dstPath))
 	if err != nil {
 		return 0, fmt.Errorf("create temp preview: %w", err)
 	}

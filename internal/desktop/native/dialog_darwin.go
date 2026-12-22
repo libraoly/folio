@@ -24,13 +24,14 @@ type directoryPicker struct {
 	app    *application.App
 	window application.Window
 
-	mu          sync.Mutex
-	standby     objc.ID
-	warmTimer   *time.Timer
-	gen         uint64
-	closed      bool
-	closedCh    chan struct{}
-	unsubEvents []func()
+	mu           sync.Mutex
+	standby      objc.ID
+	warmTimer    *time.Timer
+	warmTimerSeq uint64
+	gen          uint64
+	closed       bool
+	closedCh     chan struct{}
+	unsubEvents  []func()
 
 	createPanel   func() objc.ID
 	releasePanel  func(objc.ID)
@@ -128,22 +129,26 @@ func (p *directoryPicker) scheduleWarmup(delay time.Duration) {
 	p.scheduleWarmupLocked(delay)
 }
 
-func (p *directoryPicker) scheduleWarmupLocked(delay time.Duration) {
+func (p *directoryPicker) stopWarmTimerLocked() {
 	if p.warmTimer != nil {
 		p.warmTimer.Stop()
 		p.warmTimer = nil
 	}
-	gen := p.gen
-	var timer *time.Timer
-	timer = time.AfterFunc(delay, func() {
-		p.warmStandby(timer, gen)
-	})
-	p.warmTimer = timer
+	p.warmTimerSeq++
 }
 
-func (p *directoryPicker) warmStandby(expectedTimer *time.Timer, expectedGen uint64) {
+func (p *directoryPicker) scheduleWarmupLocked(delay time.Duration) {
+	p.stopWarmTimerLocked()
+	timerSeq := p.warmTimerSeq
+	gen := p.gen
+	p.warmTimer = time.AfterFunc(delay, func() {
+		p.warmStandby(timerSeq, gen)
+	})
+}
+
+func (p *directoryPicker) warmStandby(expectedTimerSeq uint64, expectedGen uint64) {
 	p.mu.Lock()
-	if p.closed || p.standby != 0 || p.warmTimer != expectedTimer || p.gen != expectedGen {
+	if p.closed || p.standby != 0 || p.warmTimer == nil || p.warmTimerSeq != expectedTimerSeq || p.gen != expectedGen {
 		p.mu.Unlock()
 		return
 	}
@@ -206,10 +211,7 @@ func (p *directoryPicker) popStandby() (objc.ID, bool) {
 	if p.closed {
 		return 0, false
 	}
-	if p.warmTimer != nil {
-		p.warmTimer.Stop()
-		p.warmTimer = nil
-	}
+	p.stopWarmTimerLocked()
 	panel := p.standby
 	p.standby = 0
 	return panel, true
@@ -362,10 +364,7 @@ func (p *directoryPicker) Close() {
 	p.closed = true
 	p.gen++
 	close(p.closedCh)
-	if p.warmTimer != nil {
-		p.warmTimer.Stop()
-		p.warmTimer = nil
-	}
+	p.stopWarmTimerLocked()
 	stale := p.standby
 	p.standby = 0
 	unsubs := p.unsubEvents

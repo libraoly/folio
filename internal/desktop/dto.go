@@ -2,17 +2,11 @@ package desktop
 
 import (
 	"database/sql"
-	"errors"
-	"os"
-	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"folio/internal/library"
 	"folio/internal/store/sqlcgen"
-
-	"github.com/google/uuid"
 )
 
 // LibraryDTO describes a registered library shown in the library switcher.
@@ -455,51 +449,4 @@ func toScanSummaryDTO(summary library.ScanSummary) ScanSummaryDTO {
 		Canceled:     summary.Canceled,
 		Errors:       summary.Errors,
 	}
-}
-
-func resolveUniqueLibraryDir(librariesDir, name string) string {
-	slug := sanitizeSlug(name)
-	candidate := filepath.Join(librariesDir, slug)
-	if _, err := os.Stat(candidate); errors.Is(err, os.ErrNotExist) {
-		return candidate
-	}
-	short := uuid.NewString()[:8]
-	return filepath.Join(librariesDir, slug+"-"+short)
-}
-
-func sanitizeSlug(name string) string {
-	var b strings.Builder
-	prevDash := false
-	for _, r := range strings.ToLower(strings.TrimSpace(name)) {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
-			b.WriteRune(r)
-			prevDash = false
-		} else if !prevDash && b.Len() > 0 {
-			b.WriteByte('-')
-			prevDash = true
-		}
-	}
-	slug := strings.Trim(b.String(), "-")
-	if slug == "" {
-		return "library"
-	}
-	return slug
-}
-
-func mergeWarnings(groups ...[]string) []string {
-	seen := make(map[string]struct{})
-	out := make([]string, 0)
-	for _, group := range groups {
-		for _, w := range group {
-			if w == "" {
-				continue
-			}
-			if _, ok := seen[w]; ok {
-				continue
-			}
-			seen[w] = struct{}{}
-			out = append(out, w)
-		}
-	}
-	return out
 }

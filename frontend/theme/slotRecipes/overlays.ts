@@ -1,0 +1,218 @@
+import { defineSlotRecipe } from '@pandacss/dev'
+
+const overlayScaleEnterExit = {
+  opacity: 1,
+  transform: 'scale(1)',
+  transitionProperty: 'opacity, transform',
+  transitionTimingFunction: 'out',
+  _starting: {
+    opacity: 0,
+    transform: 'scale(0.95)',
+  },
+  _closed: {
+    opacity: 0,
+    transform: 'scale(0.97)',
+    transitionDuration: 'exit',
+  },
+  _motionReduce: {
+    transitionProperty: 'opacity',
+    _starting: {
+      opacity: 0,
+      transform: 'none',
+    },
+    _closed: {
+      opacity: 0,
+      transform: 'none',
+    },
+  },
+} as const
+
+export const dialog = defineSlotRecipe({
+  className: 'folio-dialog',
+  description: 'Centered modal dialog with 220ms fade-scale entrance and 140ms exit',
+  slots: ['backdrop', 'positioner', 'content', 'header', 'title', 'description', 'footer'],
+  base: {
+    backdrop: {
+      position: 'fixed',
+      inset: '0',
+      bg: 'bg.scrim',
+      zIndex: 'modal',
+      opacity: 1,
+      transitionProperty: 'opacity',
+      transitionDuration: 'panel',
+      transitionTimingFunction: 'out',
+      _starting: {
+        opacity: 0,
+      },
+      _closed: {
+        opacity: 0,
+        transitionDuration: 'exit',
+      },
+    },
+    positioner: {
+      position: 'fixed',
+      inset: '0',
+      zIndex: 'modal',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      p: '4',
+      pointerEvents: 'none',
+    },
+    content: {
+      w: 'full',
+      maxW: 'modalSm',
+      bg: 'bg.float',
+      border: 'floatTop',
+      borderRadius: 'modal',
+      boxShadow: 'float',
+      p: '6',
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '4',
+      pointerEvents: 'auto',
+      transformOrigin: 'center',
+      ...overlayScaleEnterExit,
+      transitionDuration: 'panel',
+    },
+    header: {
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: '3',
+    },
+    title: {
+      textStyle: 'title',
+      color: 'fg.default',
+    },
+    description: {
+      textStyle: 'body',
+      color: 'fg.secondary',
+    },
+    footer: {
+      display: 'flex',
+      justifyContent: 'flex-end',
+      gap: '2',
+    },
+  },
+})
+
+export const menu = defineSlotRecipe({
+  className: 'folio-menu',
+  description: 'Origin-aware popover menu with 160ms entrance and instant item highlight',
+  slots: ['content', 'groupLabel', 'item', 'separator'],
+  base: {
+    content: {
+      minW: 'menuMin',
+      maxH: 'menuMaxH',
+      overflowY: 'auto',
+      bg: 'bg.float',
+      border: 'floatTop',
+      borderRadius: 'panel',
+      boxShadow: 'float',
+      p: '1',
+      zIndex: 'popover',
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '0.5',
+      outline: 'none',
+      transformOrigin: 'var(--kb-menu-content-transform-origin, var(--kb-popper-content-transform-origin, center))',
+      ...overlayScaleEnterExit,
+      transitionDuration: 'popover',
+    },
+    groupLabel: {
+      px: '2',
+      py: '1',
+      textStyle: 'badge',
+      color: 'fg.muted',
+    },
+    item: {
+      h: 'row',
+      px: '2',
+      borderRadius: 'control',
+      display: 'flex',
+      alignItems: 'center',
+      gap: '2',
+      textStyle: 'control',
+      color: 'fg.default',
+      cursor: 'pointer',
+      userSelect: 'none',
+      outline: 'none',
+      transitionProperty: 'background-color, color',
+      transitionDuration: 'instant',
+      _highlighted: {
+        bg: 'bg.fill',
+      },
+      _disabled: {
+        opacity: 0.42,
+        cursor: 'not-allowed',
+        pointerEvents: 'none',
+      },
+    },
+    separator: {
+      h: '0',
+      my: '1',
+      borderTop: 'hairline',
+    },
+  },
+  variants: {
+    tone: {
+      default: {},
+      danger: {
+        item: {
+          color: 'status.reject',
+          _highlighted: {
+            bg: 'status.rejectSoft',
+          },
+        },
+      },
+    },
+  },
+  defaultVariants: {
+    tone: 'default',
+  },
+})
+
+export const popover = defineSlotRecipe({
+  className: 'folio-popover',
+  description: 'Origin-aware floating popover panel with 160ms entrance and 140ms exit',
+  slots: ['content'],
+  base: {
+    content: {
+      w: 'popoverW',
+      bg: 'bg.float',
+      border: 'floatTop',
+      borderRadius: 'panel',
+      boxShadow: 'float',
+      p: '3',
+      zIndex: 'popover',
+      outline: 'none',
+      transformOrigin: 'var(--kb-popover-content-transform-origin, var(--kb-popper-content-transform-origin, center))',
+      ...overlayScaleEnterExit,
+      transitionDuration: 'popover',
+    },
+  },
+})
+
+export const tooltip = defineSlotRecipe({
+  className: 'folio-tooltip',
+  description: 'Compact floating tooltip with monospace value hint',
+  slots: ['content'],
+  base: {
+    content: {
+      bg: 'bg.float',
+      border: 'floatTop',
+      borderRadius: 'badge',
+      boxShadow: 'float',
+      px: '2',
+      py: '1',
+      textStyle: 'mono',
+      color: 'fg.default',
+      zIndex: 'toast',
+      pointerEvents: 'none',
+      transformOrigin: 'var(--kb-tooltip-content-transform-origin, var(--kb-popper-content-transform-origin, center))',
+      ...overlayScaleEnterExit,
+      transitionDuration: 'popover',
+    },
+  },
+})
