@@ -8,8 +8,8 @@ Each slice's Deliverables define its scope; every deliverable must be implemente
 
 | Field | State |
 | :--- | :--- |
-| **Active Stage** | **S3a Complete → Ready for S3b (CJK Search & Multi-Facet Filtering)** |
-| **Next Immediate Work** | S3b SQLite FTS5 trigram search with <3 rune LIKE fallback and multi-facet filter bar |
+| **Active Stage** | **S3b Complete → Ready for S4 (Share Curation & Collections)** |
+| **Next Immediate Work** | S4 collections CRUD, `B` quick-add, reordering spike, and `Cmd+K` palette |
 | **Last Updated** | 2026-12-22 |
 
 ---
@@ -87,8 +87,8 @@ Each slice's Deliverables define its scope; every deliverable must be implemente
 
 ### Deliverables
 - **Search & Multi-Facet Filtering**
-  - [ ] SQLite FTS5 `trigram` search across `filename`, `title`, `caption`, `alt`, and `tags_text` with Go-side query sanitization and automatic `< 3` rune parameterized `LIKE` fallback for 1–2 character Chinese terms.
-  - [ ] Filter bar: root folder, format, rating threshold, pick/reject status, tag, and capture year.
+  - [x] SQLite FTS5 `trigram` search across `filename`, `title`, `caption`, `alt`, and `tags_text` with Go-side query sanitization and automatic `< 3` rune parameterized `LIKE` fallback for 1–2 character Chinese terms.
+  - [x] Filter bar: root folder, format, rating threshold, pick/reject status, tag, and capture year.
 
 **Done when**: You can locate any subset immediately via short Chinese substrings and combined facet filters. Changing a query or filter keeps the grid stable: no jump to the top unless the result set requires it, the selection is kept for assets still in the result, and clearing the filter restores the previous scroll position.
 

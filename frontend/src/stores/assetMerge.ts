@@ -124,7 +124,7 @@ export function mergeScanBatchAssets(
   incoming: readonly AssetDTO[],
   missingIds: readonly number[],
   selectedRootId: number,
-  selectedTagId = 0,
+  restrictedView = false,
 ): AssetDTO[] {
   if (incoming.length === 0 && missingIds.length === 0) {
     return current as AssetDTO[]
@@ -146,8 +146,8 @@ export function mergeScanBatchAssets(
   }
 
   for (const asset of incoming) {
-    if (selectedTagId > 0) {
-      // Tag views only update already-listed assets; newly scanned untagged files must not leak in.
+    if (restrictedView) {
+      // Filtered/tag views only update already-listed assets; newly scanned files wait for completion re-query.
       if (byId.has(asset.id)) {
         byId.set(asset.id, asset)
         changed = true

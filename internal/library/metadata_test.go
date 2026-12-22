@@ -12,6 +12,7 @@ import (
 
 	"folio/internal/library"
 	"folio/internal/media"
+	"folio/internal/store"
 )
 
 func TestMetadataTriageTextFTSAndExifOverrides(t *testing.T) {
@@ -66,9 +67,9 @@ func TestMetadataTriageTextFTSAndExifOverrides(t *testing.T) {
 		t.Fatalf("Scan: %v", err)
 	}
 
-	assets, err := sess.ListAssets(ctx, 0)
+	assets, err := sess.QueryAssets(ctx, store.AssetFilter{})
 	if err != nil || len(assets) != 1 {
-		t.Fatalf("ListAssets: len=%d err=%v", len(assets), err)
+		t.Fatalf("QueryAssets: len=%d err=%v", len(assets), err)
 	}
 	assetID := assets[0].ID
 

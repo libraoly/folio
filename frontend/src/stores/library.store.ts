@@ -1,6 +1,21 @@
 import { createContext, createMemo, createSignal, createStore, useContext, type Accessor } from 'solid-js'
 import { errorMessage } from '@/lib/error'
 import {
+  areFiltersEqual,
+  baseScopeKey,
+  countActiveFacets,
+  createFilterForScope,
+  isFilterActive,
+  normalizeFilterState,
+  toggleFormat,
+  togglePickStatus,
+  toggleTagId,
+  type AssetFilterState,
+  type BaseScope,
+  type GridScrollBookmark,
+  type PickStatusValue,
+} from '@/lib/filter'
+import {
   addRootDialog,
   batchRelocateMissingAssetsDialog,
   batchUpdateAssetTags,
@@ -12,12 +27,11 @@ import {
   getAppState,
   getAssetDetail,
   getSelectionTags,
-  listAssets,
-  listAssetsByTag,
   openLibraryDialog,
   prewarmRootThumbs,
   purgeMissingAssets,
   purgeThumbCache,
+  queryAssets,
   relocateMissingAssetDialog,
   relocateRootDialog,
   removeRoot,
@@ -32,6 +46,7 @@ import {
   type AppStateDTO,
   type AssetDTO,
   type AssetDetailDTO,
+  type AssetFilterDTO,
   type AssetMetadataPatchDTO,
   type AssetTriageRestoreEntryDTO,
   type BatchAssetTagsRequestDTO,
@@ -40,6 +55,7 @@ import {
   type BatchTriageResultDTO,
   type ExifOverridePatchDTO,
   type FolioEventHandlers,
+  type FormatFacetDTO,
   type LibraryDTO,
   type PrewarmProgressDTO,
   type PurgeMissingResultDTO,
@@ -51,6 +67,7 @@ import {
   type TagDeltaDTO,
   type TagRestoreOpDTO,
   type ThumbhashProgressDTO,
+  type YearFacetDTO,
 } from '@/platform/bindings'
 import { isWailsRuntime } from '@/platform/runtime'
 import { createAssetDetailController } from './assetDetail'
@@ -59,6 +76,7 @@ import { subscribeLibraryEvents, type ScanOutcomeState } from './libraryEvents'
 import {
   createLibrarySnapshotCoordinator,
   EMPTY_APP_STATE,
+  EMPTY_FORMATS,
   EMPTY_LIBRARIES,
   EMPTY_PREWARM,
   EMPTY_ROOTS,
@@ -66,6 +84,8 @@ import {
   EMPTY_TAGS,
   EMPTY_THUMBHASH,
   EMPTY_WARNINGS,
+  EMPTY_YEARS,
+  type QueryAssetsPromise,
 } from './librarySnapshot'
 
 export { EMPTY_APP_STATE }
@@ -79,8 +99,7 @@ export interface BatchNotice {
 export interface LibraryStoreApi {
   isWailsRuntime: () => boolean
   getAppState: () => Promise<AppStateDTO>
-  listAssets: (rootID: number) => Promise<AssetDTO[]>
-  listAssetsByTag: (tagID: number) => Promise<AssetDTO[]>
+  queryAssets: (filter: AssetFilterDTO) => QueryAssetsPromise
   getAssetDetail: (assetID: number) => Promise<AssetDetailDTO>
   updateAssetMetadata: (assetID: number, patch: AssetMetadataPatchDTO) => Promise<AssetDetailDTO>
   updateAssetExifOverride: (assetID: number, patch: ExifOverridePatchDTO) => Promise<AssetDetailDTO>
@@ -111,8 +130,7 @@ export interface LibraryStoreApi {
 const defaultApi: LibraryStoreApi = {
   isWailsRuntime,
   getAppState,
-  listAssets,
-  listAssetsByTag,
+  queryAssets,
   getAssetDetail,
   updateAssetMetadata,
   updateAssetExifOverride,
@@ -145,6 +163,9 @@ export interface LibraryStoreDeps {
   onViewWillChange?: () => void
   onViewSwapFailed?: () => void
   onViewReset?: () => void
+  onCaptureScrollBookmark?: () => GridScrollBookmark | null
+  onPrepareFilterTransition?: (mode: 'anchor' | 'restore', restoreBookmark?: GridScrollBookmark | null) => void
+  onScheduleMountScrollRestore?: (bookmark: GridScrollBookmark | null) => void
 }
 
 export type ScanOutcome = ScanOutcomeState
@@ -161,8 +182,16 @@ export interface LibraryStore {
   thumbhashById: Readonly<Record<number, string>>
   detailById: Readonly<Record<number, AssetDetailDTO>>
   detailLoadingId: Accessor<number | null>
+  baseScope: Accessor<BaseScope>
+  filter: Accessor<AssetFilterState>
   selectedRootId: Accessor<number>
   selectedTagId: Accessor<number>
+  hasActiveFilters: Accessor<boolean>
+  activeFacetCount: Accessor<number>
+  queryLoading: Accessor<boolean>
+  formatFacets: Accessor<FormatFacetDTO[]>
+  yearFacets: Accessor<YearFacetDTO[]>
+  baseViewTotalCount: Accessor<number>
   thumbEpoch: Accessor<number>
   retryFailedEpoch: Accessor<number>
   busy: Accessor<boolean>
@@ -183,9 +212,20 @@ export interface LibraryStore {
   currentViewTitle: Accessor<string>
   currentViewScanning: Accessor<boolean>
   start: () => () => void
-  refreshData: (rootID?: number) => Promise<void>
+  refreshData: () => Promise<void>
   selectRoot: (rootID: number) => void
   selectTag: (tagID: number) => void
+  setSearchQuery: (query: string) => void
+  setFilterRootId: (rootID: number) => void
+  toggleFilterFormat: (format: string) => void
+  clearFilterFormats: () => void
+  setFilterMinRating: (minRating: number) => void
+  toggleFilterPickStatus: (status: PickStatusValue) => void
+  clearFilterPickStatuses: () => void
+  toggleFilterTagId: (tagID: number) => void
+  clearFilterTags: () => void
+  setFilterCaptureYear: (year: number) => void
+  clearFilters: () => void
   switchLibrary: (dir: string) => void
   createLibrary: (name: string, useCustomDir: boolean) => Promise<boolean>
   openLibraryDialog: () => void
@@ -241,8 +281,9 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
   const [lastScanOutcome, setLastScanOutcome] = createSignal<ScanOutcome>({ seq: 0, libraryUuid: '', ok: true })
   const [assets, setAssets] = createSignal<AssetDTO[]>([])
   const [thumbhashById, setThumbhashById] = createStore<Record<number, string>>({})
-  const [selectedRootId, setSelectedRootId] = createSignal(0)
-  const [selectedTagId, setSelectedTagId] = createSignal(0)
+  const [baseScope, setBaseScope] = createSignal<BaseScope>({ kind: 'all' })
+  const [filter, setFilter] = createSignal<AssetFilterState>(createFilterForScope({ kind: 'all' }))
+  const [queryLoading, setQueryLoading] = createSignal(false)
   const [thumbEpoch, setThumbEpoch] = createSignal(0)
   const [retryFailedEpoch, setRetryFailedEpoch] = createSignal(0)
   const [busy, setBusy] = createSignal(false)
@@ -261,55 +302,84 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     equals: (a, b) => a.uuid === b.uuid && a.name === b.name && a.dir === b.dir && a.active === b.active,
   })
   const activeLibraryUUID = createMemo(() => activeLibrary().uuid)
-  const viewKey = createMemo(() => `${activeLibraryUUID()}:${selectedRootId()}:${selectedTagId()}`)
+  const selectedRootId = createMemo(() => {
+    const scope = baseScope()
+    return scope.kind === 'root' ? scope.rootId : 0
+  })
+  const selectedTagId = createMemo(() => {
+    const scope = baseScope()
+    return scope.kind === 'tag' ? scope.tagId : 0
+  })
+  const viewKey = createMemo(() => `${activeLibraryUUID()}:${baseScopeKey(baseScope())}`)
+  const hasActiveFilters = createMemo(() => isFilterActive(filter(), baseScope()))
+  const activeFacetCount = createMemo(() => countActiveFacets(filter(), baseScope()))
   const isScanning = createMemo(() => appState().scanning)
   const totalOnline = createMemo(() => appState().totalOnline)
   const totalMissing = createMemo(() => appState().totalMissing)
   const activeRoots = createMemo(() => appState().roots ?? EMPTY_ROOTS)
   const tags = createMemo(() => appState().tags ?? EMPTY_TAGS)
+  const formatFacets = createMemo(() => appState().formats ?? EMPTY_FORMATS)
+  const yearFacets = createMemo(() => appState().years ?? EMPTY_YEARS)
   const hasRoots = createMemo(() => activeRoots().length > 0)
   const registeredLibraries = createMemo(() => appState().libraries ?? EMPTY_LIBRARIES)
   const activeWarnings = createMemo(() =>
     warningsDismissed() ? EMPTY_WARNINGS : (appState().warnings ?? EMPTY_WARNINGS),
   )
 
+  const baseViewTotalCount = createMemo(() => {
+    const scope = baseScope()
+    if (scope.kind === 'root') {
+      const root = activeRoots().find((r) => r.id === scope.rootId)
+      return root ? root.onlineCount + root.missingCount : 0
+    }
+    if (scope.kind === 'tag') {
+      const tag = tags().find((t) => t.id === scope.tagId)
+      return tag ? tag.assetCount : 0
+    }
+    return totalOnline() + totalMissing()
+  })
+
   const currentViewTitle = createMemo(() => {
-    const tid = selectedTagId()
-    if (tid > 0) {
-      const tag = tags().find((t) => t.id === tid)
+    const scope = baseScope()
+    if (scope.kind === 'tag') {
+      const tag = tags().find((t) => t.id === scope.tagId)
       return tag?.name || 'Tag'
     }
-    const rid = selectedRootId()
-    if (rid === 0) {
-      return 'All Photos'
+    if (scope.kind === 'root') {
+      const found = activeRoots().find((r) => r.id === scope.rootId)
+      return found?.label || 'Folder'
     }
-    const found = activeRoots().find((r) => r.id === rid)
-    return found?.label || 'Folder'
+    return 'All Photos'
   })
 
   const currentViewScanning = createMemo(() => {
-    if (selectedTagId() > 0) {
+    const scope = baseScope()
+    if (scope.kind === 'tag') {
       return false
     }
-    const rid = selectedRootId()
-    if (rid === 0) {
+    if (scope.kind === 'all') {
       return isScanning()
     }
-    return activeRoots().some((r) => r.id === rid && r.scanning)
+    return activeRoots().some((r) => r.id === scope.rootId && r.scanning)
   })
 
   let actionInFlight = false
-  let currentSelectedRootId = 0
-  let currentSelectedTagId = 0
+  let currentBaseScope: BaseScope = { kind: 'all' }
+  let currentFilter: AssetFilterState = createFilterForScope(currentBaseScope)
+  let preFilterBookmark: GridScrollBookmark | null = null
 
-  const updateSelectedRootId = (nextId: number) => {
-    currentSelectedRootId = nextId
-    setSelectedRootId(nextId)
+  const updateBaseScope = (nextScope: BaseScope) => {
+    currentBaseScope = nextScope
+    setBaseScope(nextScope)
   }
 
-  const updateSelectedTagId = (nextId: number) => {
-    currentSelectedTagId = nextId
-    setSelectedTagId(nextId)
+  const updateFilter = (nextFilter: AssetFilterState) => {
+    currentFilter = nextFilter
+    setFilter(nextFilter)
+  }
+
+  const clearPreFilterBookmark = () => {
+    preFilterBookmark = null
   }
 
   const resetThumbhashOverrides = () => {
@@ -335,11 +405,14 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     setScanProgress,
     setPrewarm,
     setThumbhashProgress,
+    getAssets: assets,
     setAssets,
-    getSelectedRootId: () => currentSelectedRootId,
-    updateSelectedRootId,
-    getSelectedTagId: () => currentSelectedTagId,
-    updateSelectedTagId,
+    setQueryLoading,
+    getBaseScope: () => currentBaseScope,
+    updateBaseScope,
+    getFilter: () => currentFilter,
+    updateFilter,
+    clearPreFilterBookmark,
     setWailsConnected,
     setWarningsDismissed,
     setErrorNotice,
@@ -349,7 +422,33 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     onViewWillChange: deps.onViewWillChange,
     onViewSwapFailed: deps.onViewSwapFailed,
     onViewReset: deps.onViewReset,
+    onPrepareFilterTransition: deps.onPrepareFilterTransition,
+    onScheduleMountScrollRestore: deps.onScheduleMountScrollRestore,
   })
+
+  const applyFilterChange = (nextRaw: AssetFilterState) => {
+    const next = normalizeFilterState(nextRaw)
+    if (areFiltersEqual(next, currentFilter)) {
+      return
+    }
+    const wasActive = isFilterActive(currentFilter, currentBaseScope)
+    const willBeActive = isFilterActive(next, currentBaseScope)
+
+    if (!wasActive && willBeActive) {
+      preFilterBookmark = deps.onCaptureScrollBookmark?.() ?? null
+    }
+
+    updateFilter(next)
+
+    if (wasActive && !willBeActive) {
+      const restoreBookmark = preFilterBookmark
+      preFilterBookmark = null
+      void snapshot.queryFilteredAssets(next, { mode: 'restore', restoreBookmark })
+      return
+    }
+
+    void snapshot.queryFilteredAssets(next, { mode: 'anchor' })
+  }
 
   const runAction = async (fn: () => Promise<boolean | void>): Promise<boolean> => {
     if (actionInFlight) {
@@ -371,13 +470,13 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
   }
 
   const start = () => {
-    void snapshot.refreshData(0)
+    void snapshot.refreshData()
 
     return subscribeLibraryEvents({
       subscribeFolioEvents: api.subscribeFolioEvents,
       getActiveLibraryUUID: () => appState().activeLibrary.uuid,
-      getSelectedRootId: () => currentSelectedRootId,
-      getSelectedTagId: () => currentSelectedTagId,
+      getFilterRootId: () => currentFilter.rootId,
+      isRestrictedView: () => currentBaseScope.kind === 'tag' || isFilterActive(currentFilter, currentBaseScope),
       setAssets,
       setScanProgress,
       setAppState,
@@ -411,6 +510,23 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     })
   }
 
+  const swapScope = (nextScope: BaseScope) => {
+    const nextFilter = createFilterForScope(nextScope)
+    if (
+      currentBaseScope.kind === nextScope.kind &&
+      baseScopeKey(currentBaseScope) === baseScopeKey(nextScope) &&
+      areFiltersEqual(currentFilter, nextFilter)
+    ) {
+      return
+    }
+    clearPreFilterBookmark()
+    deps.onViewWillChange?.()
+    updateBaseScope(nextScope)
+    updateFilter(nextFilter)
+    deps.onViewReset?.()
+    void snapshot.refreshData({ isViewSwap: true, scope: nextScope, filter: nextFilter })
+  }
+
   return {
     wailsConnected,
     appState,
@@ -423,8 +539,16 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     thumbhashById,
     detailById: detail.detailById,
     detailLoadingId: detail.detailLoadingId,
+    baseScope,
+    filter,
     selectedRootId,
     selectedTagId,
+    hasActiveFilters,
+    activeFacetCount,
+    queryLoading,
+    formatFacets,
+    yearFacets,
+    baseViewTotalCount,
     thumbEpoch,
     retryFailedEpoch,
     busy,
@@ -445,30 +569,36 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     currentViewTitle,
     currentViewScanning,
     start,
-    refreshData: (rootID?: number) => snapshot.refreshData(rootID),
-    selectRoot: (rootID: number) => {
-      if (rootID === currentSelectedRootId && currentSelectedTagId === 0) {
-        return
-      }
-      deps.onViewWillChange?.()
-      updateSelectedTagId(0)
-      updateSelectedRootId(rootID)
-      deps.onViewReset?.()
-      void snapshot.refreshData(rootID, { isViewSwap: true, tagID: 0 })
-    },
+    refreshData: () => snapshot.refreshData(),
+    selectRoot: (rootID: number) => swapScope(rootID > 0 ? { kind: 'root', rootId: rootID } : { kind: 'all' }),
     selectTag: (tagID: number) => {
       if (tagID <= 0) {
         return
       }
-      if (tagID === currentSelectedTagId && currentSelectedRootId === 0) {
-        return
-      }
-      deps.onViewWillChange?.()
-      updateSelectedRootId(0)
-      updateSelectedTagId(tagID)
-      deps.onViewReset?.()
-      void snapshot.refreshData(0, { isViewSwap: true, tagID })
+      swapScope({ kind: 'tag', tagId: tagID })
     },
+    setSearchQuery: (query: string) => applyFilterChange({ ...currentFilter, query }),
+    setFilterRootId: (rootID: number) => applyFilterChange({ ...currentFilter, rootId: rootID > 0 ? rootID : 0 }),
+    toggleFilterFormat: (format: string) =>
+      applyFilterChange({ ...currentFilter, formats: toggleFormat(currentFilter.formats, format) }),
+    clearFilterFormats: () => applyFilterChange({ ...currentFilter, formats: [] }),
+    setFilterMinRating: (minRating: number) =>
+      applyFilterChange({
+        ...currentFilter,
+        minRating: currentFilter.minRating === minRating ? 0 : minRating,
+      }),
+    toggleFilterPickStatus: (status: PickStatusValue) =>
+      applyFilterChange({ ...currentFilter, pickStatuses: togglePickStatus(currentFilter.pickStatuses, status) }),
+    clearFilterPickStatuses: () => applyFilterChange({ ...currentFilter, pickStatuses: [] }),
+    toggleFilterTagId: (tagID: number) =>
+      applyFilterChange({ ...currentFilter, tagIds: toggleTagId(currentFilter.tagIds, tagID) }),
+    clearFilterTags: () => applyFilterChange({ ...currentFilter, tagIds: [] }),
+    setFilterCaptureYear: (year: number) =>
+      applyFilterChange({
+        ...currentFilter,
+        captureYear: currentFilter.captureYear === year ? 0 : year,
+      }),
+    clearFilters: () => applyFilterChange(createFilterForScope(currentBaseScope)),
     switchLibrary: (dir: string) => {
       setBatchNotice(null)
       void runAction(() => snapshot.applyLibrarySwitchSnapshot(() => api.switchLibrary(dir), { preBuffer: true }))
@@ -542,7 +672,13 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     applyRating,
     applyPickStatus,
     updateAssetTextMetadata: detail.updateAssetTextMetadata,
-    updateAssetExifOverride: detail.updateAssetExifOverride,
+    updateAssetExifOverride: async (assetID: number, patch: ExifOverridePatchDTO) => {
+      const ok = await detail.updateAssetExifOverride(assetID, patch)
+      if (ok && patch.field === 'captured_at') {
+        void snapshot.refreshAppStateOnly()
+      }
+      return ok
+    },
     createTag: async (name: string) => {
       setErrorNotice(null)
       try {
@@ -579,12 +715,13 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
           tags: (prev.tags ?? []).filter((t) => t.id !== tagID),
         }))
         detail.removeTagInCachedDetails(tagID)
-        if (currentSelectedTagId === tagID) {
-          deps.onViewWillChange?.()
-          updateSelectedTagId(0)
-          updateSelectedRootId(0)
-          deps.onViewReset?.()
-          void snapshot.refreshData(0, { isViewSwap: true, tagID: 0 })
+        if (currentBaseScope.kind === 'tag' && currentBaseScope.tagId === tagID) {
+          swapScope({ kind: 'all' })
+        } else if (currentFilter.tagIds.includes(tagID)) {
+          applyFilterChange({
+            ...currentFilter,
+            tagIds: currentFilter.tagIds.filter((id) => id !== tagID),
+          })
         }
         return true
       } catch (err) {
@@ -629,10 +766,18 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         setAppState((prev) => ({ ...prev, tags: res.tags ?? [] }))
         detail.syncDetailTagDeltas(added, removed)
 
-        if (currentSelectedTagId > 0) {
-          const removedActive = removed.find((d) => d.tagId === currentSelectedTagId)
-          if (removedActive && (removedActive.assetIds?.length ?? 0) > 0) {
-            setAssets((prev) => removeAssetsByIds(prev, new Set(removedActive.assetIds ?? [])))
+        if (currentFilter.tagIds.length > 0) {
+          const activeTagSet = new Set(currentFilter.tagIds)
+          const pruneIds = new Set<number>()
+          for (const d of removed) {
+            if (activeTagSet.has(d.tagId)) {
+              for (const id of d.assetIds ?? []) {
+                pruneIds.add(id)
+              }
+            }
+          }
+          if (pruneIds.size > 0) {
+            setAssets((prev) => removeAssetsByIds(prev, pruneIds))
           }
         }
 
@@ -661,8 +806,8 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
                 }
                 setAppState((prev) => ({ ...prev, tags: restoredTags }))
                 detail.syncDetailTagDeltas(undoAdded, undoRemoved)
-                if (currentSelectedTagId > 0) {
-                  void snapshot.refreshData(0, { tagID: currentSelectedTagId })
+                if (currentFilter.tagIds.some((tid) => ops.some((op) => op.tagId === tid))) {
+                  void snapshot.queryFilteredAssets(currentFilter, { mode: 'anchor' })
                 }
               } catch (err) {
                 setErrorNotice(errorMessage(err))

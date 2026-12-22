@@ -1,4 +1,5 @@
 import { createSignal, untrack } from 'solid-js'
+import type { GridFilterTransitionRequest, GridScrollBookmark, GridVisibleAnchor } from '@/lib/filter'
 import { prefersReducedMotion } from '@/lib/media'
 import type { AssetDTO } from '@/stores'
 import { computeJustifiedLayout, getVisibleRowRange, type JustifiedLayoutResult } from './justifiedLayout'
@@ -32,6 +33,15 @@ export interface PendingFlip {
   rects: Map<string, VisualTileRect>
   anchorState: ScrollAnchorState | null
   targetScrollTop: number
+  fadeNewTiles: boolean
+}
+
+export interface PendingFilterTransition {
+  mode: 'anchor' | 'restore'
+  prevScrollTop: number
+  visibleAnchors: GridVisibleAnchor[]
+  restoreBookmark: GridScrollBookmark | null
+  rects: Map<string, VisualTileRect>
   fadeNewTiles: boolean
 }
 
@@ -74,6 +84,7 @@ export function createGridFlipController(deps: GridFlipControllerDeps) {
   let pendingViewSwap = false
   let pendingFlip: PendingFlip | null = null
   let pendingSwapRects: Map<string, VisualTileRect> | null = null
+  let pendingFilterTransition: PendingFilterTransition | null = null
   let pendingTargetRowHeight: number | null = null
   let cachedPrecomputedLayout: {
     assets: readonly AssetDTO[]
@@ -250,6 +261,180 @@ export function createGridFlipController(deps: GridFlipControllerDeps) {
     return Math.max(0, Math.min(maxScrollTop, scrollEl?.scrollTop ?? untrack(deps.getScrollTop)))
   }
 
+  const collectVisibleAnchors = (
+    curScrollTop: number,
+    vpH: number,
+    curLayout: JustifiedLayoutResult,
+    curAssets: readonly AssetDTO[],
+    topInset: number,
+    selectedId: number | null,
+  ): GridVisibleAnchor[] => {
+    const anchors: GridVisibleAnchor[] = []
+    const seen = new Set<string>()
+    const visibleTop = curScrollTop + topInset
+    const visibleBottom = curScrollTop + vpH
+
+    if (selectedId !== null) {
+      for (const row of curLayout.rows) {
+        const hit = row.items.find((item) => item.id === selectedId)
+        if (hit) {
+          if (row.top + row.height >= visibleTop && row.top <= visibleBottom) {
+            const asset = curAssets[hit.itemIndex]
+            if (asset) {
+              seen.add(asset.uuid)
+              anchors.push({ uuid: asset.uuid, viewportOffsetY: row.top - curScrollTop })
+            }
+          }
+          break
+        }
+      }
+    }
+
+    for (const row of curLayout.rows) {
+      if (row.top + row.height < visibleTop) {
+        continue
+      }
+      if (row.top > visibleBottom) {
+        break
+      }
+      for (const item of row.items) {
+        const asset = curAssets[item.itemIndex]
+        if (!asset || seen.has(asset.uuid)) {
+          continue
+        }
+        seen.add(asset.uuid)
+        anchors.push({ uuid: asset.uuid, viewportOffsetY: row.top - curScrollTop })
+      }
+    }
+
+    return anchors
+  }
+
+  const captureScrollBookmark = (): GridScrollBookmark => {
+    const scrollEl = deps.getScrollEl()
+    const curScrollTop = scrollEl ? scrollEl.scrollTop : untrack(deps.getScrollTop)
+    const vpH = scrollEl?.clientHeight || untrack(deps.getViewportHeight)
+    const curLayout = untrack(deps.getLayout)
+    const curAssets = untrack(deps.getCurrentAssets)
+    const topInset = untrack(deps.getTopInset)
+    const selectedId = untrack(deps.getSelectedAssetId)
+
+    if (curScrollTop <= 2 || curLayout.rows.length === 0) {
+      return { scrollTop: 0, anchorUuid: null, anchorOffsetY: 0 }
+    }
+
+    const anchors = collectVisibleAnchors(curScrollTop, vpH, curLayout, curAssets, topInset, selectedId)
+    if (anchors.length > 0) {
+      return {
+        scrollTop: curScrollTop,
+        anchorUuid: anchors[0].uuid,
+        anchorOffsetY: anchors[0].viewportOffsetY,
+      }
+    }
+    return { scrollTop: curScrollTop, anchorUuid: null, anchorOffsetY: 0 }
+  }
+
+  const prepareFilterTransition = (req: GridFilterTransitionRequest) => {
+    const scrollEl = deps.getScrollEl()
+    const curScrollTop = scrollEl ? scrollEl.scrollTop : untrack(deps.getScrollTop)
+    const vpH = scrollEl?.clientHeight || untrack(deps.getViewportHeight)
+    const visibleAnchors =
+      req.visibleAnchors.length > 0
+        ? req.visibleAnchors
+        : collectVisibleAnchors(
+            curScrollTop,
+            vpH,
+            untrack(deps.getLayout),
+            untrack(deps.getCurrentAssets),
+            untrack(deps.getTopInset),
+            untrack(deps.getSelectedAssetId),
+          )
+    const prevScrollTop = req.visibleAnchors.length > 0 ? req.prevScrollTop : curScrollTop
+
+    const rects = captureVisualRects()
+    cancelActiveFlip()
+    pendingFilterTransition = {
+      mode: req.mode,
+      prevScrollTop,
+      visibleAnchors,
+      restoreBookmark: req.restoreBookmark ?? null,
+      rects,
+      fadeNewTiles: true,
+    }
+  }
+
+  const consumePendingFilterTransition = (): PendingFilterTransition | null => {
+    const next = pendingFilterTransition
+    pendingFilterTransition = null
+    return next
+  }
+
+  const resolveFilterScrollTop = (
+    nextLayout: JustifiedLayoutResult,
+    nextAssets: readonly AssetDTO[],
+    plan: Pick<PendingFilterTransition, 'mode' | 'prevScrollTop' | 'visibleAnchors' | 'restoreBookmark'>,
+    explicitVpH?: number,
+  ): number => {
+    const scrollEl = deps.getScrollEl()
+    const vpH = explicitVpH ?? (scrollEl?.clientHeight || untrack(deps.getViewportHeight))
+    const maxScrollTop = Math.max(0, nextLayout.totalHeight - vpH)
+
+    if (plan.mode === 'restore') {
+      const bm = plan.restoreBookmark
+      if (!bm || bm.scrollTop <= 2) {
+        return 0
+      }
+      if (bm.anchorUuid) {
+        for (const row of nextLayout.rows) {
+          for (const tile of row.items) {
+            if (nextAssets[tile.itemIndex]?.uuid === bm.anchorUuid) {
+              return Math.max(0, Math.min(maxScrollTop, Math.round(row.top - bm.anchorOffsetY)))
+            }
+          }
+        }
+      }
+      return Math.max(0, Math.min(maxScrollTop, bm.scrollTop))
+    }
+
+    if (plan.prevScrollTop <= 2) {
+      return 0
+    }
+    if (plan.visibleAnchors.length > 0) {
+      const priority = new Map<string, { idx: number; offsetY: number }>()
+      for (let i = 0; i < plan.visibleAnchors.length; i += 1) {
+        const a = plan.visibleAnchors[i]
+        if (!priority.has(a.uuid)) {
+          priority.set(a.uuid, { idx: i, offsetY: a.viewportOffsetY })
+        }
+      }
+      let bestIdx = Infinity
+      let bestTop = 0
+      let bestOffsetY = 0
+      for (const row of nextLayout.rows) {
+        for (const tile of row.items) {
+          const asset = nextAssets[tile.itemIndex]
+          if (!asset) {
+            continue
+          }
+          const hit = priority.get(asset.uuid)
+          if (hit && hit.idx < bestIdx) {
+            bestIdx = hit.idx
+            bestTop = row.top
+            bestOffsetY = hit.offsetY
+            if (bestIdx === 0) {
+              return Math.max(0, Math.min(maxScrollTop, Math.round(bestTop - bestOffsetY)))
+            }
+          }
+        }
+      }
+      if (bestIdx < Infinity) {
+        return Math.max(0, Math.min(maxScrollTop, Math.round(bestTop - bestOffsetY)))
+      }
+    }
+
+    return Math.max(0, Math.min(maxScrollTop, plan.prevScrollTop))
+  }
+
   const scheduleIdleReset = () => {
     clearSettleTimer()
     settleTimer = setTimeout(() => {
@@ -370,6 +555,7 @@ export function createGridFlipController(deps: GridFlipControllerDeps) {
     cancelActiveFlip()
     pendingFlip = null
     pendingSwapRects = null
+    pendingFilterTransition = null
     pendingTargetRowHeight = null
     cachedPrecomputedLayout = null
     clearSettleTimer()
@@ -410,6 +596,10 @@ export function createGridFlipController(deps: GridFlipControllerDeps) {
     consumeCachedLayout,
     captureScrollAnchor,
     resolveAnchoredScrollTop,
+    captureScrollBookmark,
+    prepareFilterTransition,
+    consumePendingFilterTransition,
+    resolveFilterScrollTop,
     scheduleIdleReset,
     interruptReflow,
     prepareViewSwap,

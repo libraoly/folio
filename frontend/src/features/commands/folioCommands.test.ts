@@ -63,6 +63,9 @@ function makeStubs(opts?: {
     lightboxInspectorOpen: () => false,
     setTagEditorOpen: vi.fn(),
     setPurgeMissingIds: vi.fn(),
+    filterBarOpen: () => false,
+    toggleFilterBar: vi.fn(),
+    focusSearchInput: vi.fn(),
   } as unknown as WorkspaceStore
 
   const library = {
@@ -71,6 +74,7 @@ function makeStubs(opts?: {
     addingRoot: () => false,
     isScanning: () => false,
     hasRoots: () => true,
+    hasActiveFilters: () => true,
     appState: () => EMPTY_APP_STATE,
     assets: () => assets,
     applyRating: vi.fn(),
@@ -80,6 +84,7 @@ function makeStubs(opts?: {
     prewarmRoot: vi.fn(),
     relocateRoot: vi.fn(),
     addRoot: vi.fn(),
+    clearFilters: vi.fn(),
   } as unknown as LibraryStore
 
   return { workspace, library }
@@ -232,5 +237,30 @@ describe('folioCommands', () => {
       expect(workspace.stepDensity).toHaveBeenNthCalledWith(1, -1)
       expect(workspace.stepDensity).toHaveBeenNthCalledWith(2, 1)
     })
+  })
+
+  it('triggers filter.focusSearch via Cmd+F (even in inputs) and /, filter.toggleBar via F, and filter.clearAll via Cmd+Shift+Backspace', () => {
+    const { workspace, library } = makeStubs()
+    const registry = createFolioCommandRegistry(() => ({ workspace, library, dialogs: {} }))
+    cleanups.push(registry.attachShortcuts({ isLightboxOpen: () => false }))
+
+    const modOpts = isMacPlatform ? { metaKey: true } : { ctrlKey: true }
+
+    dispatchKey(window, { key: '/', code: 'Slash' })
+    expect(workspace.focusSearchInput).toHaveBeenCalledTimes(1)
+
+    const input = document.createElement('input')
+    document.body.appendChild(input)
+    dispatchKey(input, { key: '/', code: 'Slash' })
+    expect(workspace.focusSearchInput).toHaveBeenCalledTimes(1)
+
+    dispatchKey(input, { key: 'f', code: 'KeyF', ...modOpts })
+    expect(workspace.focusSearchInput).toHaveBeenCalledTimes(2)
+
+    dispatchKey(window, { key: 'f', code: 'KeyF' })
+    expect(workspace.toggleFilterBar).toHaveBeenCalledTimes(1)
+
+    dispatchKey(window, { key: 'Backspace', code: 'Backspace', shiftKey: true, ...modOpts })
+    expect(library.clearFilters).toHaveBeenCalledTimes(1)
   })
 })

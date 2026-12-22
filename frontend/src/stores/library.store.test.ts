@@ -1,6 +1,14 @@
 import { createRoot, flush } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
-import type { AppStateDTO, AssetDTO, FolioEventHandlers, LibraryDTO, RootDTO } from '@/platform/bindings'
+import type { GridScrollBookmark } from '@/lib/filter'
+import type {
+  AppStateDTO,
+  AssetDTO,
+  AssetFilterDTO,
+  FolioEventHandlers,
+  LibraryDTO,
+  RootDTO,
+} from '@/platform/bindings'
 import { createLibraryStore, EMPTY_APP_STATE } from './library.store'
 
 function makeLib(uuid: string, name: string, dir: string, active = true): LibraryDTO {
@@ -71,7 +79,7 @@ describe('createLibraryStore', () => {
         api: {
           isWailsRuntime: () => true,
           getAppState: async () => makeAppState(),
-          listAssets: () =>
+          queryAssets: () =>
             new Promise<AssetDTO[]>((resolve) => {
               resolveList = resolve
             }),
@@ -156,7 +164,7 @@ describe('createLibraryStore', () => {
             makeAppState({
               thumbhash: { active: true, completed: 4, total: 12 },
             }),
-          listAssets: async () => [makeAsset(1, 1)],
+          queryAssets: async () => [makeAsset(1, 1)],
           subscribeFolioEvents: (h) => {
             handlers = h
             return () => {}
@@ -200,7 +208,7 @@ describe('createLibraryStore', () => {
         api: {
           isWailsRuntime: () => true,
           getAppState: async () => makeAppState(),
-          listAssets: async () => [makeAsset(1, 1)],
+          queryAssets: async () => [makeAsset(1, 1)],
           switchLibrary: async () =>
             makeAppState({
               activeLibrary: makeLib('lib-2', 'Second', '/tmp/second', true),
@@ -246,7 +254,7 @@ describe('createLibraryStore', () => {
   })
 
   it('protects against same-tick re-entrancy on selectRoot and createLibrary', async () => {
-    const listAssets = vi.fn(async (rootId: number) => [makeAsset(rootId + 1, rootId)])
+    const queryAssets = vi.fn(async (filter: AssetFilterDTO) => [makeAsset(filter.rootId + 1, filter.rootId)])
     const createLibraryApi = vi.fn(async () =>
       makeAppState({
         activeLibrary: makeLib('lib-2', 'Second', '/tmp/second', true),
@@ -258,7 +266,7 @@ describe('createLibraryStore', () => {
         api: {
           isWailsRuntime: () => true,
           getAppState: async () => makeAppState(),
-          listAssets,
+          queryAssets,
           createLibrary: createLibraryApi,
           subscribeFolioEvents: () => () => {},
         },
@@ -271,7 +279,7 @@ describe('createLibraryStore', () => {
     store.selectRoot(1)
     store.selectRoot(0)
     flush()
-    await vi.waitFor(() => expect(listAssets).toHaveBeenCalledWith(0))
+    await vi.waitFor(() => expect(queryAssets).toHaveBeenCalledWith(expect.objectContaining({ rootId: 0 })))
     expect(store.selectedRootId()).toBe(0)
 
     // Same-tick duplicate createLibrary must invoke the RPC only once.
@@ -281,17 +289,17 @@ describe('createLibraryStore', () => {
     expect(createLibraryApi).toHaveBeenCalledTimes(1)
   })
 
-  it('treats canceled pickers (null) as no-ops without triggering view reset or listAssets', async () => {
+  it('treats canceled pickers (null) as no-ops without triggering view reset or queryAssets', async () => {
     const onViewWillChange = vi.fn()
     const onViewReset = vi.fn()
-    const listAssets = vi.fn(async () => [makeAsset(1, 1)])
+    const queryAssets = vi.fn(async () => [makeAsset(1, 1)])
 
     const { store, cleanup } = createRoot((dispose) => {
       const s = createLibraryStore({
         api: {
           isWailsRuntime: () => true,
           getAppState: async () => makeAppState(),
-          listAssets,
+          queryAssets,
           createLibrary: async () => null,
           openLibraryDialog: async () => null,
           addRootDialog: async () => null,
@@ -315,7 +323,7 @@ describe('createLibraryStore', () => {
 
     expect(onViewWillChange).not.toHaveBeenCalled()
     expect(onViewReset).not.toHaveBeenCalled()
-    expect(listAssets).not.toHaveBeenCalled()
+    expect(queryAssets).not.toHaveBeenCalled()
   })
 
   it('keeps removeRoot commit intact across concurrent scan events and returns false on RPC error', async () => {
@@ -332,7 +340,7 @@ describe('createLibraryStore', () => {
             getAppStateCalls += 1
             return makeAppState({ roots: [], totalOnline: 0 })
           },
-          listAssets: async () => [],
+          queryAssets: async () => [],
           removeRoot: vi
             .fn<(id: number) => Promise<AppStateDTO>>()
             .mockImplementationOnce(
@@ -403,9 +411,9 @@ describe('createLibraryStore', () => {
         api: {
           isWailsRuntime: () => true,
           getAppState: async () => makeAppState(),
-          listAssets: async (rootId: number) => {
+          queryAssets: async (filter: AssetFilterDTO) => {
             if (failNextList) {
-              throw new Error(`list failed for ${rootId}`)
+              throw new Error(`list failed for ${filter.rootId}`)
             }
             return [makeAsset(1, 1), makeAsset(2, 1)]
           },
@@ -459,7 +467,7 @@ describe('createLibraryStore', () => {
     })
     flush()
     expect(store.thumbhashById[2]).toBe('live-hash-2')
-    await store.refreshData(0)
+    await store.refreshData()
     flush()
     expect(store.thumbhashById[2]).toBeUndefined()
 
@@ -481,7 +489,7 @@ describe('createLibraryStore', () => {
         api: {
           isWailsRuntime: () => true,
           getAppState: async () => makeAppState(),
-          listAssets: async () => [base],
+          queryAssets: async () => [base],
           updateAssetMetadata: async (_id, patch) => {
             calls.push({ rating: patch.rating, pickStatus: patch.pickStatus })
             if (rejectNext) {
@@ -559,8 +567,12 @@ describe('createLibraryStore', () => {
             makeAppState({
               tags: [{ id: 10, name: '京都', assetCount: 1 }],
             }),
-          listAssets: async () => [asset1, asset2],
-          listAssetsByTag: async () => [asset1],
+          queryAssets: async (filter: AssetFilterDTO) => {
+            if ((filter.tagIds?.length ?? 0) > 0) {
+              return [asset1]
+            }
+            return [asset1, asset2]
+          },
           batchUpdateTriage: async () => ({ updated: 2 }),
           restoreAssetsTriage: restoreTriageSpy,
           batchUpdateAssetTags: async () => ({
@@ -623,5 +635,146 @@ describe('createLibraryStore', () => {
     expect(store.batchNotice()?.message).toBe('Updated tags on 2 photos')
     store.batchNotice()?.onUndo?.()
     await vi.waitFor(() => expect(restoreTagsSpy).toHaveBeenCalledTimes(1))
+  })
+
+  it('cancels superseded search queries, tracks pre-filter scroll bookmark, isolates scan batches while filtered, and refreshes year facets on captured_at override', async () => {
+    let handlers: FolioEventHandlers | undefined
+    const asset1 = makeAsset(1, 1)
+    const asset2 = makeAsset(2, 1)
+    const asset3 = makeAsset(3, 1)
+
+    let firstQueryCancel = vi.fn()
+    let rejectFirstQuery!: (err: Error) => void
+    let callIdx = 0
+    let appStateYears = [{ year: 2025, count: 2 }]
+
+    const bookmark: GridScrollBookmark = { scrollTop: 1440, anchorUuid: 'asset-2', anchorOffsetY: 120 }
+    const onCaptureScrollBookmark = vi.fn(() => bookmark)
+    const onPrepareFilterTransition = vi.fn()
+    const onScheduleMountScrollRestore = vi.fn()
+    const onViewReset = vi.fn()
+
+    const { store, cleanup } = createRoot((dispose) => {
+      const s = createLibraryStore({
+        api: {
+          isWailsRuntime: () => true,
+          getAppState: async () =>
+            makeAppState({
+              tags: [{ id: 10, name: '京都', assetCount: 1 }],
+              formats: [{ format: 'jpeg', count: 2 }],
+              years: appStateYears,
+            }),
+          queryAssets: (filter: AssetFilterDTO) => {
+            callIdx += 1
+            if (callIdx === 1) {
+              return Promise.resolve([asset1, asset2])
+            }
+            if (filter.query === '京') {
+              const p = new Promise<AssetDTO[]>((_resolve, reject) => {
+                rejectFirstQuery = reject
+              }) as Promise<AssetDTO[]> & { cancel?: (cause?: unknown) => void }
+              firstQueryCancel = vi.fn(() => {
+                const cancelErr = new Error('superseded')
+                cancelErr.name = 'CancelError'
+                rejectFirstQuery(cancelErr)
+              })
+              p.cancel = firstQueryCancel
+              return p
+            }
+            if (filter.query === '京都') {
+              return Promise.resolve([])
+            }
+            return Promise.resolve([asset1, asset2])
+          },
+          updateAssetExifOverride: async () => ({
+            asset: { ...asset1, capturedAt: 1640995200000 },
+            title: '',
+            caption: '',
+            alt: '',
+            sizeBytes: 100,
+            mtimeMs: 100,
+            orientation: 1,
+            rootLabel: 'Photos',
+            rootStatus: 'online',
+            tags: [],
+            exif: {},
+            exifMeta: { colorSpace: 'sRGB', cameraSerial: '', lensSerial: '' },
+            overrides: { capturedAt: 1640995200000 },
+            clearedFields: [],
+          }),
+          deleteTag: async () => {},
+          subscribeFolioEvents: (h) => {
+            handlers = h
+            return () => {}
+          },
+        },
+        onViewReset,
+        onCaptureScrollBookmark,
+        onPrepareFilterTransition,
+        onScheduleMountScrollRestore,
+      })
+      return { store: s, cleanup: dispose }
+    })
+    disposers.push(cleanup)
+
+    const stop = store.start()
+    disposers.push(stop)
+    await vi.waitFor(() => expect(store.assets()).toHaveLength(2))
+    flush()
+    onViewReset.mockClear()
+
+    // Typing '京' captures pre-filter bookmark once; refining to '京都' cancels '京' cleanly with 0 errorNotice.
+    store.setSearchQuery('京')
+    expect(onCaptureScrollBookmark).toHaveBeenCalledTimes(1)
+    store.setSearchQuery('京都')
+    await vi.waitFor(() => expect(store.queryLoading()).toBe(false))
+    flush()
+
+    expect(firstQueryCancel).toHaveBeenCalledTimes(1)
+    expect(store.errorNotice()).toBeNull()
+    expect(store.assets()).toHaveLength(0)
+    expect(store.hasActiveFilters()).toBe(true)
+    expect(onViewReset).not.toHaveBeenCalled()
+
+    // Scan batch during active filter does not leak unmatched asset3.
+    handlers?.onScanBatch({
+      libraryUuid: 'lib-1',
+      assets: [asset3],
+      missingIds: [],
+      scanned: 1,
+      total: 1,
+      roots: [{ rootId: 1, status: 'online', onlineCount: 3, missingCount: 0 }],
+      totalOnline: 3,
+      totalMissing: 0,
+    })
+    flush()
+    expect(store.assets()).toHaveLength(0)
+
+    // Clearing filters from 0-asset state schedules mount scroll restore with pre-filter bookmark.
+    store.clearFilters()
+    await vi.waitFor(() => expect(store.assets()).toHaveLength(2))
+    flush()
+    expect(onScheduleMountScrollRestore).toHaveBeenCalledWith(bookmark)
+    expect(store.hasActiveFilters()).toBe(false)
+
+    // Adding non-zero filter and clearing while grid mounted uses prepareFilterTransition('restore').
+    store.toggleFilterTagId(10)
+    await vi.waitFor(() => expect(onPrepareFilterTransition).toHaveBeenCalledWith('anchor', undefined))
+    await store.deleteTag(10)
+    await vi.waitFor(() => expect(onPrepareFilterTransition).toHaveBeenCalledWith('restore', bookmark))
+
+    // Updating captured_at EXIF override refreshes yearFacets quietly.
+    appStateYears = [
+      { year: 2025, count: 1 },
+      { year: 2022, count: 1 },
+    ]
+    const updated = await store.updateAssetExifOverride(1, {
+      field: 'captured_at',
+      restore: false,
+      hidden: false,
+      capturedAtMs: 1640995200000,
+    })
+    expect(updated).toBe(true)
+    await vi.waitFor(() => expect(store.yearFacets()).toHaveLength(2))
   })
 })

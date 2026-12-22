@@ -1,13 +1,24 @@
 import { tinykeys } from 'tinykeys'
 
-export type CommandCategory = 'view' | 'selection' | 'triage' | 'tags' | 'missing' | 'folder' | 'tag' | 'library'
+export type CommandCategory =
+  | 'view'
+  | 'selection'
+  | 'filter'
+  | 'triage'
+  | 'tags'
+  | 'missing'
+  | 'folder'
+  | 'tag'
+  | 'library'
 export type CommandTone = 'default' | 'danger'
 export type ShortcutScope = 'browse' | 'browse-and-lightbox'
 
 export interface CommandShortcut {
   binding?: string
+  extraBindings?: readonly string[]
   display: string
   allowRepeat?: boolean
+  allowInEditable?: boolean
   scope: ShortcutScope
 }
 
@@ -155,10 +166,10 @@ export function createCommandRegistry<TCtx>(getContext: () => TCtx): CommandRegi
 
     for (const cmd of commands.values()) {
       const sc = cmd.shortcut
-      if (!sc?.binding) {
+      if (!sc?.binding && (!sc?.extraBindings || sc.extraBindings.length === 0)) {
         continue
       }
-      keyMap[sc.binding] = (e: KeyboardEvent) => {
+      const handler = (e: KeyboardEvent) => {
         if (e.defaultPrevented || e.isComposing || e.keyCode === 229) {
           return
         }
@@ -169,7 +180,10 @@ export function createCommandRegistry<TCtx>(getContext: () => TCtx): CommandRegi
           return
         }
         if (isEditableTarget(e.target)) {
-          return
+          const allowModInEditable = Boolean(sc.allowInEditable && (e.metaKey || e.ctrlKey))
+          if (!allowModInEditable) {
+            return
+          }
         }
         if (isModalOrMenuOpen(sc.scope === 'browse-and-lightbox')) {
           return
@@ -183,6 +197,14 @@ export function createCommandRegistry<TCtx>(getContext: () => TCtx): CommandRegi
         }
         e.preventDefault()
         cmd.run(ctx, undefined)
+      }
+      if (sc.binding) {
+        keyMap[sc.binding] = handler
+      }
+      if (sc.extraBindings) {
+        for (const extra of sc.extraBindings) {
+          keyMap[extra] = handler
+        }
       }
     }
 

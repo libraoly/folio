@@ -102,6 +102,43 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
   })
 
   registry.register({
+    id: 'filter.focusSearch',
+    title: 'Search Photos',
+    category: 'filter',
+    keywords: ['search', 'find', 'query', 'cjk'],
+    shortcut: {
+      binding: '$mod+KeyF',
+      extraBindings: ['Slash'],
+      display: '⌘F',
+      allowInEditable: true,
+      scope: 'browse',
+    },
+    enabled: (ctx) => ctx.library.hasRoots() || ctx.library.assets().length > 0,
+    run: (ctx) => ctx.workspace.focusSearchInput(),
+  })
+
+  registry.register({
+    id: 'filter.toggleBar',
+    title: 'Toggle Filter Bar',
+    category: 'filter',
+    keywords: ['filter', 'facets', 'format', 'rating', 'year'],
+    shortcut: { binding: 'KeyF', display: 'F', scope: 'browse' },
+    enabled: (ctx) => ctx.library.hasRoots() || ctx.library.assets().length > 0,
+    active: (ctx) => ctx.workspace.filterBarOpen(),
+    run: (ctx) => ctx.workspace.toggleFilterBar(),
+  })
+
+  registry.register({
+    id: 'filter.clearAll',
+    title: 'Clear Search & Filters',
+    category: 'filter',
+    keywords: ['clear', 'reset', 'filter', 'search'],
+    shortcut: { binding: '$mod+Shift+Backspace', display: '⇧⌘⌫', scope: 'browse' },
+    enabled: (ctx) => ctx.library.hasActiveFilters(),
+    run: (ctx) => ctx.library.clearFilters(),
+  })
+
+  registry.register({
     id: 'selection.selectAll',
     title: 'Select All Photos',
     category: 'selection',

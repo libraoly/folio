@@ -5,6 +5,7 @@ import type {
   AppStateDTO,
   AssetDTO,
   AssetDetailDTO,
+  AssetFilterDTO,
   AssetMetadataPatchDTO,
   AssetTriageRestoreEntryDTO,
   BatchAssetTagsRequestDTO,
@@ -14,6 +15,7 @@ import type {
   ExifOverridePatchDTO,
   ExifReadOnlyDTO,
   ExifValuesDTO,
+  FormatFacetDTO,
   LibraryDTO,
   PrewarmProgressDTO,
   PrewarmStateDTO,
@@ -33,6 +35,7 @@ import type {
   ThumbhashProgressDTO,
   ThumbhashStateDTO,
   ThumbhashUpdateDTO,
+  YearFacetDTO,
 } from '@bindings/folio/internal/desktop/models'
 import * as RootService from '@bindings/folio/internal/desktop/rootservice'
 import * as TagService from '@bindings/folio/internal/desktop/tagservice'
@@ -42,6 +45,7 @@ export type {
   AppStateDTO,
   AssetDTO,
   AssetDetailDTO,
+  AssetFilterDTO,
   AssetMetadataPatchDTO,
   AssetTriageRestoreEntryDTO,
   BatchAssetTagsRequestDTO,
@@ -51,6 +55,7 @@ export type {
   ExifOverridePatchDTO,
   ExifReadOnlyDTO,
   ExifValuesDTO,
+  FormatFacetDTO,
   LibraryDTO,
   PrewarmProgressDTO,
   PrewarmStateDTO,
@@ -70,18 +75,15 @@ export type {
   ThumbhashProgressDTO,
   ThumbhashStateDTO,
   ThumbhashUpdateDTO,
+  YearFacetDTO,
 }
 
 export function getAppState(): CancellablePromise<AppStateDTO> {
   return LibraryService.GetAppState()
 }
 
-export function listAssets(rootID: number): CancellablePromise<AssetDTO[]> {
-  return AssetService.ListAssets(rootID).then((rows) => rows ?? [])
-}
-
-export function listAssetsByTag(tagID: number): CancellablePromise<AssetDTO[]> {
-  return AssetService.ListAssetsByTag(tagID).then((rows) => rows ?? [])
+export function queryAssets(filter: AssetFilterDTO): CancellablePromise<AssetDTO[]> {
+  return AssetService.QueryAssets(filter).then((rows) => rows ?? [])
 }
 
 export function getAssetDetail(assetID: number): CancellablePromise<AssetDetailDTO> {

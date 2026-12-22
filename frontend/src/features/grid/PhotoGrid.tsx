@@ -11,6 +11,7 @@ import {
 } from 'solid-js'
 import { css } from 'styled-system/css'
 import { CommandContext } from '@/features/commands'
+import type { GridScrollBookmark } from '@/lib/filter'
 import type { AssetDTO, GridBridgeHooks, ViewSwapHooks } from '@/stores'
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/ui'
 import { createGridFlipController, type PositionedTile, type VisualTileRect } from './gridFlip'
@@ -49,6 +50,7 @@ interface PhotoGridProps {
   onRegisterDensityStepper?: (stepper: ((direction: -1 | 1) => void) | null) => void
   onRegisterViewSwapHooks?: (hooks: ViewSwapHooks | null) => void
   onRegisterGridBridgeHooks?: (hooks: GridBridgeHooks | null) => void
+  consumePendingMountScrollRestore?: () => GridScrollBookmark | null
   onScrolledChange?: (scrolled: boolean) => void
   onSelectAsset: (id: number | null, modifiers?: TileClickModifiers) => void
   onToggleSelectAsset?: (id: number) => void
@@ -383,12 +385,17 @@ export function PhotoGrid(props: PhotoGridProps) {
   createEffect(
     () => currentAssets(),
     () => {
+      let targetWidth = untrack(containerWidth)
+      let targetVpH = untrack(viewportHeight)
       if (scrollEl && scrollEl.clientWidth > 0 && !flip.getPanelAnimating()) {
-        setContainerWidth(Math.max(320, scrollEl.clientWidth))
-        setViewportHeight(Math.max(200, scrollEl.clientHeight || 720))
+        targetWidth = Math.max(320, scrollEl.clientWidth)
+        targetVpH = Math.max(200, scrollEl.clientHeight || 720)
+        setContainerWidth(targetWidth)
+        setViewportHeight(targetVpH)
       }
       const swapRects: Map<string, VisualTileRect> | null = flip.consumePendingViewSwap()
       if (swapRects) {
+        flip.consumePendingFilterTransition()
         scroll.prepareForViewSwapScrollReset()
         flip.setPendingFlip({
           rects: swapRects,
@@ -397,6 +404,24 @@ export function PhotoGrid(props: PhotoGridProps) {
           fadeNewTiles: false,
         })
         flip.setLayoutMode('swap')
+        flip.scheduleIdleReset()
+        flip.bumpFlipSeq()
+        return
+      }
+      const filterPlan = flip.consumePendingFilterTransition()
+      if (filterPlan) {
+        const nextLayout = flip.precomputeLayout(targetWidth, untrack(currentTargetRowHeight))
+        const nextAssets = untrack(currentAssets)
+        const targetScrollTop = flip.resolveFilterScrollTop(nextLayout, nextAssets, filterPlan, targetVpH)
+        flip.setPendingFlip({
+          rects: filterPlan.rects,
+          anchorState: null,
+          targetScrollTop,
+          fadeNewTiles: filterPlan.fadeNewTiles,
+        })
+        scroll.resetScrollActivity()
+        scroll.commitScrollTop(targetScrollTop)
+        flip.setLayoutMode('reflow')
         flip.scheduleIdleReset()
         flip.bumpFlipSeq()
       }
@@ -456,7 +481,36 @@ export function PhotoGrid(props: PhotoGridProps) {
     props.onRegisterGridBridgeHooks?.({
       getTileRect: flip.getTileRect,
       ensureAssetVisible: scroll.ensureRowVisible,
+      captureScrollBookmark: flip.captureScrollBookmark,
+      prepareFilterTransition: flip.prepareFilterTransition,
     })
+
+    const mountRestore = props.consumePendingMountScrollRestore?.() ?? null
+    if (mountRestore) {
+      const width = scrollEl.clientWidth > 0 ? Math.max(320, scrollEl.clientWidth) : untrack(containerWidth)
+      const height = scrollEl.clientHeight > 0 ? Math.max(200, scrollEl.clientHeight) : untrack(viewportHeight)
+      const nextLayout = flip.precomputeLayout(width, untrack(currentTargetRowHeight))
+      const targetScrollTop = flip.resolveFilterScrollTop(
+        nextLayout,
+        untrack(currentAssets),
+        {
+          mode: 'restore',
+          prevScrollTop: mountRestore.scrollTop,
+          visibleAnchors: [],
+          restoreBookmark: mountRestore,
+        },
+        height,
+      )
+      flip.setPendingFlip({
+        rects: new Map(),
+        anchorState: null,
+        targetScrollTop,
+        fadeNewTiles: false,
+      })
+      scroll.commitScrollTop(targetScrollTop)
+      flip.bumpFlipSeq()
+    }
+
     window.addEventListener('keydown', handleKeyDown)
     return () => {
       props.onRegisterDensityStepper?.(null)

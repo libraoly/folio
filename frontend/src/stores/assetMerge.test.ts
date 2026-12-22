@@ -48,6 +48,18 @@ describe('mergeScanBatchAssets', () => {
     const merged = mergeScanBatchAssets(existing, [], [], 0)
     expect(merged).toBe(existing)
   })
+
+  it('updates existing assets without leaking unmatched new files in restricted views', () => {
+    const existing = [makeAsset(1, 1, 300), makeAsset(2, 1, 200)]
+    const updatedExisting = { ...makeAsset(1, 1, 300), rev: 2 }
+    const unrelatedNew = makeAsset(3, 1, 400)
+
+    const merged = mergeScanBatchAssets(existing, [updatedExisting, unrelatedNew], [2], 0, true)
+    expect(merged).toHaveLength(2)
+    expect(merged.find((a) => a.id === 1)?.rev).toBe(2)
+    expect(merged.find((a) => a.id === 2)?.status).toBe('missing')
+    expect(merged.find((a) => a.id === 3)).toBeUndefined()
+  })
 })
 
 describe('patchAssetThumbhashes', () => {

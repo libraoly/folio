@@ -16,6 +16,7 @@ import (
 
 	"folio/internal/library"
 	"folio/internal/media"
+	"folio/internal/store"
 	"folio/internal/store/sqlcgen"
 )
 
@@ -80,7 +81,7 @@ func BenchmarkThumbHandler_WarmHit(b *testing.B) {
 	if _, err := sess.Scan(ctx, library.NewMediaProber(backend), library.ScanOptions{}); err != nil {
 		b.Fatalf("Scan: %v", err)
 	}
-	assets, err := sess.ListAssets(ctx, 0)
+	assets, err := sess.QueryAssets(ctx, store.AssetFilter{})
 	if err != nil || len(assets) != 1 {
 		b.Fatalf("ListAssets: %d %v", len(assets), err)
 	}

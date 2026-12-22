@@ -2,6 +2,7 @@ export type {
   AppStateDTO,
   AssetDTO,
   AssetDetailDTO,
+  AssetFilterDTO,
   AssetMetadataPatchDTO,
   AssetTriageRestoreEntryDTO,
   BatchAssetTagsRequestDTO,
@@ -11,6 +12,7 @@ export type {
   ExifOverridePatchDTO,
   ExifReadOnlyDTO,
   ExifValuesDTO,
+  FormatFacetDTO,
   LibraryDTO,
   PrewarmProgressDTO,
   PrewarmStateDTO,
@@ -30,6 +32,7 @@ export type {
   ThumbhashProgressDTO,
   ThumbhashStateDTO,
   ThumbhashUpdateDTO,
+  YearFacetDTO,
 } from '@/platform/bindings'
 export {
   createLibraryStore,

@@ -16,8 +16,8 @@ export interface ScanOutcomeState {
 export interface LibraryEventDeps {
   subscribeFolioEvents: (handlers: FolioEventHandlers) => () => void
   getActiveLibraryUUID: () => string
-  getSelectedRootId: () => number
-  getSelectedTagId: () => number
+  getFilterRootId: () => number
+  isRestrictedView: () => boolean
   setAssets: (updater: (prev: AssetDTO[]) => AssetDTO[]) => void
   setScanProgress: (progress: ScanProgressDTO) => void
   setAppState: (updater: (prev: AppStateDTO) => AppStateDTO) => void
@@ -28,7 +28,7 @@ export interface LibraryEventDeps {
   bumpRetryFailedEpoch: () => void
   handleIncomingScanAssets: (incoming: readonly AssetDTO[]) => void
   snapshot: {
-    refreshData: (rootID?: number) => Promise<void>
+    refreshData: () => Promise<void>
     applyPrewarmUpdate: (
       active: boolean,
       manual: boolean,
@@ -66,7 +66,7 @@ export function subscribeLibraryEvents(deps: LibraryEventDeps): () => void {
         snapshot.markPendingExternalRefresh()
         return
       }
-      void snapshot.refreshData(deps.getSelectedRootId())
+      void snapshot.refreshData()
     },
     onScanBatch: (batch) => {
       if (!batch) {
@@ -97,7 +97,7 @@ export function subscribeLibraryEvents(deps: LibraryEventDeps): () => void {
         deps.handleIncomingScanAssets(incoming)
       }
       deps.setAssets((prev) =>
-        mergeScanBatchAssets(prev, incoming, missingIds, deps.getSelectedRootId(), deps.getSelectedTagId()),
+        mergeScanBatchAssets(prev, incoming, missingIds, deps.getFilterRootId(), deps.isRestrictedView()),
       )
       deps.setScanProgress({ active: true, scanned: batch.scanned, total: batch.total })
       deps.setAppState((prev) => {
@@ -161,7 +161,7 @@ export function subscribeLibraryEvents(deps: LibraryEventDeps): () => void {
         snapshot.markPendingExternalRefresh()
         return
       }
-      void snapshot.refreshData(deps.getSelectedRootId())
+      void snapshot.refreshData()
     },
     onPrewarmChanged: (st) => {
       if (!st) {

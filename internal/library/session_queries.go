@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"time"
 
 	"folio/internal/store"
 	"folio/internal/store/sqlcgen"
@@ -14,12 +15,21 @@ import (
 // requested revision, is offline, or has an invalid relative path.
 var ErrAssetNotFound = errors.New("asset not found")
 
-// CatalogSnapshot captures the current root list with counts, tags, and library totals.
+// CatalogSnapshot captures the current root list with counts, tags, facets, and library totals.
 type CatalogSnapshot struct {
 	Roots        []sqlcgen.ListRootsWithCountsRow
 	Tags         []sqlcgen.ListTagsWithCountsRow
+	Formats      []store.FormatFacet
+	Years        []store.YearFacet
 	TotalOnline  int64
 	TotalMissing int64
+}
+
+func (s *Session) readStore() *store.Store {
+	if s.ReadStore != nil {
+		return s.ReadStore
+	}
+	return s.Store
 }
 
 // ThumbSource pairs an online asset's minimal identity and cache fields with its
@@ -39,7 +49,7 @@ type ThumbSource struct {
 	SourcePath  string
 }
 
-// CatalogSnapshot returns root counts and aggregate online/missing counts for the session.
+// CatalogSnapshot returns root counts, tags, facet options, and aggregate online/missing counts for the session.
 func (s *Session) CatalogSnapshot(ctx context.Context) (CatalogSnapshot, error) {
 	if err := s.AcquireJob(); err != nil {
 		return CatalogSnapshot{}, err
@@ -54,6 +64,10 @@ func (s *Session) CatalogSnapshot(ctx context.Context) (CatalogSnapshot, error) 
 	if err != nil {
 		return CatalogSnapshot{}, fmt.Errorf("list tags: %w", err)
 	}
+	facets, err := s.readStore().ListFacetOptions(ctx, time.Local)
+	if err != nil {
+		return CatalogSnapshot{}, fmt.Errorf("list facet options: %w", err)
+	}
 	var totalOnline, totalMissing int64
 	for _, r := range roots {
 		totalOnline += r.OnlineCount
@@ -62,55 +76,23 @@ func (s *Session) CatalogSnapshot(ctx context.Context) (CatalogSnapshot, error) 
 	return CatalogSnapshot{
 		Roots:        roots,
 		Tags:         tags,
+		Formats:      facets.Formats,
+		Years:        facets.Years,
 		TotalOnline:  totalOnline,
 		TotalMissing: totalMissing,
 	}, nil
 }
 
-// ListAssetsByTag returns narrow grid-projection rows for indexed photos tagged with tagID.
-func (s *Session) ListAssetsByTag(ctx context.Context, tagID int64) ([]sqlcgen.ListGridAssetsRow, error) {
-	if tagID <= 0 {
-		return []sqlcgen.ListGridAssetsRow{}, nil
-	}
+// QueryAssets returns narrow grid-projection rows matching filter ordered by captured_at DESC, id DESC.
+func (s *Session) QueryAssets(ctx context.Context, filter store.AssetFilter) ([]sqlcgen.ListGridAssetsRow, error) {
 	if err := s.AcquireJob(); err != nil {
 		return nil, err
 	}
 	defer s.ReleaseJob()
 
-	rows, err := s.readQueries().ListGridAssetsByTag(ctx, tagID)
+	rows, err := s.readStore().QueryGridAssets(ctx, filter)
 	if err != nil {
-		return nil, fmt.Errorf("list assets by tag %d: %w", tagID, err)
-	}
-	out := make([]sqlcgen.ListGridAssetsRow, len(rows))
-	for i, r := range rows {
-		out[i] = sqlcgen.ListGridAssetsRow(r)
-	}
-	return out, nil
-}
-
-// ListAssets returns narrow grid-projection rows for indexed photos in the session,
-// or a specific root when rootID > 0.
-func (s *Session) ListAssets(ctx context.Context, rootID int64) ([]sqlcgen.ListGridAssetsRow, error) {
-	if err := s.AcquireJob(); err != nil {
-		return nil, err
-	}
-	defer s.ReleaseJob()
-
-	q := s.readQueries()
-	if rootID > 0 {
-		rows, err := q.ListGridAssetsByRoot(ctx, rootID)
-		if err != nil {
-			return nil, fmt.Errorf("list assets: %w", err)
-		}
-		out := make([]sqlcgen.ListGridAssetsRow, len(rows))
-		for i, r := range rows {
-			out[i] = sqlcgen.ListGridAssetsRow(r)
-		}
-		return out, nil
-	}
-	rows, err := q.ListGridAssets(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("list assets: %w", err)
+		return nil, fmt.Errorf("query assets: %w", err)
 	}
 	return rows, nil
 }

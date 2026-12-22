@@ -22,6 +22,9 @@ export default function App() {
       workspace.clearSelection()
       workspace.setGridScrolled(false)
     },
+    onCaptureScrollBookmark: () => workspace.captureGridScrollBookmark(),
+    onPrepareFilterTransition: (mode, restoreBookmark) => workspace.prepareGridFilterTransition(mode, restoreBookmark),
+    onScheduleMountScrollRestore: (bookmark) => workspace.setPendingMountScrollRestore(bookmark),
   })
   const commands = createFolioCommandRegistry(() => ({
     workspace,

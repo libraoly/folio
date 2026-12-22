@@ -1,6 +1,19 @@
+import {
+  areFiltersEqual,
+  createFilterForScope,
+  isFilterActive,
+  sanitizeFilterAgainstCatalog,
+  toAssetFilterDTO,
+  type AssetFilterState,
+  type BaseScope,
+  type GridScrollBookmark,
+} from '@/lib/filter'
+import { errorMessage } from '@/lib/error'
 import type {
   AppStateDTO,
   AssetDTO,
+  AssetFilterDTO,
+  FormatFacetDTO,
   LibraryDTO,
   PrewarmProgressDTO,
   RootDTO,
@@ -8,8 +21,8 @@ import type {
   TagDTO,
   ThumbhashProgressDTO,
   ThumbhashUpdateDTO,
+  YearFacetDTO,
 } from '@/platform/bindings'
-import { errorMessage } from '@/lib/error'
 import { mergeScanBatchAssets, patchAssetThumbhashes } from './assetMerge'
 
 export const EMPTY_SCAN_PROGRESS: ScanProgressDTO = { active: false, scanned: 0, total: 0 }
@@ -18,6 +31,8 @@ export const EMPTY_THUMBHASH: ThumbhashProgressDTO = { active: false, completed:
 export const EMPTY_LIBRARIES: LibraryDTO[] = []
 export const EMPTY_ROOTS: RootDTO[] = []
 export const EMPTY_TAGS: TagDTO[] = []
+export const EMPTY_FORMATS: FormatFacetDTO[] = []
+export const EMPTY_YEARS: YearFacetDTO[] = []
 export const EMPTY_WARNINGS: string[] = []
 
 export const EMPTY_APP_STATE: AppStateDTO = {
@@ -25,6 +40,8 @@ export const EMPTY_APP_STATE: AppStateDTO = {
   libraries: EMPTY_LIBRARIES,
   roots: EMPTY_ROOTS,
   tags: EMPTY_TAGS,
+  formats: EMPTY_FORMATS,
+  years: EMPTY_YEARS,
   totalOnline: 0,
   totalMissing: 0,
   warnings: EMPTY_WARNINGS,
@@ -34,23 +51,27 @@ export const EMPTY_APP_STATE: AppStateDTO = {
   thumbhash: EMPTY_THUMBHASH,
 }
 
+export type QueryAssetsPromise = Promise<AssetDTO[]> & { cancel?: (cause?: unknown) => void }
+
 export interface SnapshotCoordinatorDeps {
   api: {
     isWailsRuntime: () => boolean
     getAppState: () => Promise<AppStateDTO>
-    listAssets: (rootID: number) => Promise<AssetDTO[]>
-    listAssetsByTag: (tagID: number) => Promise<AssetDTO[]>
+    queryAssets: (filter: AssetFilterDTO) => QueryAssetsPromise
   }
   getAppState: () => AppStateDTO
   setAppState: (updater: AppStateDTO | ((prev: AppStateDTO) => AppStateDTO)) => void
   setScanProgress: (progress: ScanProgressDTO) => void
   setPrewarm: (progress: PrewarmProgressDTO) => void
   setThumbhashProgress: (progress: ThumbhashProgressDTO) => void
+  getAssets: () => AssetDTO[]
   setAssets: (assets: AssetDTO[]) => void
-  getSelectedRootId: () => number
-  updateSelectedRootId: (nextId: number) => void
-  getSelectedTagId: () => number
-  updateSelectedTagId: (nextId: number) => void
+  setQueryLoading: (loading: boolean) => void
+  getBaseScope: () => BaseScope
+  updateBaseScope: (next: BaseScope) => void
+  getFilter: () => AssetFilterState
+  updateFilter: (next: AssetFilterState) => void
+  clearPreFilterBookmark: () => void
   setWailsConnected: (connected: boolean) => void
   setWarningsDismissed: (dismissed: boolean) => void
   setErrorNotice: (msg: string | null) => void
@@ -60,6 +81,8 @@ export interface SnapshotCoordinatorDeps {
   onViewWillChange?: () => void
   onViewSwapFailed?: () => void
   onViewReset?: () => void
+  onPrepareFilterTransition?: (mode: 'anchor' | 'restore', restoreBookmark?: GridScrollBookmark | null) => void
+  onScheduleMountScrollRestore?: (bookmark: GridScrollBookmark | null) => void
 }
 
 interface BufferedScanBatch {
@@ -89,12 +112,17 @@ interface BufferedThumbhashProgress {
   total: number
 }
 
+function isCanceledError(err: unknown): boolean {
+  return err instanceof Error && (err.name === 'CancelError' || err.name === 'CancelledRejectionError')
+}
+
 export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) {
   let mutatingSnapshotInFlight = false
   let pendingExternalRefresh = false
   let refreshSeq = 0
   let snapshotInFlight = false
   let pendingSnapshotLibUUID = ''
+  let activeQueryPromise: QueryAssetsPromise | null = null
   let bufferedScanBatches: BufferedScanBatch[] = []
   let bufferedThumbhashes: BufferedThumbhashBatch[] = []
   let bufferedPrewarm: BufferedPrewarm | null = null
@@ -102,7 +130,14 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
 
   const shouldBufferFor = (libUUID: string) => !pendingSnapshotLibUUID || !libUUID || libUUID === pendingSnapshotLibUUID
 
+  const cancelActiveQuery = () => {
+    const cur = activeQueryPromise
+    activeQueryPromise = null
+    cur?.cancel?.('superseded')
+  }
+
   const beginSnapshot = (libUUID = deps.getAppState().activeLibrary.uuid) => {
+    cancelActiveQuery()
     const seq = ++refreshSeq
     snapshotInFlight = true
     pendingSnapshotLibUUID = libUUID
@@ -124,18 +159,29 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
     }
   }
 
+  const runTrackedQuery = (filter: AssetFilterState): QueryAssetsPromise => {
+    const req = deps.api.queryAssets(toAssetFilterDTO(filter))
+    activeQueryPromise = req
+    return req
+  }
+
+  const isRestrictedFilter = (filter: AssetFilterState, scope: BaseScope): boolean => {
+    return scope.kind === 'tag' || isFilterActive(filter, scope)
+  }
+
   const applyBufferedUpdates = (
     initialAssets: AssetDTO[],
     libUUID: string,
-    rootID: number,
-    tagID: number,
+    filter: AssetFilterState,
+    scope: BaseScope,
   ): AssetDTO[] => {
     let merged = initialAssets
+    const restricted = isRestrictedFilter(filter, scope)
     for (const batch of bufferedScanBatches) {
       if (libUUID && batch.libraryUuid && batch.libraryUuid !== libUUID) {
         continue
       }
-      merged = mergeScanBatchAssets(merged, batch.assets, batch.missingIds, rootID, tagID)
+      merged = mergeScanBatchAssets(merged, batch.assets, batch.missingIds, filter.rootId, restricted)
     }
     for (const batch of bufferedThumbhashes) {
       if (libUUID && batch.libraryUuid && batch.libraryUuid !== libUUID) {
@@ -228,25 +274,43 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
     deps.setThumbhashProgress(resolvedThumbhash)
   }
 
-  const commitSnapshotAssets = (nextState: AppStateDTO, nextAssets: AssetDTO[], rootID: number, tagID: number) => {
-    const mergedAssets = applyBufferedUpdates(nextAssets, nextState.activeLibrary.uuid, rootID, tagID)
+  const commitSnapshotAssets = (
+    nextState: AppStateDTO,
+    nextAssets: AssetDTO[],
+    filter: AssetFilterState,
+    scope: BaseScope,
+  ) => {
+    const mergedAssets = applyBufferedUpdates(nextAssets, nextState.activeLibrary.uuid, filter, scope)
     applyAppStateSnapshot(nextState)
     deps.resetThumbhashOverrides()
     deps.syncConfirmedAssets(mergedAssets)
     deps.setAssets(mergedAssets)
   }
 
-  const loadViewAssets = async (rootID: number, tagID: number) => {
-    if (tagID > 0) {
-      return await deps.api.listAssetsByTag(tagID)
+  const resolveScopeAndFilterAgainstState = (
+    nextState: AppStateDTO,
+    requestedScope: BaseScope,
+    requestedFilter: AssetFilterState,
+  ): { scope: BaseScope; filter: AssetFilterState } => {
+    const validRoots = new Set((nextState.roots ?? EMPTY_ROOTS).map((r) => r.id))
+    const validTags = new Set((nextState.tags ?? EMPTY_TAGS).map((t) => t.id))
+
+    let resolvedScope = requestedScope
+    let resolvedFilter = requestedFilter
+    if (requestedScope.kind === 'root' && !validRoots.has(requestedScope.rootId)) {
+      resolvedScope = { kind: 'all' }
+      resolvedFilter = createFilterForScope(resolvedScope)
+    } else if (requestedScope.kind === 'tag' && !validTags.has(requestedScope.tagId)) {
+      resolvedScope = { kind: 'all' }
+      resolvedFilter = createFilterForScope(resolvedScope)
+    } else {
+      resolvedFilter = sanitizeFilterAgainstCatalog(requestedFilter, validRoots, validTags)
     }
-    return await deps.api.listAssets(rootID)
+
+    return { scope: resolvedScope, filter: resolvedFilter }
   }
 
-  const refreshData = async (
-    rootID = deps.getSelectedRootId(),
-    options: { isViewSwap?: boolean; tagID?: number } = {},
-  ) => {
+  const refreshData = async (options: { isViewSwap?: boolean; scope?: BaseScope; filter?: AssetFilterState } = {}) => {
     const seq = beginSnapshot()
     try {
       const nextState = await deps.api.getAppState()
@@ -258,27 +322,38 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
       }
       pendingSnapshotLibUUID = nextState.activeLibrary.uuid
       deps.setWailsConnected(true)
-      const nextRoots = nextState.roots ?? EMPTY_ROOTS
-      const nextTags = nextState.tags ?? EMPTY_TAGS
-      const requestedTag = options.tagID ?? deps.getSelectedTagId()
-      const resolvedTag = requestedTag !== 0 && !nextTags.some((t) => t.id === requestedTag) ? 0 : requestedTag
-      const resolvedRoot = resolvedTag > 0 ? 0 : rootID !== 0 && !nextRoots.some((r) => r.id === rootID) ? 0 : rootID
-      const nextAssets = await loadViewAssets(resolvedRoot, resolvedTag)
+
+      const { scope, filter } = resolveScopeAndFilterAgainstState(
+        nextState,
+        options.scope ?? deps.getBaseScope(),
+        options.filter ?? deps.getFilter(),
+      )
+
+      const req = runTrackedQuery(filter)
+      const nextAssets = await req
+      if (activeQueryPromise === req) {
+        activeQueryPromise = null
+      }
       if (seq !== refreshSeq) {
         if (options.isViewSwap) {
           deps.onViewSwapFailed?.()
         }
         return
       }
-      if (resolvedRoot !== deps.getSelectedRootId()) {
-        deps.updateSelectedRootId(resolvedRoot)
+
+      deps.updateBaseScope(scope)
+      if (!areFiltersEqual(filter, deps.getFilter())) {
+        deps.updateFilter(filter)
       }
-      if (resolvedTag !== deps.getSelectedTagId()) {
-        deps.updateSelectedTagId(resolvedTag)
+      if (!isFilterActive(filter, scope)) {
+        deps.clearPreFilterBookmark()
       }
-      commitSnapshotAssets(nextState, nextAssets, resolvedRoot, resolvedTag)
+      commitSnapshotAssets(nextState, nextAssets, filter, scope)
     } catch (err) {
-      if (seq !== refreshSeq) {
+      if (seq !== refreshSeq || isCanceledError(err)) {
+        if (options.isViewSwap && seq === refreshSeq) {
+          deps.onViewSwapFailed?.()
+        }
         return
       }
       if (options.isViewSwap) {
@@ -294,6 +369,75 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
     }
   }
 
+  const queryFilteredAssets = async (
+    nextFilter: AssetFilterState,
+    options: { mode: 'anchor' | 'restore'; restoreBookmark?: GridScrollBookmark | null },
+  ): Promise<boolean> => {
+    const libUUID = deps.getAppState().activeLibrary.uuid
+    const seq = beginSnapshot(libUUID)
+    const scope = deps.getBaseScope()
+    deps.setQueryLoading(true)
+    const req = runTrackedQuery(nextFilter)
+    try {
+      const nextAssets = await req
+      if (activeQueryPromise === req) {
+        activeQueryPromise = null
+      }
+      if (seq !== refreshSeq) {
+        return false
+      }
+      const mergedAssets = applyBufferedUpdates(nextAssets, libUUID, nextFilter, scope)
+      if (
+        options.mode === 'restore' &&
+        deps.getAssets().length === 0 &&
+        mergedAssets.length > 0 &&
+        options.restoreBookmark
+      ) {
+        deps.onScheduleMountScrollRestore?.(options.restoreBookmark)
+      } else {
+        deps.onPrepareFilterTransition?.(options.mode, options.restoreBookmark)
+      }
+      deps.syncConfirmedAssets(mergedAssets)
+      deps.setAssets(mergedAssets)
+      return true
+    } catch (err) {
+      if (activeQueryPromise === req) {
+        activeQueryPromise = null
+      }
+      if (seq !== refreshSeq || isCanceledError(err)) {
+        return false
+      }
+      if (!deps.api.isWailsRuntime()) {
+        deps.setWailsConnected(false)
+        return false
+      }
+      deps.setErrorNotice(errorMessage(err))
+      return false
+    } finally {
+      if (seq === refreshSeq) {
+        deps.setQueryLoading(false)
+      }
+      finishSnapshot(seq)
+    }
+  }
+
+  const refreshAppStateOnly = async () => {
+    const libUUID = deps.getAppState().activeLibrary.uuid
+    try {
+      const nextState = await deps.api.getAppState()
+      if (nextState.activeLibrary.uuid !== libUUID) {
+        return
+      }
+      deps.setAppState((prev) => ({
+        ...prev,
+        formats: nextState.formats ?? EMPTY_FORMATS,
+        years: nextState.years ?? EMPTY_YEARS,
+      }))
+    } catch {
+      // Quiet metadata facet refresh should not surface transient errors over an active edit.
+    }
+  }
+
   const withMutatingSnapshot = async <T>(fn: () => Promise<T>): Promise<T> => {
     mutatingSnapshotInFlight = true
     try {
@@ -302,7 +446,7 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
       mutatingSnapshotInFlight = false
       if (pendingExternalRefresh) {
         pendingExternalRefresh = false
-        void refreshData(deps.getSelectedRootId())
+        void refreshData()
       }
     }
   }
@@ -336,21 +480,31 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
 
         deps.onViewWillChange?.()
         willChangeCalled = true
-        const nextAssets = await deps.api.listAssets(0)
+        const nextScope: BaseScope = { kind: 'all' }
+        const nextFilter = createFilterForScope(nextScope)
+        const req = runTrackedQuery(nextFilter)
+        const nextAssets = await req
+        if (activeQueryPromise === req) {
+          activeQueryPromise = null
+        }
         if (seq !== refreshSeq) {
           deps.onViewSwapFailed?.()
           return false
         }
-        deps.updateSelectedRootId(0)
-        deps.updateSelectedTagId(0)
+        deps.clearPreFilterBookmark()
+        deps.updateBaseScope(nextScope)
+        deps.updateFilter(nextFilter)
         deps.setWarningsDismissed(false)
         deps.onViewReset?.()
         deps.resetDetailCache()
-        commitSnapshotAssets(next, nextAssets, 0, 0)
+        commitSnapshotAssets(next, nextAssets, nextFilter, nextScope)
         return true
       } catch (err) {
         if (willChangeCalled) {
           deps.onViewSwapFailed?.()
+        }
+        if (isCanceledError(err)) {
+          return false
         }
         throw err
       } finally {
@@ -363,16 +517,26 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
 
   const applyRootListAssetsSnapshot = async (next: AppStateDTO): Promise<boolean> => {
     return await withMutatingSnapshot(async () => {
-      const targetRoot = deps.getSelectedRootId()
-      const targetTag = deps.getSelectedTagId()
+      const { scope, filter } = resolveScopeAndFilterAgainstState(next, deps.getBaseScope(), deps.getFilter())
       const seq = beginSnapshot(next.activeLibrary.uuid)
       try {
-        const nextAssets = await loadViewAssets(targetRoot, targetTag)
+        const req = runTrackedQuery(filter)
+        const nextAssets = await req
+        if (activeQueryPromise === req) {
+          activeQueryPromise = null
+        }
         if (seq !== refreshSeq) {
           return false
         }
-        commitSnapshotAssets(next, nextAssets, targetRoot, targetTag)
+        deps.updateBaseScope(scope)
+        deps.updateFilter(filter)
+        commitSnapshotAssets(next, nextAssets, filter, scope)
         return true
+      } catch (err) {
+        if (isCanceledError(err)) {
+          return false
+        }
+        throw err
       } finally {
         finishSnapshot(seq)
       }
@@ -381,8 +545,16 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
 
   const applyRemoveRootSnapshot = async (rootID: number, removeFn: (id: number) => Promise<AppStateDTO>) => {
     return await withMutatingSnapshot(async () => {
-      const nextRoot = deps.getSelectedRootId() === rootID ? 0 : deps.getSelectedRootId()
-      const nextTag = deps.getSelectedTagId()
+      const curScope = deps.getBaseScope()
+      const nextScope: BaseScope = curScope.kind === 'root' && curScope.rootId === rootID ? { kind: 'all' } : curScope
+      const curFilter = deps.getFilter()
+      const candidateFilter =
+        nextScope !== curScope
+          ? createFilterForScope(nextScope)
+          : curFilter.rootId === rootID
+            ? { ...curFilter, rootId: 0 }
+            : curFilter
+
       const seq = beginSnapshot()
       try {
         const next = await removeFn(rootID)
@@ -390,15 +562,29 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
           return false
         }
         pendingSnapshotLibUUID = next.activeLibrary.uuid
-        const nextAssets = await loadViewAssets(nextRoot, nextTag)
+        const resolved = resolveScopeAndFilterAgainstState(next, nextScope, candidateFilter)
+        const req = runTrackedQuery(resolved.filter)
+        const nextAssets = await req
+        if (activeQueryPromise === req) {
+          activeQueryPromise = null
+        }
         if (seq !== refreshSeq) {
           return false
         }
-        deps.updateSelectedRootId(nextRoot)
+        if (resolved.scope.kind !== curScope.kind || !isFilterActive(resolved.filter, resolved.scope)) {
+          deps.clearPreFilterBookmark()
+        }
+        deps.updateBaseScope(resolved.scope)
+        deps.updateFilter(resolved.filter)
         deps.onViewReset?.()
         deps.resetDetailCache()
-        commitSnapshotAssets(next, nextAssets, nextRoot, nextTag)
+        commitSnapshotAssets(next, nextAssets, resolved.filter, resolved.scope)
         return true
+      } catch (err) {
+        if (isCanceledError(err)) {
+          return false
+        }
+        throw err
       } finally {
         finishSnapshot(seq)
       }
@@ -407,6 +593,8 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
 
   return {
     refreshData,
+    queryFilteredAssets,
+    refreshAppStateOnly,
     applyPrewarmUpdate,
     applyLibrarySwitchSnapshot,
     applyRootListAssetsSnapshot,

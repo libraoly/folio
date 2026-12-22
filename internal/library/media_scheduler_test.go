@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"folio/internal/library"
+	"folio/internal/store"
 )
 
 func TestAutoPrewarmBudgetManualPrewarmAndCancel(t *testing.T) {
@@ -831,7 +832,7 @@ func TestPrewarmInFlightDemotesBackToLowWhenHighWaiterCancels(t *testing.T) {
 		t.Fatal("timed out waiting for prewarm decode to start")
 	}
 
-	assets, err := sess.ListAssets(ctx, root.ID)
+	assets, err := sess.QueryAssets(ctx, store.AssetFilter{RootID: root.ID})
 	if err != nil || len(assets) != 1 {
 		t.Fatalf("ListAssets: len=%d err=%v", len(assets), err)
 	}

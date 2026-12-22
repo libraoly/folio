@@ -1,7 +1,8 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { describe, expect, it, vi } from 'vite-plus/test'
-import type { AssetDTO, ViewSwapHooks } from '@/stores'
+import type { GridScrollBookmark } from '@/lib/filter'
+import type { AssetDTO, GridBridgeHooks, ViewSwapHooks } from '@/stores'
 import { patchAssetThumbhashes } from '@/stores/assetMerge'
 import { PhotoGrid } from './PhotoGrid'
 import { installPhotoGridTestCleanup, makeAsset, parseTileXY, setupScrollMetrics } from './photoGridTestUtils'
@@ -645,5 +646,96 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
     setAssets([makeAsset(3)])
     flush()
     expect(view.getByLabelText('IMG_3.JPG').getAttribute('data-enter')).toBe('true')
+  })
+
+  it('anchors visible tile on filter change, clamps cleanly when no visible tile survives, and restores exact scroll position when cleared (including after 0-result unmount)', () => {
+    vi.useFakeTimers()
+
+    const initialAssets = Array.from({ length: 120 }, (_, i) => makeAsset(i + 1, 3000, 2000))
+    const [assets, setAssets] = createSignal<readonly AssetDTO[]>(initialAssets)
+    const [mounted, setMounted] = createSignal(true)
+    let bridge: GridBridgeHooks | null = null
+    let pendingMountRestore: GridScrollBookmark | null = null
+
+    const view = render(() => (
+      <div style={{ width: '1120px', height: '420px' }}>
+        <div style={{ width: '1060px', height: '420px' }}>
+          {mounted() && (
+            <PhotoGrid
+              assets={assets()}
+              targetRowHeight={220}
+              selectedAssetIds={new Set()}
+              showBadges={false}
+              thumbEpoch={0}
+              sidebarOpenOnDesktop={true}
+              viewKey="lib-1:all"
+              onRegisterGridBridgeHooks={(hooks) => {
+                bridge = hooks
+              }}
+              consumePendingMountScrollRestore={() => {
+                const next = pendingMountRestore
+                pendingMountRestore = null
+                return next
+              }}
+              onSelectAsset={vi.fn()}
+            />
+          )}
+        </div>
+      </div>
+    ))
+
+    const rootEl = view.container.firstElementChild as HTMLDivElement
+    const gridOuter = rootEl.firstElementChild as HTMLDivElement
+    const scrollEl = gridOuter.firstElementChild as HTMLDivElement
+    setupScrollMetrics(scrollEl, 1060, 420)
+    flush()
+
+    scrollEl.scrollTop = 2400
+    fireEvent.scroll(scrollEl)
+    flush()
+    vi.advanceTimersByTime(100)
+    flush()
+
+    const bookmark = bridge!.captureScrollBookmark()
+    expect(bookmark.scrollTop).toBe(2400)
+    expect(bookmark.anchorUuid).toBeTruthy()
+
+    // 1. Filter down to a subset containing the bookmarked anchor tile -> keeps anchor tile at same viewport offset.
+    const anchorLabel = `IMG_${bookmark.anchorUuid!.replace('asset-', '')}.JPG`
+    const anchorEl = view.getByLabelText(anchorLabel) as HTMLButtonElement
+    const beforeOffset = parseTileXY(anchorEl).top - 2400
+
+    bridge!.prepareFilterTransition({ mode: 'anchor', prevScrollTop: 0, visibleAnchors: [] })
+    const anchorIdx = initialAssets.findIndex((a) => a.uuid === bookmark.anchorUuid)
+    const survivingSubset = initialAssets.slice(Math.max(0, anchorIdx - 24), Math.min(120, anchorIdx + 24))
+    setAssets(survivingSubset)
+    flush()
+
+    const afterAnchorEl = view.getByLabelText(anchorLabel)
+    const afterOffset = parseTileXY(afterAnchorEl).top - scrollEl.scrollTop
+    expect(Math.abs(afterOffset - beforeOffset)).toBeLessThanOrEqual(1)
+
+    // 2. Filter down to items with NO previously visible tiles -> stays near prevScrollTop without jumping to 0 when tall enough.
+    scrollEl.scrollTop = 900
+    fireEvent.scroll(scrollEl)
+    flush()
+    vi.advanceTimersByTime(100)
+    flush()
+    bridge!.prepareFilterTransition({ mode: 'anchor', prevScrollTop: 0, visibleAnchors: [] })
+    setAssets(initialAssets.slice(60, 96))
+    flush()
+    expect(scrollEl.scrollTop).toBe(900)
+
+    // 3. Simulate 0-result unmount, then restoring full catalog via consumePendingMountScrollRestore -> lands back at bookmark!
+    setMounted(false)
+    flush()
+    pendingMountRestore = bookmark
+    setAssets(initialAssets)
+    setMounted(true)
+    flush()
+
+    const remountedScrollEl = gridOuter.firstElementChild as HTMLDivElement
+    setupScrollMetrics(remountedScrollEl, 1060, 420)
+    expect(Math.abs(remountedScrollEl.scrollTop - 2400)).toBeLessThanOrEqual(60)
   })
 })

@@ -1,5 +1,6 @@
 import { createContext, createEffect, createMemo, createSignal, useContext, type Accessor } from 'solid-js'
 import { clampTargetRowHeight, DEFAULT_TARGET_ROW_HEIGHT, stepTargetRowHeightFallback } from '@/lib/density'
+import type { GridFilterTransitionRequest, GridScrollBookmark } from '@/lib/filter'
 import {
   clearSelection,
   createEmptySelection,
@@ -26,6 +27,8 @@ export interface ViewSwapHooks {
 export interface GridBridgeHooks {
   getTileRect: (uuid: string) => DOMRect | null
   ensureAssetVisible: (assetId: number) => void
+  captureScrollBookmark: () => GridScrollBookmark
+  prepareFilterTransition: (req: GridFilterTransitionRequest) => void
 }
 
 export interface WorkspaceStore {
@@ -64,6 +67,15 @@ export interface WorkspaceStore {
   registerGridBridgeHooks: (hooks: GridBridgeHooks | null) => void
   getGridTileRect: (uuid: string) => DOMRect | null
   ensureGridAssetVisible: (assetId: number) => void
+  captureGridScrollBookmark: () => GridScrollBookmark | null
+  prepareGridFilterTransition: (mode: 'anchor' | 'restore', restoreBookmark?: GridScrollBookmark | null) => void
+  setPendingMountScrollRestore: (bookmark: GridScrollBookmark | null) => void
+  consumePendingMountScrollRestore: () => GridScrollBookmark | null
+  filterBarOpen: Accessor<boolean>
+  setFilterBarOpen: (open: boolean) => void
+  toggleFilterBar: () => void
+  registerSearchInputFocus: (fn: (() => void) | null) => void
+  focusSearchInput: () => void
   showBadges: Accessor<boolean>
   toggleBadges: () => void
   sidebarCollapsed: Accessor<boolean>
@@ -113,6 +125,9 @@ export function createWorkspaceStore(): WorkspaceStore {
   let densityStepper: ((direction: -1 | 1) => void) | null = null
   let viewSwapHooks: ViewSwapHooks | null = null
   let gridBridgeHooks: GridBridgeHooks | null = null
+  let searchInputFocusFn: (() => void) | null = null
+  let pendingMountScrollRestore: GridScrollBookmark | null = null
+  const [filterBarOpen, setFilterBarOpen] = createSignal(false)
   const [showBadges, setShowBadges] = createSignal(false)
   const [sidebarCollapsed, setSidebarCollapsed] = createSignal(false)
   const [drawerOpen, setDrawerOpen] = createSignal(false)
@@ -296,6 +311,32 @@ export function createWorkspaceStore(): WorkspaceStore {
     getGridTileRect: (uuid: string) => gridBridgeHooks?.getTileRect(uuid) ?? null,
     ensureGridAssetVisible: (assetId: number) => {
       gridBridgeHooks?.ensureAssetVisible(assetId)
+    },
+    captureGridScrollBookmark: () => gridBridgeHooks?.captureScrollBookmark() ?? null,
+    prepareGridFilterTransition: (mode: 'anchor' | 'restore', restoreBookmark?: GridScrollBookmark | null) => {
+      gridBridgeHooks?.prepareFilterTransition({
+        mode,
+        prevScrollTop: 0,
+        visibleAnchors: [],
+        restoreBookmark: restoreBookmark ?? null,
+      })
+    },
+    setPendingMountScrollRestore: (bookmark: GridScrollBookmark | null) => {
+      pendingMountScrollRestore = bookmark
+    },
+    consumePendingMountScrollRestore: () => {
+      const next = pendingMountScrollRestore
+      pendingMountScrollRestore = null
+      return next
+    },
+    filterBarOpen,
+    setFilterBarOpen,
+    toggleFilterBar: () => setFilterBarOpen((prev) => !prev),
+    registerSearchInputFocus: (fn: (() => void) | null) => {
+      searchInputFocusFn = fn
+    },
+    focusSearchInput: () => {
+      searchInputFocusFn?.()
     },
     showBadges,
     toggleBadges: () => setShowBadges((prev) => !prev),

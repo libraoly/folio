@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"folio/internal/store"
 	"folio/internal/store/sqlcgen"
@@ -425,6 +426,176 @@ ON CONFLICT(asset_id) DO UPDATE SET make = excluded.make`
 				b.Fatalf("COMMIT: %v", err)
 			}
 			_ = conn.Close()
+		}
+	})
+}
+
+func seedSearchBenchmarkDB(b *testing.B) (dbPath string, rootID int64, tagID int64) {
+	b.Helper()
+	ctx := context.Background()
+	dbPath = filepath.Join(b.TempDir(), "search_bench.db")
+
+	w, err := store.OpenWriter(ctx, dbPath)
+	if err != nil {
+		b.Fatalf("OpenWriter: %v", err)
+	}
+	defer func() {
+		if err := w.Close(); err != nil {
+			b.Fatalf("Close seed writer: %v", err)
+		}
+	}()
+
+	const numAssets = 10000
+	formats := []string{"png", "jpeg", "raw", "heic"}
+	picks := []string{"pick", "none", "reject"}
+	baseYears := []int{2023, 2024, 2025, 2026}
+
+	if err := w.WithWriteTxConn(ctx, func(txCtx context.Context, conn *sql.Conn, q *sqlcgen.Queries) error {
+		root, err := q.CreateRoot(txCtx, sqlcgen.CreateRootParams{
+			AbsPath:   "/Volumes/Photos/Bench",
+			Label:     "Bench",
+			CreatedAt: 1000,
+		})
+		if err != nil {
+			return err
+		}
+		rootID = root.ID
+
+		tag, err := q.CreateTag(txCtx, "京都")
+		if err != nil {
+			return err
+		}
+		tagID = tag.ID
+
+		stmtUpdate, err := conn.PrepareContext(
+			txCtx,
+			`UPDATE assets SET title = ?, caption = ?, alt = ?, tags_text = ?, rating = ?, pick_status = ? WHERE id = ?`,
+		)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = stmtUpdate.Close() }()
+
+		stmtTag, err := conn.PrepareContext(txCtx, `INSERT INTO asset_tags (asset_id, tag_id) VALUES (?, ?)`)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = stmtTag.Close() }()
+
+		for i := range numAssets {
+			fmtTag := formats[i%len(formats)]
+			year := baseYears[(i/4)%len(baseYears)]
+			captured := time.Date(year, time.Month((i%12)+1), (i%28)+1, 10, 0, 0, 0, time.UTC).UnixNano()
+			a, err := q.InsertAsset(txCtx, sqlcgen.InsertAssetParams{
+				Uuid:        fmt.Sprintf("01950000-0000-7000-8000-%012d", i+1),
+				RootID:      rootID,
+				RelPath:     fmt.Sprintf("dir%02d/IMG_%05d.%s", i%20, i, fmtTag),
+				Filename:    fmt.Sprintf("IMG_%05d.%s", i, fmtTag),
+				Format:      fmtTag,
+				Mime:        "image/" + fmtTag,
+				SizeBytes:   2048000,
+				MtimeNs:     captured,
+				Xxhash:      fmt.Sprintf("%016x", i+1),
+				Width:       4000,
+				Height:      3000,
+				Orientation: 1,
+				Thumbhash:   "dGh1bWJoYXNo",
+				CapturedAt:  sql.NullInt64{Int64: captured, Valid: true},
+				CreatedAt:   1000 + int64(i),
+				UpdatedAt:   1000 + int64(i),
+			})
+			if err != nil {
+				return err
+			}
+
+			title := fmt.Sprintf("城市记录 %d", i)
+			caption := "日常摄影归档"
+			alt := "街头光线"
+			tagsText := ""
+			if i%50 == 0 {
+				title = fmt.Sprintf("京都冬日街拍 %d", i)
+				caption = "鸭川散步胶片色彩"
+				tagsText = "京都"
+				if _, err := stmtTag.ExecContext(txCtx, a.ID, tagID); err != nil {
+					return err
+				}
+			}
+			if _, err := stmtUpdate.ExecContext(
+				txCtx,
+				title,
+				caption,
+				alt,
+				tagsText,
+				int64(i%6),
+				picks[i%len(picks)],
+				a.ID,
+			); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		b.Fatalf("seedSearchBenchmarkDB: %v", err)
+	}
+	return dbPath, rootID, tagID
+}
+
+func BenchmarkSQLite_SearchAndFacets(b *testing.B) {
+	dbPath, rootID, tagID := seedSearchBenchmarkDB(b)
+	ctx := context.Background()
+
+	r, err := store.OpenReader(ctx, dbPath)
+	if err != nil {
+		b.Fatalf("OpenReader: %v", err)
+	}
+	defer func() { _ = r.Close() }()
+
+	b.Run("FTS5_CJK3", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			rows, err := r.QueryGridAssets(ctx, store.AssetFilter{Query: "冬日街", Location: time.UTC})
+			if err != nil || len(rows) == 0 {
+				b.Fatalf("FTS5_CJK3: len=%d err=%v", len(rows), err)
+			}
+		}
+	})
+
+	b.Run("LIKE_CJK2", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			rows, err := r.QueryGridAssets(ctx, store.AssetFilter{Query: "京都", Location: time.UTC})
+			if err != nil || len(rows) == 0 {
+				b.Fatalf("LIKE_CJK2: len=%d err=%v", len(rows), err)
+			}
+		}
+	})
+
+	b.Run("MixedCJKAndFacets", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			rows, err := r.QueryGridAssets(ctx, store.AssetFilter{
+				Query:        "京都 冬日街",
+				RootID:       rootID,
+				Formats:      []string{"png", "jpeg"},
+				MinRating:    2,
+				PickStatuses: []string{"pick", "none"},
+				TagIDs:       []int64{tagID},
+				CaptureYear:  2025,
+				Location:     time.UTC,
+			})
+			if err != nil || len(rows) == 0 {
+				b.Fatalf("MixedCJKAndFacets: len=%d err=%v", len(rows), err)
+			}
+		}
+	})
+
+	b.Run("ListFacetOptions", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			opts, err := r.ListFacetOptions(ctx, time.UTC)
+			if err != nil || len(opts.Formats) == 0 || len(opts.Years) == 0 {
+				b.Fatalf("ListFacetOptions: %+v err=%v", opts, err)
+			}
 		}
 	})
 }

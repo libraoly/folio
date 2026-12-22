@@ -1,6 +1,7 @@
-import { Moon, PanelLeft, PanelRight, RefreshCw, Sun } from '@lucide/solid'
+import { Moon, PanelLeft, PanelRight, RefreshCw, SlidersHorizontal, Sun } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, Show, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
+import { SearchInput } from '@/features/filter'
 import { prefersReducedMotion } from '@/lib/media'
 import { useLibraryStore, useWorkspaceStore } from '@/stores'
 import { Button } from '@/ui'
@@ -12,7 +13,9 @@ export function TopBar() {
 
   const [spinning, setSpinning] = createSignal(untrack(() => library.isScanning() && !prefersReducedMotion()))
 
-  const isScrolled = createMemo(() => library.assets().length > 0 && workspace.gridScrolled())
+  const isScrolled = createMemo(
+    () => library.assets().length > 0 && workspace.gridScrolled() && !workspace.filterBarOpen(),
+  )
 
   createEffect(
     () => library.isScanning(),
@@ -148,7 +151,12 @@ export function TopBar() {
               whiteSpace: 'nowrap',
             })}
           >
-            {library.assets().length}
+            <Show
+              when={library.hasActiveFilters() && library.baseViewTotalCount() > 0}
+              fallback={library.assets().length}
+            >
+              {library.assets().length} / {library.baseViewTotalCount()}
+            </Show>
           </span>
         </div>
       </div>
@@ -162,6 +170,26 @@ export function TopBar() {
           flexShrink: 0,
         })}
       >
+        <Show when={library.hasRoots() || library.assets().length > 0}>
+          <SearchInput />
+          <Button
+            variant="ghost"
+            size={library.activeFacetCount() > 0 ? 'sm' : 'iconSm'}
+            aria-label="Toggle filter bar"
+            aria-pressed={workspace.filterBarOpen() ? 'true' : 'false'}
+            data-active={library.activeFacetCount() > 0 ? 'true' : 'false'}
+            title="Toggle filter bar (F)"
+            class={css({ gap: '1' })}
+            onClick={() => workspace.toggleFilterBar()}
+          >
+            <SlidersHorizontal size={14} />
+            <Show when={library.activeFacetCount() > 0}>
+              <span class={css({ textStyle: 'badge', fontFamily: 'mono', color: 'accent.default' })}>
+                {library.activeFacetCount()}
+              </span>
+            </Show>
+          </Button>
+        </Show>
         <ActivityControl />
         <Button
           variant="ghost"

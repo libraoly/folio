@@ -88,9 +88,9 @@ func TestServicesLibraryLifecycleScanListPurgeAndShutdown(t *testing.T) {
 		t.Fatalf("expected LastScanAt as JS-safe Unix ms, got %d", stateAfterScan.Roots[0].LastScanAt)
 	}
 
-	assets, err := assetSvc.ListAssets(ctx, root.ID)
+	assets, err := assetSvc.QueryAssets(ctx, AssetFilterDTO{RootID: root.ID})
 	if err != nil {
-		t.Fatalf("ListAssets: %v", err)
+		t.Fatalf("QueryAssets: %v", err)
 	}
 	if len(assets) != 2 {
 		t.Fatalf("expected 2 listed assets, got %d", len(assets))
@@ -551,16 +551,16 @@ func TestTagServiceAndBatchAssetOperations(t *testing.T) {
 		t.Fatalf("WaitIdle: %v", err)
 	}
 
-	assets, err := assetSvc.ListAssets(ctx, root.ID)
+	assets, err := assetSvc.QueryAssets(ctx, AssetFilterDTO{RootID: root.ID})
 	if err != nil {
-		t.Fatalf("ListAssets: %v", err)
+		t.Fatalf("QueryAssets: %v", err)
 	}
 	byName := make(map[string]AssetDTO, len(assets))
 	for _, a := range assets {
 		byName[a.Filename] = a
 	}
 
-	// Tag CRUD + BatchUpdateAssetTags + ListAssetsByTag + RestoreAssetTags.
+	// Tag CRUD + BatchUpdateAssetTags + QueryAssets by TagID + RestoreAssetTags.
 	created, err := tagSvc.CreateTag(ctx, "京都")
 	if err != nil {
 		t.Fatalf("CreateTag: %v", err)
@@ -576,9 +576,9 @@ func TestTagServiceAndBatchAssetOperations(t *testing.T) {
 		t.Fatalf("unexpected BatchUpdateAssetTags result: %+v", batchRes)
 	}
 
-	byTag, err := assetSvc.ListAssetsByTag(ctx, created.ID)
+	byTag, err := assetSvc.QueryAssets(ctx, AssetFilterDTO{TagIDs: []int64{created.ID}})
 	if err != nil {
-		t.Fatalf("ListAssetsByTag: %v", err)
+		t.Fatalf("QueryAssets by tag: %v", err)
 	}
 	if len(byTag) != 2 {
 		t.Fatalf("expected 2 assets for Kyoto tag, got %d", len(byTag))
@@ -658,5 +658,121 @@ func TestTagServiceAndBatchAssetOperations(t *testing.T) {
 
 	if err := tagSvc.DeleteTag(ctx, created.ID); err != nil {
 		t.Fatalf("DeleteTag: %v", err)
+	}
+}
+
+func TestAssetServiceQueryAssetsSearchFacetsAndCancellation(t *testing.T) {
+	ctx := context.Background()
+	appDir := filepath.Join(t.TempDir(), "folio-app")
+
+	mgr, err := library.NewManager(ctx, appDir, library.WithMediaBackend(media.NewBackend()))
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() {
+		if closeErr := mgr.Close(ctx); closeErr != nil {
+			t.Errorf("Manager.Close: %v", closeErr)
+		}
+	}()
+
+	rt := NewRuntime(mgr, nil)
+	libSvc := NewLibraryService(rt)
+	assetSvc := NewAssetService(rt)
+	tagSvc := NewTagService(rt)
+
+	rootDir := filepath.Join(t.TempDir(), "SearchRoot")
+	if err := os.MkdirAll(rootDir, 0o750); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	writeTestPNGFile(t, filepath.Join(rootDir, "京都冬日_01.png"), false)
+	writeTestPNGFile(t, filepath.Join(rootDir, "street_02.png"), false)
+
+	sess := mgr.ActiveSession()
+	root, err := sess.AddRoot(ctx, rootDir, "SearchRoot")
+	if err != nil {
+		t.Fatalf("AddRoot: %v", err)
+	}
+	if _, err := sess.Scan(ctx, library.NewMediaProber(media.NewBackend()), library.ScanOptions{RootIDs: []int64{root.ID}}); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if err := sess.WaitIdle(ctx); err != nil {
+		t.Fatalf("WaitIdle: %v", err)
+	}
+
+	listed, err := assetSvc.QueryAssets(ctx, AssetFilterDTO{RootID: root.ID})
+	if err != nil || len(listed) != 2 {
+		t.Fatalf("QueryAssets initial: len=%d err=%v", len(listed), err)
+	}
+	byName := make(map[string]AssetDTO, len(listed))
+	for _, a := range listed {
+		byName[a.Filename] = a
+	}
+
+	title := "鸭川清晨光影"
+	caption := "胶片颗粒质感"
+	alt := "银盐黑白样片"
+	rating := int64(5)
+	pick := "pick"
+	if _, err := assetSvc.UpdateAssetMetadata(ctx, byName["street_02.png"].ID, AssetMetadataPatchDTO{
+		Title:      &title,
+		Caption:    &caption,
+		Alt:        &alt,
+		Rating:     &rating,
+		PickStatus: &pick,
+	}); err != nil {
+		t.Fatalf("UpdateAssetMetadata: %v", err)
+	}
+
+	overrideAt := time.Date(2022, 11, 2, 8, 30, 0, 0, time.Local).UnixMilli()
+	if _, err := assetSvc.UpdateAssetExifOverride(ctx, byName["street_02.png"].ID, ExifOverridePatchDTO{
+		Field:        "captured_at",
+		CapturedAtMs: &overrideAt,
+	}); err != nil {
+		t.Fatalf("UpdateAssetExifOverride captured_at: %v", err)
+	}
+
+	if _, err := tagSvc.BatchUpdateAssetTags(ctx, BatchAssetTagsRequestDTO{
+		AssetIDs: []int64{byName["street_02.png"].ID},
+		AddNames: []string{"街拍"},
+	}); err != nil {
+		t.Fatalf("BatchUpdateAssetTags: %v", err)
+	}
+
+	state, err := libSvc.GetAppState(ctx)
+	if err != nil {
+		t.Fatalf("GetAppState: %v", err)
+	}
+	if len(state.Formats) != 1 || state.Formats[0].Format != "png" || state.Formats[0].Count != 2 {
+		t.Fatalf("unexpected AppState.Formats: %+v", state.Formats)
+	}
+	currentYear := time.Now().In(time.Local).Year()
+	if len(state.Years) != 2 || state.Years[0].Year != currentYear || state.Years[1].Year != 2022 {
+		t.Fatalf("unexpected AppState.Years: %+v", state.Years)
+	}
+
+	// 2-rune CJK LIKE fallback matching filename on Kyoto asset.
+	res2Rune, err := assetSvc.QueryAssets(ctx, AssetFilterDTO{Query: "京都"})
+	if err != nil || len(res2Rune) != 1 || res2Rune[0].ID != byName["京都冬日_01.png"].ID {
+		t.Fatalf("expected Kyoto asset on 2-rune query, got %+v err=%v", res2Rune, err)
+	}
+
+	// Combined 3-rune FTS5 + 2-rune tag + multi-facet filter.
+	resCombined, err := assetSvc.QueryAssets(ctx, AssetFilterDTO{
+		Query:        "银盐黑 街拍",
+		RootID:       root.ID,
+		Formats:      []string{"png"},
+		MinRating:    5,
+		PickStatuses: []string{"pick"},
+		CaptureYear:  2022,
+	})
+	if err != nil || len(resCombined) != 1 || resCombined[0].ID != byName["street_02.png"].ID {
+		t.Fatalf("expected street_02.png on combined query, got %+v err=%v", resCombined, err)
+	}
+
+	// Canceled context must fail cleanly.
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := assetSvc.QueryAssets(canceledCtx, AssetFilterDTO{}); err == nil {
+		t.Fatal("expected error for canceled QueryAssets context")
 	}
 }

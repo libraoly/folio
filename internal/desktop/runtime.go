@@ -280,11 +280,29 @@ func (rt *Runtime) AppState(ctx context.Context) (AppStateDTO, error) {
 		})
 	}
 
+	formats := make([]FormatFacetDTO, 0, len(snap.Formats))
+	for _, row := range snap.Formats {
+		formats = append(formats, FormatFacetDTO{
+			Format: row.Format,
+			Count:  row.Count,
+		})
+	}
+
+	years := make([]YearFacetDTO, 0, len(snap.Years))
+	for _, row := range snap.Years {
+		years = append(years, YearFacetDTO{
+			Year:  row.Year,
+			Count: row.Count,
+		})
+	}
+
 	return AppStateDTO{
 		ActiveLibrary: activeLib,
 		Libraries:     libs,
 		Roots:         roots,
 		Tags:          tags,
+		Formats:       formats,
+		Years:         years,
 		TotalOnline:   snap.TotalOnline,
 		TotalMissing:  snap.TotalMissing,
 		Warnings:      mergeWarnings(rt.mgr.AppWarnings(), sess.Warnings),

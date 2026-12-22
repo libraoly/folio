@@ -62,6 +62,29 @@ type TagDTO struct {
 	AssetCount int64  `json:"assetCount"`
 }
 
+// FormatFacetDTO describes a format facet value and its asset count.
+type FormatFacetDTO struct {
+	Format string `json:"format"`
+	Count  int64  `json:"count"`
+}
+
+// YearFacetDTO describes a capture-year facet value and its asset count.
+type YearFacetDTO struct {
+	Year  int   `json:"year"`
+	Count int64 `json:"count"`
+}
+
+// AssetFilterDTO specifies search terms and multi-facet constraints for QueryAssets.
+type AssetFilterDTO struct {
+	Query        string   `json:"query"`
+	RootID       int64    `json:"rootId"`
+	Formats      []string `json:"formats"`
+	MinRating    int64    `json:"minRating"`
+	PickStatuses []string `json:"pickStatuses"`
+	TagIDs       []int64  `json:"tagIds"`
+	CaptureYear  int      `json:"captureYear"`
+}
+
 // TagSummaryDTO describes a flat tag attached to a specific asset.
 type TagSummaryDTO struct {
 	ID   int64  `json:"id"`
@@ -137,12 +160,14 @@ type PurgeMissingResultDTO struct {
 	State     AppStateDTO `json:"state"`
 }
 
-// AppStateDTO captures active library state, registered folders, tags, and warnings.
+// AppStateDTO captures active library state, registered folders, tags, facets, and warnings.
 type AppStateDTO struct {
 	ActiveLibrary LibraryDTO           `json:"activeLibrary"`
 	Libraries     []LibraryDTO         `json:"libraries"`
 	Roots         []RootDTO            `json:"roots"`
 	Tags          []TagDTO             `json:"tags"`
+	Formats       []FormatFacetDTO     `json:"formats"`
+	Years         []YearFacetDTO       `json:"years"`
 	TotalOnline   int64                `json:"totalOnline"`
 	TotalMissing  int64                `json:"totalMissing"`
 	Warnings      []string             `json:"warnings"`

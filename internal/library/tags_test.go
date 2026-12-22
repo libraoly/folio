@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"folio/internal/library"
+	"folio/internal/store"
 )
 
 func TestTagsCRUDCJKSyncAndBatchUndo(t *testing.T) {
@@ -44,9 +45,9 @@ func TestTagsCRUDCJKSyncAndBatchUndo(t *testing.T) {
 		t.Fatalf("WaitIdle: %v", err)
 	}
 
-	assets, err := sess.ListAssets(ctx, root.ID)
+	assets, err := sess.QueryAssets(ctx, store.AssetFilter{RootID: root.ID})
 	if err != nil {
-		t.Fatalf("ListAssets: %v", err)
+		t.Fatalf("QueryAssets: %v", err)
 	}
 	if len(assets) != 3 {
 		t.Fatalf("expected 3 assets, got %d", len(assets))
@@ -161,9 +162,9 @@ func TestTagsCRUDCJKSyncAndBatchUndo(t *testing.T) {
 		t.Fatalf("RestoreAssetTags: %v", err)
 	}
 
-	listKyoto, err := sess.ListAssetsByTag(ctx, kyotoTagID)
+	listKyoto, err := sess.QueryAssets(ctx, store.AssetFilter{TagIDs: []int64{kyotoTagID}})
 	if err != nil {
-		t.Fatalf("ListAssetsByTag Kyoto: %v", err)
+		t.Fatalf("QueryAssets Kyoto: %v", err)
 	}
 	if len(listKyoto) != 3 {
 		t.Fatalf("expected 3 assets tagged 京都 after undo, got %d", len(listKyoto))

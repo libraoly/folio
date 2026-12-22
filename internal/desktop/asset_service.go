@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"folio/internal/library"
+	"folio/internal/store"
 )
 
 // AssetService exposes indexed photo queries and metadata operations to the UI.
@@ -17,8 +18,8 @@ func NewAssetService(rt *Runtime) *AssetService {
 	return &AssetService{rt: rt}
 }
 
-// ListAssets returns indexed photos for the active library, or a specific root when rootID > 0.
-func (s *AssetService) ListAssets(ctx context.Context, rootID int64) ([]AssetDTO, error) {
+// QueryAssets returns indexed photos matching filter in the active library.
+func (s *AssetService) QueryAssets(ctx context.Context, filter AssetFilterDTO) ([]AssetDTO, error) {
 	ctx, cancel := s.rt.CallContext(ctx)
 	defer cancel()
 
@@ -27,7 +28,16 @@ func (s *AssetService) ListAssets(ctx context.Context, rootID int64) ([]AssetDTO
 		return nil, err
 	}
 
-	rows, err := sess.ListAssets(ctx, rootID)
+	rows, err := sess.QueryAssets(ctx, store.AssetFilter{
+		Query:        filter.Query,
+		RootID:       filter.RootID,
+		Formats:      filter.Formats,
+		MinRating:    filter.MinRating,
+		PickStatuses: filter.PickStatuses,
+		TagIDs:       filter.TagIDs,
+		CaptureYear:  filter.CaptureYear,
+		Location:     time.Local,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -108,26 +118,6 @@ func (s *AssetService) UpdateAssetExifOverride(ctx context.Context, assetID int6
 		return AssetDetailDTO{}, err
 	}
 	return assetDetailToDTO(sess.Meta.UUID, detail), nil
-}
-
-// ListAssetsByTag returns indexed photos carrying tagID in the active library.
-func (s *AssetService) ListAssetsByTag(ctx context.Context, tagID int64) ([]AssetDTO, error) {
-	ctx, cancel := s.rt.CallContext(ctx)
-	defer cancel()
-
-	sess, err := s.rt.ActiveSession()
-	if err != nil {
-		return nil, err
-	}
-	rows, err := sess.ListAssetsByTag(ctx, tagID)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]AssetDTO, 0, len(rows))
-	for _, a := range rows {
-		out = append(out, gridAssetToDTO(sess.Meta.UUID, a))
-	}
-	return out, nil
 }
 
 // BatchUpdateTriage applies rating and/or pick status across req.AssetIDs.

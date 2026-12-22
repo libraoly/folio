@@ -17,6 +17,7 @@ import (
 
 	"folio/internal/library"
 	"folio/internal/media"
+	"folio/internal/store"
 )
 
 func TestThumbMiddlewareRoutesCacheHeadersAndRegeneration(t *testing.T) {
@@ -49,7 +50,7 @@ func TestThumbMiddlewareRoutesCacheHeadersAndRegeneration(t *testing.T) {
 		t.Fatalf("Scan: %v", err)
 	}
 
-	assets, err := sess.ListAssets(ctx, 0)
+	assets, err := sess.QueryAssets(ctx, store.AssetFilter{})
 	if err != nil || len(assets) != 2 {
 		t.Fatalf("ListAssets: got %d err=%v", len(assets), err)
 	}
@@ -249,7 +250,7 @@ func TestThumbMiddlewareCanceledByRemoveRootLeavesNoOrphanThumb(t *testing.T) {
 	if _, err := sess.Scan(ctx, library.NewMediaProber(media.NewBackend()), library.ScanOptions{}); err != nil {
 		t.Fatalf("Scan: %v", err)
 	}
-	assets, err := sess.ListAssets(ctx, 0)
+	assets, err := sess.QueryAssets(ctx, store.AssetFilter{})
 	if err != nil || len(assets) != 1 {
 		t.Fatalf("ListAssets: got %d err=%v", len(assets), err)
 	}
@@ -328,7 +329,7 @@ func TestThumbMiddlewareThrottlesMtimeTouch(t *testing.T) {
 	if _, err := sess.Scan(ctx, library.NewMediaProber(backend), library.ScanOptions{}); err != nil {
 		t.Fatalf("Scan: %v", err)
 	}
-	assets, err := sess.ListAssets(ctx, 0)
+	assets, err := sess.QueryAssets(ctx, store.AssetFilter{})
 	if err != nil || len(assets) != 1 {
 		t.Fatalf("ListAssets: got %d err=%v", len(assets), err)
 	}
@@ -413,7 +414,7 @@ func TestThumbMiddlewareRetiringSessionServesCachedButSkipsUncachedDecode(t *tes
 	if _, err := sessA.Scan(ctx, library.NewMediaProber(backend), library.ScanOptions{}); err != nil {
 		t.Fatalf("Scan: %v", err)
 	}
-	assets, err := sessA.ListAssets(ctx, 0)
+	assets, err := sessA.QueryAssets(ctx, store.AssetFilter{})
 	if err != nil || len(assets) != 2 {
 		t.Fatalf("ListAssets: got %d err=%v", len(assets), err)
 	}
@@ -515,7 +516,7 @@ func TestThumbMiddlewareReleasesJobBeforeResponseWrite(t *testing.T) {
 	if _, err := sessWarm.Scan(ctx, library.NewMediaProber(media.NewBackend()), library.ScanOptions{}); err != nil {
 		t.Fatalf("Scan warm: %v", err)
 	}
-	assetsWarm, err := sessWarm.ListAssets(ctx, 0)
+	assetsWarm, err := sessWarm.QueryAssets(ctx, store.AssetFilter{})
 	if err != nil || len(assetsWarm) != 1 {
 		t.Fatalf("ListAssets warm: got %d err=%v", len(assetsWarm), err)
 	}
@@ -578,7 +579,7 @@ func TestThumbMiddlewareReleasesJobBeforeResponseWrite(t *testing.T) {
 	if _, err := sessRegen.Scan(ctx, library.NewMediaProber(media.NewBackend()), library.ScanOptions{}); err != nil {
 		t.Fatalf("Scan regen: %v", err)
 	}
-	assetsRegen, err := sessRegen.ListAssets(ctx, 0)
+	assetsRegen, err := sessRegen.QueryAssets(ctx, store.AssetFilter{})
 	if err != nil || len(assetsRegen) != 1 {
 		t.Fatalf("ListAssets regen: got %d err=%v", len(assetsRegen), err)
 	}
@@ -665,7 +666,7 @@ func TestThumbMiddlewareLightboxPreviewsAndDirectCopy(t *testing.T) {
 	if _, err := sess.Scan(ctx, library.NewMediaProber(media.NewBackend()), library.ScanOptions{}); err != nil {
 		t.Fatalf("Scan: %v", err)
 	}
-	assets, err := sess.ListAssets(ctx, 0)
+	assets, err := sess.QueryAssets(ctx, store.AssetFilter{})
 	if err != nil || len(assets) != 3 {
 		t.Fatalf("ListAssets: got %d err=%v", len(assets), err)
 	}

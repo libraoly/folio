@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"folio/internal/library"
+	"folio/internal/store"
 )
 
 func TestBatchTriageUndoPurgeAndRelocateMissing(t *testing.T) {
@@ -52,9 +53,9 @@ func TestBatchTriageUndoPurgeAndRelocateMissing(t *testing.T) {
 		t.Fatalf("WaitIdle: %v", err)
 	}
 
-	assets, err := sess.ListAssets(ctx, root.ID)
+	assets, err := sess.QueryAssets(ctx, store.AssetFilter{RootID: root.ID})
 	if err != nil {
-		t.Fatalf("ListAssets: %v", err)
+		t.Fatalf("QueryAssets: %v", err)
 	}
 	byName := make(map[string]int64, len(assets))
 	for _, a := range assets {

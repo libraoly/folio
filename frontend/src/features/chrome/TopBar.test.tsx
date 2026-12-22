@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal, flush, type Accessor } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
+import { createFilterForScope } from '@/lib/filter'
 import type { AppearanceMode } from '@/lib/theme'
 import {
   EMPTY_APP_STATE,
@@ -34,6 +35,12 @@ interface TopBarTestOverrides {
   onToggleMode?: () => void
   browseInspectorOpen?: Accessor<boolean>
   onToggleBrowseInspector?: () => void
+  hasActiveFilters?: Accessor<boolean>
+  activeFacetCount?: Accessor<number>
+  baseViewTotalCount?: number
+  filterBarOpen?: Accessor<boolean>
+  onToggleFilterBar?: () => void
+  onSetSearchQuery?: (q: string) => void
 }
 
 function renderTopBar(overrides: TopBarTestOverrides = {}) {
@@ -69,8 +76,16 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     thumbhashById: {},
     detailById: {},
     detailLoadingId: () => null,
+    baseScope: () => ({ kind: 'all' }),
+    filter: () => createFilterForScope({ kind: 'all' }),
     selectedRootId: () => 0,
     selectedTagId: () => 0,
+    hasActiveFilters: overrides.hasActiveFilters ?? (() => false),
+    activeFacetCount: overrides.activeFacetCount ?? (() => 0),
+    queryLoading: () => false,
+    formatFacets: () => [],
+    yearFacets: () => [],
+    baseViewTotalCount: () => overrides.baseViewTotalCount ?? photoCount,
     thumbEpoch: () => 0,
     retryFailedEpoch: () => 0,
     busy: () => false,
@@ -94,6 +109,17 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     refreshData: async () => {},
     selectRoot: vi.fn(),
     selectTag: vi.fn(),
+    setSearchQuery: overrides.onSetSearchQuery ?? vi.fn(),
+    setFilterRootId: vi.fn(),
+    toggleFilterFormat: vi.fn(),
+    clearFilterFormats: vi.fn(),
+    setFilterMinRating: vi.fn(),
+    toggleFilterPickStatus: vi.fn(),
+    clearFilterPickStatuses: vi.fn(),
+    toggleFilterTagId: vi.fn(),
+    clearFilterTags: vi.fn(),
+    setFilterCaptureYear: vi.fn(),
+    clearFilters: vi.fn(),
     switchLibrary: vi.fn(),
     createLibrary: vi.fn(async () => true),
     openLibraryDialog: vi.fn(),
@@ -159,6 +185,15 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     registerGridBridgeHooks: vi.fn(),
     getGridTileRect: () => null,
     ensureGridAssetVisible: vi.fn(),
+    captureGridScrollBookmark: () => null,
+    prepareGridFilterTransition: vi.fn(),
+    setPendingMountScrollRestore: vi.fn(),
+    consumePendingMountScrollRestore: () => null,
+    filterBarOpen: overrides.filterBarOpen ?? (() => false),
+    setFilterBarOpen: vi.fn(),
+    toggleFilterBar: overrides.onToggleFilterBar ?? vi.fn(),
+    registerSearchInputFocus: vi.fn(),
+    focusSearchInput: vi.fn(),
     showBadges: () => false,
     toggleBadges: vi.fn(),
     sidebarCollapsed: () => false,
@@ -439,5 +474,40 @@ describe('TopBar minimal browse chrome', () => {
     flush()
     expect(view.getByText('Scanning…')).toBeTruthy()
     expect(view.getByLabelText('Activity').getAttribute('data-activity-mode')).toBe('pill')
+  })
+
+  it('renders SearchInput, filter bar toggle with active facet count, filtered count ratio, and suppresses scrolled hairline when filter bar is open', () => {
+    const onToggleFilterBar = vi.fn()
+    const [filterBarOpen, setFilterBarOpen] = createSignal(false)
+
+    const view = renderTopBar({
+      photoCount: 3,
+      baseViewTotalCount: 24,
+      hasActiveFilters: () => true,
+      activeFacetCount: () => 2,
+      scrolled: true,
+      filterBarOpen,
+      onToggleFilterBar: () => {
+        onToggleFilterBar()
+        setFilterBarOpen((v) => !v)
+      },
+    })
+
+    expect(view.getByLabelText('Search photos')).toBeTruthy()
+    expect(view.getByText('3 / 24')).toBeTruthy()
+
+    const filterBtn = view.getByLabelText('Toggle filter bar')
+    expect(filterBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(filterBtn.getAttribute('data-active')).toBe('true')
+    expect(filterBtn.textContent).toContain('2')
+
+    const header = view.container.querySelector('header')
+    expect(header?.getAttribute('data-scrolled')).toBe('true')
+
+    fireEvent.click(filterBtn)
+    flush()
+    expect(onToggleFilterBar).toHaveBeenCalledTimes(1)
+    expect(filterBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(header?.getAttribute('data-scrolled')).toBe('false')
   })
 })

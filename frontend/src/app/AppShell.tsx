@@ -2,6 +2,7 @@ import { createEffect, createMemo, onSettled, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { BatchActionBar } from '@/features/batch'
 import { TopBar } from '@/features/chrome/TopBar'
+import { FilterBar } from '@/features/filter'
 import { PhotoGrid } from '@/features/grid/PhotoGrid'
 import type { TileClickModifiers } from '@/features/grid/PhotoTile'
 import { InspectorPanel } from '@/features/inspector'
@@ -11,7 +12,7 @@ import { Sidebar } from '@/features/library/Sidebar'
 import { LightboxView } from '@/features/lightbox'
 import { PurgeMissingDialog, TagEditorDialog } from '@/features/tags'
 import { useLibraryStore, useWorkspaceStore } from '@/stores'
-import { Banner, Toast, ToastRegion } from '@/ui'
+import { Banner, Button, Toast, ToastRegion } from '@/ui'
 
 export function AppShell() {
   const library = useLibraryStore()
@@ -152,6 +153,10 @@ export function AppShell() {
           >
             <TopBar />
 
+            <Show when={workspace.filterBarOpen() && (library.hasRoots() || library.assets().length > 0)}>
+              <FilterBar />
+            </Show>
+
             <Banner
               items={library.activeWarnings()}
               dismissLabel="Dismiss storage warning"
@@ -169,8 +174,10 @@ export function AppShell() {
                   class={css({
                     flex: '1',
                     display: 'flex',
+                    flexDirection: 'column',
                     alignItems: 'center',
                     justifyContent: 'center',
+                    gap: '3',
                     p: '6',
                     bg: 'bg.canvas',
                     opacity: 1,
@@ -183,10 +190,22 @@ export function AppShell() {
                   })}
                 >
                   <p class={css({ textStyle: 'body', color: 'fg.muted' })}>
-                    {library.currentViewScanning()
-                      ? 'Scanning folder contents…'
-                      : 'No indexed photos in this view yet.'}
+                    <Show
+                      when={library.hasActiveFilters()}
+                      fallback={
+                        library.currentViewScanning()
+                          ? 'Scanning folder contents…'
+                          : 'No indexed photos in this view yet.'
+                      }
+                    >
+                      No photos match the current filters.
+                    </Show>
                   </p>
+                  <Show when={library.hasActiveFilters()}>
+                    <Button variant="secondary" size="sm" onClick={() => library.clearFilters()}>
+                      Clear Filters
+                    </Button>
+                  </Show>
                 </div>
               }
             >
@@ -209,6 +228,7 @@ export function AppShell() {
                 onRegisterDensityStepper={workspace.registerDensityStepper}
                 onRegisterViewSwapHooks={workspace.registerViewSwapHooks}
                 onRegisterGridBridgeHooks={workspace.registerGridBridgeHooks}
+                consumePendingMountScrollRestore={workspace.consumePendingMountScrollRestore}
                 onScrolledChange={workspace.setGridScrolled}
                 onSelectAsset={handleGridSelectAsset}
                 onToggleSelectAsset={workspace.toggleSelectAsset}
