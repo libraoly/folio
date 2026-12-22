@@ -3,10 +3,11 @@ import type { JustifiedLayoutResult } from './justifiedLayout'
 
 export interface GridKeyboardDeps {
   isLightboxOpen: () => boolean
-  getSelectedAssetId: () => number | null
+  getPrimarySelectedId: () => number | null
   getAssets: () => readonly AssetDTO[]
   getLayout: () => JustifiedLayoutResult
-  onSelectAsset: (id: number | null) => void
+  onSelectSingle: (id: number | null) => void
+  onExtendRange?: (targetId: number) => void
   onOpenLightbox?: (id: number) => void
   ensureRowVisible: (targetId: number) => void
 }
@@ -30,8 +31,8 @@ export function createGridKeyDownHandler(deps: GridKeyboardDeps) {
       return
     }
 
-    const selectedId = deps.getSelectedAssetId()
-    if ((e.key === 'Enter' || e.key === ' ') && selectedId !== null) {
+    const selectedId = deps.getPrimarySelectedId()
+    if ((e.key === 'Enter' || e.key === ' ') && !e.shiftKey && selectedId !== null) {
       const isOtherInteractive =
         target instanceof HTMLElement &&
         target.dataset.photoTile !== 'true' &&
@@ -45,10 +46,10 @@ export function createGridKeyDownHandler(deps: GridKeyboardDeps) {
       }
     }
 
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && !e.shiftKey) {
       if (selectedId !== null) {
         e.preventDefault()
-        deps.onSelectAsset(null)
+        deps.onSelectSingle(null)
       }
       return
     }
@@ -112,7 +113,11 @@ export function createGridKeyDownHandler(deps: GridKeyboardDeps) {
 
     e.preventDefault()
     if (nextId !== null && nextId !== selectedId) {
-      deps.onSelectAsset(nextId)
+      if (e.shiftKey && deps.onExtendRange) {
+        deps.onExtendRange(nextId)
+      } else {
+        deps.onSelectSingle(nextId)
+      }
       deps.ensureRowVisible(nextId)
     }
   }

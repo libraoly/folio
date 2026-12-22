@@ -18,6 +18,7 @@ export interface GridScrollDeps {
   getViewportHeight: () => number
   getLayout: () => JustifiedLayoutResult
   getTopInset: () => number
+  getBottomInset?: () => number
   onScrolledChange?: (scrolled: boolean) => void
   onInterruptReflow: () => void
 }
@@ -159,7 +160,7 @@ export function useGridScroll(deps: GridScrollDeps) {
       return
     }
     const topClearance = deps.getTopInset() + 12
-    const bottomClearance = 12
+    const bottomClearance = 12 + (deps.getBottomInset?.() ?? 0)
     const viewTop = scrollEl.scrollTop
     const viewHeight = scrollEl.clientHeight
     if (viewHeight <= 0) {

@@ -81,13 +81,14 @@ describe('createWorkspaceStore', () => {
     })
     disposers.push(cleanup)
 
-    expect(store.selectedAssetId()).toBeNull()
+    expect(store.selectedAssetIds().size).toBe(0)
+    expect(store.primarySelectedAssetId()).toBeNull()
     expect(store.browseInspectorOpen()).toBe(false)
     expect(store.lightboxOpen()).toBe(false)
     expect(store.lightboxInspectorOpen()).toBe(false)
 
     // Selecting or deselecting in Browse does not auto-open/close Browse Inspector.
-    store.setSelectedAssetId(10)
+    store.selectSingleAsset(10)
     flush()
     expect(store.browseInspectorOpen()).toBe(false)
 
@@ -98,14 +99,14 @@ describe('createWorkspaceStore', () => {
     store.closeBrowseInspector()
     flush()
     expect(store.browseInspectorOpen()).toBe(false)
-    expect(store.selectedAssetId()).toBe(10)
+    expect(store.primarySelectedAssetId()).toBe(10)
 
     // Opening Lightbox starts image-first with Inspector collapsed.
     store.openLightbox(42)
     flush()
     expect(store.lightboxOpen()).toBe(true)
     expect(store.lightboxAssetId()).toBe(42)
-    expect(store.selectedAssetId()).toBe(42)
+    expect(store.primarySelectedAssetId()).toBe(42)
     expect(store.lightboxChromeHidden()).toBe(false)
     expect(store.lightboxInspectorOpen()).toBe(false)
 
@@ -121,7 +122,7 @@ describe('createWorkspaceStore', () => {
     store.selectLightboxAsset(43)
     flush()
     expect(store.lightboxAssetId()).toBe(43)
-    expect(store.selectedAssetId()).toBe(43)
+    expect(store.primarySelectedAssetId()).toBe(43)
     expect(store.lightboxChromeHidden()).toBe(true)
     expect(store.lightboxInspectorOpen()).toBe(true)
 
@@ -183,7 +184,7 @@ describe('createWorkspaceStore', () => {
       })
 
       expect(store.isCompactInspector()).toBe(false)
-      expect(store.selectedAssetId()).toBeNull()
+      expect(store.selectedAssetIds().size).toBe(0)
 
       compactInspectorMatches = true
       for (const fn of mediaListeners.get('(max-width: 1023px)') ?? []) {

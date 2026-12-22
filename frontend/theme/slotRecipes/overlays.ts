@@ -100,7 +100,7 @@ export const dialog = defineSlotRecipe({
 export const menu = defineSlotRecipe({
   className: 'folio-menu',
   description: 'Origin-aware popover menu with 160ms entrance and instant item highlight',
-  slots: ['content', 'groupLabel', 'item', 'separator'],
+  slots: ['content', 'groupLabel', 'item', 'shortcut', 'separator'],
   base: {
     content: {
       minW: 'menuMin',
@@ -148,6 +148,14 @@ export const menu = defineSlotRecipe({
         cursor: 'not-allowed',
         pointerEvents: 'none',
       },
+    },
+    shortcut: {
+      ml: 'auto',
+      pl: '3',
+      textStyle: 'mono',
+      fontSize: 'badge',
+      color: 'fg.muted',
+      flexShrink: 0,
     },
     separator: {
       h: '0',

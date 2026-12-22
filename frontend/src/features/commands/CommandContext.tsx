@@ -1,0 +1,93 @@
+import { createContext, Show, useContext, type ParentProps } from 'solid-js'
+import type { JSX } from '@solidjs/web'
+import { useLibraryStore, useWorkspaceStore } from '@/stores'
+import { MenuItem } from '@/ui'
+import { createFolioCommandRegistry, type FolioCommandDialogs, type FolioCommandRegistry } from './folioCommands'
+
+export const CommandContext = createContext<FolioCommandRegistry | null>(null)
+export const CommandDialogsContext = createContext<((dialogs: FolioCommandDialogs) => () => void) | null>(null)
+
+export interface CommandProviderProps extends ParentProps {
+  dialogs?: FolioCommandDialogs
+  registry?: FolioCommandRegistry
+}
+
+export function CommandProvider(props: CommandProviderProps) {
+  const workspace = useWorkspaceStore()
+  const library = useLibraryStore()
+  const activeDialogs: FolioCommandDialogs = props.dialogs ?? {}
+
+  const registry =
+    props.registry ??
+    createFolioCommandRegistry(() => ({
+      workspace,
+      library,
+      dialogs: activeDialogs,
+    }))
+
+  const registerDialogs = (next: FolioCommandDialogs) => {
+    const prev = { ...activeDialogs }
+    Object.assign(activeDialogs, next)
+    return () => {
+      for (const key of Object.keys(next) as Array<keyof FolioCommandDialogs>) {
+        if (prev[key] !== undefined) {
+          ;(activeDialogs as Record<string, unknown>)[key] = prev[key]
+        } else {
+          delete activeDialogs[key]
+        }
+      }
+    }
+  }
+
+  return (
+    <CommandContext value={registry}>
+      <CommandDialogsContext value={registerDialogs}>{props.children}</CommandDialogsContext>
+    </CommandContext>
+  )
+}
+
+export function useCommands(): FolioCommandRegistry {
+  const ctx = useContext(CommandContext)
+  if (!ctx) {
+    throw new Error('useCommands must be used within CommandProvider')
+  }
+  return ctx
+}
+
+export function useRegisterCommandDialogs() {
+  return useContext(CommandDialogsContext) ?? undefined
+}
+
+export interface CommandMenuItemProps<TPayload = void> {
+  id: string
+  payload?: TPayload
+  icon?: JSX.Element
+  label?: string
+  showShortcut?: boolean
+  class?: string
+}
+
+export function CommandMenuItem<TPayload = void>(props: CommandMenuItemProps<TPayload>) {
+  const commands = useCommands()
+  const cmd = () => commands.get(props.id)
+  const visible = () => commands.isVisible(props.id, props.payload)
+  const disabled = () => !commands.isEnabled(props.id, props.payload)
+  const title = () => props.label ?? commands.getTitle(props.id, props.payload)
+  const shortcut = () => (props.showShortcut === false ? undefined : commands.getShortcutDisplay(props.id))
+
+  return (
+    <Show when={visible()}>
+      <MenuItem
+        tone={cmd()?.tone}
+        disabled={disabled()}
+        shortcut={shortcut()}
+        active={commands.isActive(props.id, props.payload)}
+        class={props.class}
+        onSelect={() => commands.execute(props.id, props.payload)}
+      >
+        {props.icon}
+        <span>{title()}</span>
+      </MenuItem>
+    </Show>
+  )
+}

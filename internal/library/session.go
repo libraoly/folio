@@ -24,6 +24,7 @@ type Session struct {
 	ReadStore *store.Store
 	Warnings  []string
 
+	backend        media.Backend
 	rootOpMu       sync.Mutex
 	scanRunMu      sync.Mutex
 	scanCommitMu   sync.Mutex

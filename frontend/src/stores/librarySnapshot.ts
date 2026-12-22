@@ -5,6 +5,7 @@ import type {
   PrewarmProgressDTO,
   RootDTO,
   ScanProgressDTO,
+  TagDTO,
   ThumbhashProgressDTO,
   ThumbhashUpdateDTO,
 } from '@/platform/bindings'
@@ -16,12 +17,14 @@ export const EMPTY_PREWARM: PrewarmProgressDTO = { active: false, manual: false,
 export const EMPTY_THUMBHASH: ThumbhashProgressDTO = { active: false, completed: 0, total: 0 }
 export const EMPTY_LIBRARIES: LibraryDTO[] = []
 export const EMPTY_ROOTS: RootDTO[] = []
+export const EMPTY_TAGS: TagDTO[] = []
 export const EMPTY_WARNINGS: string[] = []
 
 export const EMPTY_APP_STATE: AppStateDTO = {
   activeLibrary: { uuid: '', name: 'Folio', dir: '', lastOpened: 0, active: true },
   libraries: EMPTY_LIBRARIES,
   roots: EMPTY_ROOTS,
+  tags: EMPTY_TAGS,
   totalOnline: 0,
   totalMissing: 0,
   warnings: EMPTY_WARNINGS,
@@ -36,6 +39,7 @@ export interface SnapshotCoordinatorDeps {
     isWailsRuntime: () => boolean
     getAppState: () => Promise<AppStateDTO>
     listAssets: (rootID: number) => Promise<AssetDTO[]>
+    listAssetsByTag: (tagID: number) => Promise<AssetDTO[]>
   }
   getAppState: () => AppStateDTO
   setAppState: (updater: AppStateDTO | ((prev: AppStateDTO) => AppStateDTO)) => void
@@ -45,6 +49,8 @@ export interface SnapshotCoordinatorDeps {
   setAssets: (assets: AssetDTO[]) => void
   getSelectedRootId: () => number
   updateSelectedRootId: (nextId: number) => void
+  getSelectedTagId: () => number
+  updateSelectedTagId: (nextId: number) => void
   setWailsConnected: (connected: boolean) => void
   setWarningsDismissed: (dismissed: boolean) => void
   setErrorNotice: (msg: string | null) => void
@@ -118,13 +124,18 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
     }
   }
 
-  const applyBufferedUpdates = (initialAssets: AssetDTO[], libUUID: string, rootID: number): AssetDTO[] => {
+  const applyBufferedUpdates = (
+    initialAssets: AssetDTO[],
+    libUUID: string,
+    rootID: number,
+    tagID: number,
+  ): AssetDTO[] => {
     let merged = initialAssets
     for (const batch of bufferedScanBatches) {
       if (libUUID && batch.libraryUuid && batch.libraryUuid !== libUUID) {
         continue
       }
-      merged = mergeScanBatchAssets(merged, batch.assets, batch.missingIds, rootID)
+      merged = mergeScanBatchAssets(merged, batch.assets, batch.missingIds, rootID, tagID)
     }
     for (const batch of bufferedThumbhashes) {
       if (libUUID && batch.libraryUuid && batch.libraryUuid !== libUUID) {
@@ -217,15 +228,25 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
     deps.setThumbhashProgress(resolvedThumbhash)
   }
 
-  const commitSnapshotAssets = (nextState: AppStateDTO, nextAssets: AssetDTO[], rootID: number) => {
-    const mergedAssets = applyBufferedUpdates(nextAssets, nextState.activeLibrary.uuid, rootID)
+  const commitSnapshotAssets = (nextState: AppStateDTO, nextAssets: AssetDTO[], rootID: number, tagID: number) => {
+    const mergedAssets = applyBufferedUpdates(nextAssets, nextState.activeLibrary.uuid, rootID, tagID)
     applyAppStateSnapshot(nextState)
     deps.resetThumbhashOverrides()
     deps.syncConfirmedAssets(mergedAssets)
     deps.setAssets(mergedAssets)
   }
 
-  const refreshData = async (rootID = deps.getSelectedRootId(), options: { isViewSwap?: boolean } = {}) => {
+  const loadViewAssets = async (rootID: number, tagID: number) => {
+    if (tagID > 0) {
+      return await deps.api.listAssetsByTag(tagID)
+    }
+    return await deps.api.listAssets(rootID)
+  }
+
+  const refreshData = async (
+    rootID = deps.getSelectedRootId(),
+    options: { isViewSwap?: boolean; tagID?: number } = {},
+  ) => {
     const seq = beginSnapshot()
     try {
       const nextState = await deps.api.getAppState()
@@ -238,8 +259,11 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
       pendingSnapshotLibUUID = nextState.activeLibrary.uuid
       deps.setWailsConnected(true)
       const nextRoots = nextState.roots ?? EMPTY_ROOTS
-      const resolvedRoot = rootID !== 0 && !nextRoots.some((r) => r.id === rootID) ? 0 : rootID
-      const nextAssets = await deps.api.listAssets(resolvedRoot)
+      const nextTags = nextState.tags ?? EMPTY_TAGS
+      const requestedTag = options.tagID ?? deps.getSelectedTagId()
+      const resolvedTag = requestedTag !== 0 && !nextTags.some((t) => t.id === requestedTag) ? 0 : requestedTag
+      const resolvedRoot = resolvedTag > 0 ? 0 : rootID !== 0 && !nextRoots.some((r) => r.id === rootID) ? 0 : rootID
+      const nextAssets = await loadViewAssets(resolvedRoot, resolvedTag)
       if (seq !== refreshSeq) {
         if (options.isViewSwap) {
           deps.onViewSwapFailed?.()
@@ -249,7 +273,10 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
       if (resolvedRoot !== deps.getSelectedRootId()) {
         deps.updateSelectedRootId(resolvedRoot)
       }
-      commitSnapshotAssets(nextState, nextAssets, resolvedRoot)
+      if (resolvedTag !== deps.getSelectedTagId()) {
+        deps.updateSelectedTagId(resolvedTag)
+      }
+      commitSnapshotAssets(nextState, nextAssets, resolvedRoot, resolvedTag)
     } catch (err) {
       if (seq !== refreshSeq) {
         return
@@ -315,10 +342,11 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
           return false
         }
         deps.updateSelectedRootId(0)
+        deps.updateSelectedTagId(0)
         deps.setWarningsDismissed(false)
         deps.onViewReset?.()
         deps.resetDetailCache()
-        commitSnapshotAssets(next, nextAssets, 0)
+        commitSnapshotAssets(next, nextAssets, 0, 0)
         return true
       } catch (err) {
         if (willChangeCalled) {
@@ -336,13 +364,14 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
   const applyRootListAssetsSnapshot = async (next: AppStateDTO): Promise<boolean> => {
     return await withMutatingSnapshot(async () => {
       const targetRoot = deps.getSelectedRootId()
+      const targetTag = deps.getSelectedTagId()
       const seq = beginSnapshot(next.activeLibrary.uuid)
       try {
-        const nextAssets = await deps.api.listAssets(targetRoot)
+        const nextAssets = await loadViewAssets(targetRoot, targetTag)
         if (seq !== refreshSeq) {
           return false
         }
-        commitSnapshotAssets(next, nextAssets, targetRoot)
+        commitSnapshotAssets(next, nextAssets, targetRoot, targetTag)
         return true
       } finally {
         finishSnapshot(seq)
@@ -353,6 +382,7 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
   const applyRemoveRootSnapshot = async (rootID: number, removeFn: (id: number) => Promise<AppStateDTO>) => {
     return await withMutatingSnapshot(async () => {
       const nextRoot = deps.getSelectedRootId() === rootID ? 0 : deps.getSelectedRootId()
+      const nextTag = deps.getSelectedTagId()
       const seq = beginSnapshot()
       try {
         const next = await removeFn(rootID)
@@ -360,14 +390,14 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
           return false
         }
         pendingSnapshotLibUUID = next.activeLibrary.uuid
-        const nextAssets = await deps.api.listAssets(nextRoot)
+        const nextAssets = await loadViewAssets(nextRoot, nextTag)
         if (seq !== refreshSeq) {
           return false
         }
         deps.updateSelectedRootId(nextRoot)
         deps.onViewReset?.()
         deps.resetDetailCache()
-        commitSnapshotAssets(next, nextAssets, nextRoot)
+        commitSnapshotAssets(next, nextAssets, nextRoot, nextTag)
         return true
       } finally {
         finishSnapshot(seq)

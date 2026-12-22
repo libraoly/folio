@@ -1,7 +1,16 @@
-import { fireEvent, render } from '@solidjs/testing-library'
+import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { describe, expect, it, vi } from 'vite-plus/test'
-import type { AssetDTO } from '@/stores'
+import { CommandProvider } from '@/features/commands'
+import { createEmptySelection, selectRangeTo, selectSingle, toggleSelect } from '@/lib/selection'
+import {
+  EMPTY_APP_STATE,
+  LibraryContext,
+  WorkspaceContext,
+  type AssetDTO,
+  type LibraryStore,
+  type WorkspaceStore,
+} from '@/stores'
 import { PhotoGrid } from './PhotoGrid'
 import { installPhotoGridTestCleanup, makeAsset, setupScrollMetrics } from './photoGridTestUtils'
 
@@ -18,12 +27,13 @@ describe('PhotoGrid navigation and keyboard interaction', () => {
           <PhotoGrid
             assets={assets}
             targetRowHeight={220}
-            selectedAssetId={selectedId()}
+            selectedAssetIds={selectedId() === null ? new Set() : new Set([selectedId()!])}
+            primarySelectedId={selectedId()}
             showBadges={true}
             thumbEpoch={0}
             sidebarOpenOnDesktop={true}
             viewKey="lib-1:0"
-            onSelectAsset={setSelectedId}
+            onSelectAsset={(id) => setSelectedId(id)}
           />
         </div>
       </div>
@@ -79,7 +89,8 @@ describe('PhotoGrid navigation and keyboard interaction', () => {
           <PhotoGrid
             assets={assets}
             targetRowHeight={220}
-            selectedAssetId={4}
+            selectedAssetIds={new Set([4])}
+            primarySelectedId={4}
             showBadges={true}
             thumbEpoch={0}
             sidebarOpenOnDesktop={sidebarOpen()}
@@ -148,13 +159,14 @@ describe('PhotoGrid navigation and keyboard interaction', () => {
           <PhotoGrid
             assets={assets}
             targetRowHeight={200}
-            selectedAssetId={selectedId()}
+            selectedAssetIds={selectedId() === null ? new Set() : new Set([selectedId()!])}
+            primarySelectedId={selectedId()}
             showBadges={false}
             thumbEpoch={0}
             sidebarOpenOnDesktop={false}
             inspectorOpenOnDesktop={inspectorOpen()}
             viewKey="lib-1:0"
-            onSelectAsset={setSelectedId}
+            onSelectAsset={(id) => setSelectedId(id)}
             onOpenLightbox={onOpenLightbox}
           />
         </div>
@@ -188,5 +200,183 @@ describe('PhotoGrid navigation and keyboard interaction', () => {
     flush()
     const surface = scrollEl.querySelector("[data-grid-surface='true']") as HTMLElement
     expect(surface.getAttribute('data-reflowing')).toBe('true')
+  })
+
+  it('supports Cmd+Click, Shift+Click, tile check circle, Shift+Arrow range, and context menu selection rules', async () => {
+    const assets = [makeAsset(1), makeAsset(2), makeAsset(3), makeAsset(4)]
+    const [selState, setSelState] = createSignal(selectSingle(1))
+    const selectedIds = () => selState().ids
+    const primaryId = () => selState().leadId
+
+    const libraryStub = {
+      wailsConnected: () => true,
+      appState: () => EMPTY_APP_STATE,
+      scanProgress: () => ({ active: false, scanned: 0, total: 0 }),
+      prewarm: () => ({ active: false, manual: false, completed: 0, total: 0 }),
+      thumbhashProgress: () => ({ active: false, completed: 0, total: 0 }),
+      prewarmCancelSeq: () => 0,
+      lastScanOutcome: () => ({ seq: 0, libraryUuid: '', ok: true }),
+      assets: () => assets,
+      thumbhashById: {},
+      detailById: {},
+      detailLoadingId: () => null,
+      selectedRootId: () => 0,
+      selectedTagId: () => 0,
+      thumbEpoch: () => 0,
+      retryFailedEpoch: () => 0,
+      busy: () => false,
+      addingRoot: () => false,
+      errorNotice: () => null,
+      batchNotice: () => null,
+      activeLibrary: () => EMPTY_APP_STATE.activeLibrary,
+      activeLibraryUUID: () => '',
+      viewKey: () => 'lib-1:0',
+      isScanning: () => false,
+      totalOnline: () => assets.length,
+      totalMissing: () => 0,
+      activeRoots: () => [],
+      tags: () => [],
+      hasRoots: () => true,
+      registeredLibraries: () => [],
+      activeWarnings: () => [],
+      currentViewTitle: () => 'All Photos',
+      currentViewScanning: () => false,
+      start: () => () => {},
+      refreshData: async () => {},
+      selectRoot: vi.fn(),
+      selectTag: vi.fn(),
+      switchLibrary: vi.fn(),
+      createLibrary: vi.fn(async () => true),
+      openLibraryDialog: vi.fn(),
+      addRoot: vi.fn(),
+      relocateRoot: vi.fn(),
+      removeRoot: vi.fn(async () => true),
+      rescan: vi.fn(),
+      prewarmRoot: vi.fn(),
+      cancelPrewarm: vi.fn(),
+      purgeCache: vi.fn(),
+      dismissWarnings: vi.fn(),
+      dismissError: vi.fn(),
+      dismissBatchNotice: vi.fn(),
+      loadAssetDetail: vi.fn(async () => null),
+      setAssetRating: vi.fn(),
+      setAssetPickStatus: vi.fn(),
+      applyRating: vi.fn(async () => {}),
+      applyPickStatus: vi.fn(async () => {}),
+      createTag: vi.fn(async () => null),
+      renameTag: vi.fn(async () => null),
+      deleteTag: vi.fn(async () => true),
+      getSelectionTags: vi.fn(async () => []),
+      batchUpdateAssetTags: vi.fn(async () => null),
+      relocateMissingAssets: vi.fn(async () => {}),
+      purgeMissingAssets: vi.fn(async () => true),
+      updateAssetTextMetadata: vi.fn(async () => true),
+      updateAssetExifOverride: vi.fn(async () => true),
+    } as unknown as LibraryStore
+
+    const workspaceStub = {
+      selectedAssetIds: selectedIds,
+      hasSelection: () => selectedIds().size > 0,
+      isMultiSelect: () => selectedIds().size > 1,
+      primarySelectedAssetId: primaryId,
+      lightboxOpen: () => false,
+      lightboxAssetId: () => null,
+      openLightbox: vi.fn(),
+      clearSelection: () => setSelState({ ids: new Set(), anchorId: null, leadId: null }),
+      selectAllAssets: () => setSelState({ ids: new Set([1, 2, 3, 4]), anchorId: 1, leadId: 4 }),
+      setTagEditorOpen: vi.fn(),
+      setPurgeMissingIds: vi.fn(),
+    } as unknown as WorkspaceStore
+
+    const view = render(() => (
+      <WorkspaceContext value={workspaceStub}>
+        <LibraryContext value={libraryStub}>
+          <CommandProvider>
+            <div style={{ width: '1120px', height: '720px' }}>
+              <div style={{ width: '900px', height: '720px' }}>
+                <PhotoGrid
+                  assets={assets}
+                  targetRowHeight={220}
+                  selectedAssetIds={selectedIds()}
+                  primarySelectedId={primaryId()}
+                  showBadges={true}
+                  thumbEpoch={0}
+                  sidebarOpenOnDesktop={true}
+                  viewKey="lib-1:0"
+                  onSelectAsset={(id, mod) => {
+                    if (id === null) {
+                      setSelState(createEmptySelection())
+                      return
+                    }
+                    const ordered = assets.map((a) => a.id)
+                    if (mod?.shiftKey) {
+                      setSelState((cur) => selectRangeTo(cur, id, ordered, Boolean(mod.metaKey || mod.ctrlKey)))
+                    } else if (mod?.metaKey || mod?.ctrlKey) {
+                      setSelState((cur) => toggleSelect(cur, id))
+                    } else {
+                      setSelState(selectSingle(id))
+                    }
+                  }}
+                  onToggleSelectAsset={(id) => setSelState((cur) => toggleSelect(cur, id))}
+                  onExtendSelection={(targetId) =>
+                    setSelState((cur) =>
+                      selectRangeTo(
+                        cur,
+                        targetId,
+                        assets.map((a) => a.id),
+                        false,
+                      ),
+                    )
+                  }
+                />
+              </div>
+            </div>
+          </CommandProvider>
+        </LibraryContext>
+      </WorkspaceContext>
+    ))
+
+    const scrollEl = view.container.querySelector("[data-grid-surface='true']")!.parentElement as HTMLDivElement
+    setupScrollMetrics(scrollEl, 900, 720)
+    flush()
+
+    const tile2 = view.getByLabelText('IMG_2.JPG')
+    const tile3 = view.getByLabelText('IMG_3.JPG')
+    const tile4 = view.getByLabelText('IMG_4.JPG')
+
+    // Shift+ArrowRight extends selection from 1 -> [1, 2]
+    fireEvent.keyDown(window, { key: 'ArrowRight', shiftKey: true })
+    flush()
+    expect(Array.from(selectedIds())).toEqual([1, 2])
+    expect(primaryId()).toBe(2)
+
+    // Clicking check circle toggles tile 4 in/out
+    const check4 = tile4.querySelector("[data-tile-check='true']") as HTMLElement
+    fireEvent.click(check4)
+    flush()
+    expect(Array.from(selectedIds())).toEqual([1, 2, 4])
+
+    // Plain click collapses back to single tile, Shift+Click spans range
+    fireEvent.click(tile2)
+    flush()
+    expect(Array.from(selectedIds())).toEqual([2])
+
+    fireEvent.click(tile4, { shiftKey: true })
+    flush()
+    expect(Array.from(selectedIds())).toEqual([2, 3, 4])
+
+    // Right-click inside multi-select preserves [2, 3, 4] and opens grid context menu with Unflag icon and inline stars.
+    fireEvent.contextMenu(tile3)
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: /Edit Tags \(3\)/ })).toBeTruthy())
+    expect(Array.from(selectedIds())).toEqual([2, 3, 4])
+
+    const unflagItem = screen.getByRole('menuitem', { name: /Unflag/ })
+    expect(unflagItem.querySelector('svg')).not.toBeNull()
+    expect(screen.queryByRole('menuitem', { name: /Rating/ })).toBeNull()
+    expect(screen.getByRole('radiogroup', { name: 'Rating' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('radio', { name: '4 stars' }))
+    expect(libraryStub.applyRating).toHaveBeenCalledWith([2, 3, 4], 4)
+    await waitFor(() => expect(screen.queryByRole('menuitem', { name: /Edit Tags \(3\)/ })).toBeNull())
   })
 })

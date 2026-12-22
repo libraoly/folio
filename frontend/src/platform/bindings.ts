@@ -6,23 +6,36 @@ import type {
   AssetDTO,
   AssetDetailDTO,
   AssetMetadataPatchDTO,
+  AssetTriageRestoreEntryDTO,
+  BatchAssetTagsRequestDTO,
+  BatchAssetTagsResultDTO,
+  BatchTriageRequestDTO,
+  BatchTriageResultDTO,
   ExifOverridePatchDTO,
   ExifReadOnlyDTO,
   ExifValuesDTO,
   LibraryDTO,
   PrewarmProgressDTO,
   PrewarmStateDTO,
+  PurgeMissingResultDTO,
+  RelocateMissingResultDTO,
   RootCountDTO,
   RootDTO,
   ScanBatchDTO,
   ScanProgressDTO,
   ScanSummaryDTO,
+  SelectionTagStateDTO,
+  TagDTO,
+  TagDeltaDTO,
+  TagRestoreOpDTO,
+  TagSummaryDTO,
   ThumbhashBatchDTO,
   ThumbhashProgressDTO,
   ThumbhashStateDTO,
   ThumbhashUpdateDTO,
 } from '@bindings/folio/internal/desktop/models'
 import * as RootService from '@bindings/folio/internal/desktop/rootservice'
+import * as TagService from '@bindings/folio/internal/desktop/tagservice'
 import { Events, type CancellablePromise } from '@wailsio/runtime'
 
 export type {
@@ -30,17 +43,29 @@ export type {
   AssetDTO,
   AssetDetailDTO,
   AssetMetadataPatchDTO,
+  AssetTriageRestoreEntryDTO,
+  BatchAssetTagsRequestDTO,
+  BatchAssetTagsResultDTO,
+  BatchTriageRequestDTO,
+  BatchTriageResultDTO,
   ExifOverridePatchDTO,
   ExifReadOnlyDTO,
   ExifValuesDTO,
   LibraryDTO,
   PrewarmProgressDTO,
   PrewarmStateDTO,
+  PurgeMissingResultDTO,
+  RelocateMissingResultDTO,
   RootCountDTO,
   RootDTO,
   ScanBatchDTO,
   ScanProgressDTO,
   ScanSummaryDTO,
+  SelectionTagStateDTO,
+  TagDTO,
+  TagDeltaDTO,
+  TagRestoreOpDTO,
+  TagSummaryDTO,
   ThumbhashBatchDTO,
   ThumbhashProgressDTO,
   ThumbhashStateDTO,
@@ -55,12 +80,66 @@ export function listAssets(rootID: number): CancellablePromise<AssetDTO[]> {
   return AssetService.ListAssets(rootID).then((rows) => rows ?? [])
 }
 
+export function listAssetsByTag(tagID: number): CancellablePromise<AssetDTO[]> {
+  return AssetService.ListAssetsByTag(tagID).then((rows) => rows ?? [])
+}
+
 export function getAssetDetail(assetID: number): CancellablePromise<AssetDetailDTO> {
   return AssetService.GetAssetDetail(assetID)
 }
 
 export function updateAssetMetadata(assetID: number, patch: AssetMetadataPatchDTO): CancellablePromise<AssetDetailDTO> {
   return AssetService.UpdateAssetMetadata(assetID, patch)
+}
+
+export function batchUpdateTriage(req: BatchTriageRequestDTO): CancellablePromise<BatchTriageResultDTO> {
+  return AssetService.BatchUpdateTriage(req)
+}
+
+export function restoreAssetsTriage(entries: AssetTriageRestoreEntryDTO[]): CancellablePromise<void> {
+  return AssetService.RestoreAssetsTriage(entries)
+}
+
+export function relocateMissingAssetDialog(assetID: number): CancellablePromise<RelocateMissingResultDTO | null> {
+  return AssetService.RelocateMissingAssetDialog(assetID)
+}
+
+export function batchRelocateMissingAssetsDialog(
+  assetIDs: number[],
+): CancellablePromise<RelocateMissingResultDTO | null> {
+  return AssetService.BatchRelocateMissingAssetsDialog(assetIDs)
+}
+
+export function purgeMissingAssets(assetIDs: number[]): CancellablePromise<PurgeMissingResultDTO> {
+  return AssetService.PurgeMissingAssets(assetIDs)
+}
+
+export function listTags(): CancellablePromise<TagDTO[]> {
+  return TagService.ListTags().then((rows) => rows ?? [])
+}
+
+export function createTag(name: string): CancellablePromise<TagDTO> {
+  return TagService.CreateTag(name)
+}
+
+export function renameTag(tagID: number, name: string): CancellablePromise<TagDTO> {
+  return TagService.RenameTag(tagID, name)
+}
+
+export function deleteTag(tagID: number): CancellablePromise<void> {
+  return TagService.DeleteTag(tagID)
+}
+
+export function getSelectionTags(assetIDs: number[]): CancellablePromise<SelectionTagStateDTO[]> {
+  return TagService.GetSelectionTags(assetIDs).then((rows) => rows ?? [])
+}
+
+export function batchUpdateAssetTags(req: BatchAssetTagsRequestDTO): CancellablePromise<BatchAssetTagsResultDTO> {
+  return TagService.BatchUpdateAssetTags(req)
+}
+
+export function restoreAssetTags(ops: TagRestoreOpDTO[]): CancellablePromise<TagDTO[]> {
+  return TagService.RestoreAssetTags(ops).then((rows) => rows ?? [])
 }
 
 export function updateAssetExifOverride(

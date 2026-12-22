@@ -26,11 +26,105 @@ export function patchAssetInList(current: readonly AssetDTO[], updated: AssetDTO
   return next
 }
 
+export function patchAssetsBatch(current: readonly AssetDTO[], updatedById: ReadonlyMap<number, AssetDTO>): AssetDTO[] {
+  if (current.length === 0 || updatedById.size === 0) {
+    return current as AssetDTO[]
+  }
+  let changed = false
+  let sortNeeded = false
+  const next = current.map((asset) => {
+    const upd = updatedById.get(asset.id)
+    if (!upd) {
+      return asset
+    }
+    changed = true
+    if (upd.capturedAt !== asset.capturedAt) {
+      sortNeeded = true
+    }
+    return upd
+  })
+  if (!changed) {
+    return current as AssetDTO[]
+  }
+  if (sortNeeded) {
+    next.sort(compareAssetsByCaptureDesc)
+  }
+  return next
+}
+
+export function patchAssetsTriageBatch(
+  current: readonly AssetDTO[],
+  targetIds: ReadonlySet<number>,
+  patch: { rating?: number; pickStatus?: string },
+): AssetDTO[] {
+  if (current.length === 0 || targetIds.size === 0) {
+    return current as AssetDTO[]
+  }
+  let changed = false
+  const next = current.map((asset) => {
+    if (!targetIds.has(asset.id)) {
+      return asset
+    }
+    const nextRating = patch.rating ?? asset.rating
+    const nextPick = patch.pickStatus ?? asset.pickStatus
+    if (nextRating === asset.rating && nextPick === asset.pickStatus) {
+      return asset
+    }
+    changed = true
+    return {
+      ...asset,
+      rating: nextRating,
+      pickStatus: nextPick,
+    }
+  })
+  return changed ? next : (current as AssetDTO[])
+}
+
+export function restoreAssetsTriageBatch(
+  current: readonly AssetDTO[],
+  entries: ReadonlyMap<number, { rating: number; pickStatus: string }>,
+): AssetDTO[] {
+  if (current.length === 0 || entries.size === 0) {
+    return current as AssetDTO[]
+  }
+  let changed = false
+  const next = current.map((asset) => {
+    const target = entries.get(asset.id)
+    if (!target || (asset.rating === target.rating && asset.pickStatus === target.pickStatus)) {
+      return asset
+    }
+    changed = true
+    return {
+      ...asset,
+      rating: target.rating,
+      pickStatus: target.pickStatus,
+    }
+  })
+  return changed ? next : (current as AssetDTO[])
+}
+
+export function removeAssetsByIds(current: readonly AssetDTO[], removeIds: ReadonlySet<number>): AssetDTO[] {
+  if (current.length === 0 || removeIds.size === 0) {
+    return current as AssetDTO[]
+  }
+  let changed = false
+  const next: AssetDTO[] = []
+  for (const asset of current) {
+    if (removeIds.has(asset.id)) {
+      changed = true
+      continue
+    }
+    next.push(asset)
+  }
+  return changed ? next : (current as AssetDTO[])
+}
+
 export function mergeScanBatchAssets(
   current: readonly AssetDTO[],
   incoming: readonly AssetDTO[],
   missingIds: readonly number[],
   selectedRootId: number,
+  selectedTagId = 0,
 ): AssetDTO[] {
   if (incoming.length === 0 && missingIds.length === 0) {
     return current as AssetDTO[]
@@ -52,6 +146,14 @@ export function mergeScanBatchAssets(
   }
 
   for (const asset of incoming) {
+    if (selectedTagId > 0) {
+      // Tag views only update already-listed assets; newly scanned untagged files must not leak in.
+      if (byId.has(asset.id)) {
+        byId.set(asset.id, asset)
+        changed = true
+      }
+      continue
+    }
     if (selectedRootId > 0 && asset.rootId !== selectedRootId) {
       if (byId.delete(asset.id)) {
         changed = true

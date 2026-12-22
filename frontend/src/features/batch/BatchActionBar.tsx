@@ -1,0 +1,273 @@
+import { Ban, Flag, FolderSearch, Tag, Trash2, X } from '@lucide/solid'
+import { createMemo, createSignal, Show } from 'solid-js'
+import { css } from 'styled-system/css'
+import { useCommands } from '@/features/commands'
+import { TagPickerContent } from '@/features/tags'
+import { useLibraryStore, useWorkspaceStore } from '@/stores'
+import { Button, Popover, PopoverContent, PopoverTrigger, StarRating } from '@/ui'
+
+const barContainerClass = css({
+  position: 'absolute',
+  bottom: '3',
+  left: '3',
+  right: '3',
+  display: 'flex',
+  justifyContent: 'center',
+  pointerEvents: 'none',
+  zIndex: 'batch',
+})
+
+const barClass = css({
+  pointerEvents: 'auto',
+  h: 'batchbar',
+  maxW: 'full',
+  px: '2.5',
+  bg: 'bg.float',
+  border: 'floatTop',
+  borderRadius: 'panel',
+  boxShadow: 'float',
+  display: 'flex',
+  alignItems: 'center',
+  gap: '2',
+  overflowX: 'auto',
+  userSelect: 'none',
+  opacity: 1,
+  transitionProperty: 'opacity, transform',
+  transitionDuration: 'popover',
+  transitionTimingFunction: 'out',
+  _starting: {
+    opacity: 0,
+    transform: 'translateY(8px) scale(0.97)',
+  },
+  _motionReduce: {
+    transitionProperty: 'opacity',
+    _starting: {
+      opacity: 0,
+    },
+  },
+})
+
+const countLabelClass = css({
+  textStyle: 'mono',
+  color: 'fg.default',
+  whiteSpace: 'nowrap',
+  pl: '1',
+})
+
+const dividerClass = css({
+  h: 'icon',
+  borderLeft: 'hairline',
+  flexShrink: 0,
+})
+
+const flagGroupClass = css({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '0.5',
+  p: '0.5',
+  bg: 'bg.fill',
+  borderRadius: 'control',
+  border: 'hairline',
+  flexShrink: 0,
+})
+
+const flagBtnClass = css({
+  h: 'chip',
+  px: '2',
+  borderRadius: 'photo',
+  border: 'none',
+  bg: 'transparent',
+  color: 'fg.secondary',
+  textStyle: 'meta',
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '1',
+  cursor: 'pointer',
+  whiteSpace: 'nowrap',
+  transitionProperty: 'background-color, color',
+  transitionDuration: 'press',
+  transitionTimingFunction: 'out',
+  _hover: {
+    bg: 'bg.raised',
+    color: 'fg.default',
+  },
+  _focusVisible: {
+    outlineStyle: 'solid',
+    outlineWidth: 'selection',
+    outlineColor: 'accent.default',
+    outlineOffset: '-0.5',
+  },
+  "&[data-tone='pick'][data-active='true']": {
+    bg: 'bg.surface',
+    color: 'status.pick',
+    fontWeight: 'medium',
+    boxShadow: 'subtle',
+  },
+  "&[data-tone='reject'][data-active='true']": {
+    bg: 'bg.surface',
+    color: 'status.reject',
+    fontWeight: 'medium',
+    boxShadow: 'subtle',
+  },
+})
+
+export function BatchActionBar() {
+  const library = useLibraryStore()
+  const workspace = useWorkspaceStore()
+  const commands = useCommands()
+  const [tagsOpen, setTagsOpen] = createSignal(false)
+
+  const selectedAssets = createMemo(() => {
+    const ids = workspace.selectedAssetIds()
+    if (ids.size <= 1) {
+      return []
+    }
+    return library.assets().filter((a) => ids.has(a.id))
+  })
+
+  const selectedIds = createMemo(() => selectedAssets().map((a) => a.id))
+
+  const ratingSummary = createMemo(() => {
+    const items = selectedAssets()
+    if (items.length === 0) {
+      return { value: 0, mixed: false }
+    }
+    const first = items[0].rating
+    for (let i = 1; i < items.length; i += 1) {
+      if (items[i].rating !== first) {
+        return { value: 0, mixed: true }
+      }
+    }
+    return { value: first, mixed: false }
+  })
+
+  const pickSummary = createMemo<'pick' | 'reject' | 'none' | 'mixed'>(() => {
+    const items = selectedAssets()
+    if (items.length === 0) {
+      return 'none'
+    }
+    const first = items[0].pickStatus
+    for (let i = 1; i < items.length; i += 1) {
+      if (items[i].pickStatus !== first) {
+        return 'mixed'
+      }
+    }
+    if (first === 'pick' || first === 'reject') {
+      return first
+    }
+    return 'none'
+  })
+
+  const missingCount = createMemo(() => selectedAssets().filter((a) => a.status === 'missing').length)
+
+  return (
+    <Show when={workspace.isMultiSelect() && !workspace.lightboxOpen() && selectedAssets().length > 1}>
+      <div class={barContainerClass}>
+        <div role="toolbar" aria-label="Batch actions" class={barClass}>
+          <span class={countLabelClass}>{selectedAssets().length} selected</span>
+
+          <Button
+            variant="ghost"
+            size="iconXs"
+            aria-label="Clear selection"
+            title="Clear selection (Esc)"
+            onClick={() => commands.execute('selection.clear')}
+          >
+            <X size={13} />
+          </Button>
+
+          <span aria-hidden="true" class={dividerClass} />
+
+          <StarRating
+            value={ratingSummary().value}
+            mixed={ratingSummary().mixed}
+            label="Batch rating"
+            onChange={(nextRating) => {
+              commands.execute(`triage.rate.${nextRating}`)
+            }}
+          />
+
+          <div class={flagGroupClass} role="group" aria-label="Batch pick flag">
+            <button
+              type="button"
+              class={flagBtnClass}
+              data-tone="pick"
+              data-active={pickSummary() === 'pick' ? 'true' : 'false'}
+              aria-pressed={pickSummary() === 'pick' ? 'true' : 'false'}
+              title="Pick selected (P)"
+              onClick={() => commands.execute('triage.pick')}
+            >
+              <Flag size={11} />
+              Pick
+            </button>
+            <button
+              type="button"
+              class={flagBtnClass}
+              data-tone="reject"
+              data-active={pickSummary() === 'reject' ? 'true' : 'false'}
+              aria-pressed={pickSummary() === 'reject' ? 'true' : 'false'}
+              title="Reject selected (X)"
+              onClick={() => commands.execute('triage.reject')}
+            >
+              <Ban size={11} />
+              Reject
+            </button>
+            <button
+              type="button"
+              class={flagBtnClass}
+              data-tone="none"
+              data-active="false"
+              title="Unflag selected (U)"
+              onClick={() => commands.execute('triage.unflag')}
+            >
+              Unflag
+            </button>
+          </div>
+
+          <span aria-hidden="true" class={dividerClass} />
+
+          <Popover open={tagsOpen()} onOpenChange={setTagsOpen} placement="top" gutter={10}>
+            <PopoverTrigger as={Button} variant="secondary" size="sm" title="Edit tags (T)">
+              <Tag size={13} />
+              <span>Tags</span>
+            </PopoverTrigger>
+            <PopoverContent>
+              <TagPickerContent
+                open={tagsOpen()}
+                assetIds={selectedIds()}
+                allTags={library.tags()}
+                onLoadSelectionTags={(ids) => library.getSelectionTags(ids)}
+                onApply={(addNames, removeTagIds) =>
+                  library.batchUpdateAssetTags(selectedIds(), addNames, removeTagIds)
+                }
+                onClose={() => setTagsOpen(false)}
+              />
+            </PopoverContent>
+          </Popover>
+
+          <Show when={missingCount() > 0}>
+            <span aria-hidden="true" class={dividerClass} />
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!commands.isEnabled('missing.relocate')}
+              onClick={() => commands.execute('missing.relocate')}
+            >
+              <FolderSearch size={13} />
+              <span>Relocate ({missingCount()})</span>
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              disabled={!commands.isEnabled('missing.purge')}
+              onClick={() => commands.execute('missing.purge')}
+            >
+              <Trash2 size={13} />
+              <span>Purge ({missingCount()})</span>
+            </Button>
+          </Show>
+        </div>
+      </div>
+    </Show>
+  )
+}

@@ -25,6 +25,14 @@ func NewDirectoryPicker(app *application.App, win application.Window) DirectoryP
 func (p *directoryPicker) AttachLifecycle() {}
 
 func (p *directoryPicker) Pick(ctx context.Context, title string) (string, error) {
+	return p.pickPath(ctx, title, false)
+}
+
+func (p *directoryPicker) PickFile(ctx context.Context, title string) (string, error) {
+	return p.pickPath(ctx, title, true)
+}
+
+func (p *directoryPicker) pickPath(ctx context.Context, title string, chooseFiles bool) (string, error) {
 	if p == nil || p.app == nil {
 		return "", errors.New("application dialog unavailable")
 	}
@@ -34,9 +42,9 @@ func (p *directoryPicker) Pick(ctx context.Context, title string) (string, error
 	dlg := p.app.Dialog.OpenFile().
 		SetTitle(title).
 		SetMessage(title).
-		CanChooseDirectories(true).
-		CanChooseFiles(false).
-		CanCreateDirectories(true)
+		CanChooseDirectories(!chooseFiles).
+		CanChooseFiles(chooseFiles).
+		CanCreateDirectories(!chooseFiles)
 	win := p.window
 	if win == nil {
 		win = p.app.Window.Current()

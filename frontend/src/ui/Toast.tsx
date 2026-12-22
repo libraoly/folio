@@ -1,6 +1,6 @@
 import * as KobalteToast from '@kobalte/core/toast'
 import { X } from '@lucide/solid'
-import { createEffect, createMemo, onSettled } from 'solid-js'
+import { createEffect, createMemo, onSettled, Show } from 'solid-js'
 import { toast } from 'styled-system/recipes'
 import { token } from 'styled-system/tokens'
 import { Button } from './Button'
@@ -27,16 +27,22 @@ export function ToastRegion(props: ToastRegionProps) {
 
 export interface ToastProps {
   message: string | null
+  seq?: number
   tone?: ToastTone
+  persistent?: boolean
+  duration?: number
+  actionLabel?: string
+  onAction?: () => void
   dismissLabel?: string
   onDismiss: () => void
 }
 
 // Bridges a controlled message into Kobalte's imperative toaster so stores keep owning the
-// notice state; the toast stays until the user closes it.
+// notice state; persistent by default unless persistent={false} is passed.
 export function Toast(props: ToastProps) {
   const shownMessage = createMemo<string>((prev) => props.message ?? prev ?? '')
   let activeId: number | undefined
+  let lastSeq: number | undefined
 
   const dismissActive = () => {
     if (activeId !== undefined) {
@@ -54,14 +60,28 @@ export function Toast(props: ToastProps) {
       }
     })
     const styles = () => toast({ tone: props.tone ?? 'default' })
+    const isPersistent = () => props.persistent ?? true
     return (
       <KobalteToast.Root
         toastId={toastProps.toastId}
-        persistent
+        persistent={isPersistent()}
+        duration={isPersistent() ? undefined : props.duration}
         priority={props.tone === 'error' ? 'high' : 'low'}
         class={styles().root}
       >
         <KobalteToast.Title class={styles().message}>{shownMessage()}</KobalteToast.Title>
+        <Show when={props.actionLabel && props.onAction}>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              props.onAction?.()
+              dismissActive()
+            }}
+          >
+            {props.actionLabel}
+          </Button>
+        </Show>
         <KobalteToast.CloseButton
           as={Button}
           variant="ghost"
@@ -75,12 +95,17 @@ export function Toast(props: ToastProps) {
   }
 
   createEffect(
-    () => props.message,
-    (message) => {
+    () => ({ message: props.message, seq: props.seq }),
+    ({ message, seq }) => {
       if (message) {
+        if (activeId !== undefined && seq !== undefined && seq !== lastSeq) {
+          dismissActive()
+        }
+        lastSeq = seq
         activeId ??= KobalteToast.toaster.show(renderToast)
         return
       }
+      lastSeq = seq
       dismissActive()
     },
   )

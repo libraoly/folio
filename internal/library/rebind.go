@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,17 +12,25 @@ import (
 	"folio/internal/store/sqlcgen"
 )
 
+// ErrAssetPathConflict indicates that another indexed asset already occupies the target root and relative path.
+var ErrAssetPathConflict = errors.New("target file is already indexed in this library")
+
 // RebindMissingAsset explicitly rebinds a missing asset to a new path (for
 // example when a file was both moved and re-exported between scans), preserving
 // uuid, curation metadata, tags, collections, and EXIF overrides.
 func (s *Session) RebindMissingAsset(ctx context.Context, prober FileProber, assetID int64, rootID int64, relPath string) error {
-	if prober == nil {
-		prober = BasicImageProber{}
-	}
 	if err := s.AcquireJob(); err != nil {
 		return err
 	}
 	defer s.ReleaseJob()
+
+	return s.rebindMissingAsset(ctx, prober, assetID, rootID, relPath)
+}
+
+func (s *Session) rebindMissingAsset(ctx context.Context, prober FileProber, assetID int64, rootID int64, relPath string) error {
+	if prober == nil {
+		prober = BasicImageProber{}
+	}
 
 	cleanRel := filepath.ToSlash(filepath.Clean(relPath))
 	if !filepath.IsLocal(filepath.FromSlash(cleanRel)) || cleanRel == "." {
@@ -68,9 +77,20 @@ func (s *Session) RebindMissingAsset(ctx context.Context, prober FileProber, ass
 	now := time.Now().UnixNano()
 	mtimeNs := info.ModTime().UnixNano()
 
-	return s.Store.WithWriteTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
+	if err := s.Store.WithWriteTx(ctx, func(txCtx context.Context, q *sqlcgen.Queries) error {
+		conflict, cErr := q.GetAssetByRootRelPath(txCtx, sqlcgen.GetAssetByRootRelPathParams{
+			RootID:  rootID,
+			RelPath: cleanRel,
+		})
+		if cErr == nil && conflict.ID != assetID {
+			return fmt.Errorf("%w: %s", ErrAssetPathConflict, cleanRel)
+		}
+		if cErr != nil && !store.IsNotFound(cErr) {
+			return fmt.Errorf("check target path %s: %w", cleanRel, cErr)
+		}
+
 		var override *sqlcgen.AssetExifOverride
-		ov, ovErr := q.GetAssetExifOverride(ctx, assetID)
+		ov, ovErr := q.GetAssetExifOverride(txCtx, assetID)
 		if ovErr == nil {
 			override = &ov
 		} else if !store.IsNotFound(ovErr) {
@@ -78,7 +98,7 @@ func (s *Session) RebindMissingAsset(ctx context.Context, prober FileProber, ass
 		}
 
 		capturedAt := ResolveCapturedAt(mtimeNs, probeRes.Exif.CapturedAt, override)
-		if err := q.RebindMissingAsset(ctx, sqlcgen.RebindMissingAssetParams{
+		if err := q.RebindMissingAsset(txCtx, sqlcgen.RebindMissingAssetParams{
 			RootID:      rootID,
 			RelPath:     cleanRel,
 			Filename:    info.Name(),
@@ -97,6 +117,16 @@ func (s *Session) RebindMissingAsset(ctx context.Context, prober FileProber, ass
 		}); err != nil {
 			return fmt.Errorf("rebind missing asset %d: %w", assetID, err)
 		}
-		return q.UpsertAssetExif(ctx, upsertExifParams(assetID, probeRes.Exif))
-	})
+		return q.UpsertAssetExif(txCtx, upsertExifParams(assetID, probeRes.Exif))
+	}); err != nil {
+		return err
+	}
+
+	if s.media != nil {
+		if s.media.cache != nil {
+			_ = s.media.cache.InvalidateAsset(existing.Uuid)
+		}
+		s.media.refreshThumbhashProgress(true, true)
+	}
+	return nil
 }

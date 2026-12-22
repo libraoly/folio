@@ -1,5 +1,16 @@
 import { createContext, createEffect, createMemo, createSignal, useContext, type Accessor } from 'solid-js'
 import { clampTargetRowHeight, DEFAULT_TARGET_ROW_HEIGHT, stepTargetRowHeightFallback } from '@/lib/density'
+import {
+  clearSelection,
+  createEmptySelection,
+  getPrimarySelectedId,
+  reconcileSelection,
+  selectAll,
+  selectRangeTo,
+  selectSingle,
+  toggleSelect,
+  type SelectionState,
+} from '@/lib/selection'
 import { triggerThemeTransition, type AppearanceMode } from '@/lib/theme'
 import { detectIsMacDesktop } from '@/platform/runtime'
 import { shouldReserveTrafficLights, subscribeWindowChrome, syncWindowBackground } from '@/platform/window'
@@ -22,8 +33,20 @@ export interface WorkspaceStore {
   toggleMode: () => void
   showGallery: Accessor<boolean>
   setShowGallery: (show: boolean) => void
-  selectedAssetId: Accessor<number | null>
-  setSelectedAssetId: (id: number | null) => void
+  selection: Accessor<SelectionState>
+  selectedAssetIds: Accessor<ReadonlySet<number>>
+  selectedCount: Accessor<number>
+  hasSelection: Accessor<boolean>
+  isMultiSelect: Accessor<boolean>
+  primarySelectedAssetId: Accessor<number | null>
+  selectionAnchorId: Accessor<number | null>
+  selectionLeadId: Accessor<number | null>
+  selectSingleAsset: (id: number | null) => void
+  toggleSelectAsset: (id: number) => void
+  selectRangeToAsset: (id: number, orderedIds: readonly number[], additive?: boolean) => void
+  selectAllAssets: (orderedIds: readonly number[]) => void
+  clearSelection: () => void
+  reconcileSelection: (orderedIds: readonly number[]) => void
   lightboxAssetId: Accessor<number | null>
   lightboxOpen: Accessor<boolean>
   lightboxChromeHidden: Accessor<boolean>
@@ -66,6 +89,10 @@ export interface WorkspaceStore {
   showTopBarSidebarToggle: Accessor<boolean>
   createLibOpen: Accessor<boolean>
   setCreateLibOpen: (open: boolean) => void
+  tagEditorOpen: Accessor<boolean>
+  setTagEditorOpen: (open: boolean) => void
+  purgeMissingIds: Accessor<number[] | null>
+  setPurgeMissingIds: (ids: number[] | null) => void
   gridScrolled: Accessor<boolean>
   setGridScrolled: (scrolled: boolean) => void
   topChromeHeight: Accessor<number>
@@ -78,7 +105,7 @@ export function createWorkspaceStore(): WorkspaceStore {
   const [showGallery, setShowGallery] = createSignal(
     typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('gallery') === '1',
   )
-  const [selectedAssetId, setSelectedAssetId] = createSignal<number | null>(null)
+  const [selection, setSelection] = createSignal<SelectionState>(createEmptySelection())
   const [lightboxAssetId, setLightboxAssetId] = createSignal<number | null>(null)
   const [lightboxChromeHidden, setLightboxChromeHidden] = createSignal(false)
   const [lightboxInspectorOpen, setLightboxInspectorOpen] = createSignal(false)
@@ -104,6 +131,8 @@ export function createWorkspaceStore(): WorkspaceStore {
   const [isFullscreen, setIsFullscreen] = createSignal(false)
   const [windowFocused, setWindowFocused] = createSignal(true)
   const [createLibOpen, setCreateLibOpen] = createSignal(false)
+  const [tagEditorOpen, setTagEditorOpen] = createSignal(false)
+  const [purgeMissingIds, setPurgeMissingIds] = createSignal<number[] | null>(null)
   const [gridScrolled, setGridScrolled] = createSignal(false)
   const [topChromeHeight, setTopChromeHeight] = createSignal(44)
 
@@ -116,6 +145,14 @@ export function createWorkspaceStore(): WorkspaceStore {
       syncWindowBackground(current)
     },
   )
+
+  const selectedAssetIds = createMemo(() => selection().ids)
+  const selectedCount = createMemo(() => selection().ids.size)
+  const hasSelection = createMemo(() => selection().ids.size > 0)
+  const isMultiSelect = createMemo(() => selection().ids.size > 1)
+  const primarySelectedAssetId = createMemo(() => getPrimarySelectedId(selection()))
+  const selectionAnchorId = createMemo(() => selection().anchorId)
+  const selectionLeadId = createMemo(() => selection().leadId)
 
   const lightboxOpen = createMemo(() => lightboxAssetId() !== null)
   const showTrafficLightInset = createMemo(() =>
@@ -173,13 +210,41 @@ export function createWorkspaceStore(): WorkspaceStore {
     },
     showGallery,
     setShowGallery,
-    selectedAssetId,
-    setSelectedAssetId,
+    selection,
+    selectedAssetIds,
+    selectedCount,
+    hasSelection,
+    isMultiSelect,
+    primarySelectedAssetId,
+    selectionAnchorId,
+    selectionLeadId,
+    selectSingleAsset: (id: number | null) => {
+      if (id === null) {
+        setSelection((cur) => (cur.ids.size === 0 ? cur : clearSelection()))
+        return
+      }
+      setSelection(selectSingle(id))
+    },
+    toggleSelectAsset: (id: number) => {
+      setSelection((cur) => toggleSelect(cur, id))
+    },
+    selectRangeToAsset: (id: number, orderedIds: readonly number[], additive = false) => {
+      setSelection((cur) => selectRangeTo(cur, id, orderedIds, additive))
+    },
+    selectAllAssets: (orderedIds: readonly number[]) => {
+      setSelection((cur) => selectAll(cur, orderedIds))
+    },
+    clearSelection: () => {
+      setSelection((cur) => (cur.ids.size === 0 ? cur : clearSelection()))
+    },
+    reconcileSelection: (orderedIds: readonly number[]) => {
+      setSelection((cur) => reconcileSelection(cur, orderedIds))
+    },
     lightboxAssetId,
     lightboxOpen,
     lightboxChromeHidden,
     openLightbox: (id: number) => {
-      setSelectedAssetId(id)
+      setSelection(selectSingle(id))
       setLightboxAssetId(id)
       setLightboxChromeHidden(false)
       setLightboxInspectorOpen(false)
@@ -188,7 +253,7 @@ export function createWorkspaceStore(): WorkspaceStore {
       if (lightboxAssetId() === null) {
         return
       }
-      setSelectedAssetId(id)
+      setSelection(selectSingle(id))
       setLightboxAssetId(id)
     },
     closeLightbox: () => {
@@ -273,6 +338,10 @@ export function createWorkspaceStore(): WorkspaceStore {
     showTopBarSidebarToggle,
     createLibOpen,
     setCreateLibOpen,
+    tagEditorOpen,
+    setTagEditorOpen,
+    purgeMissingIds,
+    setPurgeMissingIds,
     gridScrolled,
     setGridScrolled,
     topChromeHeight,

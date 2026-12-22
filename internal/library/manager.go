@@ -564,6 +564,7 @@ func (m *Manager) openSession(ctx context.Context, canonDir string) (*Session, e
 		Store:        st,
 		ReadStore:    readSt,
 		Warnings:     warnings,
+		backend:      m.backend,
 		thumbsRoot:   thumbsRoot,
 		resumeDoneCh: closedResumeCh,
 		doneCh:       make(chan struct{}),

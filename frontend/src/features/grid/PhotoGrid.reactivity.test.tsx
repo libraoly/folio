@@ -3,6 +3,7 @@ import { createSignal, createStore, flush } from 'solid-js'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import type { AssetDTO } from '@/stores'
 import { PhotoGrid } from './PhotoGrid'
+import { tileCheckClass } from './photoTile.styles'
 import { installPhotoGridTestCleanup, makeAsset } from './photoGridTestUtils'
 import { markThumbDecoded } from './thumbCache'
 
@@ -17,12 +18,13 @@ describe('PhotoGrid reactivity, tile DOM isolation, and predecode gating', () =>
           <PhotoGrid
             assets={[makeAsset(1), makeAsset(2)]}
             targetRowHeight={220}
-            selectedAssetId={selectedId()}
+            selectedAssetIds={selectedId() === null ? new Set() : new Set([selectedId()!])}
+            primarySelectedId={selectedId()}
             showBadges={true}
             thumbEpoch={0}
             sidebarOpenOnDesktop={true}
             viewKey="lib-1:0"
-            onSelectAsset={setSelectedId}
+            onSelectAsset={(id) => setSelectedId(id)}
           />
         </div>
       </div>
@@ -40,20 +42,21 @@ describe('PhotoGrid reactivity, tile DOM isolation, and predecode gating', () =>
     expect(tile.querySelector('svg')).toBeNull()
   })
 
-  it('renders all four optical corner ticks only on the selected tile', () => {
-    const [selectedId, setSelectedId] = createSignal<number | null>(1)
+  it('renders all four optical corner ticks only on selected tiles', () => {
+    const [selectedIds, setSelectedIds] = createSignal<ReadonlySet<number>>(new Set([1]))
     const view = render(() => (
       <div style={{ width: '1120px', height: '720px' }}>
         <div style={{ width: '900px', height: '720px' }}>
           <PhotoGrid
             assets={[makeAsset(1), makeAsset(2)]}
             targetRowHeight={220}
-            selectedAssetId={selectedId()}
+            selectedAssetIds={selectedIds()}
+            primarySelectedId={1}
             showBadges={true}
             thumbEpoch={0}
             sidebarOpenOnDesktop={true}
             viewKey="lib-1:0"
-            onSelectAsset={setSelectedId}
+            onSelectAsset={vi.fn()}
           />
         </div>
       </div>
@@ -64,11 +67,23 @@ describe('PhotoGrid reactivity, tile DOM isolation, and predecode gating', () =>
 
     const overlay = selectedTile.querySelector("[data-selection-overlay='true']")
     expect(overlay).not.toBeNull()
+    expect(selectedTile.getAttribute('data-selected')).toBe('true')
+    expect(selectedTile.getAttribute('data-multi-active')).toBe('false')
+    expect(tileCheckClass).toContain("button[data-multi-active='true'][data-selected='true']")
+    expect(tileCheckClass).not.toMatch(/\[button\[data-selected='true'\]_/)
+    expect(tileCheckClass).not.toContain(':hover')
     const ticks = Array.from(overlay!.querySelectorAll('[data-corner-tick]')).map((el) =>
       el.getAttribute('data-corner-tick'),
     )
     expect(ticks).toEqual(['top-left', 'top-right', 'bottom-left', 'bottom-right'])
     expect(unselectedTile.querySelector("[data-selection-overlay='true']")).toBeNull()
+
+    setSelectedIds(new Set([1, 2]))
+    flush()
+    expect(selectedTile.getAttribute('data-multi-active')).toBe('true')
+    expect(unselectedTile.getAttribute('data-multi-active')).toBe('true')
+    expect(unselectedTile.getAttribute('data-selected')).toBe('true')
+    expect(unselectedTile.querySelector('svg')).toBeNull()
   })
 
   it('mounts fresh tile DOM nodes when switching libraries with overlapping numeric IDs', () => {
@@ -83,7 +98,7 @@ describe('PhotoGrid reactivity, tile DOM isolation, and predecode gating', () =>
           <PhotoGrid
             assets={assets()}
             targetRowHeight={220}
-            selectedAssetId={null}
+            selectedAssetIds={new Set()}
             showBadges={true}
             thumbEpoch={0}
             sidebarOpenOnDesktop={true}
@@ -118,7 +133,7 @@ describe('PhotoGrid reactivity, tile DOM isolation, and predecode gating', () =>
           assets={assets}
           thumbhashes={thumbhashes}
           targetRowHeight={220}
-          selectedAssetId={null}
+          selectedAssetIds={new Set()}
           showBadges={false}
           thumbEpoch={0}
           sidebarOpenOnDesktop={false}
@@ -155,7 +170,8 @@ describe('PhotoGrid reactivity, tile DOM isolation, and predecode gating', () =>
         <PhotoGrid
           assets={assets}
           targetRowHeight={220}
-          selectedAssetId={selectedId()}
+          selectedAssetIds={selectedId() === null ? new Set() : new Set([selectedId()!])}
+          primarySelectedId={selectedId()}
           showBadges={false}
           thumbEpoch={0}
           sidebarOpenOnDesktop={false}
@@ -208,7 +224,7 @@ describe('PhotoGrid reactivity, tile DOM isolation, and predecode gating', () =>
           <PhotoGrid
             assets={assets}
             targetRowHeight={220}
-            selectedAssetId={null}
+            selectedAssetIds={new Set()}
             showBadges={false}
             thumbEpoch={0}
             sidebarOpenOnDesktop={false}

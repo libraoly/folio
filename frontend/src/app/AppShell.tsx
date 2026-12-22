@@ -1,12 +1,15 @@
 import { createEffect, createMemo, onSettled, Show } from 'solid-js'
 import { css } from 'styled-system/css'
+import { BatchActionBar } from '@/features/batch'
 import { TopBar } from '@/features/chrome/TopBar'
 import { PhotoGrid } from '@/features/grid/PhotoGrid'
+import type { TileClickModifiers } from '@/features/grid/PhotoTile'
 import { InspectorPanel } from '@/features/inspector'
 import { CreateLibraryDialog } from '@/features/library/CreateLibraryDialog'
 import { EmptyLibraryState } from '@/features/library/EmptyLibraryState'
 import { Sidebar } from '@/features/library/Sidebar'
 import { LightboxView } from '@/features/lightbox'
+import { PurgeMissingDialog, TagEditorDialog } from '@/features/tags'
 import { useLibraryStore, useWorkspaceStore } from '@/stores'
 import { Banner, Toast, ToastRegion } from '@/ui'
 
@@ -17,11 +20,18 @@ export function AppShell() {
 
   const hasPhotos = createMemo(() => library.assets().length > 0)
   const selectedAsset = createMemo(() => {
-    const id = workspace.selectedAssetId()
+    const id = workspace.primarySelectedAssetId()
     if (id === null) {
       return null
     }
     return library.assets().find((a) => a.id === id) ?? null
+  })
+  const selectedAssets = createMemo(() => {
+    const ids = workspace.selectedAssetIds()
+    if (ids.size === 0) {
+      return []
+    }
+    return library.assets().filter((a) => ids.has(a.id))
   })
 
   const activeLightboxAsset = createMemo(() => {
@@ -40,16 +50,30 @@ export function AppShell() {
   createEffect(
     () => library.assets(),
     (currentAssets) => {
-      const selId = workspace.selectedAssetId()
-      if (selId !== null && !currentAssets.some((a) => a.id === selId)) {
-        workspace.setSelectedAssetId(null)
-      }
+      workspace.reconcileSelection(currentAssets.map((a) => a.id))
       const lbId = workspace.lightboxAssetId()
       if (lbId !== null && !currentAssets.some((a) => a.id === lbId)) {
         workspace.closeLightbox()
       }
     },
   )
+
+  const handleGridSelectAsset = (id: number | null, modifiers?: TileClickModifiers) => {
+    if (id === null) {
+      workspace.clearSelection()
+      return
+    }
+    const orderedIds = library.assets().map((a) => a.id)
+    if (modifiers?.shiftKey) {
+      workspace.selectRangeToAsset(id, orderedIds, Boolean(modifiers.metaKey || modifiers.ctrlKey))
+      return
+    }
+    if (modifiers?.metaKey || modifiers?.ctrlKey) {
+      workspace.toggleSelectAsset(id)
+      return
+    }
+    workspace.selectSingleAsset(id)
+  }
 
   onSettled(() => {
     let topChromeObserver: ResizeObserver | undefined
@@ -170,7 +194,8 @@ export function AppShell() {
                 assets={library.assets()}
                 thumbhashes={library.thumbhashById}
                 targetRowHeight={workspace.targetRowHeight()}
-                selectedAssetId={workspace.selectedAssetId()}
+                selectedAssetIds={workspace.selectedAssetIds()}
+                primarySelectedId={workspace.primarySelectedAssetId()}
                 showBadges={workspace.showBadges()}
                 thumbEpoch={library.thumbEpoch()}
                 retryFailedEpoch={library.retryFailedEpoch()}
@@ -179,15 +204,26 @@ export function AppShell() {
                 lightboxOpen={workspace.lightboxOpen()}
                 viewKey={library.viewKey()}
                 topInset={workspace.topChromeHeight()}
+                bottomInset={workspace.isMultiSelect() && !workspace.lightboxOpen() ? 64 : 0}
                 onTargetRowHeightChange={workspace.setTargetRowHeight}
                 onRegisterDensityStepper={workspace.registerDensityStepper}
                 onRegisterViewSwapHooks={workspace.registerViewSwapHooks}
                 onRegisterGridBridgeHooks={workspace.registerGridBridgeHooks}
                 onScrolledChange={workspace.setGridScrolled}
-                onSelectAsset={workspace.setSelectedAssetId}
+                onSelectAsset={handleGridSelectAsset}
+                onToggleSelectAsset={workspace.toggleSelectAsset}
+                onExtendSelection={(targetId) => {
+                  workspace.selectRangeToAsset(
+                    targetId,
+                    library.assets().map((a) => a.id),
+                    false,
+                  )
+                }}
                 onOpenLightbox={workspace.openLightbox}
               />
             </Show>
+
+            <BatchActionBar />
           </Show>
         </div>
 
@@ -197,19 +233,34 @@ export function AppShell() {
             compact={workspace.isCompactInspector()}
             mode="browse"
             asset={selectedAsset()}
+            selectedAssets={selectedAssets()}
             detail={(() => {
-              const id = workspace.selectedAssetId()
+              const id = workspace.primarySelectedAssetId()
               return id !== null ? (library.detailById[id] ?? null) : null
             })()}
             detailLoading={
-              workspace.selectedAssetId() !== null && library.detailLoadingId() === workspace.selectedAssetId()
+              workspace.primarySelectedAssetId() !== null &&
+              library.detailLoadingId() === workspace.primarySelectedAssetId()
             }
+            allTags={library.tags()}
             onLoadDetail={(id) => {
               void library.loadAssetDetail(id)
             }}
             onClose={() => workspace.closeBrowseInspector()}
             onSetRating={library.setAssetRating}
             onSetPickStatus={library.setAssetPickStatus}
+            onBatchSetRating={(ids, rating) => {
+              library.applyRating(ids, rating)
+            }}
+            onBatchSetPickStatus={(ids, pickStatus) => {
+              library.applyPickStatus(ids, pickStatus)
+            }}
+            onGetSelectionTags={library.getSelectionTags}
+            onBatchUpdateTags={library.batchUpdateAssetTags}
+            onRelocateMissing={(ids) => {
+              void library.relocateMissingAssets(ids)
+            }}
+            onPurgeMissing={(ids) => workspace.setPurgeMissingIds([...ids])}
             onUpdateTextMetadata={library.updateAssetTextMetadata}
             onUpdateExifOverride={library.updateAssetExifOverride}
           />
@@ -228,6 +279,7 @@ export function AppShell() {
             showTrafficLightInset={workspace.showTrafficLightInset()}
             detail={library.detailById[asset().id] ?? null}
             detailLoading={library.detailLoadingId() === asset().id}
+            allTags={library.tags()}
             getGridTileRect={workspace.getGridTileRect}
             ensureGridAssetVisible={workspace.ensureGridAssetVisible}
             onSelectAsset={workspace.selectLightboxAsset}
@@ -240,6 +292,12 @@ export function AppShell() {
             }}
             onSetRating={library.setAssetRating}
             onSetPickStatus={library.setAssetPickStatus}
+            onGetSelectionTags={library.getSelectionTags}
+            onBatchUpdateTags={library.batchUpdateAssetTags}
+            onRelocateMissing={(ids) => {
+              void library.relocateMissingAssets(ids)
+            }}
+            onPurgeMissing={(ids) => workspace.setPurgeMissingIds([...ids])}
             onUpdateTextMetadata={library.updateAssetTextMetadata}
             onUpdateExifOverride={library.updateAssetExifOverride}
           />
@@ -247,8 +305,20 @@ export function AppShell() {
       </Show>
 
       <CreateLibraryDialog />
+      <TagEditorDialog />
+      <PurgeMissingDialog />
 
       <ToastRegion topInset={workspace.topChromeHeight()} />
+      <Toast
+        tone="default"
+        message={library.batchNotice()?.message ?? null}
+        seq={library.batchNotice()?.seq}
+        persistent={false}
+        duration={5000}
+        actionLabel={library.batchNotice()?.onUndo ? 'Undo' : undefined}
+        onAction={library.batchNotice()?.onUndo}
+        onDismiss={() => library.dismissBatchNotice()}
+      />
       <Toast
         tone="error"
         message={library.errorNotice()}

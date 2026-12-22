@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal, flush, type Accessor } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
+import { CommandProvider } from '@/features/commands'
 import {
   EMPTY_APP_STATE,
   LibraryContext,
@@ -8,6 +9,7 @@ import {
   type LibraryDTO,
   type LibraryStore,
   type RootDTO,
+  type TagDTO,
   type WorkspaceStore,
 } from '@/stores'
 import { EmptyLibraryState } from './EmptyLibraryState'
@@ -53,14 +55,20 @@ interface StoreOverrides {
   activeLibrary?: LibraryDTO
   libraries?: LibraryDTO[]
   roots?: Accessor<RootDTO[]>
+  tags?: Accessor<TagDTO[]>
   totalOnline?: Accessor<number>
   totalMissing?: number
   selectedRootId?: number
+  selectedTagId?: number
   wailsConnected?: boolean
   scanning?: boolean
   busy?: Accessor<boolean>
   addingRoot?: Accessor<boolean>
   onSwitchLibrary?: (dir: string) => void
+  onSelectTag?: (tagID: number) => void
+  onCreateTag?: (name: string) => Promise<TagDTO | null>
+  onRenameTag?: (tagID: number, name: string) => Promise<TagDTO | null>
+  onDeleteTag?: (tagID: number) => Promise<boolean>
   onRescan?: (rootIDs?: number[]) => void
   onPrewarmRoot?: (rootID: number) => void
   onRemoveRoot?: (rootID: number) => Promise<boolean>
@@ -68,6 +76,7 @@ interface StoreOverrides {
 
 function renderWithStores(ui: () => ReturnType<typeof Sidebar>, overrides: StoreOverrides = {}) {
   const roots = overrides.roots ?? (() => [...ROOTS])
+  const tags = overrides.tags ?? (() => [])
   const totalOnline = overrides.totalOnline ?? (() => 4)
 
   const libraryStore: LibraryStore = {
@@ -83,18 +92,21 @@ function renderWithStores(ui: () => ReturnType<typeof Sidebar>, overrides: Store
     detailById: {},
     detailLoadingId: () => null,
     selectedRootId: () => overrides.selectedRootId ?? 1,
+    selectedTagId: () => overrides.selectedTagId ?? 0,
     thumbEpoch: () => 0,
     retryFailedEpoch: () => 0,
     busy: overrides.busy ?? (() => false),
     addingRoot: overrides.addingRoot ?? (() => false),
     errorNotice: () => null,
+    batchNotice: () => null,
     activeLibrary: () => overrides.activeLibrary ?? LIBRARIES[0],
     activeLibraryUUID: () => (overrides.activeLibrary ?? LIBRARIES[0]).uuid,
-    viewKey: () => `lib:${overrides.selectedRootId ?? 1}`,
+    viewKey: () => `lib:${overrides.selectedRootId ?? 1}:t:${overrides.selectedTagId ?? 0}`,
     isScanning: () => overrides.scanning ?? false,
     totalOnline,
     totalMissing: () => overrides.totalMissing ?? 0,
     activeRoots: roots,
+    tags,
     hasRoots: () => roots().length > 0,
     registeredLibraries: () => overrides.libraries ?? [...LIBRARIES],
     activeWarnings: () => [],
@@ -103,6 +115,7 @@ function renderWithStores(ui: () => ReturnType<typeof Sidebar>, overrides: Store
     start: () => () => {},
     refreshData: async () => {},
     selectRoot: vi.fn(),
+    selectTag: overrides.onSelectTag ?? vi.fn(),
     switchLibrary: overrides.onSwitchLibrary ?? vi.fn(),
     createLibrary: vi.fn(async () => true),
     openLibraryDialog: vi.fn(),
@@ -115,9 +128,19 @@ function renderWithStores(ui: () => ReturnType<typeof Sidebar>, overrides: Store
     purgeCache: vi.fn(),
     dismissWarnings: vi.fn(),
     dismissError: vi.fn(),
+    dismissBatchNotice: vi.fn(),
     loadAssetDetail: vi.fn(async () => null),
     setAssetRating: vi.fn(),
     setAssetPickStatus: vi.fn(),
+    applyRating: vi.fn(async () => {}),
+    applyPickStatus: vi.fn(async () => {}),
+    createTag: overrides.onCreateTag ?? vi.fn(async () => null),
+    renameTag: overrides.onRenameTag ?? vi.fn(async () => null),
+    deleteTag: overrides.onDeleteTag ?? vi.fn(async () => true),
+    getSelectionTags: vi.fn(async () => []),
+    batchUpdateAssetTags: vi.fn(async () => null),
+    relocateMissingAssets: vi.fn(async () => {}),
+    purgeMissingAssets: vi.fn(async () => true),
     updateAssetTextMetadata: vi.fn(async () => true),
     updateAssetExifOverride: vi.fn(async () => true),
   }
@@ -127,8 +150,20 @@ function renderWithStores(ui: () => ReturnType<typeof Sidebar>, overrides: Store
     toggleMode: vi.fn(),
     showGallery: () => false,
     setShowGallery: vi.fn(),
-    selectedAssetId: () => null,
-    setSelectedAssetId: vi.fn(),
+    selection: () => ({ ids: new Set<number>(), anchorId: null, leadId: null }),
+    selectedAssetIds: () => new Set<number>(),
+    selectedCount: () => 0,
+    hasSelection: () => false,
+    isMultiSelect: () => false,
+    primarySelectedAssetId: () => null,
+    selectionAnchorId: () => null,
+    selectionLeadId: () => null,
+    selectSingleAsset: vi.fn(),
+    toggleSelectAsset: vi.fn(),
+    selectRangeToAsset: vi.fn(),
+    selectAllAssets: vi.fn(),
+    clearSelection: vi.fn(),
+    reconcileSelection: vi.fn(),
     lightboxAssetId: () => null,
     lightboxOpen: () => false,
     lightboxChromeHidden: () => false,
@@ -171,6 +206,10 @@ function renderWithStores(ui: () => ReturnType<typeof Sidebar>, overrides: Store
     showTopBarSidebarToggle: () => (overrides.isCompact ?? false) || (overrides.collapsed ?? false),
     createLibOpen: () => false,
     setCreateLibOpen: vi.fn(),
+    tagEditorOpen: () => false,
+    setTagEditorOpen: vi.fn(),
+    purgeMissingIds: () => null,
+    setPurgeMissingIds: vi.fn(),
     gridScrolled: () => false,
     setGridScrolled: vi.fn(),
     topChromeHeight: () => 44,
@@ -180,7 +219,9 @@ function renderWithStores(ui: () => ReturnType<typeof Sidebar>, overrides: Store
 
   return render(() => (
     <WorkspaceContext value={workspaceStore}>
-      <LibraryContext value={libraryStore}>{ui()}</LibraryContext>
+      <LibraryContext value={libraryStore}>
+        <CommandProvider>{ui()}</CommandProvider>
+      </LibraryContext>
     </WorkspaceContext>
   ))
 }
@@ -511,5 +552,70 @@ describe('RemoveRootDialog failure handling', () => {
 
     await waitFor(() => expect(onRemoveRoot).toHaveBeenCalledWith(1))
     expect(screen.getByText('Remove Folder from Library?')).toBeTruthy()
+  })
+})
+
+describe('TagList navigation and CRUD dialogs', () => {
+  it('selects a tag view and creates or renames a tag via TagFormDialog', async () => {
+    const onSelectTag = vi.fn()
+    const onCreateTag = vi.fn(async (name: string) => ({ id: 2, name, assetCount: 0 }))
+    const onRenameTag = vi.fn(async (id: number, name: string) => ({ id, name, assetCount: 3 }))
+    const [tags] = createSignal<TagDTO[]>([{ id: 1, name: '人像', assetCount: 3 }])
+
+    const view = renderWithStores(() => <Sidebar />, {
+      tags,
+      selectedRootId: 0,
+      selectedTagId: 0,
+      onSelectTag,
+      onCreateTag,
+      onRenameTag,
+    })
+
+    const tagBtn = view.getByRole('button', { name: '人像' })
+    fireEvent.click(tagBtn)
+    expect(onSelectTag).toHaveBeenCalledWith(1)
+
+    fireEvent.click(view.getByLabelText('Create tag'))
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Create Tag' })).toBeTruthy())
+    const createInput = screen.getByLabelText('Tag Name') as HTMLInputElement
+    fireEvent.input(createInput, { target: { value: '夜景' } })
+    flush()
+    fireEvent.submit(createInput.closest('form')!)
+    await waitFor(() => expect(onCreateTag).toHaveBeenCalledWith('夜景'))
+
+    fireEvent.contextMenu(view.getByTitle('人像').parentElement!)
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: 'Rename Tag…' })).toBeTruthy())
+    const renameItem = screen.getByRole('menuitem', { name: 'Rename Tag…' })
+    fireEvent.pointerDown(renameItem, { button: 0, pointerType: 'mouse' })
+    fireEvent.pointerUp(renameItem, { button: 0, pointerType: 'mouse' })
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Rename Tag' })).toBeTruthy())
+
+    const renameInput = screen.getByLabelText('Tag Name') as HTMLInputElement
+    fireEvent.input(renameInput, { target: { value: 'Portrait' } })
+    flush()
+    fireEvent.submit(renameInput.closest('form')!)
+    await waitFor(() => expect(onRenameTag).toHaveBeenCalledWith(1, 'Portrait'))
+  })
+
+  it('deletes a tag through DeleteTagDialog confirmation', async () => {
+    const onDeleteTag = vi.fn(async () => true)
+    const [tags] = createSignal<TagDTO[]>([{ id: 1, name: '人像', assetCount: 3 }])
+
+    const view = renderWithStores(() => <Sidebar />, {
+      tags,
+      selectedRootId: 0,
+      selectedTagId: 0,
+      onDeleteTag,
+    })
+
+    fireEvent.contextMenu(view.getByTitle('人像').parentElement!)
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: 'Delete Tag…' })).toBeTruthy())
+    const deleteItem = screen.getByRole('menuitem', { name: 'Delete Tag…' })
+    fireEvent.pointerDown(deleteItem, { button: 0, pointerType: 'mouse' })
+    fireEvent.pointerUp(deleteItem, { button: 0, pointerType: 'mouse' })
+    await waitFor(() => expect(screen.getByText('Delete Tag?')).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Tag' }))
+    await waitFor(() => expect(onDeleteTag).toHaveBeenCalledWith(1))
   })
 })

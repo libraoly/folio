@@ -55,6 +55,7 @@ function makeDetail(id: number, overrides: Partial<AssetDetailDTO> = {}): AssetD
     },
     overrides: {},
     clearedFields: [],
+    tags: [],
     ...overrides,
   }
 }
@@ -274,5 +275,128 @@ describe('InspectorPanel', () => {
     expect(view.getByText('Select a photo to inspect or edit metadata.')).toBeTruthy()
     vi.advanceTimersByTime(100)
     expect(onLoadDetail).toHaveBeenCalledTimes(2)
+  })
+
+  it('renders single-photo tags and supports removing a tag chip', async () => {
+    const asset = makeAsset(1)
+    const detail = makeDetail(1, {
+      tags: [
+        { id: 10, name: '京都' },
+        { id: 11, name: 'Portrait' },
+      ],
+    })
+    const onBatchUpdateTags = vi.fn(async () => ({
+      tags: [],
+      added: [],
+      removed: [],
+      updatedAssets: [],
+      selectionTags: [{ tagId: 11, name: 'Portrait', count: 1 }],
+    }))
+
+    const view = render(() => (
+      <InspectorPanel
+        open={true}
+        compact={false}
+        mode="browse"
+        asset={asset}
+        detail={detail}
+        detailLoading={false}
+        allTags={[
+          { id: 10, name: '京都', assetCount: 2 },
+          { id: 11, name: 'Portrait', assetCount: 4 },
+        ]}
+        onLoadDetail={vi.fn()}
+        onClose={vi.fn()}
+        onSetRating={vi.fn()}
+        onSetPickStatus={vi.fn()}
+        onGetSelectionTags={vi.fn(async () => [
+          { tagId: 10, name: '京都', count: 1 },
+          { tagId: 11, name: 'Portrait', count: 1 },
+        ])}
+        onBatchUpdateTags={onBatchUpdateTags}
+        onUpdateTextMetadata={vi.fn(async () => true)}
+        onUpdateExifOverride={vi.fn(async () => true)}
+      />
+    ))
+    flush()
+
+    expect(view.getByText('京都')).toBeTruthy()
+    expect(view.getByText('Portrait')).toBeTruthy()
+
+    fireEvent.click(view.getByRole('button', { name: 'Remove tag 京都' }))
+    await Promise.resolve()
+    flush()
+
+    expect(onBatchUpdateTags).toHaveBeenCalledWith([1], [], [10])
+  })
+
+  it('renders Batch Inspector for multi-select with format breakdown, triage, shared tags, and missing actions', async () => {
+    vi.useFakeTimers()
+    const assets: AssetDTO[] = [
+      { ...makeAsset(1), format: 'png', rating: 4, pickStatus: 'pick' },
+      { ...makeAsset(2), format: 'jpeg', rating: 2, pickStatus: 'none', status: 'missing' },
+    ]
+    const onBatchSetRating = vi.fn()
+    const onBatchSetPickStatus = vi.fn()
+    const onRelocateMissing = vi.fn()
+    const onPurgeMissing = vi.fn()
+    const onGetSelectionTags = vi.fn(async () => [
+      { tagId: 1, name: '精选', count: 2 },
+      { tagId: 2, name: '人像', count: 1 },
+    ])
+
+    const view = render(() => (
+      <InspectorPanel
+        open={true}
+        compact={false}
+        mode="browse"
+        asset={assets[0]}
+        selectedAssets={assets}
+        detail={null}
+        detailLoading={false}
+        allTags={[
+          { id: 1, name: '精选', assetCount: 2 },
+          { id: 2, name: '人像', assetCount: 1 },
+        ]}
+        onLoadDetail={vi.fn()}
+        onClose={vi.fn()}
+        onSetRating={vi.fn()}
+        onSetPickStatus={vi.fn()}
+        onBatchSetRating={onBatchSetRating}
+        onBatchSetPickStatus={onBatchSetPickStatus}
+        onGetSelectionTags={onGetSelectionTags}
+        onBatchUpdateTags={vi.fn(async () => null)}
+        onRelocateMissing={onRelocateMissing}
+        onPurgeMissing={onPurgeMissing}
+        onUpdateTextMetadata={vi.fn(async () => true)}
+        onUpdateExifOverride={vi.fn(async () => true)}
+      />
+    ))
+    await Promise.resolve()
+    flush()
+    vi.advanceTimersByTime(60)
+    await Promise.resolve()
+    flush()
+
+    expect(view.getByText('Batch Inspector')).toBeTruthy()
+    expect(view.getByText('2 photos selected')).toBeTruthy()
+    expect(view.getByText('1 PNG · 1 JPEG')).toBeTruthy()
+    expect(view.getByText('1 missing')).toBeTruthy()
+    expect(view.getByText('精选')).toBeTruthy()
+    expect(view.getByText('人像')).toBeTruthy()
+    expect(view.getByText((_, el) => el?.textContent === '1/2')).toBeTruthy()
+
+    const pickBtn = view.getByRole('button', { name: 'Pick' })
+    fireEvent.click(pickBtn)
+    expect(onBatchSetPickStatus).toHaveBeenCalledWith([1, 2], 'pick')
+
+    fireEvent.click(view.getByRole('radio', { name: '5 stars' }))
+    expect(onBatchSetRating).toHaveBeenCalledWith([1, 2], 5)
+
+    fireEvent.click(view.getByRole('button', { name: 'Relocate…' }))
+    expect(onRelocateMissing).toHaveBeenCalledWith([2])
+
+    fireEvent.click(view.getByRole('button', { name: 'Remove Missing…' }))
+    expect(onPurgeMissing).toHaveBeenCalledWith([2])
   })
 })

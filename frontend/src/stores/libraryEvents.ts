@@ -17,6 +17,7 @@ export interface LibraryEventDeps {
   subscribeFolioEvents: (handlers: FolioEventHandlers) => () => void
   getActiveLibraryUUID: () => string
   getSelectedRootId: () => number
+  getSelectedTagId: () => number
   setAssets: (updater: (prev: AssetDTO[]) => AssetDTO[]) => void
   setScanProgress: (progress: ScanProgressDTO) => void
   setAppState: (updater: (prev: AppStateDTO) => AppStateDTO) => void
@@ -95,7 +96,9 @@ export function subscribeLibraryEvents(deps: LibraryEventDeps): () => void {
         })
         deps.handleIncomingScanAssets(incoming)
       }
-      deps.setAssets((prev) => mergeScanBatchAssets(prev, incoming, missingIds, deps.getSelectedRootId()))
+      deps.setAssets((prev) =>
+        mergeScanBatchAssets(prev, incoming, missingIds, deps.getSelectedRootId(), deps.getSelectedTagId()),
+      )
       deps.setScanProgress({ active: true, scanned: batch.scanned, total: batch.total })
       deps.setAppState((prev) => {
         const countsByRoot = new Map((batch.roots ?? []).map((r) => [r.rootId, r]))

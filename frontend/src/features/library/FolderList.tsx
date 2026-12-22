@@ -2,6 +2,7 @@ import { Ellipsis, Folder, FolderPlus, HardDrive, Images, LoaderCircle, RefreshC
 import { createSignal, For, Show } from 'solid-js'
 import { css, cx } from 'styled-system/css'
 import { navRow } from 'styled-system/recipes'
+import { CommandMenuItem } from '@/features/commands'
 import { middleTruncate } from '@/lib/text'
 import { useLibraryStore, useWorkspaceStore, type RootDTO } from '@/stores'
 import {
@@ -13,40 +14,20 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuTrigger,
-  MenuItem,
   MenuSeparator,
 } from '@/ui'
 
-export interface FolderListProps {
-  onRequestRemove: (root: RootDTO) => void
-}
-
-export function FolderList(props: FolderListProps) {
+export function FolderList() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
 
   const renderRootMenuItems = (root: () => RootDTO) => (
     <>
-      <MenuItem disabled={root().scanning} onSelect={() => library.rescan([root().id])}>
-        <RefreshCw size={14} />
-        Rescan Folder
-      </MenuItem>
-      <MenuItem
-        disabled={root().status === 'offline' || root().scanning || root().prewarming}
-        onSelect={() => library.prewarmRoot(root().id)}
-      >
-        <Images size={14} />
-        Pre-generate Thumbnails
-      </MenuItem>
-      <MenuItem onSelect={() => library.relocateRoot(root().id)}>
-        <HardDrive size={14} />
-        Relocate Folder…
-      </MenuItem>
+      <CommandMenuItem id="folder.rescan" payload={root()} icon={<RefreshCw size={14} />} showShortcut={false} />
+      <CommandMenuItem id="folder.prewarm" payload={root()} icon={<Images size={14} />} showShortcut={false} />
+      <CommandMenuItem id="folder.relocate" payload={root()} icon={<HardDrive size={14} />} showShortcut={false} />
       <MenuSeparator />
-      <MenuItem tone="danger" onSelect={() => props.onRequestRemove(root())}>
-        <Trash2 size={14} />
-        Remove Folder…
-      </MenuItem>
+      <CommandMenuItem id="folder.remove" payload={root()} icon={<Trash2 size={14} />} showShortcut={false} />
     </>
   )
 
@@ -104,7 +85,7 @@ export function FolderList(props: FolderListProps) {
             {(root) => {
               const [menuOpen, setMenuOpen] = createSignal(false)
               const isOffline = () => root().status === 'offline'
-              const isActive = () => library.selectedRootId() === root().id
+              const isActive = () => library.selectedRootId() === root().id && library.selectedTagId() === 0
               return (
                 <ContextMenu>
                   <ContextMenuTrigger

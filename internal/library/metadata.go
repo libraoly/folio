@@ -9,13 +9,14 @@ import (
 	"folio/internal/store/sqlcgen"
 )
 
-// AssetDetail combines an indexed asset row with root metadata, extracted EXIF,
-// manual overrides, and normalized cleared field names.
+// AssetDetail combines an indexed asset row with root metadata, tags,
+// extracted EXIF, manual overrides, and normalized cleared field names.
 type AssetDetail struct {
 	Asset         sqlcgen.Asset
 	RootLabel     string
 	RootAbsPath   string
 	RootStatus    string
+	Tags          []sqlcgen.Tag
 	Exif          *sqlcgen.AssetExif
 	Override      *sqlcgen.AssetExifOverride
 	ClearedFields []string
@@ -103,11 +104,17 @@ func (s *Session) loadAssetDetail(ctx context.Context, q *sqlcgen.Queries, asset
 		return AssetDetail{}, fmt.Errorf("get asset exif override %d: %w", assetID, err)
 	}
 
+	tags, err := q.ListTagsByAssetID(ctx, assetID)
+	if err != nil {
+		return AssetDetail{}, fmt.Errorf("list asset tags %d: %w", assetID, err)
+	}
+
 	return AssetDetail{
 		Asset:         asset,
 		RootLabel:     row.RootLabel,
 		RootAbsPath:   row.RootAbsPath,
 		RootStatus:    row.RootStatus,
+		Tags:          tags,
 		Exif:          exifPtr,
 		Override:      overridePtr,
 		ClearedFields: cleared,

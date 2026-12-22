@@ -506,6 +506,7 @@ describe('createLibraryStore', () => {
               exifMeta: { colorSpace: 'sRGB', cameraSerial: '', lensSerial: '' },
               overrides: {},
               clearedFields: [],
+              tags: [],
             }
           },
           subscribeFolioEvents: () => () => {},
@@ -540,5 +541,87 @@ describe('createLibraryStore', () => {
     await vi.waitFor(() => expect(store.errorNotice()).toBe('sqlite busy'))
     flush()
     expect(store.assets()[0].rating).toBe(5)
+  })
+
+  it('supports tag views, scan isolation in tag views, batch triage undo, and batch tag undo', async () => {
+    let handlers: FolioEventHandlers | undefined
+    const asset1 = makeAsset(1, 1)
+    const asset2 = { ...makeAsset(2, 1), rating: 3, pickStatus: 'reject' }
+    const asset3 = makeAsset(3, 1)
+    const restoreTriageSpy = vi.fn(async () => undefined)
+    const restoreTagsSpy = vi.fn(async () => [{ id: 10, name: '京都', assetCount: 1 }])
+
+    const { store, cleanup } = createRoot((dispose) => {
+      const s = createLibraryStore({
+        api: {
+          isWailsRuntime: () => true,
+          getAppState: async () =>
+            makeAppState({
+              tags: [{ id: 10, name: '京都', assetCount: 1 }],
+            }),
+          listAssets: async () => [asset1, asset2],
+          listAssetsByTag: async () => [asset1],
+          batchUpdateTriage: async () => ({ updated: 2 }),
+          restoreAssetsTriage: restoreTriageSpy,
+          batchUpdateAssetTags: async () => ({
+            tags: [{ id: 10, name: '京都', assetCount: 2 }],
+            added: [{ tagId: 10, name: '京都', assetIds: [2] }],
+            removed: [],
+            selectionTags: [{ tagId: 10, name: '京都', count: 2 }],
+          }),
+          restoreAssetTags: restoreTagsSpy,
+          subscribeFolioEvents: (h) => {
+            handlers = h
+            return () => {}
+          },
+        },
+      })
+      return { store: s, cleanup: dispose }
+    })
+    disposers.push(cleanup)
+
+    const stop = store.start()
+    disposers.push(stop)
+    await vi.waitFor(() => expect(store.assets()).toHaveLength(2))
+    flush()
+
+    // Batch rating updates both assets optimistically and emits Undo notice.
+    store.applyRating([1, 2], 5)
+    flush()
+    expect(store.assets().map((a) => a.rating)).toEqual([5, 5])
+    await vi.waitFor(() => expect(store.batchNotice()?.message).toContain('Rated 2 photos'))
+
+    store.batchNotice()?.onUndo?.()
+    flush()
+    expect(store.assets().map((a) => a.rating)).toEqual([0, 3])
+    await vi.waitFor(() => expect(restoreTriageSpy).toHaveBeenCalledTimes(1))
+
+    // Switch to tag view: scan batch must NOT append untagged asset 3.
+    store.selectTag(10)
+    await vi.waitFor(() => expect(store.assets()).toHaveLength(1))
+    flush()
+    expect(store.currentViewTitle()).toBe('京都')
+
+    handlers?.onScanBatch({
+      libraryUuid: 'lib-1',
+      assets: [asset3],
+      missingIds: [],
+      scanned: 1,
+      total: 1,
+      roots: [{ rootId: 1, status: 'online', onlineCount: 3, missingCount: 0 }],
+      totalOnline: 3,
+      totalMissing: 0,
+    })
+    flush()
+    expect(store.assets()).toHaveLength(1)
+    expect(store.assets()[0].id).toBe(1)
+
+    // Batch tag update emits Undo notice calling restoreAssetTags.
+    await store.batchUpdateAssetTags([1, 2], ['京都'], [])
+    flush()
+    expect(store.tags()[0].assetCount).toBe(2)
+    expect(store.batchNotice()?.message).toBe('Updated tags on 2 photos')
+    store.batchNotice()?.onUndo?.()
+    await vi.waitFor(() => expect(restoreTagsSpy).toHaveBeenCalledTimes(1))
   })
 })

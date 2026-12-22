@@ -1,9 +1,13 @@
 import { Star } from '@lucide/solid'
 import { createSignal, For } from 'solid-js'
-import { css, cx } from 'styled-system/css'
+import { cva, cx } from 'styled-system/css'
+
+export type StarRatingSize = 'md' | 'sm'
 
 export interface StarRatingProps {
   value: number
+  mixed?: boolean
+  size?: StarRatingSize
   onChange: (nextRating: number) => void
   disabled?: boolean
   label?: string
@@ -12,57 +16,89 @@ export interface StarRatingProps {
 
 const STARS = [1, 2, 3, 4, 5] as const
 
-const groupClass = css({
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: '0.5',
+const groupRecipe = cva({
+  base: {
+    display: 'inline-flex',
+    alignItems: 'center',
+  },
+  variants: {
+    size: {
+      md: {
+        gap: '0.5',
+      },
+      sm: {
+        gap: '0',
+      },
+    },
+  },
+  defaultVariants: {
+    size: 'md',
+  },
 })
 
-const starBtnClass = css({
-  w: 'swatch',
-  h: 'swatch',
-  borderRadius: 'control',
-  border: 'none',
-  bg: 'transparent',
-  color: 'fg.muted',
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  cursor: 'pointer',
-  userSelect: 'none',
-  p: '0',
-  transitionProperty: 'color, background-color, transform',
-  transitionDuration: 'press',
-  transitionTimingFunction: 'out',
-  _hover: {
-    bg: 'bg.fill',
-    color: 'status.warn',
-  },
-  _active: {
-    transform: 'scale(0.95)',
-  },
-  _focusVisible: {
-    outlineStyle: 'solid',
-    outlineWidth: 'selection',
-    outlineColor: 'accent.default',
-    outlineOffset: '0.5',
-  },
-  "&[data-filled='true']": {
-    color: 'status.warn',
-  },
-  "&[data-preview='true']": {
-    color: 'status.warn',
-  },
-  _disabled: {
-    opacity: 0.42,
-    cursor: 'not-allowed',
-    pointerEvents: 'none',
-  },
-  _motionReduce: {
-    transitionProperty: 'color, background-color',
-    _active: {
-      transform: 'none',
+const starBtnRecipe = cva({
+  base: {
+    borderRadius: 'control',
+    border: 'none',
+    bg: 'transparent',
+    color: 'fg.muted',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    cursor: 'pointer',
+    userSelect: 'none',
+    p: '0',
+    transitionProperty: 'color, background-color, transform',
+    transitionDuration: 'press',
+    transitionTimingFunction: 'out',
+    _hover: {
+      bg: 'bg.fill',
+      color: 'status.warn',
     },
+    _active: {
+      transform: 'scale(0.95)',
+    },
+    _focusVisible: {
+      outlineStyle: 'solid',
+      outlineWidth: 'selection',
+      outlineColor: 'accent.default',
+      outlineOffset: '0.5',
+    },
+    "&[data-filled='true']": {
+      color: 'status.warn',
+    },
+    "&[data-mixed='true']": {
+      color: 'fg.secondary',
+    },
+    "&[data-preview='true']": {
+      color: 'status.warn',
+    },
+    _disabled: {
+      opacity: 0.42,
+      cursor: 'not-allowed',
+      pointerEvents: 'none',
+    },
+    _motionReduce: {
+      transitionProperty: 'color, background-color',
+      _active: {
+        transform: 'none',
+      },
+    },
+  },
+  variants: {
+    size: {
+      md: {
+        w: 'swatch',
+        h: 'swatch',
+      },
+      sm: {
+        w: 'tileCheck',
+        h: 'tileCheck',
+      },
+    },
+  },
+  defaultVariants: {
+    size: 'md',
   },
 })
 
@@ -106,12 +142,13 @@ export function StarRating(props: StarRatingProps) {
     <div
       role="radiogroup"
       aria-label={props.label ?? 'Rating'}
-      class={cx(groupClass, props.class)}
+      class={cx(groupRecipe({ size: props.size }), props.class)}
       onPointerLeave={() => setHoverStar(0)}
     >
       <For each={STARS}>
         {(star, index) => {
-          const filled = () => star <= props.value
+          const filled = () => !props.mixed && star <= props.value
+          const isMixed = () => Boolean(props.mixed)
           const preview = () => hoverStar() > 0 && star <= hoverStar()
           return (
             <button
@@ -121,10 +158,11 @@ export function StarRating(props: StarRatingProps) {
               type="button"
               role="radio"
               aria-label={`${star} ${star === 1 ? 'star' : 'stars'}`}
-              aria-checked={props.value === star ? 'true' : 'false'}
+              aria-checked={props.mixed ? 'mixed' : props.value === star ? 'true' : 'false'}
               tabindex={props.disabled ? -1 : activeTarget() === star ? 0 : -1}
               disabled={props.disabled}
               data-filled={filled() ? 'true' : 'false'}
+              data-mixed={isMixed() ? 'true' : 'false'}
               data-preview={preview() ? 'true' : 'false'}
               onPointerEnter={(e) => {
                 if (e.pointerType !== 'touch' && !props.disabled) {
@@ -135,12 +173,16 @@ export function StarRating(props: StarRatingProps) {
                 if (props.disabled) {
                   return
                 }
-                props.onChange(props.value === star ? 0 : star)
+                props.onChange(!props.mixed && props.value === star ? 0 : star)
               }}
               onKeyDown={(e) => handleKeyDown(star, e)}
-              class={starBtnClass}
+              class={starBtnRecipe({ size: props.size })}
             >
-              <Star size={14} fill={filled() || preview() ? 'currentColor' : 'none'} />
+              <Star
+                size={props.size === 'sm' ? 13 : 14}
+                fill={filled() || preview() ? 'currentColor' : 'none'}
+                stroke-dasharray={isMixed() && !preview() ? '2 2' : undefined}
+              />
             </button>
           )
         }}

@@ -36,7 +36,7 @@ type directoryPicker struct {
 
 	createPanel   func() objc.ID
 	releasePanel  func(objc.ID)
-	presentPanel  func(panel objc.ID, message string, onComplete func(chosen string))
+	presentPanel  func(panel objc.ID, message string, chooseFiles bool, onComplete func(chosen string))
 	cancelPanel   func(objc.ID)
 	dispatchAsync func(func())
 	dispatchSync  func(func())
@@ -224,10 +224,10 @@ func (p *directoryPicker) isClosed() bool {
 	return p.closed
 }
 
-func (p *directoryPicker) presentOpenPanel(panel objc.ID, message string, onComplete func(chosen string)) {
-	panel.Send(objcSel("setCanChooseFiles:"), false)
-	panel.Send(objcSel("setCanChooseDirectories:"), true)
-	panel.Send(objcSel("setCanCreateDirectories:"), true)
+func (p *directoryPicker) presentOpenPanel(panel objc.ID, message string, chooseFiles bool, onComplete func(chosen string)) {
+	panel.Send(objcSel("setCanChooseFiles:"), chooseFiles)
+	panel.Send(objcSel("setCanChooseDirectories:"), !chooseFiles)
+	panel.Send(objcSel("setCanCreateDirectories:"), !chooseFiles)
 	panel.Send(objcSel("setShowsHiddenFiles:"), false)
 	panel.Send(objcSel("setAllowsMultipleSelection:"), false)
 	panel.Send(objcSel("setResolvesAliases:"), false)
@@ -255,6 +255,14 @@ func (p *directoryPicker) presentOpenPanel(panel objc.ID, message string, onComp
 }
 
 func (p *directoryPicker) Pick(ctx context.Context, message string) (string, error) {
+	return p.pickPath(ctx, message, false)
+}
+
+func (p *directoryPicker) PickFile(ctx context.Context, message string) (string, error) {
+	return p.pickPath(ctx, message, true)
+}
+
+func (p *directoryPicker) pickPath(ctx context.Context, message string, chooseFiles bool) (string, error) {
 	if p == nil || p.app == nil {
 		return "", errors.New("application dialog unavailable")
 	}
@@ -285,7 +293,7 @@ func (p *directoryPicker) Pick(ctx context.Context, message string) (string, err
 		}
 
 		presented = true
-		p.presentPanel(panel, message, func(chosen string) {
+		p.presentPanel(panel, message, chooseFiles, func(chosen string) {
 			finished.Store(true)
 			select {
 			case done <- chosen:

@@ -114,6 +114,56 @@ export const selectionOverlayClass = css({
   pointerEvents: 'none',
 })
 
+export const tileCheckClass = css({
+  position: 'absolute',
+  top: '1.5',
+  right: '1.5',
+  w: 'tileCheck',
+  h: 'tileCheck',
+  borderRadius: 'full',
+  bg: 'bg.badge',
+  borderStyle: 'solid',
+  borderWidth: 'hairline',
+  borderColor: 'fg.badge',
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  opacity: 0,
+  pointerEvents: 'none',
+  transitionProperty: 'opacity, background-color, border-color, transform',
+  transitionDuration: 'press',
+  transitionTimingFunction: 'out',
+  _after: {
+    content: '""',
+    w: 'dot',
+    h: 'progressH',
+    borderLeftStyle: 'solid',
+    borderLeftWidth: 'selection',
+    borderLeftColor: 'transparent',
+    borderBottomStyle: 'solid',
+    borderBottomWidth: 'selection',
+    borderBottomColor: 'transparent',
+    transform: 'rotate(-45deg) translate(0.5px, -0.5px)',
+    opacity: 0,
+  },
+  "button[data-multi-active='true'] &": {
+    opacity: 1,
+    pointerEvents: 'auto',
+  },
+  "button[data-multi-active='true'][data-selected='true'] &": {
+    bg: 'accent.default',
+    borderColor: 'accent.default',
+    _after: {
+      borderLeftColor: 'fg.onAccent',
+      borderBottomColor: 'fg.onAccent',
+      opacity: 1,
+    },
+  },
+  _motionReduce: {
+    transitionProperty: 'opacity, background-color, border-color',
+  },
+})
+
 export const cornerTickRecipe = cva({
   base: {
     position: 'absolute',
@@ -226,6 +276,15 @@ export const frostedBadgeRecipe = cva({
       triagePick: {
         top: '1.5',
         right: '1.5',
+        transitionProperty: 'transform',
+        transitionDuration: 'press',
+        transitionTimingFunction: 'out',
+        "button[data-multi-active='true'] &": {
+          transform: 'translateX(-24px)',
+        },
+        _motionReduce: {
+          transitionProperty: 'none',
+        },
         "&[data-tone='pick']": {
           color: 'status.pick',
         },

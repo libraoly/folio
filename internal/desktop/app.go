@@ -56,6 +56,7 @@ func Run(cfg Config) error {
 			application.NewService(NewLibraryService(rt)),
 			application.NewService(NewRootService(rt)),
 			application.NewService(NewAssetService(rt)),
+			application.NewService(NewTagService(rt)),
 		},
 		Assets: application.AssetOptions{
 			Handler:    application.AssetFileServerFS(frontend.FS()),

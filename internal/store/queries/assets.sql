@@ -37,6 +37,27 @@ SELECT
 FROM assets
 ORDER BY captured_at DESC, id DESC;
 
+-- name: ListGridAssetsByTag :many
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.filename,
+    a.status,
+    a.format,
+    a.width,
+    a.height,
+    a.thumbhash,
+    a.rating,
+    a.pick_status,
+    a.captured_at
+FROM assets a
+JOIN asset_tags at ON at.asset_id = a.id
+WHERE at.tag_id = ?
+ORDER BY a.captured_at DESC, a.id DESC;
+
 -- name: ListAssetsByRoot :many
 SELECT * FROM assets
 WHERE root_id = ?

@@ -1,10 +1,23 @@
-import { createEffect, createMemo, createProjection, createSignal, For, onSettled, untrack } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createProjection,
+  createSignal,
+  For,
+  onSettled,
+  Show,
+  untrack,
+  useContext,
+} from 'solid-js'
 import { css } from 'styled-system/css'
+import { CommandContext } from '@/features/commands'
 import type { AssetDTO, GridBridgeHooks, ViewSwapHooks } from '@/stores'
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/ui'
 import { createGridFlipController, type PositionedTile, type VisualTileRect } from './gridFlip'
 import { createGridKeyDownHandler } from './gridKeyboard'
 import { computeJustifiedLayout, getVisibleRowRange, resolveNextTargetRowHeight } from './justifiedLayout'
-import { PhotoTile } from './PhotoTile'
+import { PhotoGridContextMenu, type GridContextTarget, type GridRatingSummary } from './PhotoGridContextMenu'
+import { PhotoTile, type TileClickModifiers } from './PhotoTile'
 import { setPredecodeTargets } from './thumbCache'
 import { useGridPredecode, type RowRange } from './useGridPredecode'
 import {
@@ -21,7 +34,8 @@ interface PhotoGridProps {
   assets: readonly AssetDTO[]
   thumbhashes?: Readonly<Record<number, string>>
   targetRowHeight: number
-  selectedAssetId: number | null
+  selectedAssetIds: ReadonlySet<number>
+  primarySelectedId?: number | null
   showBadges: boolean
   thumbEpoch: number
   retryFailedEpoch?: number
@@ -30,12 +44,15 @@ interface PhotoGridProps {
   lightboxOpen?: boolean
   viewKey: string
   topInset?: number
+  bottomInset?: number
   onTargetRowHeightChange?: (height: number) => void
   onRegisterDensityStepper?: (stepper: ((direction: -1 | 1) => void) | null) => void
   onRegisterViewSwapHooks?: (hooks: ViewSwapHooks | null) => void
   onRegisterGridBridgeHooks?: (hooks: GridBridgeHooks | null) => void
   onScrolledChange?: (scrolled: boolean) => void
-  onSelectAsset: (id: number | null) => void
+  onSelectAsset: (id: number | null, modifiers?: TileClickModifiers) => void
+  onToggleSelectAsset?: (id: number) => void
+  onExtendSelection?: (targetId: number) => void
   onOpenLightbox?: (id: number) => void
 }
 
@@ -77,8 +94,30 @@ function sameLayoutGeometry(a: readonly AssetDTO[], b: readonly AssetDTO[]): boo
 
 export function PhotoGrid(props: PhotoGridProps) {
   let scrollEl: HTMLDivElement | undefined
+  const commands = useContext(CommandContext)
   const [containerWidth, setContainerWidth] = createSignal(900)
   const [viewportHeight, setViewportHeight] = createSignal(720)
+  const [contextMenuOpen, setContextMenuOpen] = createSignal(false)
+  const [contextTarget, setContextTarget] = createSignal<GridContextTarget>('canvas')
+
+  const contextRatingSummary = createMemo<GridRatingSummary>(() => {
+    const selectedIds = props.selectedAssetIds
+    if (!contextMenuOpen() || selectedIds.size === 0) {
+      return { value: 0, mixed: false }
+    }
+    let first: number | null = null
+    for (const asset of props.assets) {
+      if (!selectedIds.has(asset.id)) {
+        continue
+      }
+      if (first === null) {
+        first = asset.rating
+      } else if (asset.rating !== first) {
+        return { value: 0, mixed: true }
+      }
+    }
+    return { value: first ?? 0, mixed: false }
+  })
 
   const sidebarOpen = createMemo(() => props.sidebarOpenOnDesktop)
   const inspectorOpen = createMemo(() => Boolean(props.inspectorOpenOnDesktop))
@@ -88,17 +127,31 @@ export function PhotoGrid(props: PhotoGridProps) {
   const currentTargetRowHeight = createMemo(() => props.targetRowHeight)
   const currentThumbEpoch = createMemo(() => props.thumbEpoch)
   const currentRetryFailedEpoch = createMemo(() => props.retryFailedEpoch ?? 0)
+  const multiSelectActive = createMemo(() => props.selectedAssetIds.size > 1)
+  const resolvedPrimaryId = createMemo(() => {
+    if (props.primarySelectedId !== undefined) {
+      return props.primarySelectedId
+    }
+    for (const id of props.selectedAssetIds) {
+      return id
+    }
+    return null
+  })
 
-  let prevSelectedId: number | null = null
+  let prevSelectedIds = new Set<number>()
   const selectionMap = createProjection<Record<number, boolean>>((draft) => {
-    const nextId = props.selectedAssetId
-    if (prevSelectedId !== null && prevSelectedId !== nextId) {
-      delete draft[prevSelectedId]
+    const nextIds = props.selectedAssetIds
+    for (const id of prevSelectedIds) {
+      if (!nextIds.has(id)) {
+        delete draft[id]
+      }
     }
-    if (nextId !== null) {
-      draft[nextId] = true
+    for (const id of nextIds) {
+      if (!prevSelectedIds.has(id)) {
+        draft[id] = true
+      }
     }
-    prevSelectedId = nextId
+    prevSelectedIds = new Set(nextIds)
   }, {})
 
   let clearFailedUrls = () => {}
@@ -109,6 +162,7 @@ export function PhotoGrid(props: PhotoGridProps) {
     getViewportHeight: viewportHeight,
     getLayout: () => layout(),
     getTopInset: () => props.topInset ?? 0,
+    getBottomInset: () => props.bottomInset ?? 0,
     onScrolledChange: (scrolled) => props.onScrolledChange?.(scrolled),
     onInterruptReflow: () => flip.interruptReflow(),
   })
@@ -125,7 +179,7 @@ export function PhotoGrid(props: PhotoGridProps) {
     getCurrentAssets: currentAssets,
     getRowTiles: (rowIndex) => getRowTilesFn(rowIndex),
     getTopInset: () => props.topInset ?? 0,
-    getSelectedAssetId: () => props.selectedAssetId,
+    getSelectedAssetId: () => resolvedPrimaryId(),
     clearPredecodeTargets: () => setPredecodeTargets([]),
     clearFailedUrls: () => clearFailedUrls(),
   })
@@ -388,10 +442,11 @@ export function PhotoGrid(props: PhotoGridProps) {
 
     const handleKeyDown = createGridKeyDownHandler({
       isLightboxOpen: () => Boolean(props.lightboxOpen),
-      getSelectedAssetId: () => props.selectedAssetId,
+      getPrimarySelectedId: () => resolvedPrimaryId(),
       getAssets: () => props.assets,
       getLayout: layout,
-      onSelectAsset: props.onSelectAsset,
+      onSelectSingle: (id) => props.onSelectAsset(id),
+      onExtendRange: props.onExtendSelection,
       onOpenLightbox: props.onOpenLightbox,
       ensureRowVisible: scroll.ensureRowVisible,
     })
@@ -440,7 +495,23 @@ export function PhotoGrid(props: PhotoGridProps) {
     { defer: true },
   )
 
-  return (
+  const handleGridContextMenu = (e: MouseEvent) => {
+    const target = e.target
+    const tileEl = target instanceof HTMLElement ? target.closest<HTMLElement>("[data-photo-tile='true']") : null
+    if (tileEl) {
+      const assetId = Number(tileEl.dataset.assetId)
+      if (Number.isFinite(assetId) && assetId > 0) {
+        if (!props.selectedAssetIds.has(assetId)) {
+          props.onSelectAsset(assetId)
+        }
+        setContextTarget('tile')
+        return
+      }
+    }
+    setContextTarget('canvas')
+  }
+
+  const gridBody = (
     <div
       ref={(el) => {
         scrollEl = el
@@ -448,7 +519,7 @@ export function PhotoGrid(props: PhotoGridProps) {
       onScroll={scroll.handleScroll}
       onClick={(e) => {
         if (
-          props.selectedAssetId !== null &&
+          props.selectedAssetIds.size > 0 &&
           (e.target === e.currentTarget || (e.target instanceof HTMLElement && e.target.dataset.gridSurface === 'true'))
         ) {
           props.onSelectAsset(null)
@@ -460,7 +531,7 @@ export function PhotoGrid(props: PhotoGridProps) {
         data-grid-surface="true"
         data-scrolling={scroll.isScrolling() ? 'true' : 'false'}
         data-reflowing={flip.layoutMode() !== 'idle' ? 'true' : 'false'}
-        style={{ height: `${layout().totalHeight}px` }}
+        style={{ height: `${layout().totalHeight + (props.bottomInset ?? 0)}px` }}
         class={gridSurfaceClass}
       >
         <For each={visibleTiles()} keyed={(tile) => tile.asset.uuid}>
@@ -484,6 +555,8 @@ export function PhotoGrid(props: PhotoGridProps) {
                 animateReflow={flip.layoutMode() !== 'idle'}
                 animateEnter={flip.layoutMode() === 'swap'}
                 selected={Boolean(selectionMap[tile().id])}
+                isPrimary={resolvedPrimaryId() === tile().id}
+                multiSelectActive={multiSelectActive()}
                 showBadges={props.showBadges}
                 thumbEpoch={currentThumbEpoch()}
                 deferColdLoad={deferColdLoad()}
@@ -492,6 +565,7 @@ export function PhotoGrid(props: PhotoGridProps) {
                 onTileEl={flip.handleTileEl}
                 onThumbSettled={predecode.handleThumbSettled}
                 onSelect={props.onSelectAsset}
+                onToggleSelect={props.onToggleSelectAsset}
                 onOpenLightbox={props.onOpenLightbox}
               />
             )
@@ -499,5 +573,21 @@ export function PhotoGrid(props: PhotoGridProps) {
         </For>
       </div>
     </div>
+  )
+
+  return (
+    <Show when={commands} fallback={gridBody}>
+      <ContextMenu onOpenChange={setContextMenuOpen}>
+        <ContextMenuTrigger
+          onContextMenu={handleGridContextMenu}
+          class={css({ flex: '1', minW: '0', minH: '0', h: 'full', display: 'flex' })}
+        >
+          {gridBody}
+        </ContextMenuTrigger>
+        <ContextMenuContent>
+          <PhotoGridContextMenu target={contextTarget()} ratingSummary={contextRatingSummary()} />
+        </ContextMenuContent>
+      </ContextMenu>
+    </Show>
   )
 }

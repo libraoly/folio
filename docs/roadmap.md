@@ -8,9 +8,9 @@ Each slice's Deliverables define its scope; every deliverable must be implemente
 
 | Field | State |
 | :--- | :--- |
-| **Active Stage** | **S2 Complete → Ready for S3a (Multi-Select, Flat Tags & Batch Actions)** |
-| **Next Immediate Work** | S3a selection set, flat tags CRUD, batch editing, and command registry |
-| **Last Updated** | 2026-12-21 |
+| **Active Stage** | **S3a Complete → Ready for S3b (CJK Search & Multi-Facet Filtering)** |
+| **Next Immediate Work** | S3b SQLite FTS5 trigram search with <3 rune LIKE fallback and multi-facet filter bar |
+| **Last Updated** | 2026-12-22 |
 
 ---
 
@@ -70,12 +70,12 @@ Each slice's Deliverables define its scope; every deliverable must be implemente
 
 ### Deliverables
 - **Selection Model (`frontend/`)**
-  - [ ] Replace the single `selectedAssetId` with a selection set plus anchor (click, `Shift`-range, `Cmd`-toggle, `Cmd+A`), shared by grid keyboard navigation, S2 `P`/`X`/`U` triage, and batch actions.
+  - [x] Replace the single `selectedAssetId` with a selection set plus anchor (click, `Shift`-range, `Cmd`-toggle, `Cmd+A`), shared by grid keyboard navigation, S2 `P`/`X`/`U` triage, and batch actions.
 - **Flat Tags & Batch Editing**
-  - [ ] CRUD for `tags` and `asset_tags` keeping `assets.tags_text` synchronized inside transactions.
-  - [ ] Batch actions on the selection (add/remove tags, rate, flag, relocate/purge `missing` entries).
+  - [x] CRUD for `tags` and `asset_tags` keeping `assets.tags_text` synchronized inside transactions.
+  - [x] Batch actions on the selection (add/remove tags, rate, flag, relocate/purge `missing` entries).
 - **Command Registry (`frontend/`)**
-  - [ ] Unified command registry driving keyboard shortcuts (replacing direct bindings in `frontend/src/app/shortcuts.ts`), grid and sidebar context menus, and batch actions, so each action is defined once.
+  - [x] Unified command registry driving keyboard shortcuts (replacing direct bindings in `frontend/src/app/shortcuts.ts`), grid and sidebar context menus, and batch actions, so each action is defined once.
 
 **Done when**: You can multi-select photos with mouse and keyboard, batch-tag them with Chinese and English tags, rate or flag them, and trigger the same action from a shortcut or a context menu with identical results. Batch operations on large selections keep the grid responsive, and the selection and scroll position survive thumbnail and metadata updates.
 

@@ -316,13 +316,17 @@ func TestRootServiceRemoveRootCancelsActiveIndexing(t *testing.T) {
 }
 
 type stubDirectoryPicker struct {
-	chosen string
-	err    error
+	chosen     string
+	chosenFile string
+	err        error
 }
 
 func (s *stubDirectoryPicker) AttachLifecycle() {}
 func (s *stubDirectoryPicker) Pick(_ context.Context, _ string) (string, error) {
 	return s.chosen, s.err
+}
+func (s *stubDirectoryPicker) PickFile(_ context.Context, _ string) (string, error) {
+	return s.chosenFile, s.err
 }
 func (s *stubDirectoryPicker) Close() {}
 
@@ -501,4 +505,158 @@ func (b *gatedPrewarmBackend) Decode(ctx context.Context, path string, opts medi
 
 func (b *gatedPrewarmBackend) Encode(img image.Image, opts media.EncodeOptions) ([]byte, error) {
 	return media.NewBackend().Encode(img, opts)
+}
+
+func TestTagServiceAndBatchAssetOperations(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	appDir := filepath.Join(t.TempDir(), "folio-app")
+	mgr, err := library.NewManager(ctx, appDir, library.WithMediaBackend(media.NewBackend()))
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() {
+		if closeErr := mgr.Close(ctx); closeErr != nil {
+			t.Errorf("Manager.Close: %v", closeErr)
+		}
+	}()
+
+	rt := NewRuntime(mgr, nil)
+	picker := &stubDirectoryPicker{}
+	rt.picker = picker
+
+	libSvc := NewLibraryService(rt)
+	assetSvc := NewAssetService(rt)
+	tagSvc := NewTagService(rt)
+
+	rootDir := filepath.Join(t.TempDir(), "Gallery")
+	recoveredDir := filepath.Join(rootDir, "recovered")
+	if err := os.MkdirAll(recoveredDir, 0o750); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	writeTestPNGFile(t, filepath.Join(rootDir, "one.png"), false)
+	writeTestPNGFile(t, filepath.Join(rootDir, "two.png"), false)
+	writeTestPNGFile(t, filepath.Join(rootDir, "three.png"), false)
+
+	sess := mgr.ActiveSession()
+	root, err := sess.AddRoot(ctx, rootDir, "Gallery")
+	if err != nil {
+		t.Fatalf("AddRoot: %v", err)
+	}
+	if _, err := sess.Scan(ctx, library.NewMediaProber(media.NewBackend()), library.ScanOptions{RootIDs: []int64{root.ID}}); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if err := sess.WaitIdle(ctx); err != nil {
+		t.Fatalf("WaitIdle: %v", err)
+	}
+
+	assets, err := assetSvc.ListAssets(ctx, root.ID)
+	if err != nil {
+		t.Fatalf("ListAssets: %v", err)
+	}
+	byName := make(map[string]AssetDTO, len(assets))
+	for _, a := range assets {
+		byName[a.Filename] = a
+	}
+
+	// Tag CRUD + BatchUpdateAssetTags + ListAssetsByTag + RestoreAssetTags.
+	created, err := tagSvc.CreateTag(ctx, "京都")
+	if err != nil {
+		t.Fatalf("CreateTag: %v", err)
+	}
+	batchRes, err := tagSvc.BatchUpdateAssetTags(ctx, BatchAssetTagsRequestDTO{
+		AssetIDs: []int64{byName["one.png"].ID, byName["two.png"].ID},
+		AddNames: []string{"京都", "Portrait"},
+	})
+	if err != nil {
+		t.Fatalf("BatchUpdateAssetTags: %v", err)
+	}
+	if len(batchRes.Tags) != 2 || len(batchRes.SelectionTags) != 2 {
+		t.Fatalf("unexpected BatchUpdateAssetTags result: %+v", batchRes)
+	}
+
+	byTag, err := assetSvc.ListAssetsByTag(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("ListAssetsByTag: %v", err)
+	}
+	if len(byTag) != 2 {
+		t.Fatalf("expected 2 assets for Kyoto tag, got %d", len(byTag))
+	}
+
+	stateWithTags, err := libSvc.GetAppState(ctx)
+	if err != nil {
+		t.Fatalf("GetAppState: %v", err)
+	}
+	if len(stateWithTags.Tags) != 2 {
+		t.Fatalf("expected 2 tags in AppState, got %+v", stateWithTags.Tags)
+	}
+
+	detailOne, err := assetSvc.GetAssetDetail(ctx, byName["one.png"].ID)
+	if err != nil {
+		t.Fatalf("GetAssetDetail: %v", err)
+	}
+	if len(detailOne.Tags) != 2 {
+		t.Fatalf("expected 2 tags in AssetDetailDTO, got %+v", detailOne.Tags)
+	}
+
+	if _, err := tagSvc.RenameTag(ctx, created.ID, "Kyoto"); err != nil {
+		t.Fatalf("RenameTag: %v", err)
+	}
+
+	// Batch triage + undo.
+	r5 := int64(5)
+	pick := "pick"
+	triageRes, err := assetSvc.BatchUpdateTriage(ctx, BatchTriageRequestDTO{
+		AssetIDs:   []int64{byName["one.png"].ID, byName["two.png"].ID},
+		Rating:     &r5,
+		PickStatus: &pick,
+	})
+	if err != nil {
+		t.Fatalf("BatchUpdateTriage: %v", err)
+	}
+	if triageRes.Updated != 2 {
+		t.Fatalf("expected 2 updated triage rows, got %d", triageRes.Updated)
+	}
+	if err := assetSvc.RestoreAssetsTriage(ctx, []AssetTriageRestoreEntryDTO{
+		{AssetID: byName["one.png"].ID, Rating: 0, PickStatus: "none"},
+		{AssetID: byName["two.png"].ID, Rating: 0, PickStatus: "none"},
+	}); err != nil {
+		t.Fatalf("RestoreAssetsTriage: %v", err)
+	}
+
+	// Missing asset relocate (cancel + single + batch) and purge.
+	if err := os.Remove(filepath.Join(rootDir, "two.png")); err != nil {
+		t.Fatalf("Remove two.png: %v", err)
+	}
+	if err := os.Remove(filepath.Join(rootDir, "three.png")); err != nil {
+		t.Fatalf("Remove three.png: %v", err)
+	}
+	if _, err := sess.Scan(ctx, library.NewMediaProber(media.NewBackend()), library.ScanOptions{RootIDs: []int64{root.ID}}); err != nil {
+		t.Fatalf("Scan missing: %v", err)
+	}
+
+	// Canceled file picker returns nil, nil.
+	if res, err := assetSvc.RelocateMissingAssetDialog(ctx, byName["two.png"].ID); err != nil || res != nil {
+		t.Fatalf("expected nil, nil on canceled RelocateMissingAssetDialog, got res=%+v err=%v", res, err)
+	}
+
+	writeTestPNGFile(t, filepath.Join(recoveredDir, "two_new.png"), true)
+	picker.chosenFile = filepath.Join(recoveredDir, "two_new.png")
+	relRes, err := assetSvc.RelocateMissingAssetDialog(ctx, byName["two.png"].ID)
+	if err != nil || relRes == nil || len(relRes.Relocated) != 1 || relRes.Relocated[0].Status != "online" {
+		t.Fatalf("unexpected RelocateMissingAssetDialog result: res=%+v err=%v", relRes, err)
+	}
+
+	purgeRes, err := assetSvc.PurgeMissingAssets(ctx, []int64{byName["one.png"].ID, byName["three.png"].ID})
+	if err != nil {
+		t.Fatalf("PurgeMissingAssets: %v", err)
+	}
+	if len(purgeRes.PurgedIDs) != 1 || purgeRes.PurgedIDs[0] != byName["three.png"].ID {
+		t.Fatalf("expected only three.png purged, got %+v", purgeRes.PurgedIDs)
+	}
+
+	if err := tagSvc.DeleteTag(ctx, created.ID); err != nil {
+		t.Fatalf("DeleteTag: %v", err)
+	}
 }

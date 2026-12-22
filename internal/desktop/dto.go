@@ -55,11 +55,94 @@ type ThumbhashProgressDTO struct {
 	Total     int  `json:"total"`
 }
 
-// AppStateDTO captures active library state, registered folders, and warnings.
+// TagDTO describes a flat tag and the number of indexed assets using it.
+type TagDTO struct {
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	AssetCount int64  `json:"assetCount"`
+}
+
+// TagSummaryDTO describes a flat tag attached to a specific asset.
+type TagSummaryDTO struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+// SelectionTagStateDTO describes how many assets in a selection carry a tag.
+type SelectionTagStateDTO struct {
+	TagID int64  `json:"tagId"`
+	Name  string `json:"name"`
+	Count int64  `json:"count"`
+}
+
+// BatchAssetTagsRequestDTO requests adding named tags and removing tag IDs across assetIDs.
+type BatchAssetTagsRequestDTO struct {
+	AssetIDs     []int64  `json:"assetIds"`
+	AddNames     []string `json:"addNames"`
+	RemoveTagIDs []int64  `json:"removeTagIds"`
+}
+
+// TagDeltaDTO records which assets actually gained or lost a specific tag.
+type TagDeltaDTO struct {
+	TagID    int64   `json:"tagId"`
+	Name     string  `json:"name"`
+	AssetIDs []int64 `json:"assetIds"`
+}
+
+// BatchAssetTagsResultDTO summarizes updated tags, exact per-tag deltas, and selection tag counts.
+type BatchAssetTagsResultDTO struct {
+	Tags          []TagDTO               `json:"tags"`
+	Added         []TagDeltaDTO          `json:"added"`
+	Removed       []TagDeltaDTO          `json:"removed"`
+	SelectionTags []SelectionTagStateDTO `json:"selectionTags"`
+}
+
+// TagRestoreOpDTO describes an exact inverse operation for undoing a batch tag change.
+type TagRestoreOpDTO struct {
+	TagID          int64   `json:"tagId"`
+	Name           string  `json:"name"`
+	AddAssetIDs    []int64 `json:"addAssetIds"`
+	RemoveAssetIDs []int64 `json:"removeAssetIds"`
+}
+
+// BatchTriageRequestDTO applies a rating and/or pick status patch across assetIDs.
+type BatchTriageRequestDTO struct {
+	AssetIDs   []int64 `json:"assetIds"`
+	Rating     *int64  `json:"rating,omitempty"`
+	PickStatus *string `json:"pickStatus,omitempty"`
+}
+
+// BatchTriageResultDTO summarizes a batch triage update.
+type BatchTriageResultDTO struct {
+	Updated int `json:"updated"`
+}
+
+// AssetTriageRestoreEntryDTO records an asset's prior rating and pick status for Undo.
+type AssetTriageRestoreEntryDTO struct {
+	AssetID    int64  `json:"assetId"`
+	Rating     int64  `json:"rating"`
+	PickStatus string `json:"pickStatus"`
+}
+
+// RelocateMissingResultDTO returns relocated assets, unmatched IDs, and refreshed AppState.
+type RelocateMissingResultDTO struct {
+	Relocated    []AssetDTO  `json:"relocated"`
+	UnmatchedIDs []int64     `json:"unmatchedIds"`
+	State        AppStateDTO `json:"state"`
+}
+
+// PurgeMissingResultDTO returns purged missing IDs and refreshed AppState.
+type PurgeMissingResultDTO struct {
+	PurgedIDs []int64     `json:"purgedIds"`
+	State     AppStateDTO `json:"state"`
+}
+
+// AppStateDTO captures active library state, registered folders, tags, and warnings.
 type AppStateDTO struct {
 	ActiveLibrary LibraryDTO           `json:"activeLibrary"`
 	Libraries     []LibraryDTO         `json:"libraries"`
 	Roots         []RootDTO            `json:"roots"`
+	Tags          []TagDTO             `json:"tags"`
 	TotalOnline   int64                `json:"totalOnline"`
 	TotalMissing  int64                `json:"totalMissing"`
 	Warnings      []string             `json:"warnings"`
@@ -165,7 +248,7 @@ type ExifReadOnlyDTO struct {
 	LensSerial   string   `json:"lensSerial"`
 }
 
-// AssetDetailDTO captures full inspector metadata, extracted EXIF, and manual overrides.
+// AssetDetailDTO captures full inspector metadata, tags, extracted EXIF, and manual overrides.
 type AssetDetailDTO struct {
 	Asset         AssetDTO        `json:"asset"`
 	Title         string          `json:"title"`
@@ -176,6 +259,7 @@ type AssetDetailDTO struct {
 	Orientation   int64           `json:"orientation"`
 	RootLabel     string          `json:"rootLabel"`
 	RootStatus    string          `json:"rootStatus"`
+	Tags          []TagSummaryDTO `json:"tags"`
 	Exif          ExifValuesDTO   `json:"exif"`
 	ExifMeta      ExifReadOnlyDTO `json:"exifMeta"`
 	Overrides     ExifValuesDTO   `json:"overrides"`
@@ -313,6 +397,14 @@ func assetDetailToDTO(libUUID string, d library.AssetDetail) AssetDetailDTO {
 		}
 	}
 
+	tags := make([]TagSummaryDTO, 0, len(d.Tags))
+	for _, t := range d.Tags {
+		tags = append(tags, TagSummaryDTO{
+			ID:   t.ID,
+			Name: t.Name,
+		})
+	}
+
 	return AssetDetailDTO{
 		Asset:         assetToDTO(libUUID, d.Asset),
 		Title:         d.Asset.Title,
@@ -323,6 +415,7 @@ func assetDetailToDTO(libUUID string, d library.AssetDetail) AssetDetailDTO {
 		Orientation:   d.Asset.Orientation,
 		RootLabel:     d.RootLabel,
 		RootStatus:    d.RootStatus,
+		Tags:          tags,
 		Exif:          exifValues,
 		ExifMeta:      exifMeta,
 		Overrides:     overrideValues,

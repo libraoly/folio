@@ -1,7 +1,7 @@
 import * as KobalteContextMenu from '@kobalte/core/context-menu'
 import * as KobalteDropdownMenu from '@kobalte/core/dropdown-menu'
 import type { JSX } from '@solidjs/web'
-import { omit } from 'solid-js'
+import { omit, Show } from 'solid-js'
 import { cx } from 'styled-system/css'
 import { menu } from 'styled-system/recipes'
 
@@ -33,17 +33,25 @@ export function ContextMenuContent(props: { children: JSX.Element; class?: strin
 export interface MenuItemProps {
   tone?: 'default' | 'danger'
   disabled?: boolean
+  shortcut?: string
+  active?: boolean
+  textValue?: string
   onSelect?: () => void
   class?: string
   children: JSX.Element
 }
 
 export function MenuItem(props: MenuItemProps) {
-  const rest = omit(props, 'tone', 'class', 'children')
+  const rest = omit(props, 'tone', 'shortcut', 'active', 'class', 'children')
   const styles = () => menu({ tone: props.tone })
   return (
-    <KobalteDropdownMenu.Item class={cx(styles().item, props.class)} {...rest}>
+    <KobalteDropdownMenu.Item
+      data-active={props.active ? 'true' : undefined}
+      class={cx(styles().item, props.class)}
+      {...rest}
+    >
       {props.children}
+      <Show when={props.shortcut}>{(sc) => <span class={styles().shortcut}>{sc()}</span>}</Show>
     </KobalteDropdownMenu.Item>
   )
 }

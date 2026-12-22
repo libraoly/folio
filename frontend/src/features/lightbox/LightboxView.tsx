@@ -3,7 +3,14 @@ import { css } from 'styled-system/css'
 import { buildThumbUrl } from '@/features/grid/thumbCache'
 import { decodeThumbHashDataURL } from '@/features/grid/thumbhash'
 import { InspectorPanel, type TextMetadataPatch } from '@/features/inspector'
-import type { AssetDTO, AssetDetailDTO, ExifOverridePatchDTO } from '@/platform/bindings'
+import type {
+  AssetDTO,
+  AssetDetailDTO,
+  BatchAssetTagsResultDTO,
+  ExifOverridePatchDTO,
+  SelectionTagStateDTO,
+  TagDTO,
+} from '@/platform/bindings'
 import { Filmstrip } from './Filmstrip'
 import { createLightboxFlipController } from './lightboxFlip'
 import { LightboxStage } from './LightboxStage'
@@ -20,6 +27,7 @@ export interface LightboxViewProps {
   showTrafficLightInset?: boolean
   detail: AssetDetailDTO | null
   detailLoading: boolean
+  allTags?: readonly TagDTO[]
   getGridTileRect?: (uuid: string) => DOMRect | null
   ensureGridAssetVisible?: (assetId: number) => void
   onSelectAsset: (assetId: number) => void
@@ -30,6 +38,14 @@ export interface LightboxViewProps {
   onLoadDetail: (assetId: number) => void
   onSetRating: (assetId: number, rating: number) => void
   onSetPickStatus: (assetId: number, pickStatus: 'none' | 'pick' | 'reject') => void
+  onGetSelectionTags?: (assetIds: readonly number[]) => Promise<SelectionTagStateDTO[]>
+  onBatchUpdateTags?: (
+    assetIds: readonly number[],
+    addNames: readonly string[],
+    removeTagIds: readonly number[],
+  ) => Promise<BatchAssetTagsResultDTO | null>
+  onRelocateMissing?: (assetIds: readonly number[]) => void
+  onPurgeMissing?: (assetIds: readonly number[]) => void
   onUpdateTextMetadata: (assetId: number, patch: TextMetadataPatch) => Promise<boolean | void>
   onUpdateExifOverride: (assetId: number, patch: ExifOverridePatchDTO) => Promise<boolean | void>
 }
@@ -404,10 +420,15 @@ export function LightboxView(props: LightboxViewProps) {
         asset={activeAsset()}
         detail={props.detail}
         detailLoading={props.detailLoading}
+        allTags={props.allTags}
         onLoadDetail={props.onLoadDetail}
         onClose={props.onCloseInspector}
         onSetRating={props.onSetRating}
         onSetPickStatus={props.onSetPickStatus}
+        onGetSelectionTags={props.onGetSelectionTags}
+        onBatchUpdateTags={props.onBatchUpdateTags}
+        onRelocateMissing={props.onRelocateMissing}
+        onPurgeMissing={props.onPurgeMissing}
         onUpdateTextMetadata={props.onUpdateTextMetadata}
         onUpdateExifOverride={props.onUpdateExifOverride}
       />

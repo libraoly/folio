@@ -1,15 +1,16 @@
 import { Errored, onSettled, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { TokenGallery } from '@/devtools/TokenGallery'
+import { CommandProvider, createFolioCommandRegistry, type FolioCommandDialogs } from '@/features/commands'
 import { setPredecodeTargets } from '@/features/grid/thumbCache'
 import { errorMessage } from '@/lib/error'
 import { createLibraryStore, createWorkspaceStore, LibraryContext, WorkspaceContext } from '@/stores'
 import { Button } from '@/ui'
 import { AppShell } from './AppShell'
-import { attachGlobalShortcuts } from './shortcuts'
 
 export default function App() {
   const workspace = createWorkspaceStore()
+  const commandDialogs: FolioCommandDialogs = {}
   const library = createLibraryStore({
     onViewWillChange: () => {
       setPredecodeTargets([])
@@ -18,18 +19,21 @@ export default function App() {
     onViewSwapFailed: () => workspace.cancelViewSwap(),
     onViewReset: () => {
       workspace.closeLightbox()
-      workspace.setSelectedAssetId(null)
+      workspace.clearSelection()
       workspace.setGridScrolled(false)
     },
   })
+  const commands = createFolioCommandRegistry(() => ({
+    workspace,
+    library,
+    dialogs: commandDialogs,
+  }))
 
   onSettled(() => {
     const stopWorkspace = workspace.start()
     const stopLibrary = library.start()
-    const stopShortcuts = attachGlobalShortcuts(workspace, {
-      setAssetRating: library.setAssetRating,
-      setAssetPickStatus: library.setAssetPickStatus,
-      canToggleBrowseInspector: () => library.assets().length > 0,
+    const stopShortcuts = commands.attachShortcuts({
+      isLightboxOpen: () => workspace.lightboxOpen(),
     })
 
     return () => {
@@ -67,18 +71,20 @@ export default function App() {
     >
       <WorkspaceContext value={workspace}>
         <LibraryContext value={library}>
-          <Show
-            when={!workspace.showGallery()}
-            fallback={
-              <TokenGallery
-                mode={workspace.mode()}
-                onToggleMode={workspace.toggleMode}
-                onBack={() => workspace.setShowGallery(false)}
-              />
-            }
-          >
-            <AppShell />
-          </Show>
+          <CommandProvider registry={commands} dialogs={commandDialogs}>
+            <Show
+              when={!workspace.showGallery()}
+              fallback={
+                <TokenGallery
+                  mode={workspace.mode()}
+                  onToggleMode={workspace.toggleMode}
+                  onBack={() => workspace.setShowGallery(false)}
+                />
+              }
+            >
+              <AppShell />
+            </Show>
+          </CommandProvider>
         </LibraryContext>
       </WorkspaceContext>
     </Errored>

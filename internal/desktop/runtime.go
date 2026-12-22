@@ -190,6 +190,17 @@ func (rt *Runtime) PickDirectory(ctx context.Context, title string) (string, err
 	return picker.Pick(ctx, title)
 }
 
+// PickFile prompts the user to choose a single file via the attached OS picker.
+func (rt *Runtime) PickFile(ctx context.Context, title string) (string, error) {
+	rt.mu.RLock()
+	picker := rt.picker
+	rt.mu.RUnlock()
+	if picker == nil {
+		return "", errors.New("application dialog unavailable")
+	}
+	return picker.PickFile(ctx, title)
+}
+
 // EmitEvent dispatches a named Wails custom event when an application is attached.
 func (rt *Runtime) EmitEvent(name string, payload any) {
 	rt.mu.RLock()
@@ -260,10 +271,20 @@ func (rt *Runtime) AppState(ctx context.Context) (AppStateDTO, error) {
 		})
 	}
 
+	tags := make([]TagDTO, 0, len(snap.Tags))
+	for _, row := range snap.Tags {
+		tags = append(tags, TagDTO{
+			ID:         row.ID,
+			Name:       row.Name,
+			AssetCount: row.AssetCount,
+		})
+	}
+
 	return AppStateDTO{
 		ActiveLibrary: activeLib,
 		Libraries:     libs,
 		Roots:         roots,
+		Tags:          tags,
 		TotalOnline:   snap.TotalOnline,
 		TotalMissing:  snap.TotalMissing,
 		Warnings:      mergeWarnings(rt.mgr.AppWarnings(), sess.Warnings),

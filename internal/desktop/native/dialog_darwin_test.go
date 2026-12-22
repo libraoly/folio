@@ -191,7 +191,7 @@ func TestDirectoryPickerContextCancellation(t *testing.T) {
 		picker.releasePanel = func(id objc.ID) {
 			released.Store(uintptr(id))
 		}
-		picker.presentPanel = func(_ objc.ID, _ string, _ func(string)) {
+		picker.presentPanel = func(_ objc.ID, _ string, _ bool, _ func(string)) {
 			presented.Store(true)
 		}
 		picker.dispatchSync = func(fn func()) {
@@ -220,7 +220,7 @@ func TestDirectoryPickerContextCancellation(t *testing.T) {
 		canceledPanel := make(chan objc.ID, 1)
 		picker.dispatchSync = func(fn func()) { fn() }
 		picker.dispatchAsync = func(fn func()) { go fn() }
-		picker.presentPanel = func(_ objc.ID, _ string, _ func(string)) {}
+		picker.presentPanel = func(_ objc.ID, _ string, _ bool, _ func(string)) {}
 		picker.cancelPanel = func(id objc.ID) {
 			canceledPanel <- id
 		}
@@ -260,7 +260,7 @@ func TestDirectoryPickerContextCancellation(t *testing.T) {
 			completeFn("/tmp/chosen")
 			fn()
 		}
-		picker.presentPanel = func(_ objc.ID, _ string, onComplete func(string)) {
+		picker.presentPanel = func(_ objc.ID, _ string, _ bool, onComplete func(string)) {
 			completeFn = onComplete
 		}
 		picker.cancelPanel = func(_ objc.ID) {
@@ -294,7 +294,9 @@ func TestDirectoryPickerContextCancellation(t *testing.T) {
 		presentedCh := make(chan func(string), 1)
 		picker.dispatchSync = func(fn func()) { fn() }
 		picker.dispatchAsync = func(fn func()) { go fn() }
-		picker.presentPanel = func(_ objc.ID, _ string, onComplete func(string)) {
+		var gotChooseFiles atomic.Bool
+		picker.presentPanel = func(_ objc.ID, _ string, chooseFiles bool, onComplete func(string)) {
+			gotChooseFiles.Store(chooseFiles)
 			presentedCh <- onComplete
 		}
 		picker.cancelPanel = func(_ objc.ID) {}
@@ -302,11 +304,14 @@ func TestDirectoryPickerContextCancellation(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		doneCh := make(chan error, 1)
 		go func() {
-			_, err := picker.Pick(ctx, "Pick")
+			_, err := picker.PickFile(ctx, "Pick File")
 			doneCh <- err
 		}()
 
 		onComplete := <-presentedCh
+		if !gotChooseFiles.Load() {
+			t.Fatal("expected PickFile to pass chooseFiles=true")
+		}
 		gate := make(chan struct{})
 		go func() {
 			<-gate

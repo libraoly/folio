@@ -20,7 +20,7 @@ describe('PhotoGrid thumbnail loading, caching, and scroll deferral', () => {
           <PhotoGrid
             assets={assets()}
             targetRowHeight={220}
-            selectedAssetId={null}
+            selectedAssetIds={new Set()}
             showBadges={true}
             thumbEpoch={0}
             sidebarOpenOnDesktop={true}
@@ -71,7 +71,7 @@ describe('PhotoGrid thumbnail loading, caching, and scroll deferral', () => {
           <PhotoGrid
             assets={assets()}
             targetRowHeight={220}
-            selectedAssetId={null}
+            selectedAssetIds={new Set()}
             showBadges={true}
             thumbEpoch={0}
             sidebarOpenOnDesktop={true}
@@ -115,7 +115,7 @@ describe('PhotoGrid thumbnail loading, caching, and scroll deferral', () => {
           <PhotoGrid
             assets={assets()}
             targetRowHeight={220}
-            selectedAssetId={null}
+            selectedAssetIds={new Set()}
             showBadges={true}
             thumbEpoch={0}
             sidebarOpenOnDesktop={true}
@@ -171,7 +171,7 @@ describe('PhotoGrid thumbnail loading, caching, and scroll deferral', () => {
           <PhotoGrid
             assets={[asset]}
             targetRowHeight={220}
-            selectedAssetId={null}
+            selectedAssetIds={new Set()}
             showBadges={true}
             thumbEpoch={thumbEpoch()}
             sidebarOpenOnDesktop={true}
@@ -219,7 +219,7 @@ describe('PhotoGrid thumbnail loading, caching, and scroll deferral', () => {
           <PhotoGrid
             assets={[asset]}
             targetRowHeight={220}
-            selectedAssetId={null}
+            selectedAssetIds={new Set()}
             showBadges={true}
             thumbEpoch={thumbEpoch()}
             retryFailedEpoch={retryFailedEpoch()}
@@ -280,7 +280,7 @@ describe('PhotoGrid thumbnail loading, caching, and scroll deferral', () => {
           <PhotoGrid
             assets={assets}
             targetRowHeight={200}
-            selectedAssetId={null}
+            selectedAssetIds={new Set()}
             showBadges={true}
             thumbEpoch={0}
             sidebarOpenOnDesktop={true}
@@ -358,7 +358,7 @@ describe('PhotoGrid thumbnail loading, caching, and scroll deferral', () => {
           <PhotoGrid
             assets={assets}
             targetRowHeight={200}
-            selectedAssetId={null}
+            selectedAssetIds={new Set()}
             showBadges={true}
             thumbEpoch={0}
             sidebarOpenOnDesktop={true}
@@ -401,7 +401,7 @@ describe('PhotoGrid thumbnail loading, caching, and scroll deferral', () => {
           <PhotoGrid
             assets={assets}
             targetRowHeight={200}
-            selectedAssetId={null}
+            selectedAssetIds={new Set()}
             showBadges={true}
             thumbEpoch={0}
             sidebarOpenOnDesktop={true}
@@ -469,7 +469,7 @@ describe('PhotoGrid thumbnail loading, caching, and scroll deferral', () => {
           <PhotoGrid
             assets={assets}
             targetRowHeight={200}
-            selectedAssetId={null}
+            selectedAssetIds={new Set()}
             showBadges={true}
             thumbEpoch={0}
             sidebarOpenOnDesktop={true}
@@ -511,7 +511,7 @@ describe('PhotoGrid thumbnail loading, caching, and scroll deferral', () => {
           <PhotoGrid
             assets={assets()}
             targetRowHeight={220}
-            selectedAssetId={null}
+            selectedAssetIds={new Set()}
             showBadges={true}
             thumbEpoch={0}
             retryFailedEpoch={retryEpoch()}
@@ -565,7 +565,7 @@ describe('PhotoGrid thumbnail loading, caching, and scroll deferral', () => {
           <PhotoGrid
             assets={assets()}
             targetRowHeight={220}
-            selectedAssetId={null}
+            selectedAssetIds={new Set()}
             showBadges={true}
             thumbEpoch={0}
             sidebarOpenOnDesktop={true}

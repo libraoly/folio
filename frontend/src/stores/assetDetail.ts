@@ -1,7 +1,16 @@
 import { createSignal, createStore } from 'solid-js'
 import { errorMessage } from '@/lib/error'
-import type { AssetDTO, AssetDetailDTO, AssetMetadataPatchDTO, ExifOverridePatchDTO } from '@/platform/bindings'
-import { patchAssetInList } from './assetMerge'
+import type {
+  AssetDTO,
+  AssetDetailDTO,
+  AssetMetadataPatchDTO,
+  AssetTriageRestoreEntryDTO,
+  BatchTriageRequestDTO,
+  BatchTriageResultDTO,
+  ExifOverridePatchDTO,
+  TagDeltaDTO,
+} from '@/platform/bindings'
+import { patchAssetInList, patchAssetsTriageBatch, restoreAssetsTriageBatch } from './assetMerge'
 
 export interface AssetDetailControllerDeps {
   api: {
@@ -9,6 +18,8 @@ export interface AssetDetailControllerDeps {
     getAssetDetail: (assetID: number) => Promise<AssetDetailDTO>
     updateAssetMetadata: (assetID: number, patch: AssetMetadataPatchDTO) => Promise<AssetDetailDTO>
     updateAssetExifOverride: (assetID: number, patch: ExifOverridePatchDTO) => Promise<AssetDetailDTO>
+    batchUpdateTriage: (req: BatchTriageRequestDTO) => Promise<BatchTriageResultDTO>
+    restoreAssetsTriage: (entries: AssetTriageRestoreEntryDTO[]) => Promise<void>
   }
   getAssets: () => AssetDTO[]
   setAssets: (updater: AssetDTO[] | ((prev: AssetDTO[]) => AssetDTO[])) => void
@@ -32,6 +43,92 @@ export function createAssetDetailController(deps: AssetDetailControllerDeps) {
     setDetailById((draft) => {
       for (const key of Object.keys(draft)) {
         delete draft[Number(key)]
+      }
+    })
+  }
+
+  const invalidateDetails = (assetIDs: readonly number[]) => {
+    if (assetIDs.length === 0) {
+      return
+    }
+    setDetailById((draft) => {
+      for (const id of assetIDs) {
+        delete draft[id]
+      }
+    })
+  }
+
+  const renameTagInCachedDetails = (tagID: number, nextName: string) => {
+    setDetailById((draft) => {
+      for (const key of Object.keys(draft)) {
+        const id = Number(key)
+        const tags = draft[id]?.tags
+        if (!tags || tags.length === 0) {
+          continue
+        }
+        let changed = false
+        const nextTags = tags.map((t) => {
+          if (t.id !== tagID) {
+            return t
+          }
+          changed = true
+          return { ...t, name: nextName }
+        })
+        if (changed) {
+          nextTags.sort(
+            (a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.name.localeCompare(b.name),
+          )
+          draft[id] = { ...draft[id], tags: nextTags }
+        }
+      }
+    })
+  }
+
+  const removeTagInCachedDetails = (tagID: number) => {
+    setDetailById((draft) => {
+      for (const key of Object.keys(draft)) {
+        const id = Number(key)
+        const tags = draft[id]?.tags
+        if (!tags || !tags.some((t) => t.id === tagID)) {
+          continue
+        }
+        draft[id] = { ...draft[id], tags: tags.filter((t) => t.id !== tagID) }
+      }
+    })
+  }
+
+  const syncDetailTagDeltas = (added: readonly TagDeltaDTO[], removed: readonly TagDeltaDTO[]) => {
+    if (added.length === 0 && removed.length === 0) {
+      return
+    }
+    setDetailById((draft) => {
+      for (const delta of added) {
+        for (const aid of delta.assetIds ?? []) {
+          const cur = draft[aid]
+          if (!cur) {
+            continue
+          }
+          const existing = cur.tags ?? []
+          if (existing.some((t) => t.id === delta.tagId)) {
+            continue
+          }
+          const nextTags = [...existing, { id: delta.tagId, name: delta.name }].sort(
+            (a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.name.localeCompare(b.name),
+          )
+          draft[aid] = { ...cur, tags: nextTags }
+        }
+      }
+      for (const delta of removed) {
+        for (const aid of delta.assetIds ?? []) {
+          const cur = draft[aid]
+          if (!cur || !cur.tags) {
+            continue
+          }
+          if (!cur.tags.some((t) => t.id === delta.tagId)) {
+            continue
+          }
+          draft[aid] = { ...cur, tags: cur.tags.filter((t) => t.id !== delta.tagId) }
+        }
       }
     })
   }
@@ -80,6 +177,22 @@ export function createAssetDetailController(deps: AssetDetailControllerDeps) {
       }
     })
     assetWriteChain.set(assetID, tracked)
+    return tracked
+  }
+
+  const enqueueBatchWrite = (assetIDs: readonly number[], task: () => Promise<void>): Promise<void> => {
+    const priors = assetIDs.map((id) => assetWriteChain.get(id) ?? Promise.resolve())
+    const next = Promise.all(priors.map((p) => p.catch(() => undefined))).then(task)
+    const tracked = next.finally(() => {
+      for (const id of assetIDs) {
+        if (assetWriteChain.get(id) === tracked) {
+          assetWriteChain.delete(id)
+        }
+      }
+    })
+    for (const id of assetIDs) {
+      assetWriteChain.set(id, tracked)
+    }
     return tracked
   }
 
@@ -235,6 +348,241 @@ export function createAssetDetailController(deps: AssetDetailControllerDeps) {
     })
   }
 
+  const runBatchTriage = (
+    assetIDs: readonly number[],
+    patch: { rating?: number; pickStatus?: 'none' | 'pick' | 'reject' },
+    onBatchSuccess?: (prevEntries: AssetTriageRestoreEntryDTO[]) => void,
+  ) => {
+    const uniqueIds = Array.from(new Set(assetIDs.filter((id) => id > 0)))
+    if (uniqueIds.length === 0) {
+      return
+    }
+    if (uniqueIds.length === 1) {
+      runOptimisticTriage(uniqueIds[0], patch)
+      return
+    }
+
+    const targetSet = new Set(uniqueIds)
+    const prevEntries: AssetTriageRestoreEntryDTO[] = []
+    const changedIds: number[] = []
+    const changedSet = new Set<number>()
+    const nextAssetMap = new Map<number, AssetDTO>()
+
+    for (const cur of deps.getAssets()) {
+      if (!targetSet.has(cur.id)) {
+        continue
+      }
+      if (!confirmedAssetState.has(cur.id)) {
+        confirmedAssetState.set(cur.id, cur)
+      }
+      const nextRating = patch.rating ?? cur.rating
+      const nextPick = patch.pickStatus ?? cur.pickStatus
+      if (nextRating === cur.rating && nextPick === cur.pickStatus) {
+        continue
+      }
+      prevEntries.push({
+        assetId: cur.id,
+        rating: cur.rating,
+        pickStatus: cur.pickStatus,
+      })
+      changedIds.push(cur.id)
+      changedSet.add(cur.id)
+      nextAssetMap.set(cur.id, {
+        ...cur,
+        rating: nextRating,
+        pickStatus: nextPick,
+      })
+    }
+
+    if (changedIds.length === 0) {
+      return
+    }
+
+    deps.setAssets((prev) => patchAssetsTriageBatch(prev, changedSet, patch))
+    setDetailById((draft) => {
+      for (const id of changedIds) {
+        const nextAsset = nextAssetMap.get(id)
+        if (draft[id] && nextAsset) {
+          draft[id] = {
+            ...draft[id],
+            asset: {
+              ...draft[id].asset,
+              rating: nextAsset.rating,
+              pickStatus: nextAsset.pickStatus,
+            },
+          }
+        }
+      }
+    })
+
+    const versionMap = new Map<number, number>()
+    for (const id of changedIds) {
+      const nextVer = (assetWriteVersion.get(id) ?? 0) + 1
+      assetWriteVersion.set(id, nextVer)
+      versionMap.set(id, nextVer)
+    }
+
+    if (!deps.api.isWailsRuntime()) {
+      for (const [id, nextAsset] of nextAssetMap) {
+        confirmedAssetState.set(id, nextAsset)
+        if (assetWriteVersion.get(id) === versionMap.get(id)) {
+          assetWriteVersion.delete(id)
+        }
+      }
+      onBatchSuccess?.(prevEntries)
+      return
+    }
+
+    const libUUID = deps.activeLibraryUUID()
+    void enqueueBatchWrite(changedIds, async () => {
+      try {
+        await deps.api.batchUpdateTriage({
+          assetIds: changedIds,
+          rating: patch.rating,
+          pickStatus: patch.pickStatus,
+        })
+        if (deps.activeLibraryUUID() !== libUUID) {
+          return
+        }
+        for (const [id, nextAsset] of nextAssetMap) {
+          confirmedAssetState.set(id, nextAsset)
+          if (assetWriteVersion.get(id) === versionMap.get(id)) {
+            assetWriteVersion.delete(id)
+          }
+        }
+        onBatchSuccess?.(prevEntries)
+      } catch (err) {
+        if (deps.activeLibraryUUID() !== libUUID) {
+          return
+        }
+        deps.setErrorNotice(errorMessage(err))
+        const rollbackMap = new Map<number, { rating: number; pickStatus: string }>()
+        for (const id of changedIds) {
+          if (assetWriteVersion.get(id) === versionMap.get(id)) {
+            assetWriteVersion.delete(id)
+            const fallback = confirmedAssetState.get(id)
+            if (fallback) {
+              rollbackMap.set(id, { rating: fallback.rating, pickStatus: fallback.pickStatus })
+            }
+          }
+        }
+        if (rollbackMap.size > 0) {
+          deps.setAssets((prev) => restoreAssetsTriageBatch(prev, rollbackMap))
+          setDetailById((draft) => {
+            for (const [id, vals] of rollbackMap) {
+              if (draft[id]) {
+                draft[id] = {
+                  ...draft[id],
+                  asset: {
+                    ...draft[id].asset,
+                    rating: vals.rating,
+                    pickStatus: vals.pickStatus,
+                  },
+                }
+              }
+            }
+          })
+        }
+      }
+    })
+  }
+
+  const restoreBatchTriage = (entries: readonly AssetTriageRestoreEntryDTO[]) => {
+    if (entries.length === 0) {
+      return
+    }
+    const restoreMap = new Map<number, { rating: number; pickStatus: string }>()
+    const targetIds: number[] = []
+    for (const e of entries) {
+      if (e.assetId > 0) {
+        restoreMap.set(e.assetId, { rating: e.rating, pickStatus: e.pickStatus })
+        targetIds.push(e.assetId)
+      }
+    }
+    if (targetIds.length === 0) {
+      return
+    }
+
+    const versionMap = new Map<number, number>()
+    const nextAssetMap = new Map<number, AssetDTO>()
+    for (const cur of deps.getAssets()) {
+      const target = restoreMap.get(cur.id)
+      if (!target) {
+        continue
+      }
+      if (!confirmedAssetState.has(cur.id)) {
+        confirmedAssetState.set(cur.id, cur)
+      }
+      nextAssetMap.set(cur.id, { ...cur, rating: target.rating, pickStatus: target.pickStatus })
+    }
+
+    for (const id of targetIds) {
+      const nextVer = (assetWriteVersion.get(id) ?? 0) + 1
+      assetWriteVersion.set(id, nextVer)
+      versionMap.set(id, nextVer)
+    }
+
+    deps.setAssets((prev) => restoreAssetsTriageBatch(prev, restoreMap))
+    setDetailById((draft) => {
+      for (const [id, target] of restoreMap) {
+        if (draft[id]) {
+          draft[id] = {
+            ...draft[id],
+            asset: {
+              ...draft[id].asset,
+              rating: target.rating,
+              pickStatus: target.pickStatus,
+            },
+          }
+        }
+      }
+    })
+
+    if (!deps.api.isWailsRuntime()) {
+      for (const [id, nextAsset] of nextAssetMap) {
+        confirmedAssetState.set(id, nextAsset)
+        if (assetWriteVersion.get(id) === versionMap.get(id)) {
+          assetWriteVersion.delete(id)
+        }
+      }
+      return
+    }
+
+    const libUUID = deps.activeLibraryUUID()
+    void enqueueBatchWrite(targetIds, async () => {
+      try {
+        await deps.api.restoreAssetsTriage([...entries])
+        if (deps.activeLibraryUUID() !== libUUID) {
+          return
+        }
+        for (const [id, nextAsset] of nextAssetMap) {
+          confirmedAssetState.set(id, nextAsset)
+          if (assetWriteVersion.get(id) === versionMap.get(id)) {
+            assetWriteVersion.delete(id)
+          }
+        }
+      } catch (err) {
+        if (deps.activeLibraryUUID() !== libUUID) {
+          return
+        }
+        deps.setErrorNotice(errorMessage(err))
+        const rollbackMap = new Map<number, { rating: number; pickStatus: string }>()
+        for (const id of targetIds) {
+          if (assetWriteVersion.get(id) === versionMap.get(id)) {
+            assetWriteVersion.delete(id)
+            const fallback = confirmedAssetState.get(id)
+            if (fallback) {
+              rollbackMap.set(id, { rating: fallback.rating, pickStatus: fallback.pickStatus })
+            }
+          }
+        }
+        if (rollbackMap.size > 0) {
+          deps.setAssets((prev) => restoreAssetsTriageBatch(prev, rollbackMap))
+        }
+      }
+    })
+  }
+
   const runAssetDetailWrite = async (assetID: number, writeFn: () => Promise<AssetDetailDTO>): Promise<boolean> => {
     if (!deps.api.isWailsRuntime() || assetID <= 0) {
       return false
@@ -272,10 +620,16 @@ export function createAssetDetailController(deps: AssetDetailControllerDeps) {
     detailById,
     detailLoadingId,
     resetDetailCache,
+    invalidateDetails,
+    renameTagInCachedDetails,
+    removeTagInCachedDetails,
+    syncDetailTagDeltas,
     syncConfirmedAssets,
     handleIncomingScanAssets,
     loadAssetDetail,
     runOptimisticTriage,
+    runBatchTriage,
+    restoreBatchTriage,
     updateAssetTextMetadata,
     updateAssetExifOverride,
   }

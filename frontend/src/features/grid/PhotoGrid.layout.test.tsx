@@ -21,7 +21,7 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
           <PhotoGrid
             assets={assets}
             targetRowHeight={220}
-            selectedAssetId={null}
+            selectedAssetIds={new Set()}
             showBadges={true}
             thumbEpoch={0}
             sidebarOpenOnDesktop={sidebarOpen()}
@@ -71,7 +71,7 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
           <PhotoGrid
             assets={assets()}
             targetRowHeight={220}
-            selectedAssetId={null}
+            selectedAssetIds={new Set()}
             showBadges={true}
             thumbEpoch={0}
             sidebarOpenOnDesktop={true}
@@ -120,7 +120,7 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
           <PhotoGrid
             assets={assets()}
             targetRowHeight={200}
-            selectedAssetId={null}
+            selectedAssetIds={new Set()}
             showBadges={true}
             thumbEpoch={0}
             sidebarOpenOnDesktop={true}
@@ -182,7 +182,7 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
           <PhotoGrid
             assets={assets}
             targetRowHeight={targetRowHeight()}
-            selectedAssetId={null}
+            selectedAssetIds={new Set()}
             showBadges={true}
             thumbEpoch={0}
             sidebarOpenOnDesktop={true}
@@ -249,7 +249,7 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
           <PhotoGrid
             assets={assets}
             targetRowHeight={targetRowHeight()}
-            selectedAssetId={null}
+            selectedAssetIds={new Set()}
             showBadges={true}
             thumbEpoch={0}
             sidebarOpenOnDesktop={true}
@@ -340,7 +340,8 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
           <PhotoGrid
             assets={assets}
             targetRowHeight={targetRowHeight()}
-            selectedAssetId={selectedId()}
+            selectedAssetIds={selectedId() === null ? new Set() : new Set([selectedId()!])}
+            primarySelectedId={selectedId()}
             showBadges={true}
             thumbEpoch={0}
             sidebarOpenOnDesktop={true}
@@ -349,7 +350,7 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
             onRegisterDensityStepper={(fn) => {
               stepper = fn
             }}
-            onSelectAsset={setSelectedId}
+            onSelectAsset={(id) => setSelectedId(id)}
           />
         </div>
       </div>
@@ -440,7 +441,7 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
             <PhotoGrid
               assets={assets}
               targetRowHeight={targetRowHeight()}
-              selectedAssetId={null}
+              selectedAssetIds={new Set()}
               showBadges={false}
               thumbEpoch={0}
               sidebarOpenOnDesktop={true}
@@ -619,7 +620,7 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
         <PhotoGrid
           assets={assets()}
           targetRowHeight={220}
-          selectedAssetId={null}
+          selectedAssetIds={new Set()}
           showBadges={false}
           thumbEpoch={0}
           sidebarOpenOnDesktop={false}

@@ -10,10 +10,17 @@ import {
   selectionOverlayClass,
   thumbImgClass,
   tileButtonClass,
+  tileCheckClass,
   tileFrameClass,
 } from './photoTile.styles'
 import { abortImageLoad, buildThumbUrl, evictThumbDecoded, isThumbDecoded, markThumbDecoded } from './thumbCache'
 import { decodeThumbHashDataURL } from './thumbhash'
+
+export interface TileClickModifiers {
+  shiftKey: boolean
+  metaKey: boolean
+  ctrlKey: boolean
+}
 
 interface PhotoTileProps {
   asset: AssetDTO
@@ -25,6 +32,8 @@ interface PhotoTileProps {
   animateReflow: boolean
   animateEnter: boolean
   selected: boolean
+  isPrimary?: boolean
+  multiSelectActive?: boolean
   showBadges: boolean
   thumbEpoch: number
   deferColdLoad?: boolean
@@ -32,7 +41,8 @@ interface PhotoTileProps {
   retryFailedEpoch?: number
   onTileEl?: (uuid: string, el: HTMLButtonElement | null) => void
   onThumbSettled?: (url: string, ok: boolean) => void
-  onSelect: (id: number) => void
+  onSelect: (id: number, modifiers?: TileClickModifiers) => void
+  onToggleSelect?: (id: number) => void
   onOpenLightbox?: (id: number) => void
 }
 
@@ -276,14 +286,23 @@ export function PhotoTile(props: PhotoTileProps) {
         props.onTileEl?.(tileUuid, el)
       }}
       data-photo-tile="true"
+      data-asset-id={props.asset.id}
       data-selected={props.selected ? 'true' : 'false'}
+      data-primary={props.isPrimary ? 'true' : 'false'}
+      data-multi-active={props.multiSelectActive ? 'true' : 'false'}
       data-missing={isMissing() ? 'true' : 'false'}
       data-rejected={isRejected() ? 'true' : 'false'}
       data-reflow={props.animateReflow ? 'true' : 'false'}
       data-enter={props.animateEnter ? 'true' : 'false'}
       aria-label={props.asset.filename}
       aria-pressed={props.selected ? 'true' : 'false'}
-      onClick={() => props.onSelect(props.asset.id)}
+      onClick={(e) =>
+        props.onSelect(props.asset.id, {
+          shiftKey: e.shiftKey,
+          metaKey: e.metaKey,
+          ctrlKey: e.ctrlKey,
+        })
+      }
       onDblClick={() => props.onOpenLightbox?.(props.asset.id)}
       style={{
         transform: props.animateReflow
@@ -354,12 +373,29 @@ export function PhotoTile(props: PhotoTileProps) {
 
         <Show when={props.selected}>
           <div aria-hidden="true" data-selection-overlay="true" class={selectionOverlayClass}>
-            <span data-corner-tick="top-left" class={topLeftTickClass} />
-            <span data-corner-tick="top-right" class={topRightTickClass} />
-            <span data-corner-tick="bottom-left" class={bottomLeftTickClass} />
-            <span data-corner-tick="bottom-right" class={bottomRightTickClass} />
+            <Show when={props.isPrimary ?? true}>
+              <span data-corner-tick="top-left" class={topLeftTickClass} />
+              <span data-corner-tick="top-right" class={topRightTickClass} />
+              <span data-corner-tick="bottom-left" class={bottomLeftTickClass} />
+              <span data-corner-tick="bottom-right" class={bottomRightTickClass} />
+            </Show>
           </div>
         </Show>
+
+        <span
+          data-tile-check="true"
+          aria-hidden="true"
+          class={tileCheckClass}
+          onClick={(e) => {
+            e.stopPropagation()
+            if (props.onToggleSelect) {
+              props.onToggleSelect(props.asset.id)
+            } else {
+              props.onSelect(props.asset.id, { shiftKey: false, metaKey: true, ctrlKey: false })
+            }
+          }}
+          onDblClick={(e) => e.stopPropagation()}
+        />
 
         <Show when={isMissing() && !isFastScrolling()}>
           <>

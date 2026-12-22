@@ -1,18 +1,33 @@
 import { Images, PanelLeft } from '@lucide/solid'
-import { createSignal, Show } from 'solid-js'
+import { createSignal, onSettled, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { drawer, navRow } from 'styled-system/recipes'
-import { useLibraryStore, useWorkspaceStore, type RootDTO } from '@/stores'
+import { useRegisterCommandDialogs } from '@/features/commands'
+import { DeleteTagDialog, TagFormDialog, type TagFormState } from '@/features/tags'
+import { useLibraryStore, useWorkspaceStore, type RootDTO, type TagDTO } from '@/stores'
 import { Badge, Button, FolioMark } from '@/ui'
 import { FolderList } from './FolderList'
 import { LibrarySwitcher } from './LibrarySwitcher'
 import { RemoveRootDialog } from './RemoveRootDialog'
+import { TagList } from './TagList'
 
 export function Sidebar() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
+  const registerCommandDialogs = useRegisterCommandDialogs()
   const [confirmRoot, setConfirmRoot] = createSignal<RootDTO | null>(null)
+  const [tagForm, setTagForm] = createSignal<TagFormState>(null)
+  const [confirmDeleteTag, setConfirmDeleteTag] = createSignal<TagDTO | null>(null)
   const drawerStyles = drawer()
+
+  onSettled(() => {
+    return registerCommandDialogs?.({
+      requestRemoveRoot: (root) => setConfirmRoot(root),
+      requestCreateTag: () => setTagForm({ mode: 'create' }),
+      requestRenameTag: (tag) => setTagForm({ mode: 'rename', tag }),
+      requestDeleteTag: (tag) => setConfirmDeleteTag(tag),
+    })
+  })
 
   const isVisible = () => (workspace.isCompact() ? workspace.drawerOpen() : !workspace.sidebarCollapsed())
 
@@ -130,8 +145,8 @@ export function Sidebar() {
               <Button
                 unstyled
                 class={navRow()}
-                data-active={library.selectedRootId() === 0 ? 'true' : 'false'}
-                aria-current={library.selectedRootId() === 0 ? 'page' : undefined}
+                data-active={library.selectedRootId() === 0 && library.selectedTagId() === 0 ? 'true' : 'false'}
+                aria-current={library.selectedRootId() === 0 && library.selectedTagId() === 0 ? 'page' : undefined}
                 onClick={() => {
                   library.selectRoot(0)
                   workspace.closeDrawer()
@@ -174,7 +189,9 @@ export function Sidebar() {
               </Button>
             </section>
 
-            <FolderList onRequestRemove={setConfirmRoot} />
+            <FolderList />
+
+            <TagList />
           </div>
 
           <LibrarySwitcher />
@@ -182,6 +199,8 @@ export function Sidebar() {
       </div>
 
       <RemoveRootDialog root={confirmRoot()} onClose={() => setConfirmRoot(null)} />
+      <TagFormDialog state={tagForm()} onClose={() => setTagForm(null)} />
+      <DeleteTagDialog tag={confirmDeleteTag()} onClose={() => setConfirmDeleteTag(null)} />
     </>
   )
 }

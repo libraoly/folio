@@ -1,13 +1,21 @@
-import { Ban, Flag, X } from '@lucide/solid'
+import { Ban, Flag, FolderSearch, Trash2, X } from '@lucide/solid'
 import { createEffect, createMemo, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { inspectorDrawer } from 'styled-system/recipes'
 import { formatMegapixels } from '@/lib/exif'
 import { middleTruncate } from '@/lib/text'
-import type { AssetDTO, AssetDetailDTO, ExifOverridePatchDTO } from '@/platform/bindings'
+import type {
+  AssetDTO,
+  AssetDetailDTO,
+  BatchAssetTagsResultDTO,
+  ExifOverridePatchDTO,
+  SelectionTagStateDTO,
+  TagDTO,
+} from '@/platform/bindings'
 import { Badge, Button, StarRating } from '@/ui'
 import { ExifSection } from './ExifSection'
 import { FileDetailsSection } from './FileDetailsSection'
+import { InspectorTagsSection } from './InspectorTagsSection'
 import { MetadataFields, type TextMetadataPatch } from './MetadataFields'
 
 export interface InspectorPanelProps {
@@ -16,12 +24,24 @@ export interface InspectorPanelProps {
   instant?: boolean
   mode: 'browse' | 'lightbox'
   asset: AssetDTO | null
+  selectedAssets?: readonly AssetDTO[]
   detail: AssetDetailDTO | null
   detailLoading: boolean
+  allTags?: readonly TagDTO[]
   onLoadDetail: (assetId: number) => void
   onClose: () => void
   onSetRating: (assetId: number, rating: number) => void
   onSetPickStatus: (assetId: number, pickStatus: 'none' | 'pick' | 'reject') => void
+  onBatchSetRating?: (assetIds: readonly number[], rating: number) => void
+  onBatchSetPickStatus?: (assetIds: readonly number[], pickStatus: 'none' | 'pick' | 'reject') => void
+  onGetSelectionTags?: (assetIds: readonly number[]) => Promise<SelectionTagStateDTO[]>
+  onBatchUpdateTags?: (
+    assetIds: readonly number[],
+    addNames: readonly string[],
+    removeTagIds: readonly number[],
+  ) => Promise<BatchAssetTagsResultDTO | null>
+  onRelocateMissing?: (assetIds: readonly number[]) => void
+  onPurgeMissing?: (assetIds: readonly number[]) => void
   onUpdateTextMetadata: (assetId: number, patch: TextMetadataPatch) => Promise<boolean | void>
   onUpdateExifOverride: (assetId: number, patch: ExifOverridePatchDTO) => Promise<boolean | void>
 }
@@ -171,11 +191,28 @@ const loadingHintClass = css({
   color: 'fg.muted',
 })
 
+const missingActionsRowClass = css({
+  display: 'flex',
+  alignItems: 'center',
+  gap: '2',
+  flexWrap: 'wrap',
+})
+
 export function InspectorPanel(props: InspectorPanelProps) {
   const styles = createMemo(() => inspectorDrawer({ mode: props.mode }))
 
+  const selectionList = createMemo<readonly AssetDTO[]>(() => {
+    if (props.selectedAssets) {
+      return props.selectedAssets
+    }
+    return props.asset ? [props.asset] : []
+  })
+  const selectionIds = createMemo(() => selectionList().map((a) => a.id))
+  const isMulti = createMemo(() => selectionList().length > 1)
+  const singleAsset = createMemo(() => (selectionList().length === 1 ? selectionList()[0] : null))
+
   createEffect(
-    () => ({ open: props.open, assetId: props.asset?.id ?? null }),
+    () => ({ open: props.open, assetId: singleAsset()?.id ?? null }),
     (next) => {
       if (!next.open || next.assetId === null) {
         return
@@ -189,7 +226,7 @@ export function InspectorPanel(props: InspectorPanelProps) {
   )
 
   const matchedDetail = createMemo(() => {
-    const asset = props.asset
+    const asset = singleAsset()
     const detail = props.detail
     if (!asset || !detail || detail.asset.id !== asset.id) {
       return null
@@ -197,8 +234,80 @@ export function InspectorPanel(props: InspectorPanelProps) {
     return detail
   })
 
-  const currentRating = () => props.asset?.rating ?? 0
-  const currentPick = () => props.asset?.pickStatus ?? 'none'
+  const ratingSummary = createMemo(() => {
+    const list = selectionList()
+    if (list.length === 0) {
+      return { value: 0, mixed: false }
+    }
+    const first = list[0].rating
+    for (let i = 1; i < list.length; i += 1) {
+      if (list[i].rating !== first) {
+        return { value: 0, mixed: true }
+      }
+    }
+    return { value: first, mixed: false }
+  })
+
+  const pickSummary = createMemo<'pick' | 'reject' | 'none' | 'mixed'>(() => {
+    const list = selectionList()
+    if (list.length === 0) {
+      return 'none'
+    }
+    const first = list[0].pickStatus
+    for (let i = 1; i < list.length; i += 1) {
+      if (list[i].pickStatus !== first) {
+        return 'mixed'
+      }
+    }
+    if (first === 'pick' || first === 'reject') {
+      return first
+    }
+    return 'none'
+  })
+
+  const missingAssets = createMemo(() => selectionList().filter((a) => a.status === 'missing'))
+  const missingIds = createMemo(() => missingAssets().map((a) => a.id))
+
+  const formatBreakdown = createMemo(() => {
+    const counts = new Map<string, number>()
+    for (const a of selectionList()) {
+      const label = a.format.toUpperCase()
+      counts.set(label, (counts.get(label) ?? 0) + 1)
+    }
+    return Array.from(counts.entries()).map(([fmt, count]) => `${count} ${fmt}`)
+  })
+
+  const applyRating = (nextRating: number) => {
+    const ids = selectionIds()
+    if (ids.length === 0) {
+      return
+    }
+    if (ids.length === 1) {
+      props.onSetRating(ids[0], nextRating)
+    } else if (props.onBatchSetRating) {
+      props.onBatchSetRating(ids, nextRating)
+    } else {
+      for (const id of ids) {
+        props.onSetRating(id, nextRating)
+      }
+    }
+  }
+
+  const applyPick = (nextPick: 'none' | 'pick' | 'reject') => {
+    const ids = selectionIds()
+    if (ids.length === 0) {
+      return
+    }
+    if (ids.length === 1) {
+      props.onSetPickStatus(ids[0], nextPick)
+    } else if (props.onBatchSetPickStatus) {
+      props.onBatchSetPickStatus(ids, nextPick)
+    } else {
+      for (const id of ids) {
+        props.onSetPickStatus(id, nextPick)
+      }
+    }
+  }
 
   return (
     <>
@@ -228,7 +337,7 @@ export function InspectorPanel(props: InspectorPanelProps) {
           inert={!props.open}
         >
           <Show
-            when={props.asset}
+            when={selectionList().length > 0}
             fallback={
               <>
                 <div class={headerClass}>
@@ -249,128 +358,292 @@ export function InspectorPanel(props: InspectorPanelProps) {
               </>
             }
           >
-            {(asset) => (
-              <>
-                <div class={headerClass}>
-                  <div class={headerTopRowClass}>
-                    <span class={kickerClass}>Inspector</span>
-                    <Button
-                      variant="ghost"
-                      size="iconXs"
-                      aria-label="Close inspector"
-                      title="Close inspector (I)"
-                      onClick={() => props.onClose()}
-                    >
-                      <X size={13} />
-                    </Button>
+            <Show
+              when={!isMulti() && singleAsset()}
+              fallback={
+                <>
+                  <div class={headerClass}>
+                    <div class={headerTopRowClass}>
+                      <span class={kickerClass}>Batch Inspector</span>
+                      <Button
+                        variant="ghost"
+                        size="iconXs"
+                        aria-label="Close inspector"
+                        title="Close inspector (I)"
+                        onClick={() => props.onClose()}
+                      >
+                        <X size={13} />
+                      </Button>
+                    </div>
+                    <div class={filenameClass}>{selectionList().length} photos selected</div>
+                    <div class={metaSummaryClass}>
+                      <Show when={formatBreakdown().length > 0}>
+                        <span>{formatBreakdown().join(' · ')}</span>
+                      </Show>
+                      <Show when={missingAssets().length > 0}>
+                        <Badge tone="warn" pad="sm">
+                          {missingAssets().length} missing
+                        </Badge>
+                      </Show>
+                    </div>
                   </div>
-                  <div class={filenameClass} title={asset().filename}>
-                    {middleTruncate(asset().filename, 28)}
-                  </div>
-                  <div class={metaSummaryClass}>
-                    <span>{asset().format.toUpperCase()}</span>
-                    <Show when={asset().width > 0 && asset().height > 0}>
-                      <span>·</span>
-                      <span>
-                        {asset().width} × {asset().height}
-                      </span>
-                      <span>·</span>
-                      <span>{formatMegapixels(asset().width, asset().height)}</span>
-                    </Show>
-                    <Show when={asset().status === 'missing' || matchedDetail()?.rootStatus === 'offline'}>
-                      <Badge tone="warn" pad="sm">
-                        Offline
-                      </Badge>
-                    </Show>
-                  </div>
-                </div>
 
-                <div class={bodyClass}>
-                  <section class={sectionBlockClass} aria-label="Triage">
-                    <span class={sectionTitleClass}>Triage</span>
-                    <div class={triageRowClass}>
-                      <StarRating
-                        value={currentRating()}
-                        onChange={(nextRating) => props.onSetRating(asset().id, nextRating)}
-                        label="Rating"
-                      />
-                      <div class={flagGroupClass} role="group" aria-label="Pick flag">
-                        <button
-                          type="button"
-                          class={flagBtnClass}
-                          data-tone="pick"
-                          data-active={currentPick() === 'pick' ? 'true' : 'false'}
-                          aria-pressed={currentPick() === 'pick' ? 'true' : 'false'}
-                          title="Pick (P)"
-                          onClick={() => props.onSetPickStatus(asset().id, currentPick() === 'pick' ? 'none' : 'pick')}
-                        >
-                          <Flag size={11} />
-                          Pick
-                        </button>
-                        <button
-                          type="button"
-                          class={flagBtnClass}
-                          data-tone="reject"
-                          data-active={currentPick() === 'reject' ? 'true' : 'false'}
-                          aria-pressed={currentPick() === 'reject' ? 'true' : 'false'}
-                          title="Reject (X)"
-                          onClick={() =>
-                            props.onSetPickStatus(asset().id, currentPick() === 'reject' ? 'none' : 'reject')
-                          }
-                        >
-                          <Ban size={11} />
-                          Reject
-                        </button>
-                        <Show when={currentPick() !== 'none'}>
+                  <div class={bodyClass}>
+                    <section class={sectionBlockClass} aria-label="Triage">
+                      <span class={sectionTitleClass}>Triage</span>
+                      <div class={triageRowClass}>
+                        <StarRating
+                          value={ratingSummary().value}
+                          mixed={ratingSummary().mixed}
+                          onChange={applyRating}
+                          label="Rating"
+                        />
+                        <div class={flagGroupClass} role="group" aria-label="Pick flag">
                           <button
                             type="button"
                             class={flagBtnClass}
-                            data-tone="none"
-                            data-active="false"
-                            title="Unflag (U)"
-                            onClick={() => props.onSetPickStatus(asset().id, 'none')}
+                            data-tone="pick"
+                            data-active={pickSummary() === 'pick' ? 'true' : 'false'}
+                            aria-pressed={pickSummary() === 'pick' ? 'true' : 'false'}
+                            title="Pick (P)"
+                            onClick={() => applyPick(pickSummary() === 'pick' ? 'none' : 'pick')}
                           >
-                            Clear
+                            <Flag size={11} />
+                            Pick
                           </button>
-                        </Show>
+                          <button
+                            type="button"
+                            class={flagBtnClass}
+                            data-tone="reject"
+                            data-active={pickSummary() === 'reject' ? 'true' : 'false'}
+                            aria-pressed={pickSummary() === 'reject' ? 'true' : 'false'}
+                            title="Reject (X)"
+                            onClick={() => applyPick(pickSummary() === 'reject' ? 'none' : 'reject')}
+                          >
+                            <Ban size={11} />
+                            Reject
+                          </button>
+                          <Show when={pickSummary() !== 'none'}>
+                            <button
+                              type="button"
+                              class={flagBtnClass}
+                              data-tone="none"
+                              data-active="false"
+                              title="Unflag (U)"
+                              onClick={() => applyPick('none')}
+                            >
+                              Clear
+                            </button>
+                          </Show>
+                        </div>
                       </div>
+                    </section>
+
+                    <Show when={props.onGetSelectionTags && props.onBatchUpdateTags}>
+                      <InspectorTagsSection
+                        assetIds={selectionIds()}
+                        allTags={props.allTags ?? []}
+                        disabled={!props.open}
+                        onLoadSelectionTags={(ids) => props.onGetSelectionTags!(ids)}
+                        onApplyTags={(addNames, removeTagIds) =>
+                          props.onBatchUpdateTags!(selectionIds(), addNames, removeTagIds)
+                        }
+                      />
+                    </Show>
+
+                    <Show when={missingIds().length > 0 && (props.onRelocateMissing || props.onPurgeMissing)}>
+                      <section class={sectionBlockClass} aria-label="Missing files">
+                        <span class={sectionTitleClass}>Missing Files</span>
+                        <div class={missingActionsRowClass}>
+                          <Show when={props.onRelocateMissing}>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => props.onRelocateMissing?.(missingIds())}
+                            >
+                              <FolderSearch size={13} />
+                              <span>Relocate…</span>
+                            </Button>
+                          </Show>
+                          <Show when={props.onPurgeMissing}>
+                            <Button variant="danger" size="sm" onClick={() => props.onPurgeMissing?.(missingIds())}>
+                              <Trash2 size={13} />
+                              <span>Remove Missing…</span>
+                            </Button>
+                          </Show>
+                        </div>
+                      </section>
+                    </Show>
+
+                    <p class={loadingHintClass}>
+                      Select a single photo to edit Title, Caption, Alt Text, or EXIF overrides.
+                    </p>
+                  </div>
+                </>
+              }
+            >
+              {(asset) => (
+                <>
+                  <div class={headerClass}>
+                    <div class={headerTopRowClass}>
+                      <span class={kickerClass}>Inspector</span>
+                      <Button
+                        variant="ghost"
+                        size="iconXs"
+                        aria-label="Close inspector"
+                        title="Close inspector (I)"
+                        onClick={() => props.onClose()}
+                      >
+                        <X size={13} />
+                      </Button>
                     </div>
-                  </section>
-
-                  <Show
-                    when={matchedDetail()}
-                    fallback={
-                      <Show when={props.detailLoading}>
-                        <span class={loadingHintClass}>Loading metadata…</span>
+                    <div class={filenameClass} title={asset().filename}>
+                      {middleTruncate(asset().filename, 28)}
+                    </div>
+                    <div class={metaSummaryClass}>
+                      <span>{asset().format.toUpperCase()}</span>
+                      <Show when={asset().width > 0 && asset().height > 0}>
+                        <span>·</span>
+                        <span>
+                          {asset().width} × {asset().height}
+                        </span>
+                        <span>·</span>
+                        <span>{formatMegapixels(asset().width, asset().height)}</span>
                       </Show>
-                    }
-                  >
-                    {(detail) => (
-                      <>
-                        <section class={sectionBlockClass} aria-label="Metadata">
-                          <span class={sectionTitleClass}>Details</span>
-                          <MetadataFields
-                            assetId={detail().asset.id}
-                            title={detail().title}
-                            caption={detail().caption}
-                            alt={detail().alt}
-                            disabled={!props.open}
-                            onSave={props.onUpdateTextMetadata}
-                          />
-                        </section>
+                      <Show when={asset().status === 'missing' || matchedDetail()?.rootStatus === 'offline'}>
+                        <Badge tone="warn" pad="sm">
+                          {asset().status === 'missing' ? 'Missing' : 'Offline'}
+                        </Badge>
+                      </Show>
+                    </div>
+                  </div>
 
-                        <section class={sectionBlockClass} aria-label="Capture settings">
-                          <span class={sectionTitleClass}>Capture & EXIF</span>
-                          <ExifSection detail={detail()} onSaveOverride={props.onUpdateExifOverride} />
-                        </section>
+                  <div class={bodyClass}>
+                    <section class={sectionBlockClass} aria-label="Triage">
+                      <span class={sectionTitleClass}>Triage</span>
+                      <div class={triageRowClass}>
+                        <StarRating
+                          value={ratingSummary().value}
+                          onChange={(nextRating) => props.onSetRating(asset().id, nextRating)}
+                          label="Rating"
+                        />
+                        <div class={flagGroupClass} role="group" aria-label="Pick flag">
+                          <button
+                            type="button"
+                            class={flagBtnClass}
+                            data-tone="pick"
+                            data-active={pickSummary() === 'pick' ? 'true' : 'false'}
+                            aria-pressed={pickSummary() === 'pick' ? 'true' : 'false'}
+                            title="Pick (P)"
+                            onClick={() =>
+                              props.onSetPickStatus(asset().id, pickSummary() === 'pick' ? 'none' : 'pick')
+                            }
+                          >
+                            <Flag size={11} />
+                            Pick
+                          </button>
+                          <button
+                            type="button"
+                            class={flagBtnClass}
+                            data-tone="reject"
+                            data-active={pickSummary() === 'reject' ? 'true' : 'false'}
+                            aria-pressed={pickSummary() === 'reject' ? 'true' : 'false'}
+                            title="Reject (X)"
+                            onClick={() =>
+                              props.onSetPickStatus(asset().id, pickSummary() === 'reject' ? 'none' : 'reject')
+                            }
+                          >
+                            <Ban size={11} />
+                            Reject
+                          </button>
+                          <Show when={pickSummary() !== 'none'}>
+                            <button
+                              type="button"
+                              class={flagBtnClass}
+                              data-tone="none"
+                              data-active="false"
+                              title="Unflag (U)"
+                              onClick={() => props.onSetPickStatus(asset().id, 'none')}
+                            >
+                              Clear
+                            </button>
+                          </Show>
+                        </div>
+                      </div>
+                    </section>
 
-                        <FileDetailsSection detail={detail()} />
-                      </>
-                    )}
-                  </Show>
-                </div>
-              </>
-            )}
+                    <Show when={asset().status === 'missing' && (props.onRelocateMissing || props.onPurgeMissing)}>
+                      <section class={sectionBlockClass} aria-label="Missing file">
+                        <span class={sectionTitleClass}>Missing File</span>
+                        <div class={missingActionsRowClass}>
+                          <Show when={props.onRelocateMissing}>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => props.onRelocateMissing?.([asset().id])}
+                            >
+                              <FolderSearch size={13} />
+                              <span>Relocate…</span>
+                            </Button>
+                          </Show>
+                          <Show when={props.onPurgeMissing}>
+                            <Button variant="danger" size="sm" onClick={() => props.onPurgeMissing?.([asset().id])}>
+                              <Trash2 size={13} />
+                              <span>Remove…</span>
+                            </Button>
+                          </Show>
+                        </div>
+                      </section>
+                    </Show>
+
+                    <Show
+                      when={matchedDetail()}
+                      fallback={
+                        <Show when={props.detailLoading}>
+                          <span class={loadingHintClass}>Loading metadata…</span>
+                        </Show>
+                      }
+                    >
+                      {(detail) => (
+                        <>
+                          <Show when={props.onGetSelectionTags && props.onBatchUpdateTags}>
+                            <InspectorTagsSection
+                              assetIds={[detail().asset.id]}
+                              singleTags={detail().tags ?? []}
+                              allTags={props.allTags ?? []}
+                              disabled={!props.open}
+                              onLoadSelectionTags={(ids) => props.onGetSelectionTags!(ids)}
+                              onApplyTags={(addNames, removeTagIds) =>
+                                props.onBatchUpdateTags!([detail().asset.id], addNames, removeTagIds)
+                              }
+                            />
+                          </Show>
+
+                          <section class={sectionBlockClass} aria-label="Metadata">
+                            <span class={sectionTitleClass}>Details</span>
+                            <MetadataFields
+                              assetId={detail().asset.id}
+                              title={detail().title}
+                              caption={detail().caption}
+                              alt={detail().alt}
+                              disabled={!props.open}
+                              onSave={props.onUpdateTextMetadata}
+                            />
+                          </section>
+
+                          <section class={sectionBlockClass} aria-label="Capture settings">
+                            <span class={sectionTitleClass}>Capture & EXIF</span>
+                            <ExifSection detail={detail()} onSaveOverride={props.onUpdateExifOverride} />
+                          </section>
+
+                          <FileDetailsSection detail={detail()} />
+                        </>
+                      )}
+                    </Show>
+                  </div>
+                </>
+              )}
+            </Show>
           </Show>
         </aside>
       </div>
