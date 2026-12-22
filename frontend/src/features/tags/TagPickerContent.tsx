@@ -315,6 +315,8 @@ export function TagPickerContent(props: TagPickerContentProps) {
         setQuery('')
         setHighlightIndex(0)
       } else if (props.onClose) {
+        e.preventDefault()
+        e.stopPropagation()
         props.onClose()
       }
     }

@@ -53,7 +53,7 @@ export interface LightboxViewProps {
 const overlayClass = css({
   position: 'fixed',
   inset: '0',
-  zIndex: 'modal',
+  zIndex: 'lightbox',
   bg: 'bg.canvas',
   color: 'fg.default',
   display: 'flex',
@@ -69,6 +69,14 @@ const mainColumnClass = css({
   flexDirection: 'column',
   position: 'relative',
 })
+
+function hasOverlayAboveLightbox(): boolean {
+  return Boolean(
+    document.querySelector(
+      "[role='dialog']:not([data-lightbox='true']):not([data-closed]), [role='alertdialog']:not([data-closed]), [role='menu']:not([data-closed])",
+    ),
+  )
+}
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
@@ -278,7 +286,7 @@ export function LightboxView(props: LightboxViewProps) {
     flip.animateOpen()
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) {
+      if (e.defaultPrevented || hasOverlayAboveLightbox()) {
         return
       }
       if (e.key === 'Escape') {

@@ -97,7 +97,7 @@ Font families: `fonts.sans` (`-apple-system, BlinkMacSystemFont, "PingFang SC", 
 | `easings.linear` | `linear` | `linear` | Continuous progress and spinner rotation |
 | `animations.spin` | `spin 800ms linear infinite` | `spin 800ms linear infinite` | Continuous scan indicator rotation |
 | `animations.scanSweep` | `scanSweep 1400ms easings.inOut infinite` | Same | Indeterminate `ProgressBar` sweep |
-| `zIndex` | `base: 0`, `sticky: 10`, `batch: 20`, `drawer: 30`, `popover: 40`, `modal: 50`, `command: 60`, `toast: 70` | Same | Overlay stacking order |
+| `zIndex` | `base: 0`, `sticky: 10`, `batch: 20`, `drawer: 30`, `lightbox: 40`, `modal: 50`, `popover: 60`, `command: 70`, `toast: 80` | Same | Overlay stacking order |
 
 ## 3. Layout Rules
 

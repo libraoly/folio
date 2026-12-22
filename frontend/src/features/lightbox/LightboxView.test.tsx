@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
+import { token } from 'styled-system/tokens'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
-import type { AssetDTO } from '@/platform/bindings'
+import type { AssetDTO, AssetDetailDTO } from '@/platform/bindings'
 import { LightboxView } from './LightboxView'
 
 function makeAsset(id: number, status = 'online'): AssetDTO {
@@ -22,6 +23,29 @@ function makeAsset(id: number, status = 'online'): AssetDTO {
     capturedAt: id * 1000,
     thumbUrl: `/thumbs/lib/uuid-${id}/1/grid`,
     previewUrl: `/thumbs/lib/uuid-${id}/1/preview`,
+  }
+}
+
+function makeDetail(id: number): AssetDetailDTO {
+  return {
+    asset: makeAsset(id),
+    title: `Title ${id}`,
+    caption: `Caption ${id}`,
+    alt: `Alt ${id}`,
+    sizeBytes: 1_048_576,
+    mtimeMs: id * 1000,
+    orientation: 1,
+    rootLabel: 'Studio',
+    rootStatus: 'online',
+    exif: {},
+    exifMeta: {
+      colorSpace: 'sRGB',
+      cameraSerial: '',
+      lensSerial: '',
+    },
+    overrides: {},
+    clearedFields: [],
+    tags: [],
   }
 }
 
@@ -168,6 +192,96 @@ describe('LightboxView', () => {
     // Escape closes Lightbox and asks Grid to keep the active asset visible.
     fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' })
     expect(ensureGridAssetVisible).toHaveBeenCalledWith(3)
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('stacks Inspector Add Tag popover above Lightbox, yields Escape/Arrow keys while open, and closes when chrome hides', async () => {
+    expect(Number(token('zIndex.popover'))).toBeGreaterThan(Number(token('zIndex.modal')))
+    expect(Number(token('zIndex.modal'))).toBeGreaterThan(Number(token('zIndex.lightbox')))
+    expect(Number(token('zIndex.lightbox'))).toBeGreaterThan(Number(token('zIndex.drawer')))
+
+    const assets = [makeAsset(1), makeAsset(2)]
+    const [activeId, setActiveId] = createSignal(1)
+    const [chromeHidden, setChromeHidden] = createSignal(false)
+    const onClose = vi.fn()
+    const onGetSelectionTags = vi.fn(async () => [])
+    const onBatchUpdateTags = vi.fn(async () => null)
+
+    const view = render(() => (
+      <LightboxView
+        assets={assets}
+        activeAssetId={activeId()}
+        thumbEpoch={0}
+        chromeHidden={chromeHidden()}
+        inspectorOpen={true}
+        compactInspector={false}
+        detail={makeDetail(activeId())}
+        detailLoading={false}
+        allTags={[{ id: 1, name: '京都', assetCount: 1 }]}
+        onSelectAsset={setActiveId}
+        onClose={onClose}
+        onToggleChrome={() => setChromeHidden((prev) => !prev)}
+        onToggleInspector={vi.fn()}
+        onCloseInspector={vi.fn()}
+        onLoadDetail={vi.fn()}
+        onSetRating={vi.fn()}
+        onSetPickStatus={vi.fn()}
+        onGetSelectionTags={onGetSelectionTags}
+        onBatchUpdateTags={onBatchUpdateTags}
+        onUpdateTextMetadata={vi.fn(async () => true)}
+        onUpdateExifOverride={vi.fn(async () => true)}
+      />
+    ))
+    flush()
+
+    // Click Add Tag -> Popover portals into body above Lightbox.
+    fireEvent.click(view.getByRole('button', { name: 'Add Tag' }))
+    flush()
+    const tagInput = await waitFor(() => {
+      const el = document.body.querySelector("input[aria-label='Filter or create tag']") as HTMLInputElement | null
+      expect(el).toBeTruthy()
+      return el!
+    })
+    const popoverDialog = document.body.querySelector("[role='dialog']:not([data-lightbox='true'])")
+    expect(popoverDialog).toBeTruthy()
+    expect(popoverDialog?.contains(tagInput)).toBe(true)
+
+    // While popover is open, ArrowRight and Escape do not navigate or close Lightbox.
+    fireEvent.keyDown(window, { key: 'ArrowRight', code: 'ArrowRight' })
+    flush()
+    expect(activeId()).toBe(1)
+
+    fireEvent.keyDown(tagInput, { key: 'Escape', code: 'Escape' })
+    fireEvent.keyUp(tagInput, { key: 'Escape', code: 'Escape' })
+    flush()
+    await waitFor(() => expect(document.body.querySelector("input[aria-label='Filter or create tag']")).toBeNull())
+    expect(onClose).not.toHaveBeenCalled()
+
+    // Re-open, move focus onto a tag option button, and press Escape -> closes only popover.
+    fireEvent.click(view.getByRole('button', { name: 'Add Tag' }))
+    flush()
+    await waitFor(() => expect(document.body.querySelector("input[aria-label='Filter or create tag']")).toBeTruthy())
+    const optionBtn = document.body.querySelector("[role='option']") as HTMLButtonElement
+    expect(optionBtn).toBeTruthy()
+    optionBtn.focus()
+    fireEvent.keyDown(optionBtn, { key: 'Escape', code: 'Escape' })
+    fireEvent.keyUp(optionBtn, { key: 'Escape', code: 'Escape' })
+    flush()
+    await waitFor(() => expect(document.body.querySelector("input[aria-label='Filter or create tag']")).toBeNull())
+    expect(onClose).not.toHaveBeenCalled()
+
+    // Re-open and hide Lightbox chrome -> disabled Inspector automatically closes popover.
+    fireEvent.click(view.getByRole('button', { name: 'Add Tag' }))
+    flush()
+    await waitFor(() => expect(document.body.querySelector("input[aria-label='Filter or create tag']")).toBeTruthy())
+    setChromeHidden(true)
+    flush()
+    await waitFor(() => expect(document.body.querySelector("input[aria-label='Filter or create tag']")).toBeNull())
+
+    // Show chrome again and verify Escape closes Lightbox once no overlay sits above it.
+    setChromeHidden(false)
+    flush()
+    fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' })
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 })

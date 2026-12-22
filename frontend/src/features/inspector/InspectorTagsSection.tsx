@@ -107,6 +107,15 @@ export function InspectorTagsSection(props: InspectorTagsSectionProps) {
   let multiReqSeq = 0
 
   createEffect(
+    () => Boolean(props.disabled),
+    (disabled) => {
+      if (disabled) {
+        setPopoverOpen(false)
+      }
+    },
+  )
+
+  createEffect(
     () => ({
       ids: props.assetIds,
       disabled: Boolean(props.disabled),
