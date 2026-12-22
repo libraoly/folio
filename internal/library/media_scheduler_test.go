@@ -778,3 +778,88 @@ func TestPrewarmStateDistinguishesAutoAndManual(t *testing.T) {
 		t.Fatalf("expected both auto and manual OnPrewarmChanged events, got %+v", prewarmEvents)
 	}
 }
+
+func TestPrewarmInFlightDemotesBackToLowWhenHighWaiterCancels(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	decodeStarted := make(chan struct{})
+	decodeCanceled := make(chan struct{})
+	var startOnce sync.Once
+	var cancelOnce sync.Once
+
+	backend := &fakeMediaBackend{
+		onDecode: func(decCtx context.Context, _ string) error {
+			startOnce.Do(func() { close(decodeStarted) })
+			<-decCtx.Done()
+			cancelOnce.Do(func() { close(decodeCanceled) })
+			return decCtx.Err()
+		},
+	}
+
+	mgr, err := library.NewManager(
+		ctx,
+		filepath.Join(t.TempDir(), "app"),
+		library.WithMediaBackend(backend),
+		library.WithAutoPrewarmBudget(1),
+	)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() {
+		if err := mgr.Close(ctx); err != nil {
+			t.Errorf("Manager.Close: %v", err)
+		}
+	}()
+
+	sess := mgr.ActiveSession()
+	rootDir := filepath.Join(t.TempDir(), "Album")
+	photoPath := filepath.Join(rootDir, "in_flight.jpg")
+	writeDummyPhoto(t, photoPath)
+
+	root, err := sess.AddRoot(ctx, rootDir, "Album")
+	if err != nil {
+		t.Fatalf("AddRoot: %v", err)
+	}
+	if err := sess.EnqueueScan([]int64{root.ID}); err != nil {
+		t.Fatalf("EnqueueScan: %v", err)
+	}
+
+	select {
+	case <-decodeStarted:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for prewarm decode to start")
+	}
+
+	assets, err := sess.ListAssets(ctx, root.ID)
+	if err != nil || len(assets) != 1 {
+		t.Fatalf("ListAssets: len=%d err=%v", len(assets), err)
+	}
+
+	waiterCtx, waiterCancel := context.WithCancel(ctx)
+	waiterDone := make(chan error, 1)
+	go func() {
+		_, gErr := sess.EnsureGridThumb(waiterCtx, library.ThumbRequest{
+			RootID:     root.ID,
+			AssetID:    assets[0].ID,
+			SourcePath: photoPath,
+			UUID:       assets[0].Uuid,
+			Rev:        assets[0].Rev,
+		})
+		waiterDone <- gErr
+	}()
+
+	time.Sleep(20 * time.Millisecond)
+	waiterCancel()
+	if wErr := <-waiterDone; !errors.Is(wErr, context.Canceled) {
+		t.Fatalf("expected waiter context.Canceled, got %v", wErr)
+	}
+
+	// Now that the only high-priority waiter canceled, CancelPrewarm must cancel the demoted in-flight call.
+	sess.CancelPrewarm()
+	select {
+	case <-decodeCanceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("expected demoted in-flight prewarm decode to be canceled by CancelPrewarm")
+	}
+}

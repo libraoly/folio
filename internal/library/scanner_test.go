@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -414,6 +415,52 @@ func TestScanBatchIncrementalCountsMatchSnapshot(t *testing.T) {
 	}
 	if finalSnap.TotalOnline != 2 || finalSnap.TotalMissing != 0 {
 		t.Fatalf("expected 2 online + 0 missing after relink, got %+v", finalSnap)
+	}
+}
+
+func TestScanCommitErrorDoesNotDeadlockWorkers(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	mgr, err := library.NewManager(ctx, filepath.Join(t.TempDir(), "app"))
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() {
+		if err := mgr.Close(ctx); err != nil {
+			t.Errorf("Manager.Close: %v", err)
+		}
+	}()
+
+	sess := mgr.ActiveSession()
+	rootDir := filepath.Join(t.TempDir(), "AbortRoot")
+	pngData := makeTestPNG(t, 64, 48, color.RGBA{R: 120, G: 80, B: 40, A: 255})
+	for i := range 12 {
+		writeFileWithParents(t, filepath.Join(rootDir, "img_"+string(rune('a'+i))+".png"), pngData)
+	}
+
+	root, err := sess.AddRoot(ctx, rootDir, "AbortRoot")
+	if err != nil {
+		t.Fatalf("AddRoot: %v", err)
+	}
+
+	if _, err := sess.Store.DB().ExecContext(ctx, `
+		CREATE TRIGGER fail_asset_insert
+		BEFORE INSERT ON assets
+		BEGIN
+			SELECT RAISE(ABORT, 'forced commit error');
+		END;
+	`); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+
+	_, err = sess.Scan(ctx, nil, library.ScanOptions{
+		RootIDs:   []int64{root.ID},
+		Workers:   2,
+		BatchSize: 1,
+	})
+	if err == nil || !strings.Contains(err.Error(), "forced commit error") {
+		t.Fatalf("expected forced commit error without deadlock, got %v", err)
 	}
 }
 

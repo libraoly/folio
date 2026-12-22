@@ -512,3 +512,90 @@ func TestSwitchBackToRetiringLibraryMidScanResumesCleanly(t *testing.T) {
 		}
 	}
 }
+
+func TestManagerConcurrentOpenAndClose(t *testing.T) {
+	t.Run("concurrent switch returns same session", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		mgr, err := library.NewManager(ctx, filepath.Join(t.TempDir(), "app"), library.WithMediaBackend(&fakeMediaBackend{}))
+		if err != nil {
+			t.Fatalf("NewManager: %v", err)
+		}
+		defer func() {
+			if err := mgr.Close(ctx); err != nil {
+				t.Errorf("Manager.Close: %v", err)
+			}
+		}()
+
+		targetDir := filepath.Join(t.TempDir(), "SharedLib")
+		const workers = 8
+		sessions := make([]*library.Session, workers)
+		errs := make([]error, workers)
+		gate := make(chan struct{})
+		var wg sync.WaitGroup
+		for i := range workers {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				<-gate
+				sessions[idx], errs[idx] = mgr.SwitchLibrary(ctx, targetDir)
+			}(i)
+		}
+		close(gate)
+		wg.Wait()
+
+		for i := range workers {
+			if errs[i] != nil {
+				t.Fatalf("worker %d SwitchLibrary err: %v", i, errs[i])
+			}
+			if sessions[i] == nil || sessions[i] != sessions[0] {
+				t.Fatalf("worker %d got distinct session %p != %p", i, sessions[i], sessions[0])
+			}
+		}
+	})
+
+	t.Run("concurrent open races cleanly with close", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		mgr, err := library.NewManager(ctx, filepath.Join(t.TempDir(), "app"), library.WithMediaBackend(&fakeMediaBackend{}))
+		if err != nil {
+			t.Fatalf("NewManager: %v", err)
+		}
+
+		dirs := make([]string, 4)
+		for i := range dirs {
+			dirs[i] = filepath.Join(t.TempDir(), "ConcurrentLib_"+strconv.Itoa(i))
+		}
+
+		gate := make(chan struct{})
+		var wg sync.WaitGroup
+		for _, dir := range dirs {
+			wg.Add(1)
+			go func(d string) {
+				defer wg.Done()
+				<-gate
+				_, _ = mgr.OpenLibrary(ctx, d)
+			}(dir)
+		}
+
+		var closeErr error
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-gate
+			closeErr = mgr.Close(ctx)
+		}()
+
+		close(gate)
+		wg.Wait()
+
+		if closeErr != nil {
+			t.Fatalf("Manager.Close returned error: %v", closeErr)
+		}
+		if _, err := mgr.SwitchLibrary(ctx, filepath.Join(t.TempDir(), "AfterClose")); err == nil {
+			t.Fatal("expected SwitchLibrary after Close to return error")
+		}
+	})
+}

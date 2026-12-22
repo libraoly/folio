@@ -24,22 +24,23 @@ type Session struct {
 	ReadStore *store.Store
 	Warnings  []string
 
-	rootOpMu      sync.Mutex
-	scanCommitMu  sync.Mutex
-	scans         *scanQueue
-	media         *mediaScheduler
-	thumbsRootMu  sync.RWMutex
-	thumbsRoot    *os.Root
-	resumeMu      sync.Mutex
-	resumeRunning bool
-	resumeDoneCh  chan struct{}
-	mu            sync.Mutex
-	activeJobs    int
-	retiring      bool
-	shuttingDown  bool
-	closed        bool
-	doneCh        chan struct{}
-	onClosed      func()
+	rootOpMu       sync.Mutex
+	scanRunMu      sync.Mutex
+	scanCommitMu   sync.Mutex
+	scans          *scanQueue
+	media          *mediaScheduler
+	thumbsRootMu   sync.RWMutex
+	thumbsRoot     *os.Root
+	resumeMu       sync.Mutex
+	resumeInFlight int
+	resumeDoneCh   chan struct{}
+	mu             sync.Mutex
+	activeJobs     int
+	retiring       bool
+	shuttingDown   bool
+	closed         bool
+	doneCh         chan struct{}
+	onClosed       func()
 }
 
 func (s *Session) readQueries() *sqlcgen.Queries {
@@ -302,35 +303,49 @@ func (s *Session) startResumeBackgroundWork() {
 		return
 	}
 
+	var shutdownCh <-chan struct{}
+	if s.media != nil {
+		shutdownCh = s.media.shutdownCh
+	}
+	qCtx, stopQ := newShutdownContext(shutdownCh)
+	watermarks, err := s.readQueries().ListRootsWithScanWatermark(qCtx)
+	stopQ()
+	if err != nil || len(watermarks) == 0 {
+		s.ReleaseJob()
+		return
+	}
+
 	s.resumeMu.Lock()
-	ch := make(chan struct{})
-	s.resumeRunning = true
-	s.resumeDoneCh = ch
+	if s.resumeInFlight == 0 {
+		s.resumeDoneCh = make(chan struct{})
+	}
+	ch := s.resumeDoneCh
+	s.resumeInFlight++
 	s.resumeMu.Unlock()
 
 	go func() {
 		defer func() {
 			s.resumeMu.Lock()
-			s.resumeRunning = false
-			close(ch)
+			if s.resumeInFlight > 0 {
+				s.resumeInFlight--
+			}
+			if s.resumeInFlight == 0 {
+				close(ch)
+			}
 			s.resumeMu.Unlock()
 			s.ReleaseJob()
 		}()
 
-		var shutdownCh <-chan struct{}
-		if s.media != nil {
-			shutdownCh = s.media.shutdownCh
-		}
 		bgCtx, stop := newShutdownContext(shutdownCh)
 		defer stop()
 
-		s.resumeBackgroundWork(bgCtx)
+		s.resumeBackgroundWork(bgCtx, watermarks)
 	}()
 }
 
 func (s *Session) waitResumeIdle(ctx context.Context) error {
 	s.resumeMu.Lock()
-	running := s.resumeRunning
+	running := s.resumeInFlight > 0
 	ch := s.resumeDoneCh
 	s.resumeMu.Unlock()
 	if !running || ch == nil {
@@ -344,16 +359,11 @@ func (s *Session) waitResumeIdle(ctx context.Context) error {
 	}
 }
 
-func (s *Session) resumeBackgroundWork(ctx context.Context) {
+func (s *Session) resumeBackgroundWork(ctx context.Context, watermarks []sqlcgen.ListRootsWithScanWatermarkRow) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return
-	}
-
-	watermarks, err := s.readQueries().ListRootsWithScanWatermark(ctx)
-	if err != nil {
 		return
 	}
 
@@ -473,7 +483,7 @@ func (s *Session) WaitIdle(ctx context.Context) error {
 		}
 		if !s.scans.state().Active && s.media.waitIdle(context.Background()) == nil {
 			s.resumeMu.Lock()
-			resuming := s.resumeRunning
+			resuming := s.resumeInFlight > 0
 			s.resumeMu.Unlock()
 			if !resuming && !s.scans.state().Active {
 				return nil

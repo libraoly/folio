@@ -462,14 +462,16 @@ func (m *mediaScheduler) ensureHighThumb(ctx context.Context, req ThumbRequest) 
 		}
 		if call.waiters == 0 {
 			if call.fromPrewarm && !call.prewarmCountedOut {
-				if !call.started && call.priority == prioHigh {
+				if call.priority == prioHigh {
 					call.priority = prioLow
-					m.highQueue = removeFromCallQueueLocked(m.highQueue, call)
-					if !call.inLowQueue {
-						call.inLowQueue = true
-						m.lowQueue.push(call)
+					if !call.started {
+						m.highQueue = removeFromCallQueueLocked(m.highQueue, call)
+						if !call.inLowQueue {
+							call.inLowQueue = true
+							m.lowQueue.push(call)
+						}
+						m.ensureWorkersLocked()
 					}
-					m.ensureWorkersLocked()
 				}
 			} else {
 				if !call.started && !call.dropped {

@@ -131,6 +131,9 @@ func (s *Session) Scan(ctx context.Context, prober FileProber, opts ScanOptions)
 	}
 	defer s.ReleaseJob()
 
+	s.scanRunMu.Lock()
+	defer s.scanRunMu.Unlock()
+
 	r := &scanRunner{
 		sess:   s,
 		ctx:    ctx,
@@ -441,7 +444,10 @@ func (r *scanRunner) runHashProbePipeline(totalWork int) error {
 		batchInterval = defaultScanBatchInterval
 	}
 
-	eg, egCtx := errgroup.WithContext(r.ctx)
+	pipeCtx, cancelPipe := context.WithCancel(r.ctx)
+	defer cancelPipe()
+
+	eg, egCtx := errgroup.WithContext(pipeCtx)
 	workCh := make(chan walkFile)
 	preparedCh := make(chan preparedFile, batchSize*2)
 
@@ -539,6 +545,7 @@ collectLoop:
 		}
 	}
 	stopTimer()
+	cancelPipe()
 
 	workerErr := <-workerDoneCh
 	if commitErr != nil {

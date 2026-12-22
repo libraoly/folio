@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ebitengine/purego/objc"
@@ -267,7 +268,7 @@ func (p *directoryPicker) Pick(ctx context.Context, message string) (string, err
 	}
 
 	presented := false
-	finished := false
+	var finished atomic.Bool
 	done := make(chan string, 1)
 	p.dispatchSync(func() {
 		if p.isClosed() || ctx.Err() != nil {
@@ -285,7 +286,7 @@ func (p *directoryPicker) Pick(ctx context.Context, message string) (string, err
 
 		presented = true
 		p.presentPanel(panel, message, func(chosen string) {
-			finished = true
+			finished.Store(true)
 			select {
 			case done <- chosen:
 			default:
@@ -304,7 +305,7 @@ func (p *directoryPicker) Pick(ctx context.Context, message string) (string, err
 	dismissActive := func() {
 		if p.dispatchAsync != nil && p.cancelPanel != nil {
 			p.dispatchAsync(func() {
-				if !finished {
+				if !finished.Load() {
 					p.cancelPanel(panel)
 				}
 			})

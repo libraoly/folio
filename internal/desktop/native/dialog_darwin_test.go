@@ -283,4 +283,48 @@ func TestDirectoryPickerContextCancellation(t *testing.T) {
 			t.Fatal("cancelPanel must not run after completion already finished")
 		}
 	})
+
+	t.Run("complete races concurrently with context cancel", func(t *testing.T) {
+		picker := newDirectoryPicker(new(application.App), nil)
+		defer picker.Close()
+		picker.mu.Lock()
+		picker.standby = objc.ID(99)
+		picker.mu.Unlock()
+
+		presentedCh := make(chan func(string), 1)
+		picker.dispatchSync = func(fn func()) { fn() }
+		picker.dispatchAsync = func(fn func()) { go fn() }
+		picker.presentPanel = func(_ objc.ID, _ string, onComplete func(string)) {
+			presentedCh <- onComplete
+		}
+		picker.cancelPanel = func(_ objc.ID) {}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		doneCh := make(chan error, 1)
+		go func() {
+			_, err := picker.Pick(ctx, "Pick")
+			doneCh <- err
+		}()
+
+		onComplete := <-presentedCh
+		gate := make(chan struct{})
+		go func() {
+			<-gate
+			onComplete("/tmp/chosen")
+		}()
+		go func() {
+			<-gate
+			cancel()
+		}()
+		close(gate)
+
+		select {
+		case err := <-doneCh:
+			if err != nil && !errors.Is(err, context.Canceled) {
+				t.Fatalf("unexpected Pick err: %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for Pick")
+		}
+	})
 }

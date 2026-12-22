@@ -65,11 +65,13 @@ func WithAutoPrewarmBudget(budget int) ManagerOption {
 // Manager coordinates ~/.folio/config.json and open library sessions.
 type Manager struct {
 	mu                sync.Mutex
+	closed            bool
 	appDir            string
 	appWarnings       []string
 	config            Config
 	sessions          map[string]*Session
 	retiring          map[*Session]struct{}
+	opening           map[string]chan struct{}
 	uuidMu            sync.RWMutex
 	byUUID            map[string]*Session
 	activeDir         string
@@ -109,6 +111,7 @@ func NewManager(ctx context.Context, appDir string, opts ...ManagerOption) (*Man
 		config:            cfg,
 		sessions:          make(map[string]*Session),
 		retiring:          make(map[*Session]struct{}),
+		opening:           make(map[string]chan struct{}),
 		byUUID:            make(map[string]*Session),
 		backend:           media.NewBackend(),
 		thumbCapBytes:     DefaultThumbCapBytes,
@@ -243,77 +246,123 @@ func (m *Manager) SwitchLibrary(ctx context.Context, dir string) (*Session, erro
 }
 
 func (m *Manager) openOrSwitch(ctx context.Context, dir string, makeActive bool) (*Session, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	canonDir, err := ensureDirCanonical(dir)
 	if err != nil {
 		return nil, fmt.Errorf("prepare library dir: %w", err)
 	}
 
-	var retirePrev *Session
-	var waitClosing *Session
-	wasRetiring := false
-	m.mu.Lock()
-	existing := m.sessions[canonDir]
-	if existing != nil && existing.IsClosed() {
-		existing = nil
-	}
-	if existing == nil {
-		for s := range m.retiring {
-			if s.Dir != canonDir {
-				continue
-			}
-			if s.Unretire() {
-				delete(m.retiring, s)
-				m.sessions[canonDir] = s
-				existing = s
-				wasRetiring = true
-			} else {
-				waitClosing = s
-			}
-			break
+	var openCh chan struct{}
+	for {
+		var retirePrev *Session
+		var waitClosing *Session
+		var waitOpen chan struct{}
+		wasRetiring := false
+
+		m.mu.Lock()
+		if m.closed {
+			m.mu.Unlock()
+			return nil, errors.New("library manager is closed")
 		}
-	}
-	if existing != nil {
-		if makeActive {
-			prev := m.sessions[m.activeDir]
-			prevActiveDir := m.activeDir
-			prevConfig := m.config
-			m.activeDir = canonDir
-			m.upsertLibraryConfigLocked(existing.Meta, canonDir, true)
-			if err := writeJSONAtomic(filepath.Join(m.appDir, configFileName), m.config); err != nil {
-				m.activeDir = prevActiveDir
-				m.config = prevConfig
-				m.mu.Unlock()
-				return nil, err
+		existing := m.sessions[canonDir]
+		if existing != nil && existing.IsClosed() {
+			existing = nil
+		}
+		if existing == nil {
+			for s := range m.retiring {
+				if s.Dir != canonDir {
+					continue
+				}
+				if s.Unretire() {
+					delete(m.retiring, s)
+					m.sessions[canonDir] = s
+					existing = s
+					wasRetiring = true
+				} else {
+					waitClosing = s
+				}
+				break
 			}
-			if prev != nil && prev != existing {
-				delete(m.sessions, prev.Dir)
-				m.retiring[prev] = struct{}{}
-				retirePrev = prev
+		}
+		if existing != nil {
+			if makeActive {
+				prev := m.sessions[m.activeDir]
+				prevActiveDir := m.activeDir
+				prevConfig := cloneConfig(m.config)
+				m.activeDir = canonDir
+				m.upsertLibraryConfigLocked(existing.Meta, canonDir, true)
+				if err := writeJSONAtomic(filepath.Join(m.appDir, configFileName), m.config); err != nil {
+					m.activeDir = prevActiveDir
+					m.config = prevConfig
+					m.mu.Unlock()
+					return nil, err
+				}
+				if prev != nil && prev != existing {
+					delete(m.sessions, prev.Dir)
+					m.retiring[prev] = struct{}{}
+					retirePrev = prev
+				}
+			}
+			m.mu.Unlock()
+			if retirePrev != nil {
+				_ = retirePrev.Retire()
+			}
+			if wasRetiring {
+				existing.startResumeBackgroundWork()
+			}
+			return existing, nil
+		}
+		if waitClosing == nil {
+			if ch, busy := m.opening[canonDir]; busy {
+				waitOpen = ch
+			} else {
+				openCh = make(chan struct{})
+				m.opening[canonDir] = openCh
+				m.mu.Unlock()
+				break
 			}
 		}
 		m.mu.Unlock()
-		if retirePrev != nil {
-			_ = retirePrev.Retire()
-		}
-		if wasRetiring {
-			existing.startResumeBackgroundWork()
-		}
-		return existing, nil
-	}
-	m.mu.Unlock()
 
-	if waitClosing != nil {
-		if err := waitClosing.WaitClosed(ctx); err != nil {
-			return nil, err
+		if waitClosing != nil {
+			if err := waitClosing.WaitClosed(ctx); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		select {
+		case <-waitOpen:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+
+	releaseOpening := func() {
+		if ch, ok := m.opening[canonDir]; ok && ch == openCh {
+			delete(m.opening, canonDir)
+			close(openCh)
 		}
 	}
 
 	sess, err := m.openSession(ctx, canonDir)
 	if err != nil {
+		m.mu.Lock()
+		releaseOpening()
+		m.mu.Unlock()
 		return nil, err
 	}
 
 	m.mu.Lock()
+	if m.closed {
+		releaseOpening()
+		m.mu.Unlock()
+		_ = sess.Shutdown()
+		_ = sess.WaitClosed(context.Background())
+		return nil, errors.New("library manager is closed")
+	}
+
 	var prev *Session
 	if m.activeDir != "" {
 		prev = m.sessions[m.activeDir]
@@ -334,6 +383,8 @@ func (m *Manager) openOrSwitch(ctx context.Context, dir string, makeActive bool)
 		m.uuidMu.Unlock()
 	}
 
+	prevActiveDir := m.activeDir
+	prevConfig := cloneConfig(m.config)
 	m.sessions[canonDir] = sess
 	m.uuidMu.Lock()
 	m.byUUID[sess.Meta.UUID] = sess
@@ -347,6 +398,9 @@ func (m *Manager) openOrSwitch(ctx context.Context, dir string, makeActive bool)
 
 	if err := writeJSONAtomic(filepath.Join(m.appDir, configFileName), m.config); err != nil {
 		delete(m.sessions, canonDir)
+		m.activeDir = prevActiveDir
+		m.config = prevConfig
+		releaseOpening()
 		m.mu.Unlock()
 		m.uuidMu.Lock()
 		if cur, ok := m.byUUID[sess.Meta.UUID]; ok && cur == sess {
@@ -357,11 +411,13 @@ func (m *Manager) openOrSwitch(ctx context.Context, dir string, makeActive bool)
 		return nil, err
 	}
 
+	var retirePrev *Session
 	if makeActive && prev != nil && prev != sess {
 		delete(m.sessions, prev.Dir)
 		m.retiring[prev] = struct{}{}
 		retirePrev = prev
 	}
+	releaseOpening()
 	m.mu.Unlock()
 
 	if retirePrev != nil {
@@ -376,6 +432,27 @@ func (m *Manager) openOrSwitch(ctx context.Context, dir string, makeActive bool)
 // Close cancels all running indexing work, retires all active and retiring
 // sessions, and waits for them to finish closing until ctx expires.
 func (m *Manager) Close(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	m.mu.Lock()
+	m.closed = true
+	openingChs := make([]chan struct{}, 0, len(m.opening))
+	for _, ch := range m.opening {
+		openingChs = append(openingChs, ch)
+	}
+	m.mu.Unlock()
+
+	var errs []error
+	for _, ch := range openingChs {
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			errs = append(errs, ctx.Err())
+			return errors.Join(errs...)
+		}
+	}
+
 	m.mu.Lock()
 	all := make([]*Session, 0, len(m.sessions)+len(m.retiring))
 	for _, s := range m.sessions {
@@ -386,7 +463,6 @@ func (m *Manager) Close(ctx context.Context) error {
 	}
 	m.mu.Unlock()
 
-	var errs []error
 	for _, s := range all {
 		if err := s.Shutdown(); err != nil {
 			errs = append(errs, err)
@@ -398,6 +474,11 @@ func (m *Manager) Close(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func cloneConfig(cfg Config) Config {
+	cfg.Libraries = slices.Clone(cfg.Libraries)
+	return cfg
 }
 
 func (m *Manager) upsertLibraryConfigLocked(meta LibraryMeta, dir string, setActive bool) {
