@@ -379,4 +379,129 @@ describe('PhotoGrid navigation and keyboard interaction', () => {
     expect(libraryStub.applyRating).toHaveBeenCalledWith([2, 3, 4], 4)
     await waitFor(() => expect(screen.queryByRole('menuitem', { name: /Edit Tags \(3\)/ })).toBeNull())
   })
+
+  it('focuses inside the visible viewport on arrow keys after scrolling instead of jumping to top, while preserving Shift range extension', () => {
+    const assets = Array.from({ length: 48 }, (_, i) => makeAsset(i + 1))
+    const [selState, setSelState] = createSignal(createEmptySelection())
+    const selectedIds = () => selState().ids
+    const primaryId = () => selState().leadId
+    const onOpenLightbox = vi.fn()
+
+    const view = render(() => (
+      <div style={{ width: '1120px', height: '720px' }}>
+        <button type="button" data-sidebar-focus="true">
+          Folder Focus
+        </button>
+        <div style={{ width: '900px', height: '420px' }}>
+          <PhotoGrid
+            assets={assets}
+            targetRowHeight={200}
+            selectedAssetIds={selectedIds()}
+            primarySelectedId={primaryId()}
+            showBadges={true}
+            thumbEpoch={0}
+            sidebarOpenOnDesktop={true}
+            viewKey="lib-1:0"
+            topInset={44}
+            onSelectAsset={(id, mod) => {
+              if (id === null) {
+                setSelState(createEmptySelection())
+                return
+              }
+              const ordered = assets.map((a) => a.id)
+              if (mod?.shiftKey) {
+                setSelState((cur) => selectRangeTo(cur, id, ordered, Boolean(mod.metaKey || mod.ctrlKey)))
+              } else if (mod?.metaKey || mod?.ctrlKey) {
+                setSelState((cur) => toggleSelect(cur, id))
+              } else {
+                setSelState(selectSingle(id))
+              }
+            }}
+            onExtendSelection={(targetId) =>
+              setSelState((cur) =>
+                selectRangeTo(
+                  cur,
+                  targetId,
+                  assets.map((a) => a.id),
+                  false,
+                ),
+              )
+            }
+            onOpenLightbox={onOpenLightbox}
+          />
+        </div>
+      </div>
+    ))
+
+    const rootEl = view.container.firstElementChild as HTMLDivElement
+    const sidebarBtn = view.getByText('Folder Focus') as HTMLButtonElement
+    const gridOuter = rootEl.children[1] as HTMLDivElement
+    const scrollEl = gridOuter.firstElementChild as HTMLDivElement
+    setupScrollMetrics(scrollEl, 900, 420, rootEl, 1120)
+    flush()
+
+    // Scroll to the middle of the grid with no selection.
+    scrollEl.scrollTop = 1200
+    fireEvent.scroll(scrollEl)
+    flush()
+
+    // ArrowDown enters at the first fully visible row inside the scrolled viewport without jumping to top.
+    fireEvent.keyDown(window, { key: 'ArrowDown' })
+    flush()
+    const firstPickedId = primaryId()
+    expect(firstPickedId).not.toBeNull()
+    expect(firstPickedId!).toBeGreaterThan(6)
+    expect(scrollEl.scrollTop).toBeGreaterThanOrEqual(1100)
+    const firstPickedTile = view.getByLabelText(`IMG_${firstPickedId}.JPG`)
+    expect(document.activeElement).toBe(firstPickedTile)
+
+    // Clear selection, stay scrolled, and press ArrowUp -> enters at last visible row inside viewport.
+    fireEvent.keyDown(window, { key: 'Escape' })
+    flush()
+    expect(primaryId()).toBeNull()
+
+    fireEvent.keyDown(window, { key: 'ArrowUp' })
+    flush()
+    const lastVisiblePickedId = primaryId()
+    expect(lastVisiblePickedId).not.toBeNull()
+    expect(lastVisiblePickedId!).toBeGreaterThan(firstPickedId!)
+    expect(lastVisiblePickedId!).toBeLessThan(48)
+    expect(scrollEl.scrollTop).toBeGreaterThanOrEqual(1100)
+    expect(document.activeElement).toBe(view.getByLabelText(`IMG_${lastVisiblePickedId}.JPG`))
+
+    // Select asset 1 (Row 0), scroll away so Row 0 leaves viewport, focus an external sidebar button,
+    // then press ArrowRight -> re-anchors inside the visible viewport and moves DOM focus to that tile.
+    setSelState(selectSingle(1))
+    flush()
+    sidebarBtn.focus()
+    expect(document.activeElement).toBe(sidebarBtn)
+    scrollEl.scrollTop = 1200
+    fireEvent.scroll(scrollEl)
+    flush()
+
+    fireEvent.keyDown(sidebarBtn, { key: 'ArrowRight' })
+    flush()
+    const reanchoredId = primaryId()
+    expect(reanchoredId).toBe(firstPickedId)
+    expect(scrollEl.scrollTop).toBeGreaterThanOrEqual(1100)
+    const reanchoredTile = view.getByLabelText(`IMG_${reanchoredId}.JPG`)
+    expect(document.activeElement).toBe(reanchoredTile)
+
+    // Pressing Enter now opens Lightbox for the newly focused visible photo rather than triggering sidebarBtn.
+    fireEvent.keyDown(reanchoredTile, { key: 'Enter', code: 'Enter' })
+    expect(onOpenLightbox).toHaveBeenCalledTimes(1)
+    expect(onOpenLightbox).toHaveBeenCalledWith(reanchoredId)
+
+    // Off-screen Shift+ArrowRight still extends the existing selection range from the original leadId.
+    setSelState(selectSingle(1))
+    flush()
+    scrollEl.scrollTop = 1200
+    fireEvent.scroll(scrollEl)
+    flush()
+
+    fireEvent.keyDown(window, { key: 'ArrowRight', shiftKey: true })
+    flush()
+    expect(Array.from(selectedIds())).toEqual([1, 2])
+    expect(primaryId()).toBe(2)
+  })
 })

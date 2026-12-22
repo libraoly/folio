@@ -465,15 +465,64 @@ export function PhotoGrid(props: PhotoGridProps) {
     })
     observer.observe(scrollEl)
 
+    let disposed = false
+    let pendingFocusRaf: number | null = null
+    const cancelPendingFocus = () => {
+      if (pendingFocusRaf !== null) {
+        window.cancelAnimationFrame(pendingFocusRaf)
+        pendingFocusRaf = null
+      }
+    }
+
+    const focusTile = (targetId: number) => {
+      cancelPendingFocus()
+      const tile = scrollEl?.querySelector<HTMLButtonElement>(`[data-photo-tile='true'][data-asset-id='${targetId}']`)
+      if (tile) {
+        tile.focus({ preventScroll: true })
+        return
+      }
+      pendingFocusRaf = window.requestAnimationFrame(() => {
+        pendingFocusRaf = null
+        if (disposed || untrack(resolvedPrimaryId) !== targetId) {
+          return
+        }
+        const nextTile = scrollEl?.querySelector<HTMLButtonElement>(
+          `[data-photo-tile='true'][data-asset-id='${targetId}']`,
+        )
+        nextTile?.focus({ preventScroll: true })
+      })
+    }
+
+    const getViewportBounds = () => {
+      if (!scrollEl) {
+        return null
+      }
+      const curScrollTop = scrollEl.scrollTop
+      const curHeight = scrollEl.clientHeight > 0 ? scrollEl.clientHeight : untrack(viewportHeight)
+      if (curHeight <= 0) {
+        return null
+      }
+      const topInset = props.topInset ?? 0
+      const bottomInset = props.bottomInset ?? 0
+      const top = curScrollTop + topInset
+      const bottom = curScrollTop + curHeight - bottomInset
+      if (bottom <= top) {
+        return { top: curScrollTop, bottom: curScrollTop + curHeight }
+      }
+      return { top, bottom }
+    }
+
     const handleKeyDown = createGridKeyDownHandler({
       isLightboxOpen: () => Boolean(props.lightboxOpen),
       getPrimarySelectedId: () => resolvedPrimaryId(),
       getAssets: () => props.assets,
       getLayout: layout,
+      getViewportBounds,
       onSelectSingle: (id) => props.onSelectAsset(id),
       onExtendRange: props.onExtendSelection,
       onOpenLightbox: props.onOpenLightbox,
       ensureRowVisible: scroll.ensureRowVisible,
+      focusTile,
     })
 
     props.onRegisterDensityStepper?.(handleDensityStep)
@@ -513,6 +562,8 @@ export function PhotoGrid(props: PhotoGridProps) {
 
     window.addEventListener('keydown', handleKeyDown)
     return () => {
+      disposed = true
+      cancelPendingFocus()
       props.onRegisterDensityStepper?.(null)
       props.onRegisterViewSwapHooks?.(null)
       props.onRegisterGridBridgeHooks?.(null)
