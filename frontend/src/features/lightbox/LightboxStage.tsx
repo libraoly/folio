@@ -17,7 +17,12 @@ export interface LightboxStageProps {
   panOffset: { x: number; y: number }
   isPanning: boolean
   previewLoaded: boolean
+  previewInstant: boolean
   previewFailed: boolean
+  showFallback: boolean
+  fallbackBlurred: boolean
+  fallbackFadingOut: boolean
+  fadePreview: boolean
   showLoadingRing: boolean
   chromeHidden: boolean
   canStepPrev: boolean
@@ -27,6 +32,7 @@ export interface LightboxStageProps {
   setIsPanning: (panning: boolean) => void
   onStageEl: (el: HTMLDivElement | undefined) => void
   onFrameEl: (el: HTMLDivElement | undefined) => void
+  onPreviewImgEl?: (el: HTMLImageElement | undefined, cleared?: HTMLImageElement) => void
   onToggleZoom: () => void
   onStepPrev: () => void
   onStepNext: () => void
@@ -61,6 +67,7 @@ const frameBoxClass = css({
   borderRadius: 'photo',
   overflow: 'hidden',
   transformOrigin: 'center center',
+  willChange: 'transform',
   "&[data-zoomable='true']": {
     cursor: 'zoom-in',
   },
@@ -73,11 +80,26 @@ const frameBoxClass = css({
 })
 
 const stageImageClass = css({
+  position: 'absolute',
+  inset: '0',
   w: 'full',
   h: 'full',
   objectFit: 'contain',
   display: 'block',
   userSelect: 'none',
+  opacity: 0,
+  transitionProperty: 'opacity',
+  transitionDuration: 'instant',
+  transitionTimingFunction: 'out',
+  "&[data-fade='true']": {
+    transitionDuration: 'popover',
+  },
+  "&[data-loaded='true']": {
+    opacity: 1,
+  },
+  _motionReduce: {
+    transitionDuration: 'instant',
+  },
 })
 
 const fallbackLayerImgClass = css({
@@ -89,6 +111,25 @@ const fallbackLayerImgClass = css({
   display: 'block',
   userSelect: 'none',
   pointerEvents: 'none',
+  opacity: 1,
+  filter: 'auto',
+  blur: 'none',
+  transitionProperty: 'opacity, filter',
+  transitionDuration: 'popover',
+  transitionTimingFunction: 'out',
+  "&[data-blurred='true']": {
+    blur: 'icon',
+  },
+  "&[data-fading-out='true']": {
+    opacity: 0,
+  },
+  _motionReduce: {
+    transitionProperty: 'opacity',
+    transitionDuration: 'instant',
+    "&[data-blurred='true']": {
+      blur: 'none',
+    },
+  },
 })
 
 const loadingBadgeClass = css({
@@ -208,7 +249,8 @@ export function LightboxStage(props: LightboxStageProps) {
           style={{
             width: props.fittedDimensions ? `${props.fittedDimensions.width}px` : '100%',
             height: props.fittedDimensions ? `${props.fittedDimensions.height}px` : '100%',
-            'background-image': props.thumbhashDataUrl ? `url("${props.thumbhashDataUrl}")` : undefined,
+            'background-image':
+              !props.previewInstant && props.thumbhashDataUrl ? `url("${props.thumbhashDataUrl}")` : undefined,
             'background-size': 'cover',
             'background-position': 'center',
             transform:
@@ -249,13 +291,15 @@ export function LightboxStage(props: LightboxStageProps) {
             }
           }}
         >
-          <Show when={!props.previewLoaded && props.thumbUrl}>
+          <Show when={props.showFallback && props.thumbUrl}>
             {(src) => (
               <img
                 src={src()}
                 alt=""
                 aria-hidden="true"
                 data-lightbox-fallback="true"
+                data-blurred={props.fallbackBlurred ? 'true' : 'false'}
+                data-fading-out={props.fallbackFadingOut ? 'true' : 'false'}
                 class={fallbackLayerImgClass}
                 draggable={false}
               />
@@ -265,18 +309,26 @@ export function LightboxStage(props: LightboxStageProps) {
           <For each={props.previewUrl ? [props.previewUrl] : []}>
             {(src) => {
               let previewImgEl: HTMLImageElement | undefined
-              onCleanup(() => abortImageLoad(previewImgEl))
+              onCleanup(() => {
+                const stale = previewImgEl
+                previewImgEl = undefined
+                abortImageLoad(stale)
+                props.onPreviewImgEl?.(undefined, stale)
+              })
               return (
                 <img
                   ref={(el) => {
                     previewImgEl = el
+                    props.onPreviewImgEl?.(el)
                   }}
                   src={src}
                   alt={props.asset.filename}
                   data-lightbox-preview="true"
+                  data-loaded={props.previewLoaded ? 'true' : 'false'}
+                  data-fade={props.fadePreview ? 'true' : 'false'}
                   class={stageImageClass}
                   draggable={false}
-                  decoding="async"
+                  decoding={props.previewInstant ? 'sync' : 'async'}
                   onLoad={(e) => props.onPreviewLoad(src, e.currentTarget)}
                   onError={() => props.onPreviewError(src)}
                 />

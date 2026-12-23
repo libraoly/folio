@@ -39,3 +39,29 @@ export function createPreviewCache(options: ThumbCacheOptions = {}): ThumbCache 
     createImage: options.createImage,
   })
 }
+
+const defaultPreviewCache = createPreviewCache()
+
+export function getSharedPreviewCache(): ThumbCache {
+  return defaultPreviewCache
+}
+
+export function isPreviewDecoded(url: string): boolean {
+  return defaultPreviewCache.isDecoded(url)
+}
+
+export function markPreviewDecoded(url: string): void {
+  defaultPreviewCache.markDecoded(url)
+}
+
+export function evictPreviewDecoded(url: string): void {
+  defaultPreviewCache.evict(url)
+}
+
+export function setPreviewPredecodeTargets(urls: readonly string[]): void {
+  defaultPreviewCache.setPredecodeTargets(urls)
+}
+
+export function clearPreviewCache(): void {
+  defaultPreviewCache.clear()
+}

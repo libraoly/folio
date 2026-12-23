@@ -15,8 +15,14 @@ export {
 } from './filmstripLayout'
 export { LightboxView, type LightboxViewProps } from './LightboxView'
 export {
+  clearPreviewCache,
   collectNeighborPreviewUrls,
   createPreviewCache,
+  evictPreviewDecoded,
+  getSharedPreviewCache,
+  isPreviewDecoded,
   MAX_DECODED_PREVIEWS,
   MAX_PREVIEW_PREDECODE_CONCURRENCY,
+  markPreviewDecoded,
+  setPreviewPredecodeTargets,
 } from './previewCache'

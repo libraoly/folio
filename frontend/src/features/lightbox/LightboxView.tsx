@@ -1,8 +1,9 @@
-import { createEffect, createMemo, createSignal, onSettled, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, onSettled, Show, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
 import { buildThumbUrl } from '@/features/grid/thumbCache'
 import { decodeThumbHashDataURL } from '@/features/grid/thumbhash'
 import { InspectorPanel, type TextMetadataPatch } from '@/features/inspector'
+import { prefersReducedMotion } from '@/lib/media'
 import type {
   AssetDTO,
   AssetDetailDTO,
@@ -15,7 +16,14 @@ import { Filmstrip } from './Filmstrip'
 import { createLightboxFlipController } from './lightboxFlip'
 import { LightboxStage } from './LightboxStage'
 import { LightboxTopBar } from './LightboxTopBar'
-import { collectNeighborPreviewUrls, createPreviewCache } from './previewCache'
+import { collectNeighborPreviewUrls, getSharedPreviewCache } from './previewCache'
+
+type PreviewLoadState = 'instant' | 'pending' | 'fallback' | 'fading' | 'failed'
+
+const FALLBACK_SOFTEN_DELAY_MS = 80
+const LOADING_RING_DELAY_MS = 180
+const PREVIEW_FADE_SETTLE_MS = 160
+const NEIGHBOR_PREDECODE_DELAY_MS = 80
 
 export interface LightboxViewProps {
   assets: readonly AssetDTO[]
@@ -93,17 +101,45 @@ export function LightboxView(props: LightboxViewProps) {
   let rootEl: HTMLDivElement | undefined
   let stageEl: HTMLDivElement | undefined
   let frameEl: HTMLDivElement | undefined
+  let previewImgEl: HTMLImageElement | undefined
+  let openFlipHandled = false
+  let openFlipActive = false
+  let pendingNeighborPredecode = false
+  let softenTimer: number | null = null
+  let ringTimer: number | null = null
+  let fadeSettleTimer: number | null = null
+  let predecodeTimer: number | null = null
 
-  const previewCache = createPreviewCache()
-  const [stageSize, setStageSize] = createSignal({ width: 0, height: 0 })
-  const [previewLoaded, setPreviewLoaded] = createSignal(false)
-  const [previewFailed, setPreviewFailed] = createSignal(false)
-  const [showLoadingRing, setShowLoadingRing] = createSignal(false)
+  const previewCache = getSharedPreviewCache()
+  const [stageSize, setStageSize] = createSignal(
+    { width: 0, height: 0 },
+    { equals: (a, b) => a.width === b.width && a.height === b.height },
+  )
   const [zoomMode, setZoomMode] = createSignal<'fit' | 'actual'>('fit')
   const [naturalSize, setNaturalSize] = createSignal<{ w: number; h: number } | null>(null)
   const [panOffset, setPanOffset] = createSignal({ x: 0, y: 0 })
   const [isPanning, setIsPanning] = createSignal(false)
   const [chromeInstant, setChromeInstant] = createSignal(false)
+  const [showLoadingRing, setShowLoadingRing] = createSignal(false)
+
+  const clearPreviewTimers = () => {
+    if (softenTimer !== null) {
+      window.clearTimeout(softenTimer)
+      softenTimer = null
+    }
+    if (ringTimer !== null) {
+      window.clearTimeout(ringTimer)
+      ringTimer = null
+    }
+    if (fadeSettleTimer !== null) {
+      window.clearTimeout(fadeSettleTimer)
+      fadeSettleTimer = null
+    }
+    if (predecodeTimer !== null) {
+      window.clearTimeout(predecodeTimer)
+      predecodeTimer = null
+    }
+  }
 
   createEffect(
     () => props.chromeHidden,
@@ -142,22 +178,57 @@ export function LightboxView(props: LightboxViewProps) {
     return asset ? decodeThumbHashDataURL(asset.thumbhash) : null
   })
 
-  const fittedDimensions = createMemo(() => {
-    const asset = activeAsset()
-    const stage = stageSize()
-    if (!asset || stage.width <= 0 || stage.height <= 0) {
-      return null
+  const resolveInitialPreviewState = (url: string, status: string): PreviewLoadState => {
+    if (url && status === 'online' && previewCache.isDecoded(url)) {
+      return 'instant'
     }
-    const maxW = Math.max(120, stage.width - 32)
-    const maxH = Math.max(120, stage.height - 32)
-    const intrinsicW = naturalSize()?.w ?? (asset.width > 0 ? asset.width : maxW)
-    const intrinsicH = naturalSize()?.h ?? (asset.height > 0 ? asset.height : maxH)
-    const scale = Math.min(maxW / intrinsicW, maxH / intrinsicH, 1)
-    return {
-      width: Math.max(1, Math.round(intrinsicW * scale)),
-      height: Math.max(1, Math.round(intrinsicH * scale)),
-    }
-  })
+    return 'pending'
+  }
+
+  const [previewState, setPreviewState] = createSignal<PreviewLoadState>(
+    untrack(() => resolveInitialPreviewState(previewUrl(), activeAsset()?.status ?? 'missing')),
+  )
+
+  const previewLoaded = () => previewState() === 'instant' || previewState() === 'fading'
+  const previewInstant = () => previewState() === 'instant'
+  const previewFailed = () => previewState() === 'failed'
+  const showFallback = () =>
+    previewState() === 'pending' || previewState() === 'fallback' || previewState() === 'fading'
+  const fallbackBlurred = () => previewState() === 'fallback' || previewState() === 'fading'
+  const fallbackFadingOut = () => previewState() === 'fading'
+  const fadePreview = () => previewState() === 'fallback' || previewState() === 'fading'
+
+  const fittedDimensions = createMemo(
+    () => {
+      const asset = activeAsset()
+      const stage = stageSize()
+      if (!asset || stage.width <= 0 || stage.height <= 0) {
+        return null
+      }
+      const maxW = Math.max(120, stage.width - 32)
+      const maxH = Math.max(120, stage.height - 32)
+      const nat = naturalSize()
+      const hasAssetDims = asset.width > 0 && asset.height > 0
+      let intrinsicW = hasAssetDims ? asset.width : (nat?.w ?? maxW)
+      let intrinsicH = hasAssetDims ? asset.height : (nat?.h ?? maxH)
+      if (hasAssetDims && nat && nat.w > 0 && nat.h > 0) {
+        const assetAspect = asset.width / asset.height
+        const naturalAspect = nat.w / nat.h
+        if (Math.abs(assetAspect - naturalAspect) / naturalAspect > 0.02) {
+          intrinsicW = nat.w
+          intrinsicH = nat.h
+        }
+      }
+      const scale = Math.min(maxW / intrinsicW, maxH / intrinsicH, 1)
+      return {
+        width: Math.max(1, Math.round(intrinsicW * scale)),
+        height: Math.max(1, Math.round(intrinsicH * scale)),
+      }
+    },
+    {
+      equals: (a, b) => a === b || (a !== null && b !== null && a.width === b.width && a.height === b.height),
+    },
+  )
 
   const zoomScale = createMemo(() => {
     if (zoomMode() !== 'actual') {
@@ -224,44 +295,191 @@ export function LightboxView(props: LightboxViewProps) {
     onClose: () => props.onClose(),
   })
 
-  createEffect(
-    () => ({ id: activeAsset()?.id ?? null, url: previewUrl(), status: activeAsset()?.status ?? 'missing' }),
-    (next) => {
-      flip.cancelActiveFlip()
-      setPreviewFailed(false)
-      setZoomMode('fit')
-      setPanOffset({ x: 0, y: 0 })
-      setNaturalSize(null)
-      setShowLoadingRing(false)
-
-      if (!next.url || next.status !== 'online') {
-        setPreviewLoaded(false)
+  const scheduleNeighborPredecode = (delayMs: number) => {
+    if (predecodeTimer !== null) {
+      window.clearTimeout(predecodeTimer)
+      predecodeTimer = null
+    }
+    if (openFlipActive) {
+      pendingNeighborPredecode = true
+      return
+    }
+    const run = () => {
+      predecodeTimer = null
+      if (openFlipActive) {
+        pendingNeighborPredecode = true
         return
       }
+      previewCache.setPredecodeTargets(collectNeighborPreviewUrls(props.assets, activeIndex(), props.thumbEpoch))
+    }
+    if (delayMs <= 0) {
+      run()
+    } else {
+      predecodeTimer = window.setTimeout(run, delayMs)
+    }
+  }
 
-      const cached = previewCache.isDecoded(next.url)
-      setPreviewLoaded(cached)
+  const commitPreviewDecoded = (src: string, img: HTMLImageElement) => {
+    if (previewUrl() !== src) {
+      return
+    }
+    if (softenTimer !== null) {
+      window.clearTimeout(softenTimer)
+      softenTimer = null
+    }
+    if (ringTimer !== null) {
+      window.clearTimeout(ringTimer)
+      ringTimer = null
+    }
+    if (fadeSettleTimer !== null) {
+      window.clearTimeout(fadeSettleTimer)
+      fadeSettleTimer = null
+    }
+    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+      setNaturalSize({ w: img.naturalWidth, h: img.naturalHeight })
+    }
+    previewCache.markDecoded(src)
+    setShowLoadingRing(false)
 
-      const ringTimer = cached
-        ? null
-        : window.setTimeout(() => {
-            setShowLoadingRing(true)
-          }, 180)
-
-      const predecodeTimer = cached
-        ? window.setTimeout(() => {
-            previewCache.setPredecodeTargets(collectNeighborPreviewUrls(props.assets, activeIndex(), props.thumbEpoch))
-          }, 80)
-        : null
-
-      return () => {
-        if (ringTimer !== null) {
-          window.clearTimeout(ringTimer)
+    const cur = untrack(previewState)
+    const isPng = activeAsset()?.format.toLowerCase() === 'png'
+    if (cur === 'fallback' && !isPng && !prefersReducedMotion()) {
+      setPreviewState('fading')
+      fadeSettleTimer = window.setTimeout(() => {
+        fadeSettleTimer = null
+        if (untrack(previewState) === 'fading') {
+          setPreviewState('instant')
         }
-        if (predecodeTimer !== null) {
-          window.clearTimeout(predecodeTimer)
+      }, PREVIEW_FADE_SETTLE_MS)
+    } else {
+      setPreviewState('instant')
+    }
+
+    scheduleNeighborPredecode(0)
+  }
+
+  const handlePreviewError = (src: string) => {
+    if (previewUrl() !== src) {
+      return
+    }
+    if (softenTimer !== null) {
+      window.clearTimeout(softenTimer)
+      softenTimer = null
+    }
+    if (ringTimer !== null) {
+      window.clearTimeout(ringTimer)
+      ringTimer = null
+    }
+    if (fadeSettleTimer !== null) {
+      window.clearTimeout(fadeSettleTimer)
+      fadeSettleTimer = null
+    }
+    setShowLoadingRing(false)
+    previewCache.evict(src)
+    if (!thumbUrl()) {
+      setPreviewState('failed')
+    } else {
+      setPreviewState('pending')
+    }
+  }
+
+  const handlePreviewLoad = (src: string, img: HTMLImageElement) => {
+    if (previewUrl() !== src) {
+      return
+    }
+    if (untrack(previewState) === 'instant' || typeof img.decode !== 'function') {
+      commitPreviewDecoded(src, img)
+      return
+    }
+    void img.decode().then(
+      () => commitPreviewDecoded(src, img),
+      () => {
+        if (previewUrl() !== src) {
+          return
         }
+        if (img.naturalWidth > 0) {
+          commitPreviewDecoded(src, img)
+        } else {
+          handlePreviewError(src)
+        }
+      },
+    )
+  }
+
+  const activePreviewTarget = createMemo(
+    () => ({
+      id: activeAsset()?.id ?? null,
+      url: previewUrl(),
+      status: activeAsset()?.status ?? 'missing',
+    }),
+    { equals: (a, b) => a.id === b.id && a.url === b.url && a.status === b.status },
+  )
+
+  createEffect(activePreviewTarget, (next, prev) => {
+    clearPreviewTimers()
+    pendingNeighborPredecode = false
+    if (prev !== undefined) {
+      openFlipHandled = true
+      openFlipActive = false
+      flip.cancelActiveFlip()
+    }
+    setZoomMode('fit')
+    setPanOffset({ x: 0, y: 0 })
+    setNaturalSize(null)
+    setShowLoadingRing(false)
+
+    if (!next.url || next.status !== 'online') {
+      setPreviewState('pending')
+      return clearPreviewTimers
+    }
+
+    const domReady =
+      Boolean(previewImgEl) &&
+      previewImgEl?.getAttribute('src') === next.url &&
+      Boolean(previewImgEl?.complete) &&
+      (previewImgEl?.naturalWidth ?? 0) > 0
+    const cached = previewCache.isDecoded(next.url) || domReady
+    if (cached) {
+      previewCache.markDecoded(next.url)
+      setPreviewState('instant')
+      scheduleNeighborPredecode(NEIGHBOR_PREDECODE_DELAY_MS)
+      return clearPreviewTimers
+    }
+
+    setPreviewState('pending')
+    softenTimer = window.setTimeout(() => {
+      softenTimer = null
+      if (untrack(previewState) === 'pending') {
+        setPreviewState('fallback')
       }
+    }, FALLBACK_SOFTEN_DELAY_MS)
+
+    ringTimer = window.setTimeout(() => {
+      ringTimer = null
+      setShowLoadingRing(true)
+    }, LOADING_RING_DELAY_MS)
+
+    return clearPreviewTimers
+  })
+
+  const stageReadyForFlip = createMemo(
+    () => stageSize().width > 0 && stageSize().height > 0 && fittedDimensions() !== null,
+  )
+
+  createEffect(
+    () => stageReadyForFlip(),
+    (ready) => {
+      if (!ready || openFlipHandled) {
+        return
+      }
+      openFlipHandled = true
+      openFlipActive = flip.animateOpen(() => {
+        openFlipActive = false
+        if (pendingNeighborPredecode) {
+          pendingNeighborPredecode = false
+          scheduleNeighborPredecode(0)
+        }
+      })
     },
   )
 
@@ -282,8 +500,6 @@ export function LightboxView(props: LightboxViewProps) {
     if (stageEl) {
       observer?.observe(stageEl)
     }
-
-    flip.animateOpen()
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || hasOverlayAboveLightbox()) {
@@ -319,8 +535,11 @@ export function LightboxView(props: LightboxViewProps) {
     return () => {
       window.removeEventListener('keydown', handleKeyDown)
       observer?.disconnect()
+      clearPreviewTimers()
+      openFlipActive = false
+      pendingNeighborPredecode = false
       flip.cancelActiveFlip()
-      previewCache.clear()
+      previewCache.setPredecodeTargets([])
     }
   })
 
@@ -366,7 +585,12 @@ export function LightboxView(props: LightboxViewProps) {
                 panOffset={panOffset()}
                 isPanning={isPanning()}
                 previewLoaded={previewLoaded()}
+                previewInstant={previewInstant()}
                 previewFailed={previewFailed()}
+                showFallback={showFallback()}
+                fallbackBlurred={fallbackBlurred()}
+                fallbackFadingOut={fallbackFadingOut()}
+                fadePreview={fadePreview()}
                 showLoadingRing={showLoadingRing()}
                 chromeHidden={props.chromeHidden}
                 canStepPrev={canStepPrev()}
@@ -380,32 +604,18 @@ export function LightboxView(props: LightboxViewProps) {
                 onFrameEl={(el) => {
                   frameEl = el
                 }}
+                onPreviewImgEl={(el, cleared) => {
+                  if (el) {
+                    previewImgEl = el
+                  } else if (!cleared || previewImgEl === cleared) {
+                    previewImgEl = undefined
+                  }
+                }}
                 onToggleZoom={toggleZoom}
                 onStepPrev={stepPrev}
                 onStepNext={stepNext}
-                onPreviewLoad={(src, img) => {
-                  if (previewUrl() !== src) {
-                    return
-                  }
-                  if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-                    setNaturalSize({ w: img.naturalWidth, h: img.naturalHeight })
-                  }
-                  previewCache.markDecoded(src)
-                  setPreviewLoaded(true)
-                  setShowLoadingRing(false)
-                  previewCache.setPredecodeTargets(
-                    collectNeighborPreviewUrls(props.assets, activeIndex(), props.thumbEpoch),
-                  )
-                }}
-                onPreviewError={(src) => {
-                  if (previewUrl() !== src) {
-                    return
-                  }
-                  setShowLoadingRing(false)
-                  if (!thumbUrl()) {
-                    setPreviewFailed(true)
-                  }
-                }}
+                onPreviewLoad={handlePreviewLoad}
+                onPreviewError={handlePreviewError}
               />
 
               <Filmstrip

@@ -107,7 +107,7 @@ function prefersReducedMotion(): boolean {
 
 export function Filmstrip(props: FilmstripProps) {
   let scrollEl: HTMLDivElement | undefined
-  let didInitialCenter = false
+  let lastCenteredAssetId: number | null = null
 
   const [scrollLeft, setScrollLeft] = createSignal(0)
   const [viewportWidth, setViewportWidth] = createSignal(800)
@@ -157,7 +157,7 @@ export function Filmstrip(props: FilmstripProps) {
     scrollEl.addEventListener('scroll', handleScroll, { passive: true })
 
     return () => {
-      didInitialCenter = false
+      lastCenteredAssetId = null
       scrollEl?.removeEventListener('scroll', handleScroll)
       observer?.disconnect()
       if (rafId !== null) {
@@ -177,9 +177,11 @@ export function Filmstrip(props: FilmstripProps) {
         return
       }
       const item = next.layout.items[idx]
-      const targetLeft = computeFilmstripScrollTarget(item, next.vw, next.layout.totalWidth)
-      const instant = !didInitialCenter || prefersReducedMotion()
-      didInitialCenter = true
+      const effectiveVw = scrollEl.clientWidth > 0 ? scrollEl.clientWidth : next.vw
+      const targetLeft = computeFilmstripScrollTarget(item, effectiveVw, next.layout.totalWidth)
+      const isAssetChange = lastCenteredAssetId !== null && lastCenteredAssetId !== next.activeId
+      const instant = !isAssetChange || prefersReducedMotion()
+      lastCenteredAssetId = next.activeId
       if (typeof scrollEl.scrollTo === 'function') {
         scrollEl.scrollTo({
           left: targetLeft,

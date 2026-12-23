@@ -9,7 +9,7 @@ import { InspectorPanel } from '@/features/inspector'
 import { CreateLibraryDialog } from '@/features/library/CreateLibraryDialog'
 import { EmptyLibraryState } from '@/features/library/EmptyLibraryState'
 import { Sidebar } from '@/features/library/Sidebar'
-import { LightboxView } from '@/features/lightbox'
+import { clearPreviewCache, LightboxView } from '@/features/lightbox'
 import { PurgeMissingDialog, TagEditorDialog } from '@/features/tags'
 import { useLibraryStore, useWorkspaceStore } from '@/stores'
 import { Banner, Button, Toast, ToastRegion } from '@/ui'
@@ -46,6 +46,15 @@ export function AppShell() {
   const browseInspectorOpen = createMemo(() => hasPhotos() && workspace.browseInspectorOpen())
   const browseInspectorDesktop = createMemo(
     () => hasPhotos() && workspace.browseInspectorOpen() && !workspace.isCompactInspector(),
+  )
+
+  const previewCacheScope = createMemo(() => `${library.activeLibraryUUID()}:${library.thumbEpoch()}`)
+  createEffect(
+    () => previewCacheScope(),
+    () => {
+      clearPreviewCache()
+    },
+    { defer: true },
   )
 
   createEffect(

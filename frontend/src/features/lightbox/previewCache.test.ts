@@ -1,10 +1,15 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { afterEach, describe, expect, it } from 'vite-plus/test'
 import type { AssetDTO } from '@/platform/bindings'
 import {
+  clearPreviewCache,
   collectNeighborPreviewUrls,
   createPreviewCache,
+  evictPreviewDecoded,
+  getSharedPreviewCache,
+  isPreviewDecoded,
   MAX_DECODED_PREVIEWS,
   MAX_PREVIEW_PREDECODE_CONCURRENCY,
+  markPreviewDecoded,
 } from './previewCache'
 
 function makeAsset(id: number, status = 'online'): AssetDTO {
@@ -101,5 +106,28 @@ describe('createPreviewCache', () => {
     expect(cache.size()).toBe(MAX_DECODED_PREVIEWS)
     expect(cache.isDecoded('/thumbs/lib/uuid-0/1/preview')).toBe(false)
     expect(cache.isDecoded(`/thumbs/lib/uuid-${MAX_DECODED_PREVIEWS + 1}/1/preview`)).toBe(true)
+  })
+})
+
+describe('shared preview cache', () => {
+  afterEach(() => {
+    clearPreviewCache()
+  })
+
+  it('persists decoded previews across callers until evicted or cleared', () => {
+    const url = '/thumbs/lib/uuid-shared/1/preview'
+    expect(isPreviewDecoded(url)).toBe(false)
+
+    markPreviewDecoded(url)
+    expect(isPreviewDecoded(url)).toBe(true)
+    expect(getSharedPreviewCache().isDecoded(url)).toBe(true)
+
+    evictPreviewDecoded(url)
+    expect(isPreviewDecoded(url)).toBe(false)
+
+    markPreviewDecoded(url)
+    expect(isPreviewDecoded(url)).toBe(true)
+    clearPreviewCache()
+    expect(isPreviewDecoded(url)).toBe(false)
   })
 })
