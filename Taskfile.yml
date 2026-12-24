@@ -93,3 +93,11 @@ tasks:
         '
     env:
       CGO_ENABLED: "0"
+
+  samples:generate:
+    summary: Generates and downloads local verification sample assets
+    dir: tools/samplegen
+    cmds:
+      - go run . {{.CLI_ARGS}}
+    env:
+      CGO_ENABLED: "0"
