@@ -240,7 +240,7 @@ export function Filmstrip(props: FilmstripProps) {
                       src={src()}
                       alt={item.asset.filename}
                       class={thumbImgClass}
-                      draggable={false}
+                      draggable="false"
                       decoding="async"
                     />
                   )}

@@ -11,7 +11,9 @@ export interface LightboxTopBarProps {
   totalAssets: number
   chromeHidden: boolean
   inspectorOpen: boolean
-  zoomMode: 'fit' | 'actual'
+  isZoomed: boolean
+  zoomLabel: string
+  canZoom: boolean
   showTrafficLightInset?: boolean
   onRequestClose: () => void
   onSetRating: (assetId: number, rating: number) => void
@@ -78,6 +80,13 @@ const triageQuickGroupClass = css({
   gap: '1',
   pr: '1',
   borderRight: 'hairline',
+})
+
+const zoomLabelClass = css({
+  display: 'inline-block',
+  minW: 'zoomReadout',
+  textStyle: 'mono',
+  textAlign: 'right',
 })
 
 const flagPillBtnClass = css({
@@ -183,15 +192,16 @@ export function LightboxTopBar(props: LightboxTopBarProps) {
         <Button
           variant="ghost"
           size="sm"
-          aria-label={props.zoomMode === 'fit' ? 'Zoom to 100%' : 'Zoom to fit'}
-          aria-pressed={props.zoomMode === 'actual' ? 'true' : 'false'}
-          title="Zoom Fit / 100% (Z)"
+          disabled={!props.canZoom}
+          aria-label={props.isZoomed ? 'Zoom to fit' : 'Zoom to 100%'}
+          aria-pressed={props.isZoomed ? 'true' : 'false'}
+          title="Zoom Fit / 100% (Z) · Pinch or +/- to zoom"
           onClick={() => props.onToggleZoom()}
         >
-          <Show when={props.zoomMode === 'fit'} fallback={<Minimize2 size={13} />}>
+          <Show when={!props.isZoomed} fallback={<Minimize2 size={13} />}>
             <Maximize2 size={13} />
           </Show>
-          <span>{props.zoomMode === 'fit' ? 'Fit' : '100%'}</span>
+          <span class={zoomLabelClass}>{props.zoomLabel}</span>
         </Button>
 
         <Button

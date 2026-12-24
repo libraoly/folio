@@ -1,10 +1,18 @@
 import { ChevronLeft, ChevronRight, FolderX } from '@lucide/solid'
-import { For, onCleanup, Show } from 'solid-js'
+import { createEffect, For, onCleanup, onSettled, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { abortImageLoad } from '@/features/grid/thumbCache'
 import { middleTruncate } from '@/lib/text'
 import type { AssetDTO } from '@/platform/bindings'
 import { ProgressRing } from '@/ui'
+import type { Point } from './lightboxZoom'
+
+interface WebKitGestureEvent extends UIEvent {
+  readonly scale: number
+  readonly rotation: number
+  readonly clientX: number
+  readonly clientY: number
+}
 
 export interface LightboxStageProps {
   asset: AssetDTO
@@ -12,9 +20,12 @@ export interface LightboxStageProps {
   previewUrl: string
   thumbhashDataUrl: string | null
   fittedDimensions: { width: number; height: number } | null
-  zoomMode: 'fit' | 'actual'
+  canZoom: boolean
+  isZoomed: boolean
   zoomScale: number
   panOffset: { x: number; y: number }
+  zoomLabel: string
+  showZoomHud: boolean
   isPanning: boolean
   previewLoaded: boolean
   previewInstant: boolean
@@ -27,13 +38,18 @@ export interface LightboxStageProps {
   chromeHidden: boolean
   canStepPrev: boolean
   canStepNext: boolean
-  clampPan: (x: number, y: number) => { x: number; y: number }
-  setPanOffset: (offset: { x: number; y: number }) => void
-  setIsPanning: (panning: boolean) => void
+  onPinchStart: (anchorFromCenter: Point) => void
+  onPinchMove: (gestureScale: number, anchorFromCenter: Point) => void
+  onPinchEnd: () => void
+  onWheelZoom: (deltaY: number, deltaMode: number, anchorFromCenter: Point) => void
+  onWheelPan: (deltaX: number, deltaY: number, deltaMode: number) => void
+  onPointerPanStart: () => { x: number; y: number }
+  onPointerPanMove: (startOffset: { x: number; y: number }, dx: number, dy: number) => void
+  onPointerPanEnd: () => void
   onStageEl: (el: HTMLDivElement | undefined) => void
   onFrameEl: (el: HTMLDivElement | undefined) => void
   onPreviewImgEl?: (el: HTMLImageElement | undefined, cleared?: HTMLImageElement) => void
-  onToggleZoom: () => void
+  onToggleZoom: (anchorFromCenter?: Point) => void
   onStepPrev: () => void
   onStepNext: () => void
   onPreviewLoad: (src: string, img: HTMLImageElement) => void
@@ -51,6 +67,13 @@ const stageClass = css({
   p: '4',
   overflow: 'hidden',
   userSelect: 'none',
+  touchAction: 'none',
+  "&[data-zoomed='true']": {
+    cursor: 'grab',
+  },
+  "&[data-panning='true']": {
+    cursor: 'grabbing',
+  },
   '&:hover [data-stage-nav]': {
     opacity: 1,
   },
@@ -87,6 +110,7 @@ const stageImageClass = css({
   objectFit: 'contain',
   display: 'block',
   userSelect: 'none',
+  pointerEvents: 'none',
   opacity: 0,
   transitionProperty: 'opacity',
   transitionDuration: 'instant',
@@ -145,6 +169,21 @@ const loadingBadgeClass = css({
   display: 'inline-flex',
   alignItems: 'center',
   gap: '2',
+  textStyle: 'mono',
+  color: 'fg.secondary',
+  pointerEvents: 'none',
+})
+
+const zoomHudPillClass = css({
+  position: 'absolute',
+  top: '4',
+  right: '4',
+  px: '2.5',
+  py: '1.5',
+  borderRadius: 'panel',
+  bg: 'bg.float',
+  border: 'hairline',
+  boxShadow: 'float',
   textStyle: 'mono',
   color: 'fg.secondary',
   pointerEvents: 'none',
@@ -215,20 +254,191 @@ const missingHintClass = css({
 })
 
 export function LightboxStage(props: LightboxStageProps) {
+  let stageEl: HTMLDivElement | undefined
   let panPointerId: number | null = null
   let panStartClient = { x: 0, y: 0 }
   let panStartOffset = { x: 0, y: 0 }
+  let lastPointerClient: Point | null = null
+  let gestureActive = false
+  let lastGestureEndTs = -Infinity
+
+  const anchorFromClient = (clientX?: number, clientY?: number): Point => {
+    if (!stageEl) {
+      return { x: 0, y: 0 }
+    }
+    const rect = stageEl.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) {
+      return { x: 0, y: 0 }
+    }
+    const hasCoords =
+      typeof clientX === 'number' &&
+      typeof clientY === 'number' &&
+      Number.isFinite(clientX) &&
+      Number.isFinite(clientY) &&
+      (clientX !== 0 || clientY !== 0)
+    const cx = hasCoords ? clientX : (lastPointerClient?.x ?? rect.left + rect.width / 2)
+    const cy = hasCoords ? clientY : (lastPointerClient?.y ?? rect.top + rect.height / 2)
+    return {
+      x: cx - (rect.left + rect.width / 2),
+      y: cy - (rect.top + rect.height / 2),
+    }
+  }
+
+  const finishPointerPan = (e: PointerEvent & { currentTarget: HTMLDivElement }) => {
+    if (panPointerId !== e.pointerId) {
+      return
+    }
+    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+      e.currentTarget.releasePointerCapture?.(e.pointerId)
+    }
+    panPointerId = null
+    props.onPointerPanEnd()
+  }
+
+  createEffect(
+    () => props.isZoomed,
+    (zoomed) => {
+      if (!zoomed && panPointerId !== null) {
+        panPointerId = null
+        props.onPointerPanEnd()
+      }
+    },
+  )
+
+  createEffect(
+    () => props.asset.id,
+    () => {
+      panPointerId = null
+      gestureActive = false
+    },
+  )
+
+  onSettled(() => {
+    const el = stageEl
+    if (!el) {
+      return
+    }
+
+    const handleGestureStart = (e: Event) => {
+      e.preventDefault()
+      if (!props.canZoom) {
+        return
+      }
+      const ge = e as WebKitGestureEvent
+      gestureActive = true
+      props.onPinchStart(anchorFromClient(ge.clientX, ge.clientY))
+    }
+
+    const handleGestureChange = (e: Event) => {
+      e.preventDefault()
+      if (!props.canZoom) {
+        return
+      }
+      const ge = e as WebKitGestureEvent
+      const anchor = anchorFromClient(ge.clientX, ge.clientY)
+      if (!gestureActive) {
+        gestureActive = true
+        props.onPinchStart(anchor)
+      }
+      props.onPinchMove(ge.scale, anchor)
+    }
+
+    const handleGestureEnd = (e: Event) => {
+      e.preventDefault()
+      if (!gestureActive) {
+        return
+      }
+      gestureActive = false
+      lastGestureEndTs = performance.now()
+      props.onPinchEnd()
+    }
+
+    const handleWindowBlur = () => {
+      if (gestureActive) {
+        gestureActive = false
+        lastGestureEndTs = performance.now()
+        props.onPinchEnd()
+      }
+      if (panPointerId !== null) {
+        panPointerId = null
+        props.onPointerPanEnd()
+      }
+    }
+
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      if (!props.canZoom) {
+        return
+      }
+      if (e.ctrlKey) {
+        // WebKit dispatches both gesture* and ctrlKey+wheel for trackpad pinches; ignore the duplicate stream.
+        if (gestureActive || performance.now() - lastGestureEndTs < 80) {
+          return
+        }
+        props.onWheelZoom(e.deltaY, e.deltaMode, anchorFromClient(e.clientX, e.clientY))
+        return
+      }
+      if (props.isZoomed) {
+        props.onWheelPan(e.deltaX, e.deltaY, e.deltaMode)
+      }
+    }
+
+    el.addEventListener('gesturestart', handleGestureStart, { passive: false })
+    el.addEventListener('gesturechange', handleGestureChange, { passive: false })
+    el.addEventListener('gestureend', handleGestureEnd, { passive: false })
+    el.addEventListener('wheel', handleWheel, { passive: false })
+    window.addEventListener('blur', handleWindowBlur)
+
+    return () => {
+      el.removeEventListener('gesturestart', handleGestureStart)
+      el.removeEventListener('gesturechange', handleGestureChange)
+      el.removeEventListener('gestureend', handleGestureEnd)
+      el.removeEventListener('wheel', handleWheel)
+      window.removeEventListener('blur', handleWindowBlur)
+    }
+  })
 
   return (
     <div
-      ref={(el) => props.onStageEl(el)}
+      ref={(el) => {
+        stageEl = el
+        props.onStageEl(el)
+      }}
       class={stageClass}
+      data-zoomed={props.isZoomed ? 'true' : 'false'}
+      data-panning={props.isPanning ? 'true' : 'false'}
+      onDragStart={(e) => e.preventDefault()}
       onDblClick={(e) => {
-        if (e.target instanceof HTMLElement && e.target.closest('button')) {
+        if (!props.canZoom || (e.target instanceof HTMLElement && e.target.closest('button'))) {
           return
         }
-        props.onToggleZoom()
+        props.onToggleZoom(anchorFromClient(e.clientX, e.clientY))
       }}
+      onPointerDown={(e) => {
+        lastPointerClient = { x: e.clientX, y: e.clientY }
+        if (
+          !props.canZoom ||
+          !props.isZoomed ||
+          e.button !== 0 ||
+          (e.target instanceof HTMLElement && e.target.closest('button'))
+        ) {
+          return
+        }
+        panPointerId = e.pointerId
+        panStartClient = { x: e.clientX, y: e.clientY }
+        panStartOffset = props.onPointerPanStart()
+        e.currentTarget.setPointerCapture?.(e.pointerId)
+      }}
+      onPointerMove={(e) => {
+        lastPointerClient = { x: e.clientX, y: e.clientY }
+        if (panPointerId !== e.pointerId || !props.isZoomed) {
+          return
+        }
+        props.onPointerPanMove(panStartOffset, e.clientX - panStartClient.x, e.clientY - panStartClient.y)
+      }}
+      onPointerUp={finishPointerPan}
+      onPointerCancel={finishPointerPan}
+      onLostPointerCapture={finishPointerPan}
     >
       <Show
         when={props.asset.status === 'online' && !props.previewFailed}
@@ -243,8 +453,8 @@ export function LightboxStage(props: LightboxStageProps) {
         <div
           ref={(el) => props.onFrameEl(el)}
           class={frameBoxClass}
-          data-zoomable={props.zoomMode === 'fit' ? 'true' : 'false'}
-          data-zoomed={props.zoomMode === 'actual' ? 'true' : 'false'}
+          data-zoomable={props.canZoom && !props.isZoomed ? 'true' : 'false'}
+          data-zoomed={props.isZoomed ? 'true' : 'false'}
           data-panning={props.isPanning ? 'true' : 'false'}
           style={{
             width: props.fittedDimensions ? `${props.fittedDimensions.width}px` : '100%',
@@ -254,41 +464,9 @@ export function LightboxStage(props: LightboxStageProps) {
             'background-size': 'cover',
             'background-position': 'center',
             transform:
-              props.zoomMode === 'actual'
+              props.zoomScale !== 1 || props.panOffset.x !== 0 || props.panOffset.y !== 0
                 ? `translate3d(${props.panOffset.x}px, ${props.panOffset.y}px, 0) scale(${props.zoomScale})`
                 : undefined,
-          }}
-          onPointerDown={(e) => {
-            if (props.zoomMode !== 'actual' || e.button !== 0) {
-              return
-            }
-            panPointerId = e.pointerId
-            panStartClient = { x: e.clientX, y: e.clientY }
-            panStartOffset = props.panOffset
-            props.setIsPanning(true)
-            e.currentTarget.setPointerCapture?.(e.pointerId)
-          }}
-          onPointerMove={(e) => {
-            if (panPointerId !== e.pointerId || props.zoomMode !== 'actual') {
-              return
-            }
-            const next = props.clampPan(
-              panStartOffset.x + (e.clientX - panStartClient.x),
-              panStartOffset.y + (e.clientY - panStartClient.y),
-            )
-            props.setPanOffset(next)
-          }}
-          onPointerUp={(e) => {
-            if (panPointerId === e.pointerId) {
-              panPointerId = null
-              props.setIsPanning(false)
-            }
-          }}
-          onPointerCancel={(e) => {
-            if (panPointerId === e.pointerId) {
-              panPointerId = null
-              props.setIsPanning(false)
-            }
           }}
         >
           <Show when={props.showFallback && props.thumbUrl}>
@@ -301,7 +479,7 @@ export function LightboxStage(props: LightboxStageProps) {
                 data-blurred={props.fallbackBlurred ? 'true' : 'false'}
                 data-fading-out={props.fallbackFadingOut ? 'true' : 'false'}
                 class={fallbackLayerImgClass}
-                draggable={false}
+                draggable="false"
               />
             )}
           </Show>
@@ -327,7 +505,7 @@ export function LightboxStage(props: LightboxStageProps) {
                   data-loaded={props.previewLoaded ? 'true' : 'false'}
                   data-fade={props.fadePreview ? 'true' : 'false'}
                   class={stageImageClass}
-                  draggable={false}
+                  draggable="false"
                   decoding={props.previewInstant ? 'sync' : 'async'}
                   onLoad={(e) => props.onPreviewLoad(src, e.currentTarget)}
                   onError={() => props.onPreviewError(src)}
@@ -343,13 +521,19 @@ export function LightboxStage(props: LightboxStageProps) {
             <span>Loading 2560px</span>
           </div>
         </Show>
+
+        <Show when={props.chromeHidden && props.showZoomHud}>
+          <div class={zoomHudPillClass} data-zoom-hud="true" aria-hidden="true">
+            {props.zoomLabel}
+          </div>
+        </Show>
       </Show>
 
       <button
         type="button"
         data-stage-nav="prev"
         data-side="prev"
-        data-hidden={props.chromeHidden || props.zoomMode === 'actual' ? 'true' : 'false'}
+        data-hidden={props.chromeHidden || props.isZoomed ? 'true' : 'false'}
         disabled={!props.canStepPrev}
         aria-label="Previous photo"
         class={navArrowBtnClass}
@@ -362,7 +546,7 @@ export function LightboxStage(props: LightboxStageProps) {
         type="button"
         data-stage-nav="next"
         data-side="next"
-        data-hidden={props.chromeHidden || props.zoomMode === 'actual' ? 'true' : 'false'}
+        data-hidden={props.chromeHidden || props.isZoomed ? 'true' : 'false'}
         disabled={!props.canStepNext}
         aria-label="Next photo"
         class={navArrowBtnClass}

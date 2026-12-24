@@ -109,6 +109,7 @@ function ThumbImg(props: {
       alt={props.alt}
       loading="eager"
       decoding={props.decoding}
+      draggable="false"
       data-loaded={props.loaded ? 'true' : 'false'}
       data-fade={props.fade ? 'true' : 'false'}
       onLoad={props.onLoad}
@@ -315,7 +316,9 @@ export function PhotoTile(props: PhotoTileProps) {
     >
       <div data-tile-frame="true" class={tileFrameClass}>
         <Show when={placeholderUrl()}>
-          {(url) => <img src={url()} alt="" aria-hidden="true" decoding="sync" class={placeholderImgClass} />}
+          {(url) => (
+            <img src={url()} alt="" aria-hidden="true" draggable="false" decoding="sync" class={placeholderImgClass} />
+          )}
         </Show>
 
         <Show when={shouldRenderImg()}>

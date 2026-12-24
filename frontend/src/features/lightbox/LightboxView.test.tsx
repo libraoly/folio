@@ -638,6 +638,333 @@ describe('LightboxView', () => {
     fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' })
     expect(onClose).toHaveBeenCalledTimes(1)
   })
+
+  it('disables native img dragging via draggable="false" and prevents stage dragstart', () => {
+    const assets = [makeAsset(1)]
+    const view = render(() => (
+      <LightboxView
+        assets={assets}
+        activeAssetId={1}
+        thumbEpoch={0}
+        chromeHidden={false}
+        inspectorOpen={false}
+        compactInspector={false}
+        detail={null}
+        detailLoading={false}
+        onSelectAsset={vi.fn()}
+        onClose={vi.fn()}
+        onToggleChrome={vi.fn()}
+        onToggleInspector={vi.fn()}
+        onCloseInspector={vi.fn()}
+        onLoadDetail={vi.fn()}
+        onSetRating={vi.fn()}
+        onSetPickStatus={vi.fn()}
+        onUpdateTextMetadata={vi.fn(async () => true)}
+        onUpdateExifOverride={vi.fn(async () => true)}
+      />
+    ))
+    flush()
+
+    const fallbackImg = view.container.querySelector("[data-lightbox-fallback='true']") as HTMLImageElement | null
+    const previewImg = view.container.querySelector("[data-lightbox-preview='true']") as HTMLImageElement | null
+    expect(fallbackImg, view.container.innerHTML).not.toBeNull()
+    expect(previewImg, view.container.innerHTML).not.toBeNull()
+    expect(fallbackImg!.getAttribute('draggable')).toBe('false')
+    expect(previewImg!.getAttribute('draggable')).toBe('false')
+
+    const stageEl = view.container.querySelector('[data-zoomed]') as HTMLDivElement
+    const dragStart = new Event('dragstart', { bubbles: true, cancelable: true })
+    stageEl.dispatchEvent(dragStart)
+    expect(dragStart.defaultPrevented).toBe(true)
+  })
+
+  it('pans zoomed image on pointer drag with clamping and releases panning state on pointerup/lostpointercapture', () => {
+    const assets = [makeAsset(1, 'online', { width: 4000, height: 3000 })]
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1280)
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(708)
+
+    const view = render(() => (
+      <LightboxView
+        assets={assets}
+        activeAssetId={1}
+        thumbEpoch={0}
+        chromeHidden={false}
+        inspectorOpen={false}
+        compactInspector={false}
+        detail={null}
+        detailLoading={false}
+        onSelectAsset={vi.fn()}
+        onClose={vi.fn()}
+        onToggleChrome={vi.fn()}
+        onToggleInspector={vi.fn()}
+        onCloseInspector={vi.fn()}
+        onLoadDetail={vi.fn()}
+        onSetRating={vi.fn()}
+        onSetPickStatus={vi.fn()}
+        onUpdateTextMetadata={vi.fn(async () => true)}
+        onUpdateExifOverride={vi.fn(async () => true)}
+      />
+    ))
+    flush()
+
+    // Zoom to 100% via Z (with reduced motion disabled, use fake timers or step through zoom).
+    vi.useFakeTimers()
+    fireEvent.keyDown(window, { key: 'z', code: 'KeyZ' })
+    vi.advanceTimersByTime(250)
+    flush()
+
+    const stageEl = view.container.querySelector("[data-zoomed='true']") as HTMLDivElement
+    const frameEl = view.container.querySelector("[data-zoomable='false']") as HTMLDivElement
+    expect(stageEl).not.toBeNull()
+    expect(frameEl.style.transform).toContain('scale(')
+
+    const setPointerCapture = vi.fn()
+    const hasPointerCapture = vi.fn(() => true)
+    const releasePointerCapture = vi.fn()
+    Object.assign(stageEl, { setPointerCapture, hasPointerCapture, releasePointerCapture })
+
+    fireEvent.pointerDown(stageEl, { pointerId: 7, button: 0, clientX: 600, clientY: 350 })
+    flush()
+    expect(stageEl.getAttribute('data-panning')).toBe('true')
+    expect(setPointerCapture).toHaveBeenCalledWith(7)
+
+    // Drag far beyond bounds -> clamped to maxX / maxY.
+    // Fitted width for 1280x708 stage (max 1248x676, 4:3 -> 901x676), 100% scale = 4000/901.
+    // maxX = (901 * scale - 1280) / 2 = 1360, maxY = (676 * scale - 708) / 2 ≈ 1146.55.
+    fireEvent.pointerMove(stageEl, { pointerId: 7, clientX: 5000, clientY: -5000 })
+    flush()
+    const panMatch = /translate3d\(([-\d.]+)px,\s*([-\d.]+)px,\s*0(?:px)?\)/.exec(frameEl.style.transform)
+    expect(panMatch).not.toBeNull()
+    expect(Number(panMatch![1])).toBeCloseTo(1360, 1)
+    expect(Number(panMatch![2])).toBeCloseTo(-1146.55, 1)
+
+    fireEvent.pointerUp(stageEl, { pointerId: 7 })
+    flush()
+    expect(stageEl.getAttribute('data-panning')).toBe('false')
+    expect(releasePointerCapture).toHaveBeenCalledWith(7)
+
+    // Lost pointer capture also clears panning.
+    fireEvent.pointerDown(stageEl, { pointerId: 9, button: 0, clientX: 600, clientY: 350 })
+    flush()
+    expect(stageEl.getAttribute('data-panning')).toBe('true')
+    stageEl.dispatchEvent(Object.assign(new Event('lostpointercapture', { bubbles: true }), { pointerId: 9 }))
+    flush()
+    expect(stageEl.getAttribute('data-panning')).toBe('false')
+  })
+
+  it('supports WebKit touchpad pinch (gesturestart/change/end), rubber-band settle, and ctrl+wheel dedup', () => {
+    vi.useFakeTimers()
+    const assets = [makeAsset(1, 'online', { width: 4000, height: 3000 })]
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1280)
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(708)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute('data-zoomed') && !this.hasAttribute('data-zoomable')) {
+        return new DOMRect(0, 0, 1280, 708)
+      }
+      return new DOMRect(0, 0, 0, 0)
+    })
+
+    const view = render(() => (
+      <LightboxView
+        assets={assets}
+        activeAssetId={1}
+        thumbEpoch={0}
+        chromeHidden={false}
+        inspectorOpen={false}
+        compactInspector={false}
+        detail={null}
+        detailLoading={false}
+        onSelectAsset={vi.fn()}
+        onClose={vi.fn()}
+        onToggleChrome={vi.fn()}
+        onToggleInspector={vi.fn()}
+        onCloseInspector={vi.fn()}
+        onLoadDetail={vi.fn()}
+        onSetRating={vi.fn()}
+        onSetPickStatus={vi.fn()}
+        onUpdateTextMetadata={vi.fn(async () => true)}
+        onUpdateExifOverride={vi.fn(async () => true)}
+      />
+    ))
+    flush()
+
+    const stageEl = view.container.querySelector("[data-zoomed='false']") as HTMLDivElement
+    const frameEl = view.container.querySelector("[data-zoomable='true']") as HTMLDivElement
+    const zoomBtn = view.getByRole('button', { name: 'Zoom to 100%' })
+    expect(zoomBtn.textContent).toBe('Fit')
+
+    const makeGesture = (type: string, scale: number, clientX = 840, clientY = 354) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true })
+      return Object.assign(ev, { scale, rotation: 0, clientX, clientY })
+    }
+
+    const startEv = makeGesture('gesturestart', 1)
+    stageEl.dispatchEvent(startEv)
+    expect(startEv.defaultPrevented).toBe(true)
+
+    // Pinch in 2x anchored right of center (clientX = 840 -> anchor.x = +200).
+    stageEl.dispatchEvent(makeGesture('gesturechange', 2, 840, 354))
+    flush()
+    expect(frameEl.style.transform).toContain('scale(2)')
+    // Cursor-anchored pan shifts image left when cursor is right of center.
+    expect(frameEl.style.transform).toContain('translate3d(-200px, 0px, 0)')
+    expect(view.getByRole('button', { name: 'Zoom to fit' }).textContent).not.toBe('Fit')
+
+    // Duplicate synthetic ctrlKey wheel during active gesture must be suppressed.
+    const dupWheel = Object.assign(
+      new WheelEvent('wheel', {
+        bubbles: true,
+        cancelable: true,
+        deltaY: -100,
+      }),
+      {
+        ctrlKey: true,
+        clientX: 840,
+        clientY: 354,
+      },
+    )
+    stageEl.dispatchEvent(dupWheel)
+    flush()
+    expect(dupWheel.defaultPrevented).toBe(true)
+    expect(frameEl.style.transform).toContain('scale(2)')
+
+    stageEl.dispatchEvent(makeGesture('gestureend', 2))
+    flush()
+
+    // Pinch below 1 triggers rubber-band resistance, then settles smoothly back to Fit on gestureend.
+    stageEl.dispatchEvent(makeGesture('gesturestart', 1))
+    stageEl.dispatchEvent(makeGesture('gesturechange', 0.3, 640, 354))
+    flush()
+    expect(frameEl.style.transform).not.toContain('scale(0.6)')
+    stageEl.dispatchEvent(makeGesture('gestureend', 0.3))
+    vi.advanceTimersByTime(250)
+    flush()
+    expect(view.getByRole('button', { name: 'Zoom to 100%' }).textContent).toBe('Fit')
+    expect(frameEl.style.transform).toBe('')
+  })
+
+  it('supports ctrl+wheel pinch fallback, two-finger wheel pan, double-click anchor zoom, keyboard +/-/Cmd+0, and chrome-hidden HUD', () => {
+    vi.useFakeTimers()
+    const assets = [makeAsset(1, 'online', { width: 4000, height: 3000 })]
+    const [chromeHidden, setChromeHidden] = createSignal(false)
+
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1280)
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(708)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute('data-zoomed') && !this.hasAttribute('data-zoomable')) {
+        return new DOMRect(0, 0, 1280, 708)
+      }
+      return new DOMRect(0, 0, 0, 0)
+    })
+
+    const view = render(() => (
+      <LightboxView
+        assets={assets}
+        activeAssetId={1}
+        thumbEpoch={0}
+        chromeHidden={chromeHidden()}
+        inspectorOpen={false}
+        compactInspector={false}
+        detail={null}
+        detailLoading={false}
+        onSelectAsset={vi.fn()}
+        onClose={vi.fn()}
+        onToggleChrome={() => setChromeHidden((prev) => !prev)}
+        onToggleInspector={vi.fn()}
+        onCloseInspector={vi.fn()}
+        onLoadDetail={vi.fn()}
+        onSetRating={vi.fn()}
+        onSetPickStatus={vi.fn()}
+        onUpdateTextMetadata={vi.fn(async () => true)}
+        onUpdateExifOverride={vi.fn(async () => true)}
+      />
+    ))
+    flush()
+
+    const stageEl = view.container.querySelector("[data-zoomed='false']") as HTMLDivElement
+    const frameEl = view.container.querySelector("[data-zoomable='true']") as HTMLDivElement
+
+    // Wheel pan without ctrlKey is ignored when at Fit.
+    stageEl.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX: 40, deltaY: 30 }))
+    flush()
+    expect(frameEl.style.transform).toBe('')
+
+    // Ctrl+Wheel zooms in around cursor.
+    // happy-dom WheelEvent extends UIEvent rather than MouseEvent, so attach ctrlKey/clientX/clientY directly.
+    stageEl.dispatchEvent(
+      Object.assign(
+        new WheelEvent('wheel', {
+          bubbles: true,
+          cancelable: true,
+          deltaY: -30,
+        }),
+        {
+          ctrlKey: true,
+          clientX: 740,
+          clientY: 354,
+        },
+      ),
+    )
+    flush()
+    expect(frameEl.style.transform).toContain('scale(')
+    expect(view.getByRole('button', { name: 'Zoom to fit' }).textContent).not.toBe('Fit')
+
+    // Two-finger wheel pan moves zoomed image.
+    const transformBeforePan = frameEl.style.transform
+    stageEl.dispatchEvent(
+      new WheelEvent('wheel', {
+        bubbles: true,
+        cancelable: true,
+        ctrlKey: false,
+        deltaX: 25,
+        deltaY: 15,
+      }),
+    )
+    flush()
+    expect(frameEl.style.transform).not.toBe(transformBeforePan)
+
+    // Cmd+0 resets to Fit.
+    fireEvent.keyDown(window, { key: '0', code: 'Digit0', metaKey: true })
+    vi.advanceTimersByTime(250)
+    flush()
+    expect(view.getByRole('button', { name: 'Zoom to 100%' }).textContent).toBe('Fit')
+    expect(frameEl.style.transform).toBe('')
+
+    // Unmodified Digit0 must NOT be intercepted by zoom reset (stays available to CommandRegistry rating clear).
+    const plainZero = new KeyboardEvent('keydown', { key: '0', code: 'Digit0', bubbles: true, cancelable: true })
+    window.dispatchEvent(plainZero)
+    expect(plainZero.defaultPrevented).toBe(false)
+
+    // Double-click off-center zooms to 100% anchored near clicked point, and second dblclick returns to Fit.
+    fireEvent.dblClick(stageEl, { clientX: 840, clientY: 354 })
+    vi.advanceTimersByTime(250)
+    flush()
+    expect(view.getByRole('button', { name: 'Zoom to fit' }).textContent).toBe('100%')
+    expect(frameEl.style.transform).toContain('translate3d(-')
+    fireEvent.dblClick(stageEl, { clientX: 840, clientY: 354 })
+    vi.advanceTimersByTime(250)
+    flush()
+    expect(view.getByRole('button', { name: 'Zoom to 100%' }).textContent).toBe('Fit')
+
+    // Keyboard +/- zoom and ephemeral chrome-hidden HUD auto-hide after 900ms.
+    setChromeHidden(true)
+    flush()
+    fireEvent.keyDown(window, { key: '=', code: 'Equal' })
+    vi.advanceTimersByTime(250)
+    flush()
+    const hud = view.container.querySelector("[data-zoom-hud='true']")
+    expect(hud).not.toBeNull()
+    expect(hud?.textContent).not.toBe('Fit')
+
+    vi.advanceTimersByTime(700)
+    flush()
+    expect(view.container.querySelector("[data-zoom-hud='true']")).toBeNull()
+
+    fireEvent.keyDown(window, { key: '-', code: 'Minus' })
+    vi.advanceTimersByTime(250)
+    flush()
+    expect(view.getByRole('button', { name: 'Zoom to 100%' }).textContent).toBe('Fit')
+  })
 })
 
 describe('Filmstrip', () => {

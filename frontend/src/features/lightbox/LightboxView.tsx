@@ -16,6 +16,23 @@ import { Filmstrip } from './Filmstrip'
 import { createLightboxFlipController } from './lightboxFlip'
 import { LightboxStage } from './LightboxStage'
 import { LightboxTopBar } from './LightboxTopBar'
+import {
+  applyPinchRubberband,
+  clampPanOffset,
+  computeNextStepScale,
+  computeWheelZoomFactor,
+  computeZoomMetrics,
+  createZoomAnimator,
+  FIT_SNAP_EPSILON,
+  FIT_TRANSFORM,
+  formatZoomLabel,
+  isZoomedScale,
+  normalizeWheelDelta,
+  resolveSettledScale,
+  zoomAtAnchor,
+  type Point,
+  type ZoomTransform,
+} from './lightboxZoom'
 import { collectNeighborPreviewUrls, getSharedPreviewCache } from './previewCache'
 
 type PreviewLoadState = 'instant' | 'pending' | 'fallback' | 'fading' | 'failed'
@@ -24,6 +41,7 @@ const FALLBACK_SOFTEN_DELAY_MS = 80
 const LOADING_RING_DELAY_MS = 180
 const PREVIEW_FADE_SETTLE_MS = 160
 const NEIGHBOR_PREDECODE_DELAY_MS = 80
+const ZOOM_HUD_HIDE_MS = 900
 
 export interface LightboxViewProps {
   assets: readonly AssetDTO[]
@@ -109,18 +127,30 @@ export function LightboxView(props: LightboxViewProps) {
   let ringTimer: number | null = null
   let fadeSettleTimer: number | null = null
   let predecodeTimer: number | null = null
+  let zoomHudTimer: number | null = null
+  let pinchBaseScale = 1
+  let disposed = false
 
   const previewCache = getSharedPreviewCache()
+  const zoomAnimator = createZoomAnimator()
   const [stageSize, setStageSize] = createSignal(
     { width: 0, height: 0 },
     { equals: (a, b) => a.width === b.width && a.height === b.height },
   )
-  const [zoomMode, setZoomMode] = createSignal<'fit' | 'actual'>('fit')
+  const [zoomTransform, setZoomTransform] = createSignal<ZoomTransform>(FIT_TRANSFORM)
+  const [zoomTarget, setZoomTarget] = createSignal<ZoomTransform>(FIT_TRANSFORM)
   const [naturalSize, setNaturalSize] = createSignal<{ w: number; h: number } | null>(null)
-  const [panOffset, setPanOffset] = createSignal({ x: 0, y: 0 })
   const [isPanning, setIsPanning] = createSignal(false)
   const [chromeInstant, setChromeInstant] = createSignal(false)
   const [showLoadingRing, setShowLoadingRing] = createSignal(false)
+  const [showZoomHud, setShowZoomHud] = createSignal(false)
+
+  const clearZoomHudTimer = () => {
+    if (zoomHudTimer !== null) {
+      window.clearTimeout(zoomHudTimer)
+      zoomHudTimer = null
+    }
+  }
 
   const clearPreviewTimers = () => {
     if (softenTimer !== null) {
@@ -143,7 +173,11 @@ export function LightboxView(props: LightboxViewProps) {
 
   createEffect(
     () => props.chromeHidden,
-    () => {
+    (hidden) => {
+      if (!hidden) {
+        clearZoomHudTimer()
+        setShowZoomHud(false)
+      }
       setChromeInstant(true)
       const rafId = window.requestAnimationFrame(() => setChromeInstant(false))
       return () => window.cancelAnimationFrame(rafId)
@@ -230,19 +264,10 @@ export function LightboxView(props: LightboxViewProps) {
     },
   )
 
-  const zoomScale = createMemo(() => {
-    if (zoomMode() !== 'actual') {
-      return 1
-    }
-    const asset = activeAsset()
-    const fitted = fittedDimensions()
-    if (!asset || !fitted) {
-      return 2
-    }
-    const fullW = asset.width > 0 ? asset.width : naturalSize()?.w || fitted.width * 2
-    const ratio = fullW / Math.max(1, fitted.width)
-    return ratio > 1.15 ? ratio : 2
-  })
+  const canZoom = createMemo(() => Boolean(activeAsset() && activeAsset()?.status === 'online' && !previewFailed()))
+  const zoomMetrics = createMemo(() => computeZoomMetrics(activeAsset(), fittedDimensions(), naturalSize()))
+  const isZoomed = createMemo(() => isZoomedScale(zoomTarget().scale) || isZoomedScale(zoomTransform().scale))
+  const zoomLabel = createMemo(() => formatZoomLabel(zoomTarget().scale, zoomMetrics()))
 
   const canStepPrev = () => activeIndex() > 0
   const canStepNext = () => {
@@ -264,32 +289,12 @@ export function LightboxView(props: LightboxViewProps) {
     }
   }
 
-  const clampPan = (x: number, y: number) => {
-    const fitted = fittedDimensions()
-    const stage = stageSize()
-    const scale = zoomScale()
-    if (!fitted || stage.width <= 0 || stage.height <= 0 || scale <= 1) {
-      return { x: 0, y: 0 }
-    }
-    const maxX = Math.max(0, (fitted.width * scale - stage.width) / 2)
-    const maxY = Math.max(0, (fitted.height * scale - stage.height) / 2)
-    return {
-      x: Math.min(maxX, Math.max(-maxX, x)),
-      y: Math.min(maxY, Math.max(-maxY, y)),
-    }
-  }
-
-  const toggleZoom = () => {
-    setPanOffset({ x: 0, y: 0 })
-    setZoomMode((mode) => (mode === 'fit' ? 'actual' : 'fit'))
-  }
-
   const flip = createLightboxFlipController({
     getRootEl: () => rootEl,
     getFrameEl: () => frameEl,
     getActiveAsset: activeAsset,
-    getPanOffset: panOffset,
-    getZoomScale: zoomScale,
+    getPanOffset: () => ({ x: zoomTransform().x, y: zoomTransform().y }),
+    getZoomScale: () => zoomTransform().scale,
     getGridTileRect: (uuid) => props.getGridTileRect?.(uuid) ?? null,
     ensureGridAssetVisible: (id) => props.ensureGridAssetVisible?.(id),
     onClose: () => props.onClose(),
@@ -319,8 +324,186 @@ export function LightboxView(props: LightboxViewProps) {
     }
   }
 
+  const cancelOpenFlipForInteraction = () => {
+    if (!openFlipActive) {
+      return
+    }
+    flip.cancelActiveFlip()
+    openFlipActive = false
+    if (pendingNeighborPredecode) {
+      pendingNeighborPredecode = false
+      scheduleNeighborPredecode(0)
+    }
+  }
+
+  const flashZoomHud = () => {
+    clearZoomHudTimer()
+    if (!props.chromeHidden) {
+      setShowZoomHud(false)
+      return
+    }
+    setShowZoomHud(true)
+    zoomHudTimer = window.setTimeout(() => {
+      zoomHudTimer = null
+      setShowZoomHud(false)
+    }, ZOOM_HUD_HIDE_MS)
+  }
+
+  const interruptMotionForGesture = () => {
+    zoomAnimator.cancel()
+    cancelOpenFlipForInteraction()
+    setZoomTarget(untrack(zoomTransform))
+  }
+
+  const animateZoomTo = (target: ZoomTransform) => {
+    cancelOpenFlipForInteraction()
+    setZoomTarget(target)
+    flashZoomHud()
+    zoomAnimator.animate(untrack(zoomTransform), target, setZoomTransform)
+  }
+
+  const applyImmediateZoom = (next: ZoomTransform) => {
+    const scaleChanged = Math.abs(next.scale - untrack(zoomTransform).scale) > 1e-4
+    setZoomTransform(next)
+    setZoomTarget(next)
+    if (scaleChanged) {
+      flashZoomHud()
+    }
+  }
+
+  const handlePinchStart = () => {
+    interruptMotionForGesture()
+    pinchBaseScale = untrack(zoomTransform).scale
+  }
+
+  const handlePinchMove = (gestureScale: number, anchor: Point) => {
+    if (!Number.isFinite(gestureScale) || gestureScale <= 0) {
+      return
+    }
+    const rawScale = pinchBaseScale * gestureScale
+    const nextScale = applyPinchRubberband(rawScale, zoomMetrics().maxScale)
+    const next = zoomAtAnchor(untrack(zoomTransform), nextScale, anchor, fittedDimensions(), stageSize())
+    applyImmediateZoom(next)
+  }
+
+  const handlePinchEnd = () => {
+    const cur = untrack(zoomTransform)
+    const settledScale = resolveSettledScale(cur.scale, zoomMetrics().maxScale)
+    if (settledScale === 1 && cur.scale !== 1) {
+      animateZoomTo(FIT_TRANSFORM)
+      return
+    }
+    if (settledScale !== cur.scale) {
+      const settledPan = clampPanOffset(cur.x, cur.y, settledScale, fittedDimensions(), stageSize())
+      animateZoomTo({ scale: settledScale, x: settledPan.x, y: settledPan.y })
+      return
+    }
+    setZoomTarget(cur)
+  }
+
+  const handleWheelZoom = (deltaY: number, deltaMode: number, anchor: Point) => {
+    interruptMotionForGesture()
+    const cur = untrack(zoomTransform)
+    const metrics = zoomMetrics()
+    const factor = computeWheelZoomFactor(deltaY, deltaMode, stageSize().height || 720)
+    const rawNext = Math.max(1, Math.min(metrics.maxScale, cur.scale * factor))
+    const nextScale = deltaY > 0 && rawNext <= 1 + FIT_SNAP_EPSILON ? 1 : rawNext
+    const next = zoomAtAnchor(cur, nextScale, anchor, fittedDimensions(), stageSize())
+    applyImmediateZoom(next)
+  }
+
+  const handleWheelPan = (deltaX: number, deltaY: number, deltaMode: number) => {
+    interruptMotionForGesture()
+    const cur = untrack(zoomTransform)
+    if (!isZoomedScale(cur.scale)) {
+      return
+    }
+    const stage = stageSize()
+    const dx = normalizeWheelDelta(deltaX, deltaMode, stage.width || 900)
+    const dy = normalizeWheelDelta(deltaY, deltaMode, stage.height || 720)
+    const clamped = clampPanOffset(cur.x - dx, cur.y - dy, cur.scale, fittedDimensions(), stage)
+    applyImmediateZoom({ scale: cur.scale, x: clamped.x, y: clamped.y })
+  }
+
+  const handlePointerPanStart = () => {
+    interruptMotionForGesture()
+    setIsPanning(true)
+    const cur = untrack(zoomTransform)
+    return { x: cur.x, y: cur.y }
+  }
+
+  const handlePointerPanMove = (startOffset: { x: number; y: number }, dx: number, dy: number) => {
+    const cur = untrack(zoomTransform)
+    if (!isZoomedScale(cur.scale)) {
+      return
+    }
+    const clamped = clampPanOffset(startOffset.x + dx, startOffset.y + dy, cur.scale, fittedDimensions(), stageSize())
+    applyImmediateZoom({ scale: cur.scale, x: clamped.x, y: clamped.y })
+  }
+
+  const handlePointerPanEnd = () => {
+    setIsPanning(false)
+  }
+
+  const toggleZoom = (anchor?: Point) => {
+    if (!canZoom()) {
+      return
+    }
+    if (isZoomed()) {
+      animateZoomTo(FIT_TRANSFORM)
+      return
+    }
+    const target = zoomAtAnchor(
+      FIT_TRANSFORM,
+      zoomMetrics().toggleScale,
+      anchor ?? { x: 0, y: 0 },
+      fittedDimensions(),
+      stageSize(),
+    )
+    animateZoomTo(target)
+  }
+
+  const stepZoom = (direction: -1 | 1) => {
+    if (!canZoom()) {
+      return
+    }
+    const base = untrack(zoomTarget)
+    const nextScale = computeNextStepScale(base.scale, direction, zoomMetrics())
+    const target = zoomAtAnchor(base, nextScale, { x: 0, y: 0 }, fittedDimensions(), stageSize())
+    animateZoomTo(target)
+  }
+
+  const resetZoom = () => {
+    if (isZoomed()) {
+      animateZoomTo(FIT_TRANSFORM)
+    }
+  }
+
+  const requestClose = () => {
+    zoomAnimator.cancel()
+    flip.requestClose()
+  }
+
+  createEffect(
+    () => ({ fitted: fittedDimensions(), stage: stageSize(), maxScale: zoomMetrics().maxScale }),
+    ({ fitted, stage, maxScale }) => {
+      if (zoomAnimator.isAnimating()) {
+        return
+      }
+      const cur = untrack(zoomTransform)
+      const nextScale = Math.min(maxScale, cur.scale)
+      const nextPan = clampPanOffset(cur.x, cur.y, nextScale, fitted, stage)
+      if (nextScale !== cur.scale || nextPan.x !== cur.x || nextPan.y !== cur.y) {
+        const clamped = { scale: nextScale, x: nextPan.x, y: nextPan.y }
+        setZoomTransform(clamped)
+        setZoomTarget(clamped)
+      }
+    },
+    { defer: true },
+  )
+
   const commitPreviewDecoded = (src: string, img: HTMLImageElement) => {
-    if (previewUrl() !== src) {
+    if (disposed || previewUrl() !== src) {
       return
     }
     if (softenTimer !== null) {
@@ -359,7 +542,7 @@ export function LightboxView(props: LightboxViewProps) {
   }
 
   const handlePreviewError = (src: string) => {
-    if (previewUrl() !== src) {
+    if (disposed || previewUrl() !== src) {
       return
     }
     if (softenTimer !== null) {
@@ -384,7 +567,7 @@ export function LightboxView(props: LightboxViewProps) {
   }
 
   const handlePreviewLoad = (src: string, img: HTMLImageElement) => {
-    if (previewUrl() !== src) {
+    if (disposed || previewUrl() !== src) {
       return
     }
     if (untrack(previewState) === 'instant' || typeof img.decode !== 'function') {
@@ -394,7 +577,7 @@ export function LightboxView(props: LightboxViewProps) {
     void img.decode().then(
       () => commitPreviewDecoded(src, img),
       () => {
-        if (previewUrl() !== src) {
+        if (disposed || previewUrl() !== src) {
           return
         }
         if (img.naturalWidth > 0) {
@@ -417,14 +600,18 @@ export function LightboxView(props: LightboxViewProps) {
 
   createEffect(activePreviewTarget, (next, prev) => {
     clearPreviewTimers()
+    clearZoomHudTimer()
+    zoomAnimator.cancel()
     pendingNeighborPredecode = false
     if (prev !== undefined) {
       openFlipHandled = true
       openFlipActive = false
       flip.cancelActiveFlip()
     }
-    setZoomMode('fit')
-    setPanOffset({ x: 0, y: 0 })
+    setIsPanning(false)
+    setShowZoomHud(false)
+    setZoomTransform(FIT_TRANSFORM)
+    setZoomTarget(FIT_TRANSFORM)
     setNaturalSize(null)
     setShowLoadingRing(false)
 
@@ -502,15 +689,30 @@ export function LightboxView(props: LightboxViewProps) {
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || hasOverlayAboveLightbox()) {
+      if (e.defaultPrevented || hasOverlayAboveLightbox() || e.isComposing || e.keyCode === 229) {
         return
       }
       if (e.key === 'Escape') {
         e.preventDefault()
-        flip.requestClose()
+        requestClose()
         return
       }
       if (isEditableElement(e.target)) {
+        return
+      }
+      if (!e.altKey && (e.code === 'Equal' || e.code === 'NumpadAdd')) {
+        e.preventDefault()
+        stepZoom(1)
+        return
+      }
+      if (!e.altKey && (e.code === 'Minus' || e.code === 'NumpadSubtract')) {
+        e.preventDefault()
+        stepZoom(-1)
+        return
+      }
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && (e.code === 'Digit0' || e.code === 'Numpad0')) {
+        e.preventDefault()
+        resetZoom()
         return
       }
       if (e.metaKey || e.ctrlKey || e.altKey) {
@@ -531,11 +733,32 @@ export function LightboxView(props: LightboxViewProps) {
       }
     }
 
+    const preventNativePinch = (e: Event) => {
+      e.preventDefault()
+    }
+    const preventNativeCtrlWheel = (e: WheelEvent) => {
+      if (e.ctrlKey) {
+        e.preventDefault()
+      }
+    }
+
+    const root = rootEl
+    root?.addEventListener('gesturestart', preventNativePinch, { passive: false })
+    root?.addEventListener('gesturechange', preventNativePinch, { passive: false })
+    root?.addEventListener('gestureend', preventNativePinch, { passive: false })
+    root?.addEventListener('wheel', preventNativeCtrlWheel, { passive: false })
     window.addEventListener('keydown', handleKeyDown)
     return () => {
+      disposed = true
+      root?.removeEventListener('gesturestart', preventNativePinch)
+      root?.removeEventListener('gesturechange', preventNativePinch)
+      root?.removeEventListener('gestureend', preventNativePinch)
+      root?.removeEventListener('wheel', preventNativeCtrlWheel)
       window.removeEventListener('keydown', handleKeyDown)
       observer?.disconnect()
       clearPreviewTimers()
+      clearZoomHudTimer()
+      zoomAnimator.cancel()
       openFlipActive = false
       pendingNeighborPredecode = false
       flip.cancelActiveFlip()
@@ -564,12 +787,14 @@ export function LightboxView(props: LightboxViewProps) {
                 totalAssets={props.assets.length}
                 chromeHidden={props.chromeHidden}
                 inspectorOpen={props.inspectorOpen}
-                zoomMode={zoomMode()}
+                isZoomed={isZoomed()}
+                zoomLabel={zoomLabel()}
+                canZoom={canZoom()}
                 showTrafficLightInset={props.showTrafficLightInset}
-                onRequestClose={flip.requestClose}
+                onRequestClose={requestClose}
                 onSetRating={props.onSetRating}
                 onSetPickStatus={props.onSetPickStatus}
-                onToggleZoom={toggleZoom}
+                onToggleZoom={() => toggleZoom()}
                 onToggleChrome={props.onToggleChrome}
                 onToggleInspector={props.onToggleInspector}
               />
@@ -580,9 +805,12 @@ export function LightboxView(props: LightboxViewProps) {
                 previewUrl={previewUrl()}
                 thumbhashDataUrl={thumbhashDataUrl()}
                 fittedDimensions={fittedDimensions()}
-                zoomMode={zoomMode()}
-                zoomScale={zoomScale()}
-                panOffset={panOffset()}
+                canZoom={canZoom()}
+                isZoomed={isZoomed()}
+                zoomScale={zoomTransform().scale}
+                panOffset={{ x: zoomTransform().x, y: zoomTransform().y }}
+                zoomLabel={zoomLabel()}
+                showZoomHud={showZoomHud()}
                 isPanning={isPanning()}
                 previewLoaded={previewLoaded()}
                 previewInstant={previewInstant()}
@@ -595,9 +823,14 @@ export function LightboxView(props: LightboxViewProps) {
                 chromeHidden={props.chromeHidden}
                 canStepPrev={canStepPrev()}
                 canStepNext={canStepNext()}
-                clampPan={clampPan}
-                setPanOffset={setPanOffset}
-                setIsPanning={setIsPanning}
+                onPinchStart={handlePinchStart}
+                onPinchMove={handlePinchMove}
+                onPinchEnd={handlePinchEnd}
+                onWheelZoom={handleWheelZoom}
+                onWheelPan={handleWheelPan}
+                onPointerPanStart={handlePointerPanStart}
+                onPointerPanMove={handlePointerPanMove}
+                onPointerPanEnd={handlePointerPanEnd}
                 onStageEl={(el) => {
                   stageEl = el
                 }}
