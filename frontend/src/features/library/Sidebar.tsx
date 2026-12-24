@@ -2,10 +2,12 @@ import { FolderX, Images, PanelLeft } from '@lucide/solid'
 import { createSignal, onSettled, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { drawer, navRow } from 'styled-system/recipes'
+import { CollectionFormDialog, DeleteCollectionDialog, type CollectionFormState } from '@/features/collections'
 import { useRegisterCommandDialogs } from '@/features/commands'
 import { DeleteTagDialog, TagFormDialog, type TagFormState } from '@/features/tags'
-import { useLibraryStore, useWorkspaceStore, type RootDTO, type TagDTO } from '@/stores'
+import { useLibraryStore, useWorkspaceStore, type CollectionDTO, type RootDTO, type TagDTO } from '@/stores'
 import { Badge, Button, FolioMark } from '@/ui'
+import { CollectionList } from './CollectionList'
 import { FolderList } from './FolderList'
 import { LibrarySwitcher } from './LibrarySwitcher'
 import { RemoveRootDialog } from './RemoveRootDialog'
@@ -18,6 +20,8 @@ export function Sidebar() {
   const [confirmRoot, setConfirmRoot] = createSignal<RootDTO | null>(null)
   const [tagForm, setTagForm] = createSignal<TagFormState>(null)
   const [confirmDeleteTag, setConfirmDeleteTag] = createSignal<TagDTO | null>(null)
+  const [collectionForm, setCollectionForm] = createSignal<CollectionFormState>(null)
+  const [confirmDeleteCollection, setConfirmDeleteCollection] = createSignal<CollectionDTO | null>(null)
   const drawerStyles = drawer()
 
   onSettled(() => {
@@ -26,12 +30,24 @@ export function Sidebar() {
       requestCreateTag: () => setTagForm({ mode: 'create' }),
       requestRenameTag: (tag) => setTagForm({ mode: 'rename', tag }),
       requestDeleteTag: (tag) => setConfirmDeleteTag(tag),
+      requestCreateCollection: (opts) =>
+        setCollectionForm({ mode: 'create', initialAssetIds: opts?.initialAssetIds, setAsTarget: opts?.setAsTarget }),
+      requestEditCollection: (collection) => setCollectionForm({ mode: 'edit', collection }),
+      requestDeleteCollection: (collection) => setConfirmDeleteCollection(collection),
     })
   })
 
   const isVisible = () => (workspace.isCompact() ? workspace.drawerOpen() : !workspace.sidebarCollapsed())
   const isMissingActive = () =>
-    library.selectedRootId() === 0 && library.selectedTagId() === 0 && library.filter().status === 'missing'
+    library.selectedRootId() === 0 &&
+    library.selectedTagId() === 0 &&
+    library.selectedCollectionId() === 0 &&
+    library.filter().status === 'missing'
+  const isAllPhotosActive = () =>
+    library.selectedRootId() === 0 &&
+    library.selectedTagId() === 0 &&
+    library.selectedCollectionId() === 0 &&
+    !isMissingActive()
   const showMissingRow = () => library.totalMissing() > 0 || isMissingActive()
 
   return (
@@ -148,16 +164,8 @@ export function Sidebar() {
               <Button
                 unstyled
                 class={navRow()}
-                data-active={
-                  library.selectedRootId() === 0 && library.selectedTagId() === 0 && !isMissingActive()
-                    ? 'true'
-                    : 'false'
-                }
-                aria-current={
-                  library.selectedRootId() === 0 && library.selectedTagId() === 0 && !isMissingActive()
-                    ? 'page'
-                    : undefined
-                }
+                data-active={isAllPhotosActive() ? 'true' : 'false'}
+                aria-current={isAllPhotosActive() ? 'page' : undefined}
                 onClick={() => {
                   library.selectRoot(0)
                   workspace.closeDrawer()
@@ -219,6 +227,8 @@ export function Sidebar() {
 
             <FolderList />
 
+            <CollectionList />
+
             <TagList />
           </div>
 
@@ -229,6 +239,8 @@ export function Sidebar() {
       <RemoveRootDialog root={confirmRoot()} onClose={() => setConfirmRoot(null)} />
       <TagFormDialog state={tagForm()} onClose={() => setTagForm(null)} />
       <DeleteTagDialog tag={confirmDeleteTag()} onClose={() => setConfirmDeleteTag(null)} />
+      <CollectionFormDialog state={collectionForm()} onClose={() => setCollectionForm(null)} />
+      <DeleteCollectionDialog collection={confirmDeleteCollection()} onClose={() => setConfirmDeleteCollection(null)} />
     </>
   )
 }

@@ -5,6 +5,7 @@ import type {
   AppStateDTO,
   AssetDTO,
   AssetFilterDTO,
+  CollectionDTO,
   FolioEventHandlers,
   LibraryDTO,
   RootDTO,
@@ -518,6 +519,7 @@ describe('createLibraryStore', () => {
               overrides: {},
               clearedFields: [],
               tags: [],
+              collections: [],
             }
           },
           subscribeFolioEvents: () => () => {},
@@ -700,6 +702,7 @@ describe('createLibraryStore', () => {
             rootLabel: 'Photos',
             rootStatus: 'online',
             tags: [],
+            collections: [],
             exif: {},
             exifMeta: { colorSpace: 'sRGB', cameraSerial: '', lensSerial: '' },
             overrides: { capturedAt: 1640995200000 },
@@ -955,5 +958,124 @@ describe('createLibraryStore', () => {
     await store.relocateMissingAssets([1])
     flush()
     expect(store.assets().map((a) => a.id)).toEqual([2])
+  })
+
+  it('manages collections CRUD, B target persistence, reorder rollback, and remove Undo', async () => {
+    window.localStorage.clear()
+    const a1 = makeAsset(1, 1)
+    const a2 = makeAsset(2, 1)
+    const a3 = makeAsset(3, 1)
+    let colOrder = [a1.id, a2.id, a3.id]
+    let rejectNextReorder = false
+
+    const makeCol = (id: number, title: string, ids: number[]): CollectionDTO => ({
+      id,
+      title,
+      description: '',
+      coverAssetId: null,
+      effectiveCoverAssetId: ids[0] ?? null,
+      coverThumbUrl: ids[0] ? `/thumbs/lib-1/asset-${ids[0]}/1/grid` : '',
+      coverThumbhash: '',
+      itemCount: ids.length,
+      createdAt: 100,
+      updatedAt: 200,
+    })
+
+    const { store, cleanup } = createRoot((dispose) => {
+      const s = createLibraryStore({
+        api: {
+          isWailsRuntime: () => true,
+          getAppState: async () =>
+            makeAppState({
+              collections: [makeCol(10, 'Print Finals', colOrder)],
+              totalOnline: 3,
+            }),
+          queryAssets: async (filter: AssetFilterDTO) => {
+            if (filter.collectionId === 10) {
+              const map = new Map([
+                [1, a1],
+                [2, a2],
+                [3, a3],
+              ])
+              return colOrder.map((id) => map.get(id)!).filter(Boolean)
+            }
+            return [a1, a2, a3]
+          },
+          createCollection: async (req) => makeCol(11, req.title, req.initialAssetIds ?? []),
+          removeAssetsFromCollection: async (collectionID, assetIDs) => {
+            colOrder = colOrder.filter((id) => !assetIDs.includes(id))
+            return {
+              collection: makeCol(collectionID, 'Print Finals', colOrder),
+              removed: assetIDs.map((id, idx) => ({ assetId: id, position: idx, addedAt: 100 })),
+              previousCoverId: null,
+            }
+          },
+          restoreCollectionItems: async (req) => {
+            for (const item of req.items ?? []) {
+              if (!colOrder.includes(item.assetId)) {
+                colOrder.splice(item.position, 0, item.assetId)
+              }
+            }
+            return makeCol(req.collectionId, 'Print Finals', colOrder)
+          },
+          reorderCollectionItems: async (collectionID, orderedAssetIDs) => {
+            if (rejectNextReorder) {
+              throw new Error('database busy')
+            }
+            colOrder = [...(orderedAssetIDs ?? [])]
+            return makeCol(collectionID, 'Print Finals', colOrder)
+          },
+          deleteCollection: async () => {},
+          subscribeFolioEvents: () => () => {},
+        },
+      })
+      return { store: s, cleanup: dispose }
+    })
+    disposers.push(cleanup)
+
+    const stop = store.start()
+    disposers.push(stop)
+    await vi.waitFor(() => expect(store.collections()).toHaveLength(1))
+
+    store.selectCollection(10)
+    await vi.waitFor(() => expect(store.selectedCollectionId()).toBe(10))
+    await vi.waitFor(() => expect(store.assets().map((a) => a.id)).toEqual([1, 2, 3]))
+    expect(store.canReorderActiveCollection()).toBe(true)
+
+    // Reorder succeeds and preserves custom order.
+    const ok = await store.reorderActiveCollection([3, 1, 2])
+    flush()
+    expect(ok).toBe(true)
+    expect(store.assets().map((a) => a.id)).toEqual([3, 1, 2])
+    expect(store.collections()[0].effectiveCoverAssetId).toBe(3)
+
+    // Failed reorder rolls back to confirmed order and surfaces error notice.
+    rejectNextReorder = true
+    const failed = await store.reorderActiveCollection([2, 3, 1])
+    flush()
+    expect(failed).toBe(false)
+    expect(store.assets().map((a) => a.id)).toEqual([3, 1, 2])
+    expect(store.errorNotice()).not.toBeNull()
+
+    // B target collection persists per library UUID.
+    store.setTargetCollection(10)
+    flush()
+    expect(store.targetCollectionId()).toBe(10)
+    expect(window.localStorage.getItem('folio:targetCollection:lib-1')).toBe('10')
+
+    // Remove item emits Undo toast; invoking onUndo restores collection item.
+    await store.removeAssetsFromCollection(10, [1])
+    flush()
+    expect(store.assets().map((a) => a.id)).toEqual([3, 2])
+    expect(store.batchNotice()?.onUndo).toBeTypeOf('function')
+    store.batchNotice()?.onUndo?.()
+    await vi.waitFor(() => expect(store.assets().map((a) => a.id)).toEqual([1, 3, 2]))
+
+    // Deleting target collection clears target and swaps back to All Photos.
+    const deleted = await store.deleteCollection(10)
+    flush()
+    expect(deleted).toBe(true)
+    expect(store.targetCollectionId()).toBe(0)
+    expect(store.selectedCollectionId()).toBe(0)
   })
 })

@@ -8,7 +8,9 @@ import type {
   AssetDTO,
   AssetDetailDTO,
   BatchAssetTagsResultDTO,
+  CollectionDTO,
   ExifOverridePatchDTO,
+  SelectionCollectionStateDTO,
   SelectionTagStateDTO,
   TagDTO,
 } from '@/platform/bindings'
@@ -54,6 +56,8 @@ export interface LightboxViewProps {
   detail: AssetDetailDTO | null
   detailLoading: boolean
   allTags?: readonly TagDTO[]
+  allCollections?: readonly CollectionDTO[]
+  targetCollectionId?: number
   getGridTileRect?: (uuid: string) => DOMRect | null
   ensureGridAssetVisible?: (assetId: number) => void
   onSelectAsset: (assetId: number) => void
@@ -70,6 +74,16 @@ export interface LightboxViewProps {
     addNames: readonly string[],
     removeTagIds: readonly number[],
   ) => Promise<BatchAssetTagsResultDTO | null>
+  onSelectCollection?: (collectionId: number) => void
+  onGetSelectionCollections?: (assetIds: readonly number[]) => Promise<SelectionCollectionStateDTO[]>
+  onAddAssetsToCollection?: (collectionId: number, assetIds: readonly number[]) => Promise<unknown>
+  onRemoveAssetsFromCollection?: (collectionId: number, assetIds: readonly number[]) => Promise<unknown>
+  onCreateCollection?: (
+    title: string,
+    assetIds: readonly number[],
+    setAsTarget: boolean,
+  ) => Promise<CollectionDTO | null>
+  onSetTargetCollection?: (collectionId: number) => void
   onRelocateMissing?: (assetIds: readonly number[]) => void
   onPurgeMissing?: (assetIds: readonly number[]) => void
   onUpdateTextMetadata: (assetId: number, patch: TextMetadataPatch) => Promise<boolean | void>
@@ -873,12 +887,20 @@ export function LightboxView(props: LightboxViewProps) {
         detail={props.detail}
         detailLoading={props.detailLoading}
         allTags={props.allTags}
+        allCollections={props.allCollections}
+        targetCollectionId={props.targetCollectionId}
         onLoadDetail={props.onLoadDetail}
         onClose={props.onCloseInspector}
         onSetRating={props.onSetRating}
         onSetPickStatus={props.onSetPickStatus}
         onGetSelectionTags={props.onGetSelectionTags}
         onBatchUpdateTags={props.onBatchUpdateTags}
+        onSelectCollection={props.onSelectCollection}
+        onGetSelectionCollections={props.onGetSelectionCollections}
+        onAddAssetsToCollection={props.onAddAssetsToCollection}
+        onRemoveAssetsFromCollection={props.onRemoveAssetsFromCollection}
+        onCreateCollection={props.onCreateCollection}
+        onSetTargetCollection={props.onSetTargetCollection}
         onRelocateMissing={props.onRelocateMissing}
         onPurgeMissing={props.onPurgeMissing}
         onUpdateTextMetadata={props.onUpdateTextMetadata}

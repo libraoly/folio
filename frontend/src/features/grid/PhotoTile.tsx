@@ -38,6 +38,7 @@ interface PhotoTileProps {
   thumbEpoch: number
   deferColdLoad?: boolean
   fastScrolling?: boolean
+  draggingSource?: boolean
   retryFailedEpoch?: number
   onTileEl?: (uuid: string, el: HTMLButtonElement | null) => void
   onThumbSettled?: (url: string, ok: boolean) => void
@@ -293,6 +294,7 @@ export function PhotoTile(props: PhotoTileProps) {
       data-multi-active={props.multiSelectActive ? 'true' : 'false'}
       data-missing={isMissing() ? 'true' : 'false'}
       data-rejected={isRejected() ? 'true' : 'false'}
+      data-drag-source={props.draggingSource ? 'true' : 'false'}
       data-reflow={props.animateReflow ? 'true' : 'false'}
       data-enter={props.animateEnter ? 'true' : 'false'}
       aria-label={props.asset.filename}

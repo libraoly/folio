@@ -24,6 +24,7 @@ const (
 type AssetFilter struct {
 	Query        string
 	RootID       int64
+	CollectionID int64
 	Status       string
 	Formats      []string
 	MinRating    int64
@@ -162,6 +163,11 @@ func BuildAssetQuerySQL(filter AssetFilter) (query string, args []any, empty boo
     a.captured_at
 FROM assets a`)
 
+	if filter.CollectionID > 0 {
+		b.WriteString("\nJOIN collection_items ci ON ci.asset_id = a.id AND ci.collection_id = ?")
+		args = append(args, filter.CollectionID)
+	}
+
 	if len(ftsTerms) > 0 {
 		b.WriteString("\nJOIN fts_assets ON fts_assets.rowid = a.id")
 	}
@@ -230,7 +236,11 @@ FROM assets a`)
 		b.WriteString(strings.Join(clauses, "\n  AND "))
 	}
 
-	b.WriteString("\nORDER BY a.captured_at DESC, a.id DESC")
+	if filter.CollectionID > 0 {
+		b.WriteString("\nORDER BY ci.position ASC, ci.added_at ASC, a.id ASC")
+	} else {
+		b.WriteString("\nORDER BY a.captured_at DESC, a.id DESC")
+	}
 	return b.String(), args, false
 }
 

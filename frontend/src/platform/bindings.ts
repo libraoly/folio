@@ -1,7 +1,9 @@
 import * as FolioEvents from '@bindings/events'
 import * as AssetService from '@bindings/folio/internal/desktop/assetservice'
+import * as CollectionService from '@bindings/folio/internal/desktop/collectionservice'
 import * as LibraryService from '@bindings/folio/internal/desktop/libraryservice'
 import type {
+  AddCollectionItemsResultDTO,
   AppStateDTO,
   AssetDTO,
   AssetDetailDTO,
@@ -12,6 +14,9 @@ import type {
   BatchAssetTagsResultDTO,
   BatchTriageRequestDTO,
   BatchTriageResultDTO,
+  CollectionDTO,
+  CollectionSummaryDTO,
+  CreateCollectionRequestDTO,
   ExifOverridePatchDTO,
   ExifReadOnlyDTO,
   ExifValuesDTO,
@@ -21,11 +26,15 @@ import type {
   PrewarmStateDTO,
   PurgeMissingResultDTO,
   RelocateMissingResultDTO,
+  RemoveCollectionItemsResultDTO,
+  RemovedCollectionItemDTO,
+  RestoreCollectionItemsRequestDTO,
   RootCountDTO,
   RootDTO,
   ScanBatchDTO,
   ScanProgressDTO,
   ScanSummaryDTO,
+  SelectionCollectionStateDTO,
   SelectionTagStateDTO,
   TagDTO,
   TagDeltaDTO,
@@ -35,6 +44,7 @@ import type {
   ThumbhashProgressDTO,
   ThumbhashStateDTO,
   ThumbhashUpdateDTO,
+  UpdateCollectionRequestDTO,
   YearFacetDTO,
 } from '@bindings/folio/internal/desktop/models'
 import * as RootService from '@bindings/folio/internal/desktop/rootservice'
@@ -42,6 +52,7 @@ import * as TagService from '@bindings/folio/internal/desktop/tagservice'
 import { Events, type CancellablePromise } from '@wailsio/runtime'
 
 export type {
+  AddCollectionItemsResultDTO,
   AppStateDTO,
   AssetDTO,
   AssetDetailDTO,
@@ -52,6 +63,9 @@ export type {
   BatchAssetTagsResultDTO,
   BatchTriageRequestDTO,
   BatchTriageResultDTO,
+  CollectionDTO,
+  CollectionSummaryDTO,
+  CreateCollectionRequestDTO,
   ExifOverridePatchDTO,
   ExifReadOnlyDTO,
   ExifValuesDTO,
@@ -61,11 +75,15 @@ export type {
   PrewarmStateDTO,
   PurgeMissingResultDTO,
   RelocateMissingResultDTO,
+  RemoveCollectionItemsResultDTO,
+  RemovedCollectionItemDTO,
+  RestoreCollectionItemsRequestDTO,
   RootCountDTO,
   RootDTO,
   ScanBatchDTO,
   ScanProgressDTO,
   ScanSummaryDTO,
+  SelectionCollectionStateDTO,
   SelectionTagStateDTO,
   TagDTO,
   TagDeltaDTO,
@@ -75,6 +93,7 @@ export type {
   ThumbhashProgressDTO,
   ThumbhashStateDTO,
   ThumbhashUpdateDTO,
+  UpdateCollectionRequestDTO,
   YearFacetDTO,
 }
 
@@ -142,6 +161,55 @@ export function batchUpdateAssetTags(req: BatchAssetTagsRequestDTO): Cancellable
 
 export function restoreAssetTags(ops: TagRestoreOpDTO[]): CancellablePromise<TagDTO[]> {
   return TagService.RestoreAssetTags(ops).then((rows) => rows ?? [])
+}
+
+export function listCollections(): CancellablePromise<CollectionDTO[]> {
+  return CollectionService.ListCollections().then((rows) => rows ?? [])
+}
+
+export function createCollection(req: CreateCollectionRequestDTO): CancellablePromise<CollectionDTO> {
+  return CollectionService.CreateCollection(req)
+}
+
+export function updateCollection(req: UpdateCollectionRequestDTO): CancellablePromise<CollectionDTO> {
+  return CollectionService.UpdateCollection(req)
+}
+
+export function deleteCollection(collectionID: number): CancellablePromise<void> {
+  return CollectionService.DeleteCollection(collectionID)
+}
+
+export function setCollectionCover(collectionID: number, assetID: number | null): CancellablePromise<CollectionDTO> {
+  return CollectionService.SetCollectionCover(collectionID, assetID)
+}
+
+export function addAssetsToCollection(
+  collectionID: number,
+  assetIDs: number[],
+): CancellablePromise<AddCollectionItemsResultDTO> {
+  return CollectionService.AddAssetsToCollection(collectionID, assetIDs)
+}
+
+export function removeAssetsFromCollection(
+  collectionID: number,
+  assetIDs: number[],
+): CancellablePromise<RemoveCollectionItemsResultDTO> {
+  return CollectionService.RemoveAssetsFromCollection(collectionID, assetIDs)
+}
+
+export function restoreCollectionItems(req: RestoreCollectionItemsRequestDTO): CancellablePromise<CollectionDTO> {
+  return CollectionService.RestoreCollectionItems(req)
+}
+
+export function reorderCollectionItems(
+  collectionID: number,
+  orderedAssetIDs: number[],
+): CancellablePromise<CollectionDTO> {
+  return CollectionService.ReorderCollectionItems(collectionID, orderedAssetIDs)
+}
+
+export function getSelectionCollections(assetIDs: number[]): CancellablePromise<SelectionCollectionStateDTO[]> {
+  return CollectionService.GetSelectionCollections(assetIDs).then((rows) => rows ?? [])
 }
 
 export function updateAssetExifOverride(

@@ -78,6 +78,7 @@ type YearFacetDTO struct {
 type AssetFilterDTO struct {
 	Query        string   `json:"query"`
 	RootID       int64    `json:"rootId"`
+	CollectionID int64    `json:"collectionId"`
 	Status       string   `json:"status"`
 	Formats      []string `json:"formats"`
 	MinRating    int64    `json:"minRating"`
@@ -90,6 +91,75 @@ type AssetFilterDTO struct {
 type TagSummaryDTO struct {
 	ID   int64  `json:"id"`
 	Name string `json:"name"`
+}
+
+// CollectionSummaryDTO describes a collection containing a specific asset.
+type CollectionSummaryDTO struct {
+	ID    int64  `json:"id"`
+	Title string `json:"title"`
+}
+
+// CollectionDTO describes a curated collection along with item count and resolved cover thumbnail.
+type CollectionDTO struct {
+	ID                    int64  `json:"id"`
+	Title                 string `json:"title"`
+	Description           string `json:"description"`
+	CoverAssetID          *int64 `json:"coverAssetId,omitempty"`
+	EffectiveCoverAssetID *int64 `json:"effectiveCoverAssetId,omitempty"`
+	CoverThumbURL         string `json:"coverThumbUrl"`
+	CoverThumbhash        string `json:"coverThumbhash"`
+	ItemCount             int64  `json:"itemCount"`
+	CreatedAt             int64  `json:"createdAt"`
+	UpdatedAt             int64  `json:"updatedAt"`
+}
+
+// CreateCollectionRequestDTO creates a collection with optional initial member asset IDs.
+type CreateCollectionRequestDTO struct {
+	Title           string  `json:"title"`
+	Description     string  `json:"description"`
+	InitialAssetIDs []int64 `json:"initialAssetIds"`
+}
+
+// UpdateCollectionRequestDTO updates collection title and description.
+type UpdateCollectionRequestDTO struct {
+	CollectionID int64  `json:"collectionId"`
+	Title        string `json:"title"`
+	Description  string `json:"description"`
+}
+
+// AddCollectionItemsResultDTO reports collection state and exact newly added IDs.
+type AddCollectionItemsResultDTO struct {
+	Collection   CollectionDTO `json:"collection"`
+	AddedIDs     []int64       `json:"addedIds"`
+	AlreadyCount int           `json:"alreadyCount"`
+}
+
+// RemovedCollectionItemDTO records a removed collection item's prior order for Undo.
+type RemovedCollectionItemDTO struct {
+	AssetID  int64 `json:"assetId"`
+	Position int64 `json:"position"`
+	AddedAt  int64 `json:"addedAt"`
+}
+
+// RemoveCollectionItemsResultDTO reports removed items and prior explicit cover for Undo.
+type RemoveCollectionItemsResultDTO struct {
+	Collection      CollectionDTO              `json:"collection"`
+	Removed         []RemovedCollectionItemDTO `json:"removed"`
+	PreviousCoverID *int64                     `json:"previousCoverId,omitempty"`
+}
+
+// RestoreCollectionItemsRequestDTO restores previously removed items for Undo.
+type RestoreCollectionItemsRequestDTO struct {
+	CollectionID   int64                      `json:"collectionId"`
+	Items          []RemovedCollectionItemDTO `json:"items"`
+	RestoreCoverID *int64                     `json:"restoreCoverId,omitempty"`
+}
+
+// SelectionCollectionStateDTO describes how many assets in a selection belong to a collection.
+type SelectionCollectionStateDTO struct {
+	CollectionID int64  `json:"collectionId"`
+	Title        string `json:"title"`
+	Count        int64  `json:"count"`
 }
 
 // SelectionTagStateDTO describes how many assets in a selection carry a tag.
@@ -161,12 +231,13 @@ type PurgeMissingResultDTO struct {
 	State     AppStateDTO `json:"state"`
 }
 
-// AppStateDTO captures active library state, registered folders, tags, facets, and warnings.
+// AppStateDTO captures active library state, registered folders, tags, collections, facets, and warnings.
 type AppStateDTO struct {
 	ActiveLibrary LibraryDTO           `json:"activeLibrary"`
 	Libraries     []LibraryDTO         `json:"libraries"`
 	Roots         []RootDTO            `json:"roots"`
 	Tags          []TagDTO             `json:"tags"`
+	Collections   []CollectionDTO      `json:"collections"`
 	Formats       []FormatFacetDTO     `json:"formats"`
 	Years         []YearFacetDTO       `json:"years"`
 	TotalOnline   int64                `json:"totalOnline"`
@@ -276,20 +347,21 @@ type ExifReadOnlyDTO struct {
 
 // AssetDetailDTO captures full inspector metadata, tags, extracted EXIF, and manual overrides.
 type AssetDetailDTO struct {
-	Asset         AssetDTO        `json:"asset"`
-	Title         string          `json:"title"`
-	Caption       string          `json:"caption"`
-	Alt           string          `json:"alt"`
-	SizeBytes     int64           `json:"sizeBytes"`
-	MtimeMs       int64           `json:"mtimeMs"`
-	Orientation   int64           `json:"orientation"`
-	RootLabel     string          `json:"rootLabel"`
-	RootStatus    string          `json:"rootStatus"`
-	Tags          []TagSummaryDTO `json:"tags"`
-	Exif          ExifValuesDTO   `json:"exif"`
-	ExifMeta      ExifReadOnlyDTO `json:"exifMeta"`
-	Overrides     ExifValuesDTO   `json:"overrides"`
-	ClearedFields []string        `json:"clearedFields"`
+	Asset         AssetDTO               `json:"asset"`
+	Title         string                 `json:"title"`
+	Caption       string                 `json:"caption"`
+	Alt           string                 `json:"alt"`
+	SizeBytes     int64                  `json:"sizeBytes"`
+	MtimeMs       int64                  `json:"mtimeMs"`
+	Orientation   int64                  `json:"orientation"`
+	RootLabel     string                 `json:"rootLabel"`
+	RootStatus    string                 `json:"rootStatus"`
+	Tags          []TagSummaryDTO        `json:"tags"`
+	Collections   []CollectionSummaryDTO `json:"collections"`
+	Exif          ExifValuesDTO          `json:"exif"`
+	ExifMeta      ExifReadOnlyDTO        `json:"exifMeta"`
+	Overrides     ExifValuesDTO          `json:"overrides"`
+	ClearedFields []string               `json:"clearedFields"`
 }
 
 // AssetMetadataPatchDTO carries partial metadata edits from the Inspector or keyboard triage.
@@ -433,6 +505,14 @@ func assetDetailToDTO(libUUID string, d library.AssetDetail) AssetDetailDTO {
 		})
 	}
 
+	collections := make([]CollectionSummaryDTO, 0, len(d.Collections))
+	for _, c := range d.Collections {
+		collections = append(collections, CollectionSummaryDTO{
+			ID:    c.ID,
+			Title: c.Title,
+		})
+	}
+
 	return AssetDetailDTO{
 		Asset:         assetToDTO(libUUID, d.Asset),
 		Title:         d.Asset.Title,
@@ -444,6 +524,7 @@ func assetDetailToDTO(libUUID string, d library.AssetDetail) AssetDetailDTO {
 		RootLabel:     d.RootLabel,
 		RootStatus:    d.RootStatus,
 		Tags:          tags,
+		Collections:   collections,
 		Exif:          exifValues,
 		ExifMeta:      exifMeta,
 		Overrides:     overrideValues,
@@ -557,6 +638,37 @@ func toThumbhashBatchDTO(batch library.ThumbhashBatchEvent) ThumbhashBatchDTO {
 	}
 }
 
+func formatScanSummaryErrorsOrEmpty(raw []string) []string {
+	return formatScanSummaryErrors(raw)
+}
+
+func collectionToDTO(libUUID string, c library.CollectionMeta) CollectionDTO {
+	coverThumbURL := ""
+	if c.CoverUUID != "" && c.CoverRev > 0 {
+		coverThumbURL = thumbURL(libUUID, c.CoverUUID, c.CoverRev)
+	}
+	return CollectionDTO{
+		ID:                    c.ID,
+		Title:                 c.Title,
+		Description:           c.Description,
+		CoverAssetID:          c.CoverAssetID,
+		EffectiveCoverAssetID: c.EffectiveCoverAssetID,
+		CoverThumbURL:         coverThumbURL,
+		CoverThumbhash:        c.CoverThumbhash,
+		ItemCount:             c.ItemCount,
+		CreatedAt:             unixNanoToMilli(c.CreatedAt),
+		UpdatedAt:             unixNanoToMilli(c.UpdatedAt),
+	}
+}
+
+func collectionsToDTO(libUUID string, rows []library.CollectionMeta) []CollectionDTO {
+	out := make([]CollectionDTO, 0, len(rows))
+	for _, c := range rows {
+		out = append(out, collectionToDTO(libUUID, c))
+	}
+	return out
+}
+
 func toScanSummaryDTO(summary library.ScanSummary) ScanSummaryDTO {
 	return ScanSummaryDTO{
 		LibraryUUID:           summary.LibraryUUID,
@@ -570,6 +682,6 @@ func toScanSummaryDTO(summary library.ScanSummary) ScanSummaryDTO {
 		Canceled:              summary.Canceled,
 		UnreadableFiles:       summary.UnreadableFiles,
 		UnreadableSampleNames: summary.UnreadableSampleNames,
-		Errors:                formatScanSummaryErrors(summary.Errors),
+		Errors:                formatScanSummaryErrorsOrEmpty(summary.Errors),
 	}
 }

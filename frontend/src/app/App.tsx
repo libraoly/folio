@@ -37,6 +37,7 @@ export default function App() {
     const stopLibrary = library.start()
     const stopShortcuts = commands.attachShortcuts({
       isLightboxOpen: () => workspace.lightboxOpen(),
+      isBlocked: () => workspace.draggingCollection(),
     })
 
     return () => {

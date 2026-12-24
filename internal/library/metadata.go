@@ -17,6 +17,7 @@ type AssetDetail struct {
 	RootAbsPath   string
 	RootStatus    string
 	Tags          []sqlcgen.Tag
+	Collections   []CollectionSummary
 	Exif          *sqlcgen.AssetExif
 	Override      *sqlcgen.AssetExifOverride
 	ClearedFields []string
@@ -109,12 +110,25 @@ func (s *Session) loadAssetDetail(ctx context.Context, q *sqlcgen.Queries, asset
 		return AssetDetail{}, fmt.Errorf("list asset tags %d: %w", assetID, err)
 	}
 
+	colRows, err := q.ListCollectionsForAsset(ctx, assetID)
+	if err != nil {
+		return AssetDetail{}, fmt.Errorf("list asset collections %d: %w", assetID, err)
+	}
+	collections := make([]CollectionSummary, 0, len(colRows))
+	for _, c := range colRows {
+		collections = append(collections, CollectionSummary{
+			ID:    c.ID,
+			Title: c.Title,
+		})
+	}
+
 	return AssetDetail{
 		Asset:         asset,
 		RootLabel:     row.RootLabel,
 		RootAbsPath:   row.RootAbsPath,
 		RootStatus:    row.RootStatus,
 		Tags:          tags,
+		Collections:   collections,
 		Exif:          exifPtr,
 		Override:      overridePtr,
 		ClearedFields: cleared,

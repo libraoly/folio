@@ -48,6 +48,7 @@ export interface LibraryEventDeps {
   getActiveLibraryUUID: () => string
   getFilterRootId: () => number
   isRestrictedView: () => boolean
+  isOrderPreserved?: () => boolean
   setAssets: (updater: (prev: AssetDTO[]) => AssetDTO[]) => void
   setScanProgress: (progress: ScanProgressDTO) => void
   setAppState: (updater: (prev: AppStateDTO) => AppStateDTO) => void
@@ -128,7 +129,14 @@ export function subscribeLibraryEvents(deps: LibraryEventDeps): () => void {
         deps.handleIncomingScanAssets(incoming)
       }
       deps.setAssets((prev) =>
-        mergeScanBatchAssets(prev, incoming, missingIds, deps.getFilterRootId(), deps.isRestrictedView()),
+        mergeScanBatchAssets(
+          prev,
+          incoming,
+          missingIds,
+          deps.getFilterRootId(),
+          deps.isRestrictedView(),
+          Boolean(deps.isOrderPreserved?.()),
+        ),
       )
       deps.setScanProgress({ active: true, scanned: batch.scanned, total: batch.total })
       deps.setAppState((prev) => {

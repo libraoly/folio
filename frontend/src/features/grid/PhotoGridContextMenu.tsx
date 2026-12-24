@@ -6,7 +6,10 @@ import {
   FlagOff,
   FolderPlus,
   FolderSearch,
+  Image,
+  Layers,
   Maximize2,
+  Plus,
   RefreshCw,
   Star,
   Tag,
@@ -105,6 +108,13 @@ export function PhotoGridContextMenu(props: PhotoGridContextMenuProps) {
       </div>
       <MenuSeparator />
       <CommandMenuItem id="tags.editSelection" icon={<Tag size={14} />} />
+      <CommandMenuItem id="collection.quickAdd" icon={<Plus size={14} />} />
+      <CommandMenuItem id="collection.addToPicker" icon={<Layers size={14} />} showShortcut={false} />
+      <Show when={commands.isVisible('collection.setCover') || commands.isVisible('collection.removeSelected')}>
+        <MenuSeparator />
+        <CommandMenuItem id="collection.setCover" icon={<Image size={14} />} showShortcut={false} />
+        <CommandMenuItem id="collection.removeSelected" icon={<Trash2 size={14} />} />
+      </Show>
       <Show when={commands.isVisible('missing.relocate') || commands.isVisible('missing.purge')}>
         <MenuSeparator />
         <CommandMenuItem id="missing.relocate" icon={<FolderSearch size={14} />} showShortcut={false} />

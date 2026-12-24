@@ -16,17 +16,22 @@ import {
   type GridScrollBookmark,
   type PickStatusValue,
 } from '@/lib/filter'
+import { readTargetCollectionId, writeTargetCollectionId } from '@/lib/targetCollection'
 import {
+  addAssetsToCollection,
   addRootDialog,
   batchRelocateMissingAssetsDialog,
   batchUpdateAssetTags,
   batchUpdateTriage,
   cancelPrewarm,
+  createCollection,
   createLibrary,
   createTag,
+  deleteCollection,
   deleteTag,
   getAppState,
   getAssetDetail,
+  getSelectionCollections,
   getSelectionTags,
   openLibraryDialog,
   prewarmRootThumbs,
@@ -35,15 +40,21 @@ import {
   queryAssets,
   relocateMissingAssetDialog,
   relocateRootDialog,
+  removeAssetsFromCollection,
   removeRoot,
   renameTag,
+  reorderCollectionItems,
   restoreAssetTags,
   restoreAssetsTriage,
+  restoreCollectionItems,
+  setCollectionCover,
   subscribeFolioEvents,
   switchLibrary,
   triggerScan,
   updateAssetExifOverride,
   updateAssetMetadata,
+  updateCollection,
+  type AddCollectionItemsResultDTO,
   type AppStateDTO,
   type AssetDTO,
   type AssetDetailDTO,
@@ -54,6 +65,8 @@ import {
   type BatchAssetTagsResultDTO,
   type BatchTriageRequestDTO,
   type BatchTriageResultDTO,
+  type CollectionDTO,
+  type CreateCollectionRequestDTO,
   type ExifOverridePatchDTO,
   type FolioEventHandlers,
   type FormatFacetDTO,
@@ -61,13 +74,17 @@ import {
   type PrewarmProgressDTO,
   type PurgeMissingResultDTO,
   type RelocateMissingResultDTO,
+  type RemoveCollectionItemsResultDTO,
+  type RestoreCollectionItemsRequestDTO,
   type RootDTO,
   type ScanProgressDTO,
+  type SelectionCollectionStateDTO,
   type SelectionTagStateDTO,
   type TagDTO,
   type TagDeltaDTO,
   type TagRestoreOpDTO,
   type ThumbhashProgressDTO,
+  type UpdateCollectionRequestDTO,
   type YearFacetDTO,
 } from '@/platform/bindings'
 import { isWailsRuntime } from '@/platform/runtime'
@@ -77,6 +94,7 @@ import { subscribeLibraryEvents, type ScanOutcomeState } from './libraryEvents'
 import {
   createLibrarySnapshotCoordinator,
   EMPTY_APP_STATE,
+  EMPTY_COLLECTIONS,
   EMPTY_FORMATS,
   EMPTY_LIBRARIES,
   EMPTY_PREWARM,
@@ -127,6 +145,15 @@ export interface LibraryStoreApi {
   getSelectionTags: (assetIDs: number[]) => Promise<SelectionTagStateDTO[]>
   batchUpdateAssetTags: (req: BatchAssetTagsRequestDTO) => Promise<BatchAssetTagsResultDTO>
   restoreAssetTags: (ops: TagRestoreOpDTO[]) => Promise<TagDTO[]>
+  createCollection: (req: CreateCollectionRequestDTO) => Promise<CollectionDTO>
+  updateCollection: (req: UpdateCollectionRequestDTO) => Promise<CollectionDTO>
+  deleteCollection: (collectionID: number) => Promise<void>
+  setCollectionCover: (collectionID: number, assetID: number | null) => Promise<CollectionDTO>
+  addAssetsToCollection: (collectionID: number, assetIDs: number[]) => Promise<AddCollectionItemsResultDTO>
+  removeAssetsFromCollection: (collectionID: number, assetIDs: number[]) => Promise<RemoveCollectionItemsResultDTO>
+  restoreCollectionItems: (req: RestoreCollectionItemsRequestDTO) => Promise<CollectionDTO>
+  reorderCollectionItems: (collectionID: number, orderedAssetIDs: number[]) => Promise<CollectionDTO>
+  getSelectionCollections: (assetIDs: number[]) => Promise<SelectionCollectionStateDTO[]>
   switchLibrary: (dir: string) => Promise<AppStateDTO>
   createLibrary: (name: string, useCustomDir: boolean) => Promise<AppStateDTO | null>
   openLibraryDialog: () => Promise<AppStateDTO | null>
@@ -158,6 +185,15 @@ const defaultApi: LibraryStoreApi = {
   getSelectionTags,
   batchUpdateAssetTags,
   restoreAssetTags,
+  createCollection,
+  updateCollection,
+  deleteCollection,
+  setCollectionCover,
+  addAssetsToCollection,
+  removeAssetsFromCollection,
+  restoreCollectionItems,
+  reorderCollectionItems,
+  getSelectionCollections,
   switchLibrary,
   createLibrary,
   openLibraryDialog,
@@ -199,6 +235,11 @@ export interface LibraryStore {
   filter: Accessor<AssetFilterState>
   selectedRootId: Accessor<number>
   selectedTagId: Accessor<number>
+  selectedCollectionId: Accessor<number>
+  activeCollection: Accessor<CollectionDTO | null>
+  targetCollectionId: Accessor<number>
+  targetCollection: Accessor<CollectionDTO | null>
+  canReorderActiveCollection: Accessor<boolean>
   hasActiveFilters: Accessor<boolean>
   activeFacetCount: Accessor<number>
   queryLoading: Accessor<boolean>
@@ -219,6 +260,7 @@ export interface LibraryStore {
   totalMissing: Accessor<number>
   activeRoots: Accessor<RootDTO[]>
   tags: Accessor<TagDTO[]>
+  collections: Accessor<CollectionDTO[]>
   hasRoots: Accessor<boolean>
   registeredLibraries: Accessor<LibraryDTO[]>
   activeWarnings: Accessor<string[]>
@@ -228,6 +270,7 @@ export interface LibraryStore {
   refreshData: () => Promise<void>
   selectRoot: (rootID: number) => void
   selectTag: (tagID: number) => void
+  selectCollection: (collectionID: number) => void
   selectMissing: () => void
   setSearchQuery: (query: string) => void
   setFilterRootId: (rootID: number) => void
@@ -273,6 +316,26 @@ export interface LibraryStore {
     addNames: readonly string[],
     removeTagIDs: readonly number[],
   ) => Promise<BatchAssetTagsResultDTO | null>
+  setTargetCollection: (collectionID: number) => void
+  createCollection: (
+    title: string,
+    description: string,
+    options?: { initialAssetIds?: readonly number[]; setAsTarget?: boolean },
+  ) => Promise<CollectionDTO | null>
+  updateCollection: (collectionID: number, title: string, description: string) => Promise<CollectionDTO | null>
+  deleteCollection: (collectionID: number) => Promise<boolean>
+  setCollectionCover: (collectionID: number, assetID: number | null) => Promise<CollectionDTO | null>
+  getSelectionCollections: (assetIDs: readonly number[]) => Promise<SelectionCollectionStateDTO[]>
+  addAssetsToCollection: (
+    collectionID: number,
+    assetIDs: readonly number[],
+    options?: { silent?: boolean },
+  ) => Promise<AddCollectionItemsResultDTO | null>
+  removeAssetsFromCollection: (
+    collectionID: number,
+    assetIDs: readonly number[],
+  ) => Promise<RemoveCollectionItemsResultDTO | null>
+  reorderActiveCollection: (orderedAssetIDs: readonly number[]) => Promise<boolean>
   relocateMissingAssets: (assetIDs: readonly number[]) => Promise<void>
   purgeMissingAssets: (assetIDs: readonly number[]) => Promise<boolean>
 }
@@ -298,6 +361,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
   const [thumbhashById, setThumbhashById] = createStore<Record<number, string>>({})
   const [baseScope, setBaseScope] = createSignal<BaseScope>({ kind: 'all' })
   const [filter, setFilter] = createSignal<AssetFilterState>(createFilterForScope({ kind: 'all' }))
+  const [targetCollectionId, setTargetCollectionIdSignal] = createSignal(0)
   const [queryLoading, setQueryLoading] = createSignal(false)
   const [thumbEpoch, setThumbEpoch] = createSignal(0)
   const [retryFailedEpoch, setRetryFailedEpoch] = createSignal(0)
@@ -332,6 +396,10 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     const scope = baseScope()
     return scope.kind === 'tag' ? scope.tagId : 0
   })
+  const selectedCollectionId = createMemo(() => {
+    const scope = baseScope()
+    return scope.kind === 'collection' ? scope.collectionId : 0
+  })
   const viewKey = createMemo(() => `${activeLibraryUUID()}:${baseScopeKey(baseScope())}`)
   const hasActiveFilters = createMemo(() => isFilterActive(filter(), baseScope()))
   const activeFacetCount = createMemo(() => countActiveFacets(filter(), baseScope()))
@@ -340,6 +408,24 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
   const totalMissing = createMemo(() => appState().totalMissing)
   const activeRoots = createMemo(() => appState().roots ?? EMPTY_ROOTS)
   const tags = createMemo(() => appState().tags ?? EMPTY_TAGS)
+  const collections = createMemo(() => appState().collections ?? EMPTY_COLLECTIONS)
+  const activeCollection = createMemo(() => {
+    const cid = selectedCollectionId()
+    if (cid <= 0) {
+      return null
+    }
+    return collections().find((c) => c.id === cid) ?? null
+  })
+  const targetCollection = createMemo(() => {
+    const tid = targetCollectionId()
+    if (tid <= 0) {
+      return null
+    }
+    return collections().find((c) => c.id === tid) ?? null
+  })
+  const canReorderActiveCollection = createMemo(
+    () => baseScope().kind === 'collection' && !hasActiveFilters() && assets().length > 1,
+  )
   const formatFacets = createMemo(() => appState().formats ?? EMPTY_FORMATS)
   const yearFacets = createMemo(() => appState().years ?? EMPTY_YEARS)
   const hasRoots = createMemo(() => activeRoots().length > 0)
@@ -358,6 +444,10 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
       const tag = tags().find((t) => t.id === scope.tagId)
       return tag ? tag.assetCount : 0
     }
+    if (scope.kind === 'collection') {
+      const col = collections().find((c) => c.id === scope.collectionId)
+      return col ? col.itemCount : 0
+    }
     return totalOnline() + totalMissing()
   })
 
@@ -366,6 +456,10 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     if (scope.kind === 'tag') {
       const tag = tags().find((t) => t.id === scope.tagId)
       return tag?.name || 'Tag'
+    }
+    if (scope.kind === 'collection') {
+      const col = collections().find((c) => c.id === scope.collectionId)
+      return col?.title || 'Collection'
     }
     if (scope.kind === 'root') {
       const found = activeRoots().find((r) => r.id === scope.rootId)
@@ -376,7 +470,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
 
   const currentViewScanning = createMemo(() => {
     const scope = baseScope()
-    if (scope.kind === 'tag') {
+    if (scope.kind === 'tag' || scope.kind === 'collection') {
       return false
     }
     if (scope.kind === 'all') {
@@ -389,6 +483,40 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
   let currentBaseScope: BaseScope = { kind: 'all' }
   let currentFilter: AssetFilterState = createFilterForScope(currentBaseScope)
   let preFilterBookmark: GridScrollBookmark | null = null
+  let reorderChain: Promise<void> = Promise.resolve()
+  let reorderSeq = 0
+  let confirmedCollectionOrder: { collectionId: number; assets: AssetDTO[] } | null = null
+
+  const syncTargetCollectionFromState = (nextState: AppStateDTO) => {
+    const libUUID = nextState.activeLibrary.uuid
+    const validCols = nextState.collections ?? EMPTY_COLLECTIONS
+    const storedId = readTargetCollectionId(libUUID)
+    if (storedId > 0 && validCols.some((c) => c.id === storedId)) {
+      setTargetCollectionIdSignal(storedId)
+      return
+    }
+    setTargetCollectionIdSignal(0)
+    if (storedId > 0) {
+      writeTargetCollectionId(libUUID, 0)
+    }
+  }
+
+  const setTargetCollection = (collectionID: number) => {
+    const libUUID = activeLibraryUUID()
+    const valid = collectionID > 0 && collections().some((c) => c.id === collectionID)
+    const nextId = valid ? collectionID : 0
+    setTargetCollectionIdSignal(nextId)
+    writeTargetCollectionId(libUUID, nextId)
+  }
+
+  const upsertCollectionInAppState = (updated: CollectionDTO) => {
+    setAppState((prev) => {
+      const cur = prev.collections ?? EMPTY_COLLECTIONS
+      const exists = cur.some((c) => c.id === updated.id)
+      const nextCols = exists ? cur.map((c) => (c.id === updated.id ? updated : c)) : [...cur, updated]
+      return { ...prev, collections: nextCols }
+    })
+  }
 
   const updateBaseScope = (nextScope: BaseScope) => {
     currentBaseScope = nextScope
@@ -416,6 +544,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     api,
     getAssets: assets,
     setAssets,
+    isOrderPreserved: () => currentBaseScope.kind === 'collection',
     activeLibraryUUID,
     reportError,
   })
@@ -440,12 +569,20 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     reportError,
     resetThumbhashOverrides,
     resetDetailCache: detail.resetDetailCache,
-    syncConfirmedAssets: detail.syncConfirmedAssets,
+    syncConfirmedAssets: (list) => {
+      if (currentBaseScope.kind === 'collection' && !isFilterActive(currentFilter, currentBaseScope)) {
+        confirmedCollectionOrder = { collectionId: currentBaseScope.collectionId, assets: [...list] }
+      } else {
+        confirmedCollectionOrder = null
+      }
+      detail.syncConfirmedAssets(list)
+    },
     onViewWillChange: deps.onViewWillChange,
     onViewSwapFailed: deps.onViewSwapFailed,
     onViewReset: deps.onViewReset,
     onPrepareFilterTransition: deps.onPrepareFilterTransition,
     onScheduleMountScrollRestore: deps.onScheduleMountScrollRestore,
+    onSyncAppState: syncTargetCollectionFromState,
   })
 
   const applyFilterChange = (nextRaw: AssetFilterState) => {
@@ -498,7 +635,11 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
       subscribeFolioEvents: api.subscribeFolioEvents,
       getActiveLibraryUUID: () => appState().activeLibrary.uuid,
       getFilterRootId: () => currentFilter.rootId,
-      isRestrictedView: () => currentBaseScope.kind === 'tag' || isFilterActive(currentFilter, currentBaseScope),
+      isRestrictedView: () =>
+        currentBaseScope.kind === 'tag' ||
+        currentBaseScope.kind === 'collection' ||
+        isFilterActive(currentFilter, currentBaseScope),
+      isOrderPreserved: () => currentBaseScope.kind === 'collection',
       setAssets,
       setScanProgress,
       setAppState,
@@ -572,6 +713,11 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     filter,
     selectedRootId,
     selectedTagId,
+    selectedCollectionId,
+    activeCollection,
+    targetCollectionId,
+    targetCollection,
+    canReorderActiveCollection,
     hasActiveFilters,
     activeFacetCount,
     queryLoading,
@@ -592,6 +738,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     totalMissing,
     activeRoots,
     tags,
+    collections,
     hasRoots,
     registeredLibraries,
     activeWarnings,
@@ -605,6 +752,12 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         return
       }
       swapScope({ kind: 'tag', tagId: tagID })
+    },
+    selectCollection: (collectionID: number) => {
+      if (collectionID <= 0) {
+        return
+      }
+      swapScope({ kind: 'collection', collectionId: collectionID })
     },
     selectMissing: () => {
       const nextScope: BaseScope = { kind: 'all' }
@@ -875,6 +1028,325 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         reportError(err)
         return null
       }
+    },
+    setTargetCollection,
+    createCollection: async (
+      title: string,
+      description: string,
+      options?: { initialAssetIds?: readonly number[]; setAsTarget?: boolean },
+    ) => {
+      setErrorNotice(null)
+      try {
+        const libUUID = activeLibraryUUID()
+        const initialIds = Array.from(new Set((options?.initialAssetIds ?? []).filter((id) => id > 0)))
+        const hadCollections = collections().length > 0
+        const created = await api.createCollection({
+          title,
+          description,
+          initialAssetIds: initialIds,
+        })
+        if (activeLibraryUUID() !== libUUID) {
+          return null
+        }
+        upsertCollectionInAppState(created)
+        if (initialIds.length > 0) {
+          detail.syncDetailCollectionMembership(created.id, created.title, initialIds, [])
+        }
+        if (options?.setAsTarget || (!hadCollections && targetCollectionId() === 0)) {
+          setTargetCollectionIdSignal(created.id)
+          writeTargetCollectionId(libUUID, created.id)
+        }
+        if (initialIds.length > 0) {
+          emitNotice({
+            title: `Created “${created.title}” with ${initialIds.length} ${initialIds.length === 1 ? 'photo' : 'photos'}`,
+            tone: 'success',
+          })
+        }
+        return created
+      } catch (err) {
+        reportError(err)
+        return null
+      }
+    },
+    updateCollection: async (collectionID: number, title: string, description: string) => {
+      setErrorNotice(null)
+      try {
+        const libUUID = activeLibraryUUID()
+        const updated = await api.updateCollection({
+          collectionId: collectionID,
+          title,
+          description,
+        })
+        if (activeLibraryUUID() !== libUUID) {
+          return null
+        }
+        upsertCollectionInAppState(updated)
+        detail.renameCollectionInCachedDetails(collectionID, updated.title)
+        return updated
+      } catch (err) {
+        reportError(err)
+        return null
+      }
+    },
+    deleteCollection: async (collectionID: number) => {
+      setErrorNotice(null)
+      try {
+        const libUUID = activeLibraryUUID()
+        await api.deleteCollection(collectionID)
+        if (activeLibraryUUID() !== libUUID) {
+          return false
+        }
+        setAppState((prev) => ({
+          ...prev,
+          collections: (prev.collections ?? EMPTY_COLLECTIONS).filter((c) => c.id !== collectionID),
+        }))
+        if (targetCollectionId() === collectionID) {
+          setTargetCollectionIdSignal(0)
+          writeTargetCollectionId(libUUID, 0)
+        }
+        detail.removeCollectionInCachedDetails(collectionID)
+        if (currentBaseScope.kind === 'collection' && currentBaseScope.collectionId === collectionID) {
+          swapScope({ kind: 'all' })
+        }
+        return true
+      } catch (err) {
+        reportError(err)
+        return false
+      }
+    },
+    setCollectionCover: async (collectionID: number, assetID: number | null) => {
+      setErrorNotice(null)
+      try {
+        const libUUID = activeLibraryUUID()
+        const updated = await api.setCollectionCover(collectionID, assetID)
+        if (activeLibraryUUID() !== libUUID) {
+          return null
+        }
+        upsertCollectionInAppState(updated)
+        emitNotice({
+          title: assetID ? `Updated cover for “${updated.title}”` : `Reset cover for “${updated.title}”`,
+        })
+        return updated
+      } catch (err) {
+        reportError(err)
+        return null
+      }
+    },
+    getSelectionCollections: async (assetIDs: readonly number[]) => {
+      if (!api.isWailsRuntime() || assetIDs.length === 0) {
+        return []
+      }
+      try {
+        return await api.getSelectionCollections([...assetIDs])
+      } catch (err) {
+        reportError(err)
+        return []
+      }
+    },
+    addAssetsToCollection: async (
+      collectionID: number,
+      assetIDs: readonly number[],
+      options?: { silent?: boolean },
+    ) => {
+      const uniqueIds = Array.from(new Set(assetIDs.filter((id) => id > 0)))
+      if (uniqueIds.length === 0) {
+        return null
+      }
+      setErrorNotice(null)
+      try {
+        const libUUID = activeLibraryUUID()
+        const res = await api.addAssetsToCollection(collectionID, uniqueIds)
+        if (activeLibraryUUID() !== libUUID) {
+          return null
+        }
+        upsertCollectionInAppState(res.collection)
+        const added = res.addedIds ?? []
+        if (added.length > 0) {
+          detail.syncDetailCollectionMembership(collectionID, res.collection.title, added, [])
+          if (currentBaseScope.kind === 'collection' && currentBaseScope.collectionId === collectionID) {
+            void snapshot.queryFilteredAssets(currentFilter, { mode: 'anchor' })
+          }
+        }
+        if (!options?.silent) {
+          if (added.length > 0) {
+            const addedSet = new Set(added)
+            const msg =
+              added.length === 1
+                ? `Added 1 photo to “${res.collection.title}”`
+                : `Added ${added.length} photos to “${res.collection.title}”`
+            emitNotice({
+              title: msg,
+              onUndo: () => {
+                void (async () => {
+                  try {
+                    const rem = await api.removeAssetsFromCollection(collectionID, added)
+                    if (activeLibraryUUID() !== libUUID) {
+                      return
+                    }
+                    upsertCollectionInAppState(rem.collection)
+                    detail.syncDetailCollectionMembership(collectionID, rem.collection.title, [], added)
+                    if (currentBaseScope.kind === 'collection' && currentBaseScope.collectionId === collectionID) {
+                      setAssets((prev) => removeAssetsByIds(prev, addedSet))
+                    }
+                  } catch (err) {
+                    reportError(err)
+                  }
+                })()
+              },
+            })
+          } else {
+            emitNotice({
+              title:
+                uniqueIds.length === 1
+                  ? `Already in “${res.collection.title}”`
+                  : `All ${uniqueIds.length} photos already in “${res.collection.title}”`,
+            })
+          }
+        }
+        return res
+      } catch (err) {
+        reportError(err)
+        return null
+      }
+    },
+    removeAssetsFromCollection: async (collectionID: number, assetIDs: readonly number[]) => {
+      const uniqueIds = Array.from(new Set(assetIDs.filter((id) => id > 0)))
+      if (uniqueIds.length === 0) {
+        return null
+      }
+      setErrorNotice(null)
+      try {
+        const libUUID = activeLibraryUUID()
+        const res = await api.removeAssetsFromCollection(collectionID, uniqueIds)
+        if (activeLibraryUUID() !== libUUID) {
+          return null
+        }
+        upsertCollectionInAppState(res.collection)
+        const removedItems = res.removed ?? []
+        const removedIds = removedItems.map((item) => item.assetId)
+        if (removedIds.length > 0) {
+          detail.syncDetailCollectionMembership(collectionID, res.collection.title, [], removedIds)
+          if (currentBaseScope.kind === 'collection' && currentBaseScope.collectionId === collectionID) {
+            setAssets((prev) => removeAssetsByIds(prev, new Set(removedIds)))
+          }
+          emitNotice({
+            title:
+              removedIds.length === 1
+                ? `Removed 1 photo from “${res.collection.title}”`
+                : `Removed ${removedIds.length} photos from “${res.collection.title}”`,
+            onUndo: () => {
+              void (async () => {
+                try {
+                  const restored = await api.restoreCollectionItems({
+                    collectionId: collectionID,
+                    items: removedItems,
+                    restoreCoverId: res.previousCoverId,
+                  })
+                  if (activeLibraryUUID() !== libUUID) {
+                    return
+                  }
+                  upsertCollectionInAppState(restored)
+                  detail.syncDetailCollectionMembership(collectionID, restored.title, removedIds, [])
+                  if (currentBaseScope.kind === 'collection' && currentBaseScope.collectionId === collectionID) {
+                    void snapshot.queryFilteredAssets(currentFilter, { mode: 'anchor' })
+                  }
+                } catch (err) {
+                  reportError(err)
+                }
+              })()
+            },
+          })
+        }
+        return res
+      } catch (err) {
+        reportError(err)
+        return null
+      }
+    },
+    reorderActiveCollection: async (orderedAssetIDs: readonly number[]) => {
+      if (currentBaseScope.kind !== 'collection' || isFilterActive(currentFilter, currentBaseScope)) {
+        return false
+      }
+      const collectionID = currentBaseScope.collectionId
+      const currentAssets = assets()
+      if (currentAssets.length <= 1 || orderedAssetIDs.length === 0) {
+        return false
+      }
+
+      const byId = new Map(currentAssets.map((a) => [a.id, a]))
+      const seen = new Set<number>()
+      const nextAssets: AssetDTO[] = []
+      const nextIds: number[] = []
+      for (const id of orderedAssetIDs) {
+        if (seen.has(id)) {
+          continue
+        }
+        const asset = byId.get(id)
+        if (!asset) {
+          continue
+        }
+        seen.add(id)
+        nextAssets.push(asset)
+        nextIds.push(id)
+      }
+      for (const asset of currentAssets) {
+        if (!seen.has(asset.id)) {
+          nextAssets.push(asset)
+          nextIds.push(asset.id)
+        }
+      }
+
+      const alreadySame =
+        nextAssets.length === currentAssets.length && nextAssets.every((a, idx) => a.id === currentAssets[idx].id)
+      if (alreadySame) {
+        return true
+      }
+
+      if (!confirmedCollectionOrder || confirmedCollectionOrder.collectionId !== collectionID) {
+        confirmedCollectionOrder = { collectionId: collectionID, assets: [...currentAssets] }
+      }
+
+      setAssets(nextAssets)
+
+      if (!api.isWailsRuntime()) {
+        confirmedCollectionOrder = { collectionId: collectionID, assets: [...nextAssets] }
+        return true
+      }
+
+      const libUUID = activeLibraryUUID()
+      const seq = ++reorderSeq
+      let ok = false
+      const run = reorderChain
+        .catch(() => undefined)
+        .then(async () => {
+          try {
+            const updated = await api.reorderCollectionItems(collectionID, nextIds)
+            if (activeLibraryUUID() !== libUUID) {
+              return
+            }
+            upsertCollectionInAppState(updated)
+            confirmedCollectionOrder = { collectionId: collectionID, assets: [...nextAssets] }
+            ok = true
+          } catch (err) {
+            if (activeLibraryUUID() !== libUUID) {
+              return
+            }
+            reportError(err)
+            if (
+              seq === reorderSeq &&
+              currentBaseScope.kind === 'collection' &&
+              currentBaseScope.collectionId === collectionID &&
+              !isFilterActive(currentFilter, currentBaseScope) &&
+              confirmedCollectionOrder &&
+              confirmedCollectionOrder.collectionId === collectionID
+            ) {
+              setAssets([...confirmedCollectionOrder.assets])
+            }
+          }
+        })
+      reorderChain = run
+      await run
+      return ok
     },
     relocateMissingAssets: async (assetIDs: readonly number[]) => {
       const missingIds = assets()

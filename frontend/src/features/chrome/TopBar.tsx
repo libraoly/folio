@@ -1,6 +1,7 @@
 import { Moon, PanelLeft, PanelRight, RefreshCw, SlidersHorizontal, Sun } from '@lucide/solid'
-import { createMemo, Show } from 'solid-js'
+import { createMemo, Show, useContext } from 'solid-js'
 import { css } from 'styled-system/css'
+import { CommandContext } from '@/features/commands'
 import { SearchInput } from '@/features/filter'
 import { useLibraryStore, useWorkspaceStore } from '@/stores'
 import { Button } from '@/ui'
@@ -9,6 +10,7 @@ import { ActivityControl } from './ActivityControl'
 export function TopBar() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
+  const commands = useContext(CommandContext)
 
   const isScrolled = createMemo(
     () => library.assets().length > 0 && workspace.gridScrolled() && !workspace.filterBarOpen(),
@@ -170,6 +172,18 @@ export function TopBar() {
                 {library.activeFacetCount()}
               </span>
             </Show>
+          </Button>
+        </Show>
+        <Show when={commands}>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label="Command palette"
+            title="Command palette (⌘K)"
+            class={css({ px: '1.5', textStyle: 'mono', fontSize: 'badge', color: 'fg.muted' })}
+            onClick={() => commands?.execute('command.palette')}
+          >
+            ⌘K
           </Button>
         </Show>
         <ActivityControl />

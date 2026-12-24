@@ -31,6 +31,7 @@ func (s *AssetService) QueryAssets(ctx context.Context, filter AssetFilterDTO) (
 	rows, err := sess.QueryAssets(ctx, store.AssetFilter{
 		Query:        filter.Query,
 		RootID:       filter.RootID,
+		CollectionID: filter.CollectionID,
 		Status:       filter.Status,
 		Formats:      filter.Formats,
 		MinRating:    filter.MinRating,

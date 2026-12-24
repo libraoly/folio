@@ -1,3 +1,4 @@
+export { CommandPalette } from './CommandPalette'
 export {
   CommandContext,
   CommandDialogsContext,

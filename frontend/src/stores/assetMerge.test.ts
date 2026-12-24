@@ -60,6 +60,14 @@ describe('mergeScanBatchAssets', () => {
     expect(merged.find((a) => a.id === 2)?.status).toBe('missing')
     expect(merged.find((a) => a.id === 3)).toBeUndefined()
   })
+
+  it('preserves manual order in collection views even when capturedAt changes', () => {
+    const existing = [makeAsset(1, 1, 100), makeAsset(2, 1, 300)]
+    const updated = { ...makeAsset(1, 1, 900), rev: 2 }
+    const merged = mergeScanBatchAssets(existing, [updated], [], 0, true, true)
+    expect(merged.map((a) => a.id)).toEqual([1, 2])
+    expect(merged[0].rev).toBe(2)
+  })
 })
 
 describe('patchAssetThumbhashes', () => {
@@ -113,7 +121,7 @@ describe('patchAssetInList', () => {
     expect(result[0]).toBe(a1)
   })
 
-  it('re-sorts by capture time descending with unknown dates last when capturedAt changes', () => {
+  it('re-sorts by capture time descending with unknown dates last when capturedAt changes unless preserveOrder is true', () => {
     const a1 = makeAsset(1, 1, 300)
     const a2 = makeAsset(2, 1, 200)
     const a3 = makeAsset(3, 1, 0)
@@ -121,5 +129,8 @@ describe('patchAssetInList', () => {
     const updated = { ...a3, capturedAt: 500 }
     const result = patchAssetInList(current, updated)
     expect(result.map((a) => a.id)).toEqual([3, 1, 2])
+
+    const preserved = patchAssetInList(current, updated, true)
+    expect(preserved.map((a) => a.id)).toEqual([1, 2, 3])
   })
 })

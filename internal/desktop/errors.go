@@ -90,6 +90,18 @@ func formatDesktopError(op string, err error) (string, bool) {
 	if errors.Is(err, library.ErrTagNotFound) {
 		return "Tag no longer exists\nRefresh the library and try again.", false
 	}
+	if errors.Is(err, library.ErrInvalidCollectionTitle) {
+		return "Invalid collection title\nCollection titles must be between 1 and 120 characters.", false
+	}
+	if errors.Is(err, library.ErrInvalidCollectionDescription) {
+		return "Collection description too long\nDescriptions must be at most 1000 characters.", false
+	}
+	if errors.Is(err, library.ErrCollectionNotFound) {
+		return "Collection no longer exists\nRefresh the library and try again.", false
+	}
+	if errors.Is(err, library.ErrCoverAssetNotInCollection) {
+		return "Invalid collection cover\nChoose a photo that belongs to this collection.", false
+	}
 	if errors.Is(err, library.ErrInvalidExifValue) {
 		detail := strings.TrimSpace(strings.TrimPrefix(err.Error(), library.ErrInvalidExifValue.Error()+":"))
 		if detail == "" {
@@ -155,6 +167,26 @@ func fallbackErrorTitle(op string) string {
 		return "Could not load selection tags"
 	case "update tags", "restore tags":
 		return "Could not update tags"
+	case "list collections":
+		return "Could not load collections"
+	case "create collection":
+		return "Could not create collection"
+	case "update collection":
+		return "Could not update collection"
+	case "delete collection":
+		return "Could not delete collection"
+	case "set collection cover":
+		return "Could not update collection cover"
+	case "add to collection":
+		return "Could not add photos to collection"
+	case "remove from collection":
+		return "Could not remove photos from collection"
+	case "restore collection items":
+		return "Could not restore photos to collection"
+	case "reorder collection":
+		return "Could not reorder collection"
+	case "get selection collections":
+		return "Could not load photo collections"
 	case "get asset detail":
 		return "Could not load photo details"
 	case "update metadata":

@@ -25,6 +25,16 @@ export const tileButtonClass = css({
   "&[data-rejected='true']": {
     opacity: 0.42,
   },
+  "[data-grid-surface='true'][data-reordering='true'] &": {
+    cursor: 'grab',
+  },
+  "[data-grid-surface='true'][data-dragging='true'] &": {
+    cursor: 'grabbing',
+  },
+  "&[data-drag-source='true']": {
+    opacity: 1,
+    cursor: 'grabbing',
+  },
   _focusVisible: {
     outlineStyle: 'solid',
     outlineWidth: 'selection',
@@ -51,6 +61,13 @@ export const tileFrameClass = css({
   transitionTimingFunction: 'out',
   'button:active &': {
     transform: 'scale(0.985)',
+  },
+  "button[data-drag-source='true'] &": {
+    bg: 'bg.fill',
+    border: 'dashedHairline',
+  },
+  "button[data-drag-source='true']:active &": {
+    transform: 'none',
   },
   _motionReduce: {
     transitionDuration: 'instant',
@@ -92,6 +109,9 @@ export const thumbImgClass = css({
   },
   "&[data-loaded='true']": {
     opacity: 1,
+  },
+  "button[data-drag-source='true'] &": {
+    opacity: 0.16,
   },
   _motionReduce: {
     transitionProperty: 'opacity',

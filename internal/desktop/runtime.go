@@ -281,6 +281,8 @@ func (rt *Runtime) AppState(ctx context.Context) (AppStateDTO, error) {
 		})
 	}
 
+	collections := collectionsToDTO(sess.Meta.UUID, snap.Collections)
+
 	formats := make([]FormatFacetDTO, 0, len(snap.Formats))
 	for _, row := range snap.Formats {
 		formats = append(formats, FormatFacetDTO{
@@ -302,6 +304,7 @@ func (rt *Runtime) AppState(ctx context.Context) (AppStateDTO, error) {
 		Libraries:     libs,
 		Roots:         roots,
 		Tags:          tags,
+		Collections:   collections,
 		Formats:       formats,
 		Years:         years,
 		TotalOnline:   snap.TotalOnline,

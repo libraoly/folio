@@ -56,6 +56,7 @@ function makeDetail(id: number, overrides: Partial<AssetDetailDTO> = {}): AssetD
     overrides: {},
     clearedFields: [],
     tags: [],
+    collections: [],
     ...overrides,
   }
 }

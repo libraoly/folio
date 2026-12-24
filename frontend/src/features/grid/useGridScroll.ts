@@ -21,6 +21,7 @@ export interface GridScrollDeps {
   getBottomInset?: () => number
   onScrolledChange?: (scrolled: boolean) => void
   onInterruptReflow: () => void
+  isDragging?: () => boolean
 }
 
 export function useGridScroll(deps: GridScrollDeps) {
@@ -121,7 +122,7 @@ export function useGridScroll(deps: GridScrollDeps) {
     const now = performance.now()
     const absDelta = Math.abs(currentTop - lastScrollTop)
 
-    if (absDelta > 2) {
+    if (absDelta > 2 && !deps.isDragging?.()) {
       deps.onInterruptReflow()
     }
 

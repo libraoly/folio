@@ -15,6 +15,8 @@ export interface GridKeyboardDeps {
   onSelectSingle: (id: number | null) => void
   onExtendRange?: (targetId: number) => void
   onOpenLightbox?: (id: number) => void
+  canReorder?: () => boolean
+  onNudgeOrder?: (delta: -1 | 1) => void
   ensureRowVisible: (targetId: number) => void
   focusTile?: (targetId: number) => void
 }
@@ -98,15 +100,10 @@ function pickViewportEntryId(
 
 export function createGridKeyDownHandler(deps: GridKeyboardDeps) {
   return (e: KeyboardEvent) => {
-    if (
-      deps.isLightboxOpen() ||
-      e.defaultPrevented ||
-      e.isComposing ||
-      e.keyCode === 229 ||
-      e.metaKey ||
-      e.ctrlKey ||
-      e.altKey
-    ) {
+    if (deps.isLightboxOpen() || e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.metaKey || e.ctrlKey) {
+      return
+    }
+    if (e.altKey && e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') {
       return
     }
     const target = e.target
@@ -144,6 +141,21 @@ export function createGridKeyDownHandler(deps: GridKeyboardDeps) {
       if (selectedId !== null) {
         e.preventDefault()
         deps.onSelectSingle(null)
+      }
+      return
+    }
+
+    if (
+      e.altKey &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      (e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
+      deps.canReorder?.() &&
+      selectedId !== null
+    ) {
+      e.preventDefault()
+      if (!e.repeat) {
+        deps.onNudgeOrder?.(e.key === 'ArrowRight' ? 1 : -1)
       }
       return
     }

@@ -8,13 +8,16 @@ import type {
   AssetDTO,
   AssetDetailDTO,
   BatchAssetTagsResultDTO,
+  CollectionDTO,
   ExifOverridePatchDTO,
+  SelectionCollectionStateDTO,
   SelectionTagStateDTO,
   TagDTO,
 } from '@/platform/bindings'
 import { Badge, Button, StarRating } from '@/ui'
 import { ExifSection } from './ExifSection'
 import { FileDetailsSection } from './FileDetailsSection'
+import { InspectorCollectionsSection } from './InspectorCollectionsSection'
 import { InspectorTagsSection } from './InspectorTagsSection'
 import { MetadataFields, type TextMetadataPatch } from './MetadataFields'
 
@@ -28,6 +31,8 @@ export interface InspectorPanelProps {
   detail: AssetDetailDTO | null
   detailLoading: boolean
   allTags?: readonly TagDTO[]
+  allCollections?: readonly CollectionDTO[]
+  targetCollectionId?: number
   onLoadDetail: (assetId: number) => void
   onClose: () => void
   onSetRating: (assetId: number, rating: number) => void
@@ -40,6 +45,16 @@ export interface InspectorPanelProps {
     addNames: readonly string[],
     removeTagIds: readonly number[],
   ) => Promise<BatchAssetTagsResultDTO | null>
+  onSelectCollection?: (collectionId: number) => void
+  onGetSelectionCollections?: (assetIds: readonly number[]) => Promise<SelectionCollectionStateDTO[]>
+  onAddAssetsToCollection?: (collectionId: number, assetIds: readonly number[]) => Promise<unknown>
+  onRemoveAssetsFromCollection?: (collectionId: number, assetIds: readonly number[]) => Promise<unknown>
+  onCreateCollection?: (
+    title: string,
+    assetIds: readonly number[],
+    setAsTarget: boolean,
+  ) => Promise<CollectionDTO | null>
+  onSetTargetCollection?: (collectionId: number) => void
   onRelocateMissing?: (assetIds: readonly number[]) => void
   onPurgeMissing?: (assetIds: readonly number[]) => void
   onUpdateTextMetadata: (assetId: number, patch: TextMetadataPatch) => Promise<boolean | void>
@@ -451,6 +466,29 @@ export function InspectorPanel(props: InspectorPanelProps) {
                       />
                     </Show>
 
+                    <Show
+                      when={
+                        props.onGetSelectionCollections &&
+                        props.onAddAssetsToCollection &&
+                        props.onRemoveAssetsFromCollection &&
+                        props.onCreateCollection &&
+                        props.onSetTargetCollection
+                      }
+                    >
+                      <InspectorCollectionsSection
+                        assetIds={selectionIds()}
+                        allCollections={props.allCollections ?? []}
+                        targetCollectionId={props.targetCollectionId ?? 0}
+                        disabled={!props.open}
+                        onSelectCollection={props.onSelectCollection}
+                        onLoadSelectionCollections={(ids) => props.onGetSelectionCollections!(ids)}
+                        onAddAssets={props.onAddAssetsToCollection!}
+                        onRemoveAssets={props.onRemoveAssetsFromCollection!}
+                        onCreateCollection={props.onCreateCollection!}
+                        onSetTargetCollection={props.onSetTargetCollection!}
+                      />
+                    </Show>
+
                     <Show when={missingIds().length > 0 && (props.onRelocateMissing || props.onPurgeMissing)}>
                       <section class={sectionBlockClass} aria-label="Missing files">
                         <span class={sectionTitleClass}>Missing Files</span>
@@ -616,6 +654,30 @@ export function InspectorPanel(props: InspectorPanelProps) {
                               onApplyTags={(addNames, removeTagIds) =>
                                 props.onBatchUpdateTags!([detail().asset.id], addNames, removeTagIds)
                               }
+                            />
+                          </Show>
+
+                          <Show
+                            when={
+                              props.onGetSelectionCollections &&
+                              props.onAddAssetsToCollection &&
+                              props.onRemoveAssetsFromCollection &&
+                              props.onCreateCollection &&
+                              props.onSetTargetCollection
+                            }
+                          >
+                            <InspectorCollectionsSection
+                              assetIds={[detail().asset.id]}
+                              singleCollections={detail().collections ?? []}
+                              allCollections={props.allCollections ?? []}
+                              targetCollectionId={props.targetCollectionId ?? 0}
+                              disabled={!props.open}
+                              onSelectCollection={props.onSelectCollection}
+                              onLoadSelectionCollections={(ids) => props.onGetSelectionCollections!(ids)}
+                              onAddAssets={props.onAddAssetsToCollection!}
+                              onRemoveAssets={props.onRemoveAssetsFromCollection!}
+                              onCreateCollection={props.onCreateCollection!}
+                              onSetTargetCollection={props.onSetTargetCollection!}
                             />
                           </Show>
 

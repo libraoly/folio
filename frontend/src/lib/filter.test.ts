@@ -22,6 +22,7 @@ describe('filter state helpers', () => {
     expect(all).toEqual({
       query: '',
       rootId: 0,
+      collectionId: 0,
       status: '',
       formats: [],
       minRating: 0,
@@ -31,6 +32,12 @@ describe('filter state helpers', () => {
     })
     expect(isFilterActive(all, { kind: 'all' })).toBe(false)
     expect(countActiveFacets(all, { kind: 'all' })).toBe(0)
+
+    const colFilter = createFilterForScope({ kind: 'collection', collectionId: 5 })
+    expect(colFilter.collectionId).toBe(5)
+    expect(isFilterActive(colFilter, { kind: 'collection', collectionId: 5 })).toBe(false)
+    expect(countActiveFacets(colFilter, { kind: 'collection', collectionId: 5 })).toBe(0)
+    expect(countActiveFacets({ ...colFilter, formats: ['png'] }, { kind: 'collection', collectionId: 5 })).toBe(1)
 
     const rootFilter = createFilterForScope({ kind: 'root', rootId: 3 })
     expect(rootFilter.rootId).toBe(3)
@@ -57,6 +64,7 @@ describe('filter state helpers', () => {
     const a = normalizeFilterState({
       query: '  京都  ',
       rootId: -2,
+      collectionId: -1,
       status: 'MISSING' as unknown as '',
       formats: ['PNG', 'raw', 'png', ' '],
       minRating: 9,
@@ -67,6 +75,7 @@ describe('filter state helpers', () => {
     const b = {
       query: '京都',
       rootId: 0,
+      collectionId: 0,
       status: 'missing' as const,
       formats: ['raw', 'png'],
       minRating: 5,
@@ -77,6 +86,7 @@ describe('filter state helpers', () => {
     expect(a).toEqual({
       query: '京都',
       rootId: 0,
+      collectionId: 0,
       status: 'missing',
       formats: ['png', 'raw'],
       minRating: 5,
@@ -102,6 +112,7 @@ describe('filter state helpers', () => {
       {
         query: 'street',
         rootId: 4,
+        collectionId: 99,
         status: 'missing',
         formats: ['jpeg'],
         minRating: 3,
@@ -111,8 +122,10 @@ describe('filter state helpers', () => {
       },
       new Set([1, 2]),
       new Set([2]),
+      new Set([1]),
     )
     expect(cleaned.rootId).toBe(0)
+    expect(cleaned.collectionId).toBe(0)
     expect(cleaned.status).toBe('missing')
     expect(cleaned.tagIds).toEqual([2])
     expect(cleaned.query).toBe('street')
@@ -129,5 +142,6 @@ describe('filter state helpers', () => {
     expect(baseScopeKey({ kind: 'all' })).toBe('all')
     expect(baseScopeKey({ kind: 'root', rootId: 7 })).toBe('r:7')
     expect(baseScopeKey({ kind: 'tag', tagId: 11 })).toBe('t:11')
+    expect(baseScopeKey({ kind: 'collection', collectionId: 5 })).toBe('c:5')
   })
 })

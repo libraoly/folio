@@ -575,3 +575,71 @@ func TestQueryGridAssets_StatusFilterAndQueryPlan(t *testing.T) {
 		t.Fatalf("expected idx_assets_root_status_captured in plan, got %s", joined)
 	}
 }
+
+func TestQueryGridAssets_CollectionOrderingAndCombinedFilters(t *testing.T) {
+	ctx := context.Background()
+	cat := seedSearchCatalog(t)
+	now := time.Now().UnixNano()
+
+	col, err := cat.writer.Queries().CreateCollection(ctx, sqlcgen.CreateCollectionParams{
+		Title:       "Kyoto Selection",
+		Description: "Ordered picks",
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	})
+	if err != nil {
+		t.Fatalf("CreateCollection: %v", err)
+	}
+
+	// Insert in explicit manual order: raw_portrait (pos 0), heic_null_date (pos 1), kyoto_winter (pos 2).
+	ordered := []int64{cat.ids["raw_portrait"], cat.ids["heic_null_date"], cat.ids["kyoto_winter"]}
+	for idx, aid := range ordered {
+		if _, execErr := cat.writer.DB().ExecContext(
+			ctx,
+			`INSERT INTO collection_items (collection_id, asset_id, position, added_at) VALUES (?, ?, ?, ?)`,
+			col.ID,
+			aid,
+			idx,
+			now+int64(idx),
+		); execErr != nil {
+			t.Fatalf("insert collection item %d: %v", aid, execErr)
+		}
+	}
+
+	// Unfiltered collection preserves manual position order instead of captured_at DESC.
+	rows, err := cat.reader.QueryGridAssets(ctx, store.AssetFilter{CollectionID: col.ID})
+	if err != nil {
+		t.Fatalf("QueryGridAssets collection: %v", err)
+	}
+	assertIDs(t, rows, ordered...)
+
+	// Combined collection + 2-char CJK LIKE keeps collection manual order.
+	rows, err = cat.reader.QueryGridAssets(ctx, store.AssetFilter{
+		CollectionID: col.ID,
+		Query:        "胶片",
+		Location:     time.UTC,
+	})
+	if err != nil {
+		t.Fatalf("QueryGridAssets collection + CJK2: %v", err)
+	}
+	assertIDs(t, rows, cat.ids["raw_portrait"], cat.ids["kyoto_winter"])
+
+	// Combined collection + FTS5 trigram search keeps collection manual order.
+	rows, err = cat.reader.QueryGridAssets(ctx, store.AssetFilter{
+		CollectionID: col.ID,
+		Query:        "冬日街",
+		MinRating:    5,
+		Location:     time.UTC,
+	})
+	if err != nil {
+		t.Fatalf("QueryGridAssets collection + FTS5: %v", err)
+	}
+	assertIDs(t, rows, cat.ids["kyoto_winter"])
+
+	// Empty / unknown collection yields zero rows.
+	rows, err = cat.reader.QueryGridAssets(ctx, store.AssetFilter{CollectionID: col.ID + 999})
+	if err != nil {
+		t.Fatalf("QueryGridAssets unknown collection: %v", err)
+	}
+	assertIDs(t, rows)
+}

@@ -12,7 +12,7 @@ export function compareAssetsByCaptureDesc(a: AssetDTO, b: AssetDTO): number {
   return b.id - a.id
 }
 
-export function patchAssetInList(current: readonly AssetDTO[], updated: AssetDTO): AssetDTO[] {
+export function patchAssetInList(current: readonly AssetDTO[], updated: AssetDTO, preserveOrder = false): AssetDTO[] {
   const idx = current.findIndex((item) => item.id === updated.id)
   if (idx === -1) {
     return current as AssetDTO[]
@@ -20,13 +20,17 @@ export function patchAssetInList(current: readonly AssetDTO[], updated: AssetDTO
   const prev = current[idx]
   const next = current.slice()
   next[idx] = updated
-  if (prev.capturedAt !== updated.capturedAt) {
+  if (!preserveOrder && prev.capturedAt !== updated.capturedAt) {
     next.sort(compareAssetsByCaptureDesc)
   }
   return next
 }
 
-export function patchAssetsBatch(current: readonly AssetDTO[], updatedById: ReadonlyMap<number, AssetDTO>): AssetDTO[] {
+export function patchAssetsBatch(
+  current: readonly AssetDTO[],
+  updatedById: ReadonlyMap<number, AssetDTO>,
+  preserveOrder = false,
+): AssetDTO[] {
   if (current.length === 0 || updatedById.size === 0) {
     return current as AssetDTO[]
   }
@@ -38,7 +42,7 @@ export function patchAssetsBatch(current: readonly AssetDTO[], updatedById: Read
       return asset
     }
     changed = true
-    if (upd.capturedAt !== asset.capturedAt) {
+    if (!preserveOrder && upd.capturedAt !== asset.capturedAt) {
       sortNeeded = true
     }
     return upd
@@ -125,9 +129,29 @@ export function mergeScanBatchAssets(
   missingIds: readonly number[],
   selectedRootId: number,
   restrictedView = false,
+  preserveOrder = false,
 ): AssetDTO[] {
   if (incoming.length === 0 && missingIds.length === 0) {
     return current as AssetDTO[]
+  }
+
+  if (preserveOrder) {
+    const missingSet = new Set(missingIds)
+    const incomingById = new Map(incoming.map((a) => [a.id, a]))
+    let changed = false
+    const next = current.map((asset) => {
+      const upd = incomingById.get(asset.id)
+      if (upd) {
+        changed = true
+        return upd
+      }
+      if (missingSet.has(asset.id) && asset.status !== 'missing') {
+        changed = true
+        return { ...asset, status: 'missing' }
+      }
+      return asset
+    })
+    return changed ? next : (current as AssetDTO[])
   }
 
   const byId = new Map<number, AssetDTO>()

@@ -12,6 +12,7 @@ import type {
   AppStateDTO,
   AssetDTO,
   AssetFilterDTO,
+  CollectionDTO,
   FormatFacetDTO,
   LibraryDTO,
   PrewarmProgressDTO,
@@ -30,6 +31,7 @@ export const EMPTY_THUMBHASH: ThumbhashProgressDTO = { active: false, completed:
 export const EMPTY_LIBRARIES: LibraryDTO[] = []
 export const EMPTY_ROOTS: RootDTO[] = []
 export const EMPTY_TAGS: TagDTO[] = []
+export const EMPTY_COLLECTIONS: CollectionDTO[] = []
 export const EMPTY_FORMATS: FormatFacetDTO[] = []
 export const EMPTY_YEARS: YearFacetDTO[] = []
 export const EMPTY_WARNINGS: string[] = []
@@ -39,6 +41,7 @@ export const EMPTY_APP_STATE: AppStateDTO = {
   libraries: EMPTY_LIBRARIES,
   roots: EMPTY_ROOTS,
   tags: EMPTY_TAGS,
+  collections: EMPTY_COLLECTIONS,
   formats: EMPTY_FORMATS,
   years: EMPTY_YEARS,
   totalOnline: 0,
@@ -82,6 +85,7 @@ export interface SnapshotCoordinatorDeps {
   onViewReset?: () => void
   onPrepareFilterTransition?: (mode: 'anchor' | 'restore', restoreBookmark?: GridScrollBookmark | null) => void
   onScheduleMountScrollRestore?: (bookmark: GridScrollBookmark | null) => void
+  onSyncAppState?: (nextState: AppStateDTO) => void
 }
 
 interface BufferedScanBatch {
@@ -165,7 +169,7 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
   }
 
   const isRestrictedFilter = (filter: AssetFilterState, scope: BaseScope): boolean => {
-    return scope.kind === 'tag' || isFilterActive(filter, scope)
+    return scope.kind === 'tag' || scope.kind === 'collection' || isFilterActive(filter, scope)
   }
 
   const applyBufferedUpdates = (
@@ -176,11 +180,12 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
   ): AssetDTO[] => {
     let merged = initialAssets
     const restricted = isRestrictedFilter(filter, scope)
+    const preserveOrder = scope.kind === 'collection'
     for (const batch of bufferedScanBatches) {
       if (libUUID && batch.libraryUuid && batch.libraryUuid !== libUUID) {
         continue
       }
-      merged = mergeScanBatchAssets(merged, batch.assets, batch.missingIds, filter.rootId, restricted)
+      merged = mergeScanBatchAssets(merged, batch.assets, batch.missingIds, filter.rootId, restricted, preserveOrder)
     }
     for (const batch of bufferedThumbhashes) {
       if (libUUID && batch.libraryUuid && batch.libraryUuid !== libUUID) {
@@ -271,6 +276,7 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
     deps.setScanProgress(resolvedState.scanProgress ?? EMPTY_SCAN_PROGRESS)
     deps.setPrewarm(resolvedPrewarm)
     deps.setThumbhashProgress(resolvedThumbhash)
+    deps.onSyncAppState?.(resolvedState)
   }
 
   const commitSnapshotAssets = (
@@ -293,6 +299,7 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
   ): { scope: BaseScope; filter: AssetFilterState } => {
     const validRoots = new Set((nextState.roots ?? EMPTY_ROOTS).map((r) => r.id))
     const validTags = new Set((nextState.tags ?? EMPTY_TAGS).map((t) => t.id))
+    const validCollections = new Set((nextState.collections ?? EMPTY_COLLECTIONS).map((c) => c.id))
 
     let resolvedScope = requestedScope
     let resolvedFilter = requestedFilter
@@ -302,8 +309,11 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
     } else if (requestedScope.kind === 'tag' && !validTags.has(requestedScope.tagId)) {
       resolvedScope = { kind: 'all' }
       resolvedFilter = createFilterForScope(resolvedScope)
+    } else if (requestedScope.kind === 'collection' && !validCollections.has(requestedScope.collectionId)) {
+      resolvedScope = { kind: 'all' }
+      resolvedFilter = createFilterForScope(resolvedScope)
     } else {
-      resolvedFilter = sanitizeFilterAgainstCatalog(requestedFilter, validRoots, validTags)
+      resolvedFilter = sanitizeFilterAgainstCatalog(requestedFilter, validRoots, validTags, validCollections)
     }
 
     return { scope: resolvedScope, filter: resolvedFilter }

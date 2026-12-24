@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal, flush, type Accessor } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
+import { CommandProvider, createFolioCommandRegistry } from '@/features/commands'
 import { createFilterForScope } from '@/lib/filter'
 import type { AppearanceMode } from '@/lib/theme'
 import {
@@ -80,6 +81,11 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     filter: () => createFilterForScope({ kind: 'all' }),
     selectedRootId: () => 0,
     selectedTagId: () => 0,
+    selectedCollectionId: () => 0,
+    activeCollection: () => null,
+    targetCollectionId: () => 0,
+    targetCollection: () => null,
+    canReorderActiveCollection: () => false,
     hasActiveFilters: overrides.hasActiveFilters ?? (() => false),
     activeFacetCount: overrides.activeFacetCount ?? (() => 0),
     queryLoading: () => false,
@@ -100,6 +106,7 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     totalMissing: () => 0,
     activeRoots: () => [],
     tags: () => [],
+    collections: () => [],
     hasRoots: () => overrides.hasRoots ?? true,
     registeredLibraries: () => [],
     activeWarnings: () => [],
@@ -109,6 +116,7 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     refreshData: async () => {},
     selectRoot: vi.fn(),
     selectTag: vi.fn(),
+    selectCollection: vi.fn(),
     selectMissing: vi.fn(),
     setSearchQuery: overrides.onSetSearchQuery ?? vi.fn(),
     setFilterRootId: vi.fn(),
@@ -145,6 +153,15 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     deleteTag: vi.fn(async () => true),
     getSelectionTags: vi.fn(async () => []),
     batchUpdateAssetTags: vi.fn(async () => null),
+    setTargetCollection: vi.fn(),
+    createCollection: vi.fn(async () => null),
+    updateCollection: vi.fn(async () => null),
+    deleteCollection: vi.fn(async () => true),
+    setCollectionCover: vi.fn(async () => null),
+    getSelectionCollections: vi.fn(async () => []),
+    addAssetsToCollection: vi.fn(async () => null),
+    removeAssetsFromCollection: vi.fn(async () => null),
+    reorderActiveCollection: vi.fn(async () => true),
     relocateMissingAssets: vi.fn(async () => {}),
     purgeMissingAssets: vi.fn(async () => true),
     updateAssetTextMetadata: vi.fn(async () => true),
@@ -223,6 +240,15 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     setCreateLibOpen: vi.fn(),
     tagEditorOpen: () => false,
     setTagEditorOpen: vi.fn(),
+    commandPaletteOpen: () => false,
+    setCommandPaletteOpen: vi.fn(),
+    toggleCommandPalette: vi.fn(),
+    collectionPickerOpen: () => false,
+    collectionPickerForQuickAdd: () => false,
+    openCollectionPicker: vi.fn(),
+    closeCollectionPicker: vi.fn(),
+    draggingCollection: () => false,
+    setDraggingCollection: vi.fn(),
     purgeMissingIds: () => null,
     setPurgeMissingIds: vi.fn(),
     gridScrolled: () => overrides.scrolled ?? false,
@@ -507,5 +533,94 @@ describe('TopBar minimal browse chrome', () => {
     expect(onToggleFilterBar).toHaveBeenCalledTimes(1)
     expect(filterBtn.getAttribute('aria-pressed')).toBe('true')
     expect(header?.getAttribute('data-scrolled')).toBe('false')
+  })
+
+  it('renders the ⌘K command palette button inside CommandProvider and executes command.palette', () => {
+    const toggleCommandPalette = vi.fn()
+    const libraryStore = {
+      wailsConnected: () => true,
+      appState: () => EMPTY_APP_STATE,
+      scanProgress: () => ({ active: false, scanned: 0, total: 0 }),
+      prewarm: () => ({ active: false, manual: false, completed: 0, total: 0 }),
+      thumbhashProgress: () => ({ active: false, completed: 0, total: 0 }),
+      prewarmCancelSeq: () => 0,
+      lastScanOutcome: () => ({ seq: 0, libraryUuid: '', ok: true }),
+      assets: () => [],
+      thumbhashById: {},
+      detailById: {},
+      detailLoadingId: () => null,
+      baseScope: () => ({ kind: 'all' }),
+      filter: () => createFilterForScope({ kind: 'all' }),
+      selectedRootId: () => 0,
+      selectedTagId: () => 0,
+      selectedCollectionId: () => 0,
+      activeCollection: () => null,
+      targetCollectionId: () => 0,
+      targetCollection: () => null,
+      canReorderActiveCollection: () => false,
+      hasActiveFilters: () => false,
+      activeFacetCount: () => 0,
+      queryLoading: () => false,
+      formatFacets: () => [],
+      yearFacets: () => [],
+      baseViewTotalCount: () => 0,
+      thumbEpoch: () => 0,
+      retryFailedEpoch: () => 0,
+      busy: () => false,
+      addingRoot: () => false,
+      errorNotice: () => null,
+      batchNotice: () => null,
+      activeLibrary: () => EMPTY_APP_STATE.activeLibrary,
+      activeLibraryUUID: () => '',
+      viewKey: () => ':0',
+      isScanning: () => false,
+      totalOnline: () => 0,
+      totalMissing: () => 0,
+      activeRoots: () => [],
+      tags: () => [],
+      collections: () => [],
+      hasRoots: () => true,
+      registeredLibraries: () => [],
+      activeWarnings: () => [],
+      currentViewTitle: () => 'All Photos',
+      currentViewScanning: () => false,
+      start: () => () => {},
+      refreshData: async () => {},
+    } as unknown as LibraryStore
+
+    const workspaceStore = {
+      mode: () => 'dark',
+      toggleMode: vi.fn(),
+      windowFocused: () => true,
+      showTopBarSidebarToggle: () => false,
+      showTrafficLightInset: () => true,
+      gridScrolled: () => false,
+      filterBarOpen: () => false,
+      browseInspectorOpen: () => false,
+      lightboxOpen: () => false,
+      isCompact: () => false,
+      registerSearchInputFocus: vi.fn(),
+      toggleCommandPalette,
+    } as unknown as WorkspaceStore
+
+    const registry = createFolioCommandRegistry(() => ({
+      workspace: workspaceStore,
+      library: libraryStore,
+      dialogs: {},
+    }))
+
+    const view = render(() => (
+      <WorkspaceContext value={workspaceStore}>
+        <LibraryContext value={libraryStore}>
+          <CommandProvider registry={registry}>
+            <TopBar />
+          </CommandProvider>
+        </LibraryContext>
+      </WorkspaceContext>
+    ))
+
+    const paletteBtn = view.getByLabelText('Command palette')
+    fireEvent.click(paletteBtn)
+    expect(toggleCommandPalette).toHaveBeenCalledTimes(1)
   })
 })

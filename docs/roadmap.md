@@ -8,9 +8,9 @@ Each slice's Deliverables define its scope; every deliverable must be implemente
 
 | Field | State |
 | :--- | :--- |
-| **Active Stage** | **S3b Complete → Ready for S4 (Share Curation & Collections)** |
-| **Next Immediate Work** | S4 collections CRUD, `B` quick-add, reordering spike, and `Cmd+K` palette |
-| **Last Updated** | 2026-12-22 |
+| **Active Stage** | **S4 Complete → Ready for S5 (Multi-Format Export)** |
+| **Next Immediate Work** | S5 `ImageEncoder` (`ImageIO` + `gen2brain/webp`), export orchestrator, and export dialog |
+| **Last Updated** | 2026-12-24 |
 
 ---
 
@@ -100,12 +100,12 @@ Each slice's Deliverables define its scope; every deliverable must be implemente
 
 ### Deliverables
 - **Collections (`internal/store`, `frontend/`)**
-  - [ ] CRUD for `collections` and `collection_items` (sidebar list, title, description, cover asset selection).
-  - [ ] Quick-add shortcut (`B`) to add selected photos to the active target collection.
-  - [ ] Reordering spike before implementation: decide whether ordering happens in the justified layout or in a uniform-grid/list ordering mode, and select a SolidJS 2.0-compatible drag library (ask before adding the dependency; record the decision in [docs/technology.md](technology.md)).
-  - [ ] Drag-and-drop manual item ordering inside a collection.
+  - [x] CRUD for `collections` and `collection_items` (sidebar list, title, description, cover asset selection).
+  - [x] Quick-add shortcut (`B`) to add selected photos to the active target collection.
+  - [x] Reordering spike before implementation: decide whether ordering happens in the justified layout or in a uniform-grid/list ordering mode, and select a SolidJS 2.0-compatible drag library (ask before adding the dependency; record the decision in [docs/technology.md](technology.md)).
+  - [x] Drag-and-drop manual item ordering inside a collection.
 - **Command Palette**
-  - [ ] `Cmd+K` palette over the S3a command registry.
+  - [x] `Cmd+K` palette over the S3a command registry.
 
 **Done when**: You can group selected photos into named collections, arrange their display order, set covers, and switch between collections and folders from the sidebar or `Cmd+K`. Dragging tracks the pointer without lag, neighbours make room smoothly, and cancelling a drag with Esc restores the original order.
 

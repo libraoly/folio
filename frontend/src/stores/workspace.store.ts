@@ -103,6 +103,15 @@ export interface WorkspaceStore {
   setCreateLibOpen: (open: boolean) => void
   tagEditorOpen: Accessor<boolean>
   setTagEditorOpen: (open: boolean) => void
+  commandPaletteOpen: Accessor<boolean>
+  setCommandPaletteOpen: (open: boolean) => void
+  toggleCommandPalette: () => void
+  collectionPickerOpen: Accessor<boolean>
+  collectionPickerForQuickAdd: Accessor<boolean>
+  openCollectionPicker: (options?: { forQuickAdd?: boolean }) => void
+  closeCollectionPicker: () => void
+  draggingCollection: Accessor<boolean>
+  setDraggingCollection: (dragging: boolean) => void
   purgeMissingIds: Accessor<number[] | null>
   setPurgeMissingIds: (ids: number[] | null) => void
   gridScrolled: Accessor<boolean>
@@ -147,6 +156,12 @@ export function createWorkspaceStore(): WorkspaceStore {
   const [windowFocused, setWindowFocused] = createSignal(true)
   const [createLibOpen, setCreateLibOpen] = createSignal(false)
   const [tagEditorOpen, setTagEditorOpen] = createSignal(false)
+  const [commandPaletteOpen, setCommandPaletteOpen] = createSignal(false)
+  const [collectionPickerState, setCollectionPickerState] = createSignal<{ open: boolean; forQuickAdd: boolean }>({
+    open: false,
+    forQuickAdd: false,
+  })
+  const [draggingCollection, setDraggingCollection] = createSignal(false)
   const [purgeMissingIds, setPurgeMissingIds] = createSignal<number[] | null>(null)
   const [gridScrolled, setGridScrolled] = createSignal(false)
   const [topChromeHeight, setTopChromeHeight] = createSignal(44)
@@ -381,6 +396,19 @@ export function createWorkspaceStore(): WorkspaceStore {
     setCreateLibOpen,
     tagEditorOpen,
     setTagEditorOpen,
+    commandPaletteOpen,
+    setCommandPaletteOpen,
+    toggleCommandPalette: () => setCommandPaletteOpen((prev) => !prev),
+    collectionPickerOpen: () => collectionPickerState().open,
+    collectionPickerForQuickAdd: () => collectionPickerState().forQuickAdd,
+    openCollectionPicker: (options?: { forQuickAdd?: boolean }) => {
+      setCollectionPickerState({ open: true, forQuickAdd: Boolean(options?.forQuickAdd) })
+    },
+    closeCollectionPicker: () => {
+      setCollectionPickerState({ open: false, forQuickAdd: false })
+    },
+    draggingCollection,
+    setDraggingCollection,
     purgeMissingIds,
     setPurgeMissingIds,
     gridScrolled,

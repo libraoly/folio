@@ -22,6 +22,7 @@ export interface AssetDetailControllerDeps {
   }
   getAssets: () => AssetDTO[]
   setAssets: (updater: AssetDTO[] | ((prev: AssetDTO[]) => AssetDTO[])) => void
+  isOrderPreserved?: () => boolean
   activeLibraryUUID: () => string
   reportError: (err: unknown, options?: { persistent?: boolean }) => void
 }
@@ -29,6 +30,7 @@ export interface AssetDetailControllerDeps {
 export function createAssetDetailController(deps: AssetDetailControllerDeps) {
   const [detailById, setDetailById] = createStore<Record<number, AssetDetailDTO>>({})
   const [detailLoadingId, setDetailLoadingId] = createSignal<number | null>(null)
+  const preserveOrder = () => Boolean(deps.isOrderPreserved?.())
 
   let detailReqSeq = 0
   const assetWriteChain = new Map<number, Promise<void>>()
@@ -128,6 +130,76 @@ export function createAssetDetailController(deps: AssetDetailControllerDeps) {
           }
           draft[aid] = { ...cur, tags: cur.tags.filter((t) => t.id !== delta.tagId) }
         }
+      }
+    })
+  }
+
+  const renameCollectionInCachedDetails = (collectionID: number, nextTitle: string) => {
+    setDetailById((draft) => {
+      for (const key of Object.keys(draft)) {
+        const id = Number(key)
+        const cols = draft[id]?.collections
+        if (!cols || cols.length === 0) {
+          continue
+        }
+        let changed = false
+        const nextCols = cols.map((c) => {
+          if (c.id !== collectionID || c.title === nextTitle) {
+            return c
+          }
+          changed = true
+          return { ...c, title: nextTitle }
+        })
+        if (changed) {
+          draft[id] = { ...draft[id], collections: nextCols }
+        }
+      }
+    })
+  }
+
+  const removeCollectionInCachedDetails = (collectionID: number) => {
+    setDetailById((draft) => {
+      for (const key of Object.keys(draft)) {
+        const id = Number(key)
+        const cols = draft[id]?.collections
+        if (!cols || !cols.some((c) => c.id === collectionID)) {
+          continue
+        }
+        draft[id] = { ...draft[id], collections: cols.filter((c) => c.id !== collectionID) }
+      }
+    })
+  }
+
+  const syncDetailCollectionMembership = (
+    collectionID: number,
+    title: string,
+    addedIds: readonly number[],
+    removedIds: readonly number[],
+  ) => {
+    if (addedIds.length === 0 && removedIds.length === 0) {
+      return
+    }
+    setDetailById((draft) => {
+      for (const aid of addedIds) {
+        const cur = draft[aid]
+        if (!cur) {
+          continue
+        }
+        const existing = cur.collections ?? []
+        if (existing.some((c) => c.id === collectionID)) {
+          continue
+        }
+        draft[aid] = { ...cur, collections: [...existing, { id: collectionID, title }] }
+      }
+      for (const aid of removedIds) {
+        const cur = draft[aid]
+        if (!cur || !cur.collections) {
+          continue
+        }
+        if (!cur.collections.some((c) => c.id === collectionID)) {
+          continue
+        }
+        draft[aid] = { ...cur, collections: cur.collections.filter((c) => c.id !== collectionID) }
       }
     })
   }
@@ -237,7 +309,7 @@ export function createAssetDetailController(deps: AssetDetailControllerDeps) {
         draft[assetID] = resolvedDetail
       })
       if (!versionPending) {
-        deps.setAssets((prev) => patchAssetInList(prev, detail.asset))
+        deps.setAssets((prev) => patchAssetInList(prev, detail.asset, preserveOrder()))
       }
       return resolvedDetail
     } catch (err) {
@@ -275,7 +347,7 @@ export function createAssetDetailController(deps: AssetDetailControllerDeps) {
         rating: nextRating,
         pickStatus: nextPick,
       }
-      return patchAssetInList(prev, optimistic)
+      return patchAssetInList(prev, optimistic, preserveOrder())
     })
 
     if (!optimistic) {
@@ -316,7 +388,7 @@ export function createAssetDetailController(deps: AssetDetailControllerDeps) {
         confirmedAssetState.set(assetID, updated.asset)
         if (assetWriteVersion.get(assetID) === nextVer) {
           assetWriteVersion.delete(assetID)
-          deps.setAssets((prev) => patchAssetInList(prev, updated.asset))
+          deps.setAssets((prev) => patchAssetInList(prev, updated.asset, preserveOrder()))
           setDetailById((draft) => {
             draft[assetID] = updated
           })
@@ -330,7 +402,7 @@ export function createAssetDetailController(deps: AssetDetailControllerDeps) {
           assetWriteVersion.delete(assetID)
           const fallback = confirmedAssetState.get(assetID)
           if (fallback) {
-            deps.setAssets((prev) => patchAssetInList(prev, fallback))
+            deps.setAssets((prev) => patchAssetInList(prev, fallback, preserveOrder()))
             if (detailById[assetID]) {
               setDetailById((draft) => {
                 if (draft[assetID]) {
@@ -598,7 +670,7 @@ export function createAssetDetailController(deps: AssetDetailControllerDeps) {
         setDetailById((draft) => {
           draft[assetID] = updated
         })
-        deps.setAssets((prev) => patchAssetInList(prev, updated.asset))
+        deps.setAssets((prev) => patchAssetInList(prev, updated.asset, preserveOrder()))
         ok = true
       } catch (err) {
         if (deps.activeLibraryUUID() === libUUID) {
@@ -623,6 +695,9 @@ export function createAssetDetailController(deps: AssetDetailControllerDeps) {
     renameTagInCachedDetails,
     removeTagInCachedDetails,
     syncDetailTagDeltas,
+    renameCollectionInCachedDetails,
+    removeCollectionInCachedDetails,
+    syncDetailCollectionMembership,
     syncConfirmedAssets,
     handleIncomingScanAssets,
     loadAssetDetail,

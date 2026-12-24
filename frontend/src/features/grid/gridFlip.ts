@@ -34,6 +34,7 @@ export interface PendingFlip {
   anchorState: ScrollAnchorState | null
   targetScrollTop: number
   fadeNewTiles: boolean
+  skipUuids?: ReadonlySet<string>
 }
 
 export interface PendingFilterTransition {
@@ -67,6 +68,7 @@ export interface GridFlipControllerDeps {
   getCurrentAssets: () => readonly AssetDTO[]
   getRowTiles: (rowIndex: number) => PositionedTile[]
   getTopInset: () => number
+  getHeaderOffset?: () => number
   getSelectedAssetId: () => number | null
   clearPredecodeTargets: () => void
   clearFailedUrls: () => void
@@ -167,7 +169,7 @@ export function createGridFlipController(deps: GridFlipControllerDeps) {
 
   const precomputeLayout = (width: number, targetH: number): JustifiedLayoutResult => {
     const assets = untrack(deps.getLayoutAssets)
-    const paddingTop = 12 + untrack(deps.getTopInset)
+    const paddingTop = 12 + untrack(deps.getTopInset) + untrack(() => deps.getHeaderOffset?.() ?? 0)
     const result = computeJustifiedLayout(assets, {
       containerWidth: width,
       targetRowHeight: targetH,
@@ -504,6 +506,9 @@ export function createGridFlipController(deps: GridFlipControllerDeps) {
         const tiles = deps.getRowTiles(r)
         for (const tile of tiles) {
           const uuid = tile.asset.uuid
+          if (flip.skipUuids?.has(uuid)) {
+            continue
+          }
           const el = tileEls.get(uuid)
           if (!el || typeof el.animate !== 'function') {
             continue

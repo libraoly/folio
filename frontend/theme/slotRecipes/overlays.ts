@@ -224,3 +224,45 @@ export const tooltip = defineSlotRecipe({
     },
   },
 })
+
+export const commandDialog = defineSlotRecipe({
+  className: 'folio-command-dialog',
+  description: 'Instant 0ms centered Cmd+K command palette dialog',
+  slots: ['backdrop', 'positioner', 'content'],
+  base: {
+    backdrop: {
+      position: 'fixed',
+      inset: '0',
+      bg: 'bg.scrim',
+      zIndex: 'command',
+      transitionDuration: 'instant',
+    },
+    positioner: {
+      position: 'fixed',
+      inset: '0',
+      zIndex: 'command',
+      display: 'flex',
+      alignItems: 'flex-start',
+      justifyContent: 'center',
+      pt: '8',
+      px: '4',
+      pb: '4',
+      pointerEvents: 'none',
+    },
+    content: {
+      w: 'full',
+      maxW: 'cmdk',
+      mt: '8',
+      bg: 'bg.float',
+      border: 'floatTop',
+      borderRadius: 'modal',
+      boxShadow: 'float',
+      overflow: 'hidden',
+      display: 'flex',
+      flexDirection: 'column',
+      pointerEvents: 'auto',
+      outline: 'none',
+      transitionDuration: 'instant',
+    },
+  },
+})

@@ -1,6 +1,7 @@
-import { Ban, Flag, FolderSearch, Tag, Trash2, X } from '@lucide/solid'
+import { Ban, Flag, FolderSearch, Layers, Tag, Trash2, X } from '@lucide/solid'
 import { createMemo, createSignal, Show } from 'solid-js'
 import { css } from 'styled-system/css'
+import { CollectionPickerContent } from '@/features/collections'
 import { useCommands } from '@/features/commands'
 import { TagPickerContent } from '@/features/tags'
 import { useLibraryStore, useWorkspaceStore } from '@/stores'
@@ -116,6 +117,7 @@ export function BatchActionBar() {
   const workspace = useWorkspaceStore()
   const commands = useCommands()
   const [tagsOpen, setTagsOpen] = createSignal(false)
+  const [collectionsOpen, setCollectionsOpen] = createSignal(false)
 
   const selectedAssets = createMemo(() => {
     const ids = workspace.selectedAssetIds()
@@ -244,6 +246,42 @@ export function BatchActionBar() {
               />
             </PopoverContent>
           </Popover>
+
+          <Popover open={collectionsOpen()} onOpenChange={setCollectionsOpen} placement="top" gutter={10}>
+            <PopoverTrigger as={Button} variant="secondary" size="sm" title="Add to collection (B)">
+              <Layers size={13} />
+              <span>Collection</span>
+            </PopoverTrigger>
+            <PopoverContent>
+              <CollectionPickerContent
+                open={collectionsOpen()}
+                assetIds={selectedIds()}
+                collections={library.collections()}
+                targetCollectionId={library.targetCollectionId()}
+                onLoadSelectionCollections={(ids) => library.getSelectionCollections(ids)}
+                onAddAssets={(cid, ids) => library.addAssetsToCollection(cid, ids)}
+                onRemoveAssets={(cid, ids) => library.removeAssetsFromCollection(cid, ids)}
+                onCreateCollection={(title, ids, setAsTarget) =>
+                  library.createCollection(title, '', { initialAssetIds: ids, setAsTarget })
+                }
+                onSetTargetCollection={(cid) => library.setTargetCollection(cid)}
+                onClose={() => setCollectionsOpen(false)}
+              />
+            </PopoverContent>
+          </Popover>
+
+          <Show when={commands.isVisible('collection.removeSelected')}>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!commands.isEnabled('collection.removeSelected')}
+              title="Remove selected from collection (⌫)"
+              onClick={() => commands.execute('collection.removeSelected')}
+            >
+              <Trash2 size={13} />
+              <span>Remove</span>
+            </Button>
+          </Show>
 
           <Show when={missingCount() > 0}>
             <span aria-hidden="true" class={dividerClass} />

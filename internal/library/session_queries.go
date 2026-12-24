@@ -19,6 +19,7 @@ var ErrAssetNotFound = errors.New("asset not found")
 type CatalogSnapshot struct {
 	Roots        []sqlcgen.ListRootsWithCountsRow
 	Tags         []sqlcgen.ListTagsWithCountsRow
+	Collections  []CollectionMeta
 	Formats      []store.FormatFacet
 	Years        []store.YearFacet
 	TotalOnline  int64
@@ -64,6 +65,10 @@ func (s *Session) CatalogSnapshot(ctx context.Context) (CatalogSnapshot, error) 
 	if err != nil {
 		return CatalogSnapshot{}, fmt.Errorf("list tags: %w", err)
 	}
+	collections, err := listCollectionsWithMeta(ctx, s.readQueries())
+	if err != nil {
+		return CatalogSnapshot{}, err
+	}
 	facets, err := s.readStore().ListFacetOptions(ctx, time.Local)
 	if err != nil {
 		return CatalogSnapshot{}, fmt.Errorf("list facet options: %w", err)
@@ -76,6 +81,7 @@ func (s *Session) CatalogSnapshot(ctx context.Context) (CatalogSnapshot, error) 
 	return CatalogSnapshot{
 		Roots:        roots,
 		Tags:         tags,
+		Collections:  collections,
 		Formats:      facets.Formats,
 		Years:        facets.Years,
 		TotalOnline:  totalOnline,

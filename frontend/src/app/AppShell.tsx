@@ -2,6 +2,8 @@ import { createEffect, createMemo, onSettled, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { BatchActionBar } from '@/features/batch'
 import { TopBar } from '@/features/chrome/TopBar'
+import { CollectionHeader, CollectionPickerDialog } from '@/features/collections'
+import { CommandPalette } from '@/features/commands'
 import { FilterBar } from '@/features/filter'
 import { PhotoGrid } from '@/features/grid/PhotoGrid'
 import type { TileClickModifiers } from '@/features/grid/PhotoTile'
@@ -173,21 +175,21 @@ export function AppShell() {
             />
           </div>
 
-          <Show when={library.hasRoots() || library.assets().length > 0} fallback={<EmptyLibraryState />}>
+          <Show
+            when={library.hasRoots() || library.assets().length > 0 || library.activeCollection() !== null}
+            fallback={<EmptyLibraryState />}
+          >
             <Show
               when={library.assets().length > 0}
               fallback={
                 <div
                   data-theme-surface="true"
-                  style={{ 'padding-top': `${workspace.topChromeHeight() + 24}px` }}
+                  style={{ 'padding-top': `${workspace.topChromeHeight() + 12}px` }}
                   class={css({
                     flex: '1',
                     display: 'flex',
                     flexDirection: 'column',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '3',
-                    p: '6',
+                    px: '3',
                     bg: 'bg.canvas',
                     opacity: 1,
                     transitionProperty: 'opacity',
@@ -198,23 +200,46 @@ export function AppShell() {
                     },
                   })}
                 >
-                  <p class={css({ textStyle: 'body', color: 'fg.muted' })}>
-                    <Show
-                      when={library.hasActiveFilters()}
-                      fallback={
-                        library.currentViewScanning()
-                          ? 'Scanning folder contents…'
-                          : 'No indexed photos in this view yet.'
-                      }
-                    >
-                      No photos match the current filters.
-                    </Show>
-                  </p>
-                  <Show when={library.hasActiveFilters()}>
-                    <Button variant="secondary" size="sm" onClick={() => library.clearFilters()}>
-                      Clear Filters
-                    </Button>
+                  <Show when={library.activeCollection()}>
+                    {(col) => (
+                      <CollectionHeader
+                        collection={col()}
+                        filteredCount={0}
+                        hasActiveFilters={library.hasActiveFilters()}
+                      />
+                    )}
                   </Show>
+                  <div
+                    class={css({
+                      flex: '1',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '3',
+                      p: '6',
+                    })}
+                  >
+                    <p class={css({ textStyle: 'body', color: 'fg.muted', textAlign: 'center' })}>
+                      <Show
+                        when={library.hasActiveFilters()}
+                        fallback={
+                          library.activeCollection()
+                            ? 'This collection is empty. Select photos in All Photos or Folders and press B to add them.'
+                            : library.currentViewScanning()
+                              ? 'Scanning folder contents…'
+                              : 'No indexed photos in this view yet.'
+                        }
+                      >
+                        No photos match the current filters.
+                      </Show>
+                    </p>
+                    <Show when={library.hasActiveFilters()}>
+                      <Button variant="secondary" size="sm" onClick={() => library.clearFilters()}>
+                        Clear Filters
+                      </Button>
+                    </Show>
+                  </div>
                 </div>
               }
             >
@@ -233,6 +258,21 @@ export function AppShell() {
                 viewKey={library.viewKey()}
                 topInset={workspace.topChromeHeight()}
                 bottomInset={workspace.isMultiSelect() && !workspace.lightboxOpen() ? 64 : 0}
+                header={
+                  library.activeCollection() ? (
+                    <CollectionHeader
+                      collection={library.activeCollection()!}
+                      filteredCount={library.assets().length}
+                      hasActiveFilters={library.hasActiveFilters()}
+                    />
+                  ) : undefined
+                }
+                headerHeightEstimate={library.activeCollection() ? 88 : 0}
+                canReorder={library.canReorderActiveCollection()}
+                onReorderAssets={(orderedIds) => {
+                  void library.reorderActiveCollection(orderedIds)
+                }}
+                onDraggingChange={workspace.setDraggingCollection}
                 onTargetRowHeightChange={workspace.setTargetRowHeight}
                 onRegisterDensityStepper={workspace.registerDensityStepper}
                 onRegisterViewSwapHooks={workspace.registerViewSwapHooks}
@@ -272,6 +312,8 @@ export function AppShell() {
               library.detailLoadingId() === workspace.primarySelectedAssetId()
             }
             allTags={library.tags()}
+            allCollections={library.collections()}
+            targetCollectionId={library.targetCollectionId()}
             onLoadDetail={(id) => {
               void library.loadAssetDetail(id)
             }}
@@ -286,6 +328,14 @@ export function AppShell() {
             }}
             onGetSelectionTags={library.getSelectionTags}
             onBatchUpdateTags={library.batchUpdateAssetTags}
+            onSelectCollection={(cid) => library.selectCollection(cid)}
+            onGetSelectionCollections={library.getSelectionCollections}
+            onAddAssetsToCollection={(cid, ids) => library.addAssetsToCollection(cid, ids)}
+            onRemoveAssetsFromCollection={(cid, ids) => library.removeAssetsFromCollection(cid, ids)}
+            onCreateCollection={(title, ids, setAsTarget) =>
+              library.createCollection(title, '', { initialAssetIds: ids, setAsTarget })
+            }
+            onSetTargetCollection={(cid) => library.setTargetCollection(cid)}
             onRelocateMissing={(ids) => {
               void library.relocateMissingAssets(ids)
             }}
@@ -309,6 +359,8 @@ export function AppShell() {
             detail={library.detailById[asset().id] ?? null}
             detailLoading={library.detailLoadingId() === asset().id}
             allTags={library.tags()}
+            allCollections={library.collections()}
+            targetCollectionId={library.targetCollectionId()}
             getGridTileRect={workspace.getGridTileRect}
             ensureGridAssetVisible={workspace.ensureGridAssetVisible}
             onSelectAsset={workspace.selectLightboxAsset}
@@ -323,6 +375,17 @@ export function AppShell() {
             onSetPickStatus={library.setAssetPickStatus}
             onGetSelectionTags={library.getSelectionTags}
             onBatchUpdateTags={library.batchUpdateAssetTags}
+            onSelectCollection={(cid) => {
+              workspace.closeLightbox()
+              library.selectCollection(cid)
+            }}
+            onGetSelectionCollections={library.getSelectionCollections}
+            onAddAssetsToCollection={(cid, ids) => library.addAssetsToCollection(cid, ids)}
+            onRemoveAssetsFromCollection={(cid, ids) => library.removeAssetsFromCollection(cid, ids)}
+            onCreateCollection={(title, ids, setAsTarget) =>
+              library.createCollection(title, '', { initialAssetIds: ids, setAsTarget })
+            }
+            onSetTargetCollection={(cid) => library.setTargetCollection(cid)}
             onRelocateMissing={(ids) => {
               void library.relocateMissingAssets(ids)
             }}
@@ -335,6 +398,8 @@ export function AppShell() {
 
       <CreateLibraryDialog />
       <TagEditorDialog />
+      <CollectionPickerDialog />
+      <CommandPalette />
       <PurgeMissingDialog />
 
       <ToastRegion topInset={workspace.topChromeHeight()} />

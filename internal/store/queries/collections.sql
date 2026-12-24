@@ -1,0 +1,85 @@
+-- name: ListCollectionsWithMeta :many
+WITH first_items AS (
+    SELECT
+        collection_id,
+        asset_id,
+        ROW_NUMBER() OVER (PARTITION BY collection_id ORDER BY position ASC, added_at ASC, asset_id ASC) AS rn
+    FROM collection_items
+),
+item_counts AS (
+    SELECT
+        collection_id,
+        COUNT(*) AS item_count
+    FROM collection_items
+    GROUP BY collection_id
+)
+SELECT
+    c.id,
+    c.title,
+    c.description,
+    c.cover_asset_id,
+    c.created_at,
+    c.updated_at,
+    CAST(COALESCE(ic.item_count, 0) AS INTEGER) AS item_count,
+    ca.id AS effective_cover_asset_id,
+    COALESCE(ca.uuid, '') AS cover_uuid,
+    CAST(COALESCE(ca.rev, 0) AS INTEGER) AS cover_rev,
+    COALESCE(ca.thumbhash, '') AS cover_thumbhash
+FROM collections c
+LEFT JOIN first_items fi ON fi.collection_id = c.id AND fi.rn = 1
+LEFT JOIN item_counts ic ON ic.collection_id = c.id
+LEFT JOIN assets ca ON ca.id = COALESCE(c.cover_asset_id, fi.asset_id)
+ORDER BY c.created_at ASC, c.id ASC;
+
+-- name: GetCollectionByID :one
+SELECT * FROM collections
+WHERE id = ?;
+
+-- name: CreateCollection :one
+INSERT INTO collections (title, description, cover_asset_id, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?)
+RETURNING *;
+
+-- name: UpdateCollectionMeta :one
+UPDATE collections
+SET title = ?,
+    description = ?,
+    updated_at = ?
+WHERE id = ?
+RETURNING *;
+
+-- name: UpdateCollectionCover :one
+UPDATE collections
+SET cover_asset_id = ?,
+    updated_at = ?
+WHERE id = ?
+RETURNING *;
+
+-- name: TouchCollectionUpdatedAt :exec
+UPDATE collections
+SET updated_at = ?
+WHERE id = ?;
+
+-- name: DeleteCollection :exec
+DELETE FROM collections
+WHERE id = ?;
+
+-- name: ListCollectionItemIDs :many
+SELECT asset_id FROM collection_items
+WHERE collection_id = ?
+ORDER BY position ASC, added_at ASC, asset_id ASC;
+
+-- name: GetCollectionMaxPosition :one
+SELECT CAST(COALESCE(MAX(position), -1) AS INTEGER) FROM collection_items
+WHERE collection_id = ?;
+
+-- name: HasCollectionItem :one
+SELECT COUNT(*) FROM collection_items
+WHERE collection_id = ? AND asset_id = ?;
+
+-- name: ListCollectionsForAsset :many
+SELECT c.id, c.title
+FROM collections c
+JOIN collection_items ci ON ci.collection_id = c.id
+WHERE ci.asset_id = ?
+ORDER BY c.created_at ASC, c.id ASC;

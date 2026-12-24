@@ -50,6 +50,7 @@ function makeDetail(id: number): AssetDetailDTO {
     overrides: {},
     clearedFields: [],
     tags: [],
+    collections: [],
   }
 }
 

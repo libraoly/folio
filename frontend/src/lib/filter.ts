@@ -1,11 +1,16 @@
 export type PickStatusValue = 'pick' | 'none' | 'reject'
 export type AssetStatusFilter = '' | 'online' | 'missing'
 
-export type BaseScope = { kind: 'all' } | { kind: 'root'; rootId: number } | { kind: 'tag'; tagId: number }
+export type BaseScope =
+  | { kind: 'all' }
+  | { kind: 'root'; rootId: number }
+  | { kind: 'tag'; tagId: number }
+  | { kind: 'collection'; collectionId: number }
 
 export interface AssetFilterState {
   query: string
   rootId: number
+  collectionId: number
   status: AssetStatusFilter
   formats: string[]
   minRating: number
@@ -40,6 +45,7 @@ export function createFilterForScope(scope: BaseScope): AssetFilterState {
       return {
         query: '',
         rootId: scope.rootId > 0 ? scope.rootId : 0,
+        collectionId: 0,
         status: '',
         formats: [],
         minRating: 0,
@@ -51,6 +57,7 @@ export function createFilterForScope(scope: BaseScope): AssetFilterState {
       return {
         query: '',
         rootId: 0,
+        collectionId: 0,
         status: '',
         formats: [],
         minRating: 0,
@@ -58,11 +65,24 @@ export function createFilterForScope(scope: BaseScope): AssetFilterState {
         tagIds: scope.tagId > 0 ? [scope.tagId] : [],
         captureYear: 0,
       }
+    case 'collection':
+      return {
+        query: '',
+        rootId: 0,
+        collectionId: scope.collectionId > 0 ? scope.collectionId : 0,
+        status: '',
+        formats: [],
+        minRating: 0,
+        pickStatuses: [],
+        tagIds: [],
+        captureYear: 0,
+      }
     case 'all':
     default:
       return {
         query: '',
         rootId: 0,
+        collectionId: 0,
         status: '',
         formats: [],
         minRating: 0,
@@ -76,6 +96,7 @@ export function createFilterForScope(scope: BaseScope): AssetFilterState {
 export function normalizeFilterState(state: AssetFilterState): AssetFilterState {
   const query = state.query.trim()
   const rootId = Number.isInteger(state.rootId) && state.rootId > 0 ? state.rootId : 0
+  const collectionId = Number.isInteger(state.collectionId) && state.collectionId > 0 ? state.collectionId : 0
   const rawStatus = state.status.trim().toLowerCase()
   const status: AssetStatusFilter = rawStatus === 'online' || rawStatus === 'missing' ? rawStatus : ''
 
@@ -121,6 +142,7 @@ export function normalizeFilterState(state: AssetFilterState): AssetFilterState 
   return {
     query,
     rootId,
+    collectionId,
     status,
     formats,
     minRating,
@@ -136,6 +158,7 @@ export function areFiltersEqual(a: AssetFilterState, b: AssetFilterState): boole
   if (
     na.query !== nb.query ||
     na.rootId !== nb.rootId ||
+    na.collectionId !== nb.collectionId ||
     na.status !== nb.status ||
     na.minRating !== nb.minRating ||
     na.captureYear !== nb.captureYear
@@ -175,6 +198,9 @@ export function countActiveFacets(state: AssetFilterState, scope: BaseScope): nu
   const base = createFilterForScope(scope)
   let count = 0
   if (norm.rootId !== base.rootId) {
+    count += 1
+  }
+  if (norm.collectionId !== base.collectionId) {
     count += 1
   }
   if (norm.status !== base.status) {
@@ -277,6 +303,7 @@ export function toAssetFilterDTO(state: AssetFilterState) {
   return {
     query: norm.query,
     rootId: norm.rootId,
+    collectionId: norm.collectionId,
     status: norm.status,
     formats: norm.formats,
     minRating: norm.minRating,
@@ -292,6 +319,8 @@ export function baseScopeKey(scope: BaseScope): string {
       return `r:${scope.rootId}`
     case 'tag':
       return `t:${scope.tagId}`
+    case 'collection':
+      return `c:${scope.collectionId}`
     case 'all':
       return 'all'
   }
@@ -301,16 +330,24 @@ export function sanitizeFilterAgainstCatalog(
   state: AssetFilterState,
   validRootIds: ReadonlySet<number>,
   validTagIds: ReadonlySet<number>,
+  validCollectionIds?: ReadonlySet<number>,
 ): AssetFilterState {
   const norm = normalizeFilterState(state)
   const nextRootId = norm.rootId > 0 && validRootIds.has(norm.rootId) ? norm.rootId : 0
+  const nextCollectionId =
+    norm.collectionId > 0 && (!validCollectionIds || validCollectionIds.has(norm.collectionId)) ? norm.collectionId : 0
   const nextTagIds = norm.tagIds.filter((id) => validTagIds.has(id))
-  if (nextRootId === norm.rootId && nextTagIds.length === norm.tagIds.length) {
+  if (
+    nextRootId === norm.rootId &&
+    nextCollectionId === norm.collectionId &&
+    nextTagIds.length === norm.tagIds.length
+  ) {
     return norm
   }
   return {
     ...norm,
     rootId: nextRootId,
+    collectionId: nextCollectionId,
     tagIds: nextTagIds,
   }
 }

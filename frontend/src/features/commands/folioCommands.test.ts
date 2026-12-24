@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import {
   EMPTY_APP_STATE,
   type AssetDTO,
+  type CollectionDTO,
   type LibraryStore,
   type RootDTO,
   type TagDTO,
@@ -38,9 +39,19 @@ function makeStubs(opts?: {
   lightboxAssetId?: number | null
   selectedIds?: number[]
   assets?: AssetDTO[]
+  collectionId?: number
+  targetCollectionId?: number
+  collections?: CollectionDTO[]
 }) {
   const selectedIds = new Set(opts?.selectedIds ?? [])
   const assets = opts?.assets ?? [makeAsset(1), makeAsset(2), makeAsset(3)]
+  const collections = opts?.collections ?? []
+  const activeCollection =
+    opts?.collectionId && opts.collectionId > 0 ? (collections.find((c) => c.id === opts.collectionId) ?? null) : null
+  const targetCollection =
+    opts?.targetCollectionId && opts.targetCollectionId > 0
+      ? (collections.find((c) => c.id === opts.targetCollectionId) ?? null)
+      : null
 
   const workspace = {
     mode: () => 'dark',
@@ -63,6 +74,9 @@ function makeStubs(opts?: {
     lightboxInspectorOpen: () => false,
     setTagEditorOpen: vi.fn(),
     setPurgeMissingIds: vi.fn(),
+    toggleCommandPalette: vi.fn(),
+    openCollectionPicker: vi.fn(),
+    setCreateLibOpen: vi.fn(),
     filterBarOpen: () => false,
     toggleFilterBar: vi.fn(),
     focusSearchInput: vi.fn(),
@@ -77,6 +91,15 @@ function makeStubs(opts?: {
     hasActiveFilters: () => true,
     appState: () => EMPTY_APP_STATE,
     assets: () => assets,
+    baseScope: () =>
+      opts?.collectionId && opts.collectionId > 0
+        ? { kind: 'collection', collectionId: opts.collectionId }
+        : { kind: 'all' },
+    selectedCollectionId: () => opts?.collectionId ?? 0,
+    activeCollection: () => activeCollection,
+    targetCollectionId: () => opts?.targetCollectionId ?? 0,
+    targetCollection: () => targetCollection,
+    collections: () => collections,
     applyRating: vi.fn(),
     applyPickStatus: vi.fn(),
     relocateMissingAssets: vi.fn(),
@@ -85,6 +108,11 @@ function makeStubs(opts?: {
     relocateRoot: vi.fn(),
     addRoot: vi.fn(),
     clearFilters: vi.fn(),
+    addAssetsToCollection: vi.fn(),
+    removeAssetsFromCollection: vi.fn(),
+    setCollectionCover: vi.fn(),
+    setTargetCollection: vi.fn(),
+    purgeCache: vi.fn(),
   } as unknown as LibraryStore
 
   return { workspace, library }
@@ -262,5 +290,58 @@ describe('folioCommands', () => {
 
     dispatchKey(window, { key: 'Backspace', code: 'Backspace', shiftKey: true, ...modOpts })
     expect(library.clearFilters).toHaveBeenCalledTimes(1)
+  })
+
+  it('routes Cmd+K palette, B quick-add fallbacks, collection cover/remove, and blocks shortcuts while dragging', () => {
+    const col: CollectionDTO = {
+      id: 7,
+      title: 'Print Finals',
+      description: '',
+      coverAssetId: null,
+      effectiveCoverAssetId: 1,
+      coverThumbUrl: '',
+      coverThumbhash: '',
+      itemCount: 3,
+      createdAt: 100,
+      updatedAt: 200,
+    }
+
+    // 1. Target collection set -> B adds directly
+    const s1 = makeStubs({ selectedIds: [1, 2], collections: [col], targetCollectionId: 7, collectionId: 7 })
+    const r1 = createFolioCommandRegistry(() => ({ workspace: s1.workspace, library: s1.library, dialogs: {} }))
+    let blocked = false
+    cleanups.push(r1.attachShortcuts({ isLightboxOpen: () => false, isBlocked: () => blocked }))
+
+    const modOpts = isMacPlatform ? { metaKey: true } : { ctrlKey: true }
+    dispatchKey(window, { key: 'k', code: 'KeyK', ...modOpts })
+    expect(s1.workspace.toggleCommandPalette).toHaveBeenCalledTimes(1)
+
+    dispatchKey(window, { key: 'b', code: 'KeyB' })
+    expect(s1.library.addAssetsToCollection).toHaveBeenCalledWith(7, [1, 2])
+
+    dispatchKey(window, { key: 'Backspace', code: 'Backspace' })
+    expect(s1.library.removeAssetsFromCollection).toHaveBeenCalledWith(7, [1, 2])
+
+    // While blocked (dragging), shortcuts do not fire.
+    blocked = true
+    dispatchKey(window, { key: 'p', code: 'KeyP' })
+    expect(s1.library.applyPickStatus).not.toHaveBeenCalled()
+
+    // 2. Collections exist, no target -> B opens quick-add picker
+    const s2 = makeStubs({ selectedIds: [1], collections: [col], targetCollectionId: 0 })
+    const r2 = createFolioCommandRegistry(() => ({ workspace: s2.workspace, library: s2.library, dialogs: {} }))
+    r2.execute('collection.quickAdd')
+    expect(s2.workspace.openCollectionPicker).toHaveBeenCalledWith({ forQuickAdd: true })
+
+    // 3. Zero collections -> B opens Create Collection pre-bound to selection & target
+    const requestCreateCollection = vi.fn()
+    const s3 = makeStubs({ selectedIds: [1, 3], collections: [], targetCollectionId: 0 })
+    const r3 = createFolioCommandRegistry(() => ({
+      workspace: s3.workspace,
+      library: s3.library,
+      dialogs: { requestCreateCollection },
+    }))
+    r3.execute('collection.quickAdd')
+    expect(requestCreateCollection).toHaveBeenCalledWith({ initialAssetIds: [1, 3], setAsTarget: true })
   })
 })

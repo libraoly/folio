@@ -6,6 +6,7 @@ export type CommandCategory =
   | 'filter'
   | 'triage'
   | 'tags'
+  | 'collection'
   | 'missing'
   | 'folder'
   | 'tag'
@@ -28,6 +29,7 @@ export interface CommandDefinition<TCtx, TPayload = void> {
   category: CommandCategory
   keywords?: readonly string[]
   tone?: CommandTone
+  palette?: boolean
   shortcut?: CommandShortcut
   when?: (ctx: TCtx, payload: TPayload) => boolean
   enabled?: (ctx: TCtx, payload: TPayload) => boolean
@@ -41,6 +43,7 @@ interface StoredCommand<TCtx> {
   category: CommandCategory
   keywords?: readonly string[]
   tone?: CommandTone
+  palette?: boolean
   shortcut?: CommandShortcut
   when?: (ctx: TCtx, payload: unknown) => boolean
   enabled?: (ctx: TCtx, payload: unknown) => boolean
@@ -50,6 +53,7 @@ interface StoredCommand<TCtx> {
 
 export interface AttachShortcutsOptions {
   isLightboxOpen: () => boolean
+  isBlocked?: () => boolean
   target?: Window | HTMLElement
 }
 
@@ -171,6 +175,9 @@ export function createCommandRegistry<TCtx>(getContext: () => TCtx): CommandRegi
       }
       const handler = (e: KeyboardEvent) => {
         if (e.defaultPrevented || e.isComposing || e.keyCode === 229) {
+          return
+        }
+        if (options.isBlocked?.()) {
           return
         }
         if (!sc.allowRepeat && e.repeat) {

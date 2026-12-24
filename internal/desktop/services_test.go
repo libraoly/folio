@@ -776,3 +776,136 @@ func TestAssetServiceQueryAssetsSearchFacetsAndCancellation(t *testing.T) {
 		t.Fatal("expected error for canceled QueryAssets context")
 	}
 }
+
+func TestCollectionServiceLifecycleReorderCoverAndUndo(t *testing.T) {
+	ctx := context.Background()
+	appDir := filepath.Join(t.TempDir(), "folio-app")
+
+	mgr, err := library.NewManager(ctx, appDir, library.WithMediaBackend(media.NewBackend()))
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() {
+		if closeErr := mgr.Close(ctx); closeErr != nil {
+			t.Errorf("Manager.Close: %v", closeErr)
+		}
+	}()
+
+	rootDir := filepath.Join(t.TempDir(), "Photos")
+	if err := os.MkdirAll(rootDir, 0o750); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	writeTestPNGFile(t, filepath.Join(rootDir, "01.png"), false)
+	writeTestPNGFile(t, filepath.Join(rootDir, "02.png"), false)
+	writeTestPNGFile(t, filepath.Join(rootDir, "03.png"), false)
+
+	sess := mgr.ActiveSession()
+	root, err := sess.AddRoot(ctx, rootDir, "Photos")
+	if err != nil {
+		t.Fatalf("AddRoot: %v", err)
+	}
+	if err := sess.EnqueueScan([]int64{root.ID}); err != nil {
+		t.Fatalf("EnqueueScan: %v", err)
+	}
+	if err := sess.WaitIdle(ctx); err != nil {
+		t.Fatalf("WaitIdle: %v", err)
+	}
+
+	rt := NewRuntime(mgr, nil)
+	libSvc := NewLibraryService(rt)
+	assetSvc := NewAssetService(rt)
+	colSvc := NewCollectionService(rt)
+
+	assets, err := assetSvc.QueryAssets(ctx, AssetFilterDTO{})
+	if err != nil || len(assets) != 3 {
+		t.Fatalf("QueryAssets: len=%d err=%v", len(assets), err)
+	}
+	id1, id2, id3 := assets[0].ID, assets[1].ID, assets[2].ID
+
+	created, err := colSvc.CreateCollection(ctx, CreateCollectionRequestDTO{
+		Title:           "Autumn Picks",
+		Description:     "For web print",
+		InitialAssetIDs: []int64{id1, id2},
+	})
+	if err != nil {
+		t.Fatalf("CreateCollection: %v", err)
+	}
+	if created.ItemCount != 2 || created.CoverThumbURL == "" {
+		t.Fatalf("unexpected created CollectionDTO: %+v", created)
+	}
+
+	addRes, err := colSvc.AddAssetsToCollection(ctx, created.ID, []int64{id2, id3})
+	if err != nil {
+		t.Fatalf("AddAssetsToCollection: %v", err)
+	}
+	if len(addRes.AddedIDs) != 1 || addRes.AddedIDs[0] != id3 || addRes.AlreadyCount != 1 {
+		t.Fatalf("unexpected AddAssetsToCollection result: %+v", addRes)
+	}
+
+	reordered, err := colSvc.ReorderCollectionItems(ctx, created.ID, []int64{id3, id1, id2})
+	if err != nil {
+		t.Fatalf("ReorderCollectionItems: %v", err)
+	}
+	if reordered.EffectiveCoverAssetID == nil || *reordered.EffectiveCoverAssetID != id3 {
+		t.Fatalf("expected auto cover %d after reorder, got %v", id3, reordered.EffectiveCoverAssetID)
+	}
+
+	colAssets, err := assetSvc.QueryAssets(ctx, AssetFilterDTO{CollectionID: created.ID})
+	if err != nil || len(colAssets) != 3 {
+		t.Fatalf("QueryAssets collection: len=%d err=%v", len(colAssets), err)
+	}
+	if colAssets[0].ID != id3 || colAssets[1].ID != id1 || colAssets[2].ID != id2 {
+		t.Fatalf("unexpected collection query order: [%d %d %d]", colAssets[0].ID, colAssets[1].ID, colAssets[2].ID)
+	}
+
+	covered, err := colSvc.SetCollectionCover(ctx, created.ID, &id2)
+	if err != nil {
+		t.Fatalf("SetCollectionCover: %v", err)
+	}
+	if covered.CoverAssetID == nil || *covered.CoverAssetID != id2 {
+		t.Fatalf("expected cover %d, got %v", id2, covered.CoverAssetID)
+	}
+
+	remRes, err := colSvc.RemoveAssetsFromCollection(ctx, created.ID, []int64{id2})
+	if err != nil {
+		t.Fatalf("RemoveAssetsFromCollection: %v", err)
+	}
+	if remRes.PreviousCoverID == nil || *remRes.PreviousCoverID != id2 || remRes.Collection.ItemCount != 2 {
+		t.Fatalf("unexpected remove result: %+v", remRes)
+	}
+
+	restored, err := colSvc.RestoreCollectionItems(ctx, RestoreCollectionItemsRequestDTO{
+		CollectionID:   created.ID,
+		Items:          remRes.Removed,
+		RestoreCoverID: remRes.PreviousCoverID,
+	})
+	if err != nil {
+		t.Fatalf("RestoreCollectionItems: %v", err)
+	}
+	if restored.CoverAssetID == nil || *restored.CoverAssetID != id2 || restored.ItemCount != 3 {
+		t.Fatalf("unexpected restored collection: %+v", restored)
+	}
+
+	selCols, err := colSvc.GetSelectionCollections(ctx, []int64{id1, id3})
+	if err != nil || len(selCols) != 1 || selCols[0].Count != 2 {
+		t.Fatalf("unexpected GetSelectionCollections: %+v err=%v", selCols, err)
+	}
+
+	detail, err := assetSvc.GetAssetDetail(ctx, id1)
+	if err != nil || len(detail.Collections) != 1 || detail.Collections[0].ID != created.ID {
+		t.Fatalf("unexpected AssetDetail.Collections: %+v err=%v", detail.Collections, err)
+	}
+
+	state, err := libSvc.GetAppState(ctx)
+	if err != nil || len(state.Collections) != 1 || state.Collections[0].ID != created.ID {
+		t.Fatalf("unexpected AppState.Collections: %+v err=%v", state.Collections, err)
+	}
+
+	if err := colSvc.DeleteCollection(ctx, created.ID); err != nil {
+		t.Fatalf("DeleteCollection: %v", err)
+	}
+	colsAfter, err := colSvc.ListCollections(ctx)
+	if err != nil || len(colsAfter) != 0 {
+		t.Fatalf("expected 0 collections after delete, got %+v err=%v", colsAfter, err)
+	}
+}
