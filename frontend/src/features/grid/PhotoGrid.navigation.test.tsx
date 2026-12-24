@@ -191,6 +191,13 @@ describe('PhotoGrid navigation and keyboard interaction', () => {
     expect(onOpenLightbox).toHaveBeenCalledTimes(2)
     expect(onOpenLightbox).toHaveBeenLastCalledWith(1)
 
+    fireEvent.keyDown(window, { key: ' ', code: 'Space', repeat: true })
+    expect(onOpenLightbox).toHaveBeenCalledTimes(2)
+
+    fireEvent.keyDown(window, { key: ' ', code: 'Space' })
+    expect(onOpenLightbox).toHaveBeenCalledTimes(3)
+    expect(onOpenLightbox).toHaveBeenLastCalledWith(1)
+
     // Reflow triggers cleanly when desktop inspector opens.
     const rootEl = view.container.firstElementChild as HTMLDivElement
     const scrollEl = rootEl.firstElementChild!.firstElementChild as HTMLDivElement

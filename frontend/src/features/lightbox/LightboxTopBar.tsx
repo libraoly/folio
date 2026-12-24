@@ -1,4 +1,4 @@
-import { ArrowLeft, Ban, Eye, EyeOff, Flag, Maximize2, Minimize2, PanelRight } from '@lucide/solid'
+import { Ban, Eye, EyeOff, Flag, Maximize2, Minimize2, PanelRight } from '@lucide/solid'
 import { Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { middleTruncate } from '@/lib/text'
@@ -15,7 +15,6 @@ export interface LightboxTopBarProps {
   zoomLabel: string
   canZoom: boolean
   showTrafficLightInset?: boolean
-  onRequestClose: () => void
   onSetRating: (assetId: number, rating: number) => void
   onSetPickStatus: (assetId: number, pickStatus: 'none' | 'pick' | 'reject') => void
   onToggleZoom: () => void
@@ -124,16 +123,6 @@ export function LightboxTopBar(props: LightboxTopBarProps) {
         <Show when={props.showTrafficLightInset}>
           <div data-traffic-lights-spacer="true" class={trafficLightsSpacerClass} />
         </Show>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label="Back to grid"
-          title="Back to grid (Esc)"
-          onClick={() => props.onRequestClose()}
-        >
-          <ArrowLeft size={14} />
-          <span>Back</span>
-        </Button>
 
         <span class={filenameClass} title={props.asset.filename}>
           {middleTruncate(props.asset.filename, 36)}

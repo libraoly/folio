@@ -165,7 +165,7 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     title: 'Open in Lightbox',
     category: 'view',
     keywords: ['preview', 'inspect', 'zoom', 'lightbox'],
-    shortcut: { display: 'Enter', scope: 'browse' },
+    shortcut: { display: 'Space', scope: 'browse' },
     when: (ctx) => !ctx.workspace.lightboxOpen() && resolveCommandTargetIds(ctx).length > 0,
     enabled: (ctx) => ctx.workspace.primarySelectedAssetId() !== null,
     run: (ctx) => {

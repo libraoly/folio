@@ -98,7 +98,15 @@ function pickViewportEntryId(
 
 export function createGridKeyDownHandler(deps: GridKeyboardDeps) {
   return (e: KeyboardEvent) => {
-    if (deps.isLightboxOpen() || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) {
+    if (
+      deps.isLightboxOpen() ||
+      e.defaultPrevented ||
+      e.isComposing ||
+      e.keyCode === 229 ||
+      e.metaKey ||
+      e.ctrlKey ||
+      e.altKey
+    ) {
       return
     }
     const target = e.target
@@ -116,7 +124,7 @@ export function createGridKeyDownHandler(deps: GridKeyboardDeps) {
     }
 
     const selectedId = deps.getPrimarySelectedId()
-    if ((e.key === 'Enter' || e.key === ' ') && !e.shiftKey && selectedId !== null) {
+    if ((e.code === 'Space' || e.key === ' ' || e.key === 'Enter') && !e.shiftKey && selectedId !== null) {
       const isOtherInteractive =
         target instanceof HTMLElement &&
         target.dataset.photoTile !== 'true' &&
@@ -125,7 +133,9 @@ export function createGridKeyDownHandler(deps: GridKeyboardDeps) {
         )
       if (!isOtherInteractive) {
         e.preventDefault()
-        deps.onOpenLightbox?.(selectedId)
+        if (!e.repeat) {
+          deps.onOpenLightbox?.(selectedId)
+        }
         return
       }
     }

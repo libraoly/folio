@@ -340,7 +340,7 @@ describe('LightboxView', () => {
     expect(predecodeSpy).toHaveBeenCalledWith(['/thumbs/lib/uuid-2/1/preview'])
   })
 
-  it('interrupts an in-flight open FLIP smoothly on Escape and disables pointer events while closing', () => {
+  it('interrupts an in-flight open FLIP smoothly on Space and disables pointer events while closing', () => {
     vi.useFakeTimers()
     const assets = [makeAsset(1, 'online', { width: 6000, height: 4000 })]
     const onClose = vi.fn()
@@ -408,7 +408,7 @@ describe('LightboxView', () => {
     expect(recordedFrameAnims).toHaveLength(1)
 
     midFlight = true
-    fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' })
+    fireEvent.keyDown(window, { key: ' ', code: 'Space' })
 
     expect(recordedFrameAnims).toHaveLength(2)
     // Close starts from mid-flight rect (600x400 vs 1014x676), not scale(1, 1).
@@ -467,7 +467,7 @@ describe('LightboxView', () => {
     expect(previewImg.getAttribute('data-loaded')).toBe('true')
   })
 
-  it('handles Tab chrome toggle in 0ms, Z zoom toggle, Filmstrip selection, and Esc close', () => {
+  it('handles Tab chrome toggle in 0ms, Z zoom toggle, Filmstrip selection, Space close without Back button, and ignores Escape', () => {
     const assets = [makeAsset(1), makeAsset(2), makeAsset(3)]
     const [activeId, setActiveId] = createSignal(2)
     const [chromeHidden, setChromeHidden] = createSignal(false)
@@ -543,8 +543,18 @@ describe('LightboxView', () => {
     flush()
     expect(activeId()).toBe(3)
 
-    // Escape closes Lightbox and asks Grid to keep the active asset visible.
+    // Back button is removed from Lightbox top bar.
+    expect(view.queryByRole('button', { name: 'Back to grid' })).toBeNull()
+
+    // Escape without an above overlay does not close Lightbox.
     fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' })
+    expect(onClose).not.toHaveBeenCalled()
+
+    // Space repeat does not close Lightbox; non-repeat Space closes and asks Grid to keep the active asset visible.
+    fireEvent.keyDown(window, { key: ' ', code: 'Space', repeat: true })
+    expect(onClose).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(window, { key: ' ', code: 'Space' })
     expect(ensureGridAssetVisible).toHaveBeenCalledWith(3)
     expect(onClose).toHaveBeenCalledTimes(1)
   })
@@ -600,10 +610,12 @@ describe('LightboxView', () => {
     expect(popoverDialog).toBeTruthy()
     expect(popoverDialog?.contains(tagInput)).toBe(true)
 
-    // While popover is open, ArrowRight and Escape do not navigate or close Lightbox.
+    // While popover is open, ArrowRight, Space, and Escape do not navigate or close Lightbox.
     fireEvent.keyDown(window, { key: 'ArrowRight', code: 'ArrowRight' })
+    fireEvent.keyDown(window, { key: ' ', code: 'Space' })
     flush()
     expect(activeId()).toBe(1)
+    expect(onClose).not.toHaveBeenCalled()
 
     fireEvent.keyDown(tagInput, { key: 'Escape', code: 'Escape' })
     fireEvent.keyUp(tagInput, { key: 'Escape', code: 'Escape' })
@@ -632,10 +644,12 @@ describe('LightboxView', () => {
     flush()
     await waitFor(() => expect(document.body.querySelector("input[aria-label='Filter or create tag']")).toBeNull())
 
-    // Show chrome again and verify Escape closes Lightbox once no overlay sits above it.
+    // Show chrome again: Escape still does not close Lightbox, while Space closes it once no overlay sits above it.
     setChromeHidden(false)
     flush()
     fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' })
+    expect(onClose).not.toHaveBeenCalled()
+    fireEvent.keyDown(window, { key: ' ', code: 'Space' })
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 

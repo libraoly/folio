@@ -692,11 +692,6 @@ export function LightboxView(props: LightboxViewProps) {
       if (e.defaultPrevented || hasOverlayAboveLightbox() || e.isComposing || e.keyCode === 229) {
         return
       }
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        requestClose()
-        return
-      }
       if (isEditableElement(e.target)) {
         return
       }
@@ -716,6 +711,13 @@ export function LightboxView(props: LightboxViewProps) {
         return
       }
       if (e.metaKey || e.ctrlKey || e.altKey) {
+        return
+      }
+      if ((e.code === 'Space' || e.key === ' ') && !e.shiftKey) {
+        e.preventDefault()
+        if (!e.repeat) {
+          requestClose()
+        }
         return
       }
       if (e.key === 'Tab') {
@@ -791,7 +793,6 @@ export function LightboxView(props: LightboxViewProps) {
                 zoomLabel={zoomLabel()}
                 canZoom={canZoom()}
                 showTrafficLightInset={props.showTrafficLightInset}
-                onRequestClose={requestClose}
                 onSetRating={props.onSetRating}
                 onSetPickStatus={props.onSetPickStatus}
                 onToggleZoom={() => toggleZoom()}
