@@ -29,6 +29,14 @@ This file records planned directions and unrefined ideas that are intentionally 
 
 - **Filesystem watching**: Evaluate macOS FSEvents (or platform equivalents) for live change detection versus manual and scheduled rescans.
 
+## Settings
+
+- **Timing**: Decide which values become settings and which stay code constants once the S5–S6 core features ship. Start by reviewing Go `Default*` constants (such as `DefaultThumbCapBytes`) and frontend magic numbers, and promote only values a user would actually change.
+- **Form**: A modal inside the main window with left section navigation, reusing the `Dialog` primitive. Changes apply immediately without a Save button; irreversible actions (cache purge, removing a library from the registry) confirm through `AlertDialog`. Entry points are `⌘,`, a `Settings…` command in `⌘K`, and a native Wails application menu item (`Folio → Settings…`), which also gives future About and export menu items a home.
+- **Scope by resource ownership**: Each setting lives in exactly one scope, with no global-default and library-override chain. Library-scoped settings (thumbnail cache cap, library name, a possible default export directory) live in `<libraryDir>/library.json`, are initialized from code constants when a library is created, are readable before the database opens, and move with the library without a SQLite migration. Global settings (appearance, watermark signature and logo, export presets) live in a `settings` field of `~/.folio/config.json` behind a Go `SettingsService`. Implicit view state (grid density, inspector and sidebar visibility) is remembered in `localStorage` and does not appear in Settings.
+- **Candidate sections**: General (appearance: system, light, dark), Library (current library name, path, and format version; registered library list with open, reveal in Finder, and remove from list), Storage (thumbnail cache cap, current usage, purge, read-only data directory with the `--data-dir` override noted), Keyboard (read-only shortcut list generated from the command registry), and About (version, commit, open log directory). Export presets arrive after S5 and watermark identity with S6.
+- **Out of scope for now**: custom key bindings, user-defined scan ignore rules (the canonical ignore list stays the single source of truth), scheduler tuning such as prewarm budget or worker counts, configurable export metadata policy, and UI language.
+
 ## Engineering & Cross-Platform
 
 - **Test fixture storage**: Keep large or copyrighted PNG/RAW verification fixtures outside the main git history (local fixture directory or Git LFS).
