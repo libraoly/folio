@@ -13,6 +13,36 @@ export interface ScanOutcomeState {
   ok: boolean
 }
 
+export interface ScanNoticeContent {
+  title: string
+  description?: string
+}
+
+export function formatScanErrorNotice(errors: readonly string[]): ScanNoticeContent {
+  const first = errors[0]?.trim() || 'Folder scan encountered an unexpected error.'
+  if (errors.length <= 1) {
+    return { title: 'Scan finished with an error', description: first }
+  }
+  return {
+    title: `Scan finished with ${errors.length} errors`,
+    description: `${first} (+${errors.length - 1} more)`,
+  }
+}
+
+export function formatScanUnreadableNotice(count: number, sampleNames?: readonly string[] | null): ScanNoticeContent {
+  const first = sampleNames?.find((name) => Boolean(name?.trim()))?.trim()
+  if (count <= 1) {
+    return {
+      title: 'Scan finished with 1 unreadable file',
+      description: first,
+    }
+  }
+  return {
+    title: `Scan finished with ${count} unreadable files`,
+    description: first ? `${first} and ${count - 1} more.` : undefined,
+  }
+}
+
 export interface LibraryEventDeps {
   subscribeFolioEvents: (handlers: FolioEventHandlers) => () => void
   getActiveLibraryUUID: () => string
@@ -24,7 +54,8 @@ export interface LibraryEventDeps {
   setThumbhashProgress: (progress: ThumbhashProgressDTO) => void
   setThumbhashById: (fn: (draft: Record<number, string>) => void) => void
   setLastScanOutcome: (updater: (prev: ScanOutcomeState) => ScanOutcomeState) => void
-  setErrorNotice: (msg: string | null) => void
+  reportScanError: (notice: ScanNoticeContent) => void
+  emitScanWarning: (notice: ScanNoticeContent) => void
   bumpRetryFailedEpoch: () => void
   handleIncomingScanAssets: (incoming: readonly AssetDTO[]) => void
   snapshot: {
@@ -142,14 +173,20 @@ export function subscribeLibraryEvents(deps: LibraryEventDeps): () => void {
       if (activeUUID && summary?.libraryUuid && summary.libraryUuid !== activeUUID) {
         return
       }
-      const ok = !summary?.canceled && !(summary?.errors && summary.errors.length > 0)
+      const errorList = summary?.errors ?? []
+      const unreadableCount = summary?.unreadableFiles ?? 0
+      const ok = !summary?.canceled && errorList.length === 0 && unreadableCount === 0
       deps.setLastScanOutcome((prev) => ({
         seq: prev.seq + 1,
         libraryUuid: summary?.libraryUuid || activeUUID,
         ok,
       }))
-      if (!summary?.canceled && summary?.errors && summary.errors.length > 0) {
-        deps.setErrorNotice(summary.errors[0])
+      if (!summary?.canceled) {
+        if (errorList.length > 0) {
+          deps.reportScanError(formatScanErrorNotice(errorList))
+        } else if (unreadableCount > 0) {
+          deps.emitScanWarning(formatScanUnreadableNotice(unreadableCount, summary?.unreadableSampleNames))
+        }
       }
       if (
         !summary?.canceled &&

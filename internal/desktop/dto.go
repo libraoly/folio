@@ -313,16 +313,18 @@ type ExifOverridePatchDTO struct {
 
 // ScanSummaryDTO summarizes a completed or canceled catalog scan pass.
 type ScanSummaryDTO struct {
-	LibraryUUID  string   `json:"libraryUuid"`
-	OnlineRoots  int      `json:"onlineRoots"`
-	OfflineRoots int      `json:"offlineRoots"`
-	NewAssets    int      `json:"newAssets"`
-	Relinked     int      `json:"relinked"`
-	Updated      int      `json:"updated"`
-	Touched      int      `json:"touched"`
-	Missing      int      `json:"missing"`
-	Canceled     bool     `json:"canceled"`
-	Errors       []string `json:"errors"`
+	LibraryUUID           string   `json:"libraryUuid"`
+	OnlineRoots           int      `json:"onlineRoots"`
+	OfflineRoots          int      `json:"offlineRoots"`
+	NewAssets             int      `json:"newAssets"`
+	Relinked              int      `json:"relinked"`
+	Updated               int      `json:"updated"`
+	Touched               int      `json:"touched"`
+	Missing               int      `json:"missing"`
+	Canceled              bool     `json:"canceled"`
+	UnreadableFiles       int      `json:"unreadableFiles"`
+	UnreadableSampleNames []string `json:"unreadableSampleNames"`
+	Errors                []string `json:"errors"`
 }
 
 func thumbURL(libUUID, assetUUID string, rev int64) string {
@@ -556,15 +558,17 @@ func toThumbhashBatchDTO(batch library.ThumbhashBatchEvent) ThumbhashBatchDTO {
 
 func toScanSummaryDTO(summary library.ScanSummary) ScanSummaryDTO {
 	return ScanSummaryDTO{
-		LibraryUUID:  summary.LibraryUUID,
-		OnlineRoots:  summary.OnlineRoots,
-		OfflineRoots: summary.OfflineRoots,
-		NewAssets:    summary.NewAssets,
-		Relinked:     summary.Relinked,
-		Updated:      summary.Updated,
-		Touched:      summary.Touched,
-		Missing:      summary.Missing,
-		Canceled:     summary.Canceled,
-		Errors:       summary.Errors,
+		LibraryUUID:           summary.LibraryUUID,
+		OnlineRoots:           summary.OnlineRoots,
+		OfflineRoots:          summary.OfflineRoots,
+		NewAssets:             summary.NewAssets,
+		Relinked:              summary.Relinked,
+		Updated:               summary.Updated,
+		Touched:               summary.Touched,
+		Missing:               summary.Missing,
+		Canceled:              summary.Canceled,
+		UnreadableFiles:       summary.UnreadableFiles,
+		UnreadableSampleNames: summary.UnreadableSampleNames,
+		Errors:                formatScanSummaryErrors(summary.Errors),
 	}
 }

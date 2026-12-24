@@ -40,10 +40,12 @@ export {
   LibraryContext,
   useLibraryStore,
   type BatchNotice,
+  type ErrorNotice,
   type LibraryStore,
   type LibraryStoreApi,
   type LibraryStoreDeps,
   type ScanOutcome,
+  type TransientNoticeTone,
 } from './library.store'
 export {
   createWorkspaceStore,

@@ -14,6 +14,9 @@ import (
 	"folio/internal/store/sqlcgen"
 )
 
+// ErrInvalidExifValue indicates an EXIF override value is outside allowed bounds.
+var ErrInvalidExifValue = errors.New("invalid EXIF value")
+
 // Editable EXIF field names stored in asset_exif_overrides and cleared_fields.
 const (
 	ExifFieldMake            = "make"
@@ -217,35 +220,35 @@ func validateExifOverrideValue(patch ExifOverridePatch) error {
 		if patch.FloatValue != nil {
 			v := *patch.FloatValue
 			if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 || v > 10000 {
-				return errors.New("focal length must be between 0 and 10000 mm")
+				return fmt.Errorf("%w: focal length must be between 0 and 10000 mm", ErrInvalidExifValue)
 			}
 		}
 	case ExifFieldFocalLength35MM:
 		if patch.IntValue != nil {
 			v := *patch.IntValue
 			if v <= 0 || v > 10000 {
-				return errors.New("35mm focal length must be between 1 and 10000 mm")
+				return fmt.Errorf("%w: 35mm focal length must be between 1 and 10000 mm", ErrInvalidExifValue)
 			}
 		}
 	case ExifFieldAperture:
 		if patch.FloatValue != nil {
 			v := *patch.FloatValue
 			if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 || v > 256 {
-				return errors.New("aperture must be between 0 and 256")
+				return fmt.Errorf("%w: aperture must be between 0 and 256", ErrInvalidExifValue)
 			}
 		}
 	case ExifFieldISO:
 		if patch.IntValue != nil {
 			v := *patch.IntValue
 			if v <= 0 || v > 10000000 {
-				return errors.New("ISO must be between 1 and 10000000")
+				return fmt.Errorf("%w: ISO must be between 1 and 10000000", ErrInvalidExifValue)
 			}
 		}
 	case ExifFieldExposureBias:
 		if patch.FloatValue != nil {
 			v := *patch.FloatValue
 			if math.IsNaN(v) || math.IsInf(v, 0) || v < -20 || v > 20 {
-				return errors.New("exposure bias must be between -20 and +20 EV")
+				return fmt.Errorf("%w: exposure bias must be between -20 and +20 EV", ErrInvalidExifValue)
 			}
 		}
 	}

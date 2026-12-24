@@ -18,6 +18,9 @@ import (
 // ErrOutsideIndexedRoots indicates a chosen file or directory does not reside inside any library root.
 var ErrOutsideIndexedRoots = errors.New("target path must reside inside an indexed folder")
 
+// ErrNotFile indicates a chosen target path is not a regular file.
+var ErrNotFile = errors.New("target path is not a regular file")
+
 // BatchTriagePatch updates rating and/or pick status for a set of assets.
 type BatchTriagePatch struct {
 	Rating     *int64
@@ -473,7 +476,7 @@ func canonicalTargetFilePath(absFilePath string) (string, error) {
 		return "", fmt.Errorf("stat target file: %w", err)
 	}
 	if info.IsDir() {
-		return "", fmt.Errorf("target path is a directory, not a file: %s", clean)
+		return "", fmt.Errorf("%w: %s", ErrNotFile, clean)
 	}
 	parentResolved, err := filepath.EvalSymlinks(filepath.Dir(clean))
 	if err != nil {

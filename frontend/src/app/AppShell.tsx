@@ -339,18 +339,23 @@ export function AppShell() {
 
       <ToastRegion topInset={workspace.topChromeHeight()} />
       <Toast
-        tone="default"
-        message={library.batchNotice()?.message ?? null}
+        tone={library.batchNotice()?.tone ?? 'default'}
+        title={library.batchNotice()?.title ?? null}
+        description={library.batchNotice()?.description ?? null}
         seq={library.batchNotice()?.seq}
         persistent={false}
-        duration={5000}
+        duration={library.batchNotice()?.duration ?? 5000}
         actionLabel={library.batchNotice()?.onUndo ? 'Undo' : undefined}
         onAction={library.batchNotice()?.onUndo}
         onDismiss={() => library.dismissBatchNotice()}
       />
       <Toast
         tone="error"
-        message={library.errorNotice()}
+        title={library.errorNotice()?.title ?? null}
+        description={library.errorNotice()?.description ?? null}
+        seq={library.errorNotice()?.seq}
+        persistent={library.errorNotice()?.persistent ?? true}
+        duration={6500}
         dismissLabel="Dismiss error"
         onDismiss={() => library.dismissError()}
       />

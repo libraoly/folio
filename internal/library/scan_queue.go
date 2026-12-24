@@ -33,16 +33,19 @@ type ScanBatchEvent struct {
 
 // ScanSummary summarizes a completed or canceled catalog scan pass.
 type ScanSummary struct {
-	LibraryUUID  string
-	OnlineRoots  int
-	OfflineRoots int
-	NewAssets    int
-	Relinked     int
-	Updated      int
-	Touched      int
-	Missing      int
-	Canceled     bool
-	Errors       []string
+	LibraryUUID           string
+	OnlineRoots           int
+	OfflineRoots          int
+	NewAssets             int
+	Relinked              int
+	Updated               int
+	Touched               int
+	Missing               int
+	Canceled              bool
+	UnreadableFiles       int
+	UnreadableSampleNames []string
+	UnreadableDetails     []string
+	Errors                []string
 }
 
 // SessionHooks receives lifecycle notifications emitted by a session's scan
@@ -442,15 +445,18 @@ func (q *scanQueue) loop() {
 		}
 
 		summary := ScanSummary{
-			LibraryUUID:  q.sess.Meta.UUID,
-			OnlineRoots:  report.OnlineRoots,
-			OfflineRoots: report.OfflineRoots,
-			NewAssets:    report.NewAssets,
-			Relinked:     report.Relinked,
-			Updated:      report.Updated,
-			Touched:      report.Touched,
-			Missing:      report.Missing,
-			Errors:       report.Errors,
+			LibraryUUID:           q.sess.Meta.UUID,
+			OnlineRoots:           report.OnlineRoots,
+			OfflineRoots:          report.OfflineRoots,
+			NewAssets:             report.NewAssets,
+			Relinked:              report.Relinked,
+			Updated:               report.Updated,
+			Touched:               report.Touched,
+			Missing:               report.Missing,
+			UnreadableFiles:       report.UnreadableFiles,
+			UnreadableSampleNames: report.UnreadableSampleNames,
+			UnreadableDetails:     report.UnreadableDetails,
+			Errors:                report.Errors,
 		}
 		if reason == scanCancelMutation || errors.Is(runErr, context.Canceled) {
 			summary.Canceled = true

@@ -1,5 +1,4 @@
 import { createSignal, createStore } from 'solid-js'
-import { errorMessage } from '@/lib/error'
 import type {
   AssetDTO,
   AssetDetailDTO,
@@ -24,7 +23,7 @@ export interface AssetDetailControllerDeps {
   getAssets: () => AssetDTO[]
   setAssets: (updater: AssetDTO[] | ((prev: AssetDTO[]) => AssetDTO[])) => void
   activeLibraryUUID: () => string
-  setErrorNotice: (msg: string | null) => void
+  reportError: (err: unknown, options?: { persistent?: boolean }) => void
 }
 
 export function createAssetDetailController(deps: AssetDetailControllerDeps) {
@@ -243,7 +242,7 @@ export function createAssetDetailController(deps: AssetDetailControllerDeps) {
       return resolvedDetail
     } catch (err) {
       if (seq === detailReqSeq) {
-        deps.setErrorNotice(errorMessage(err))
+        deps.reportError(err)
       }
       return null
     } finally {
@@ -326,7 +325,7 @@ export function createAssetDetailController(deps: AssetDetailControllerDeps) {
         if (deps.activeLibraryUUID() !== libUUID) {
           return
         }
-        deps.setErrorNotice(errorMessage(err))
+        deps.reportError(err)
         if (assetWriteVersion.get(assetID) === nextVer) {
           assetWriteVersion.delete(assetID)
           const fallback = confirmedAssetState.get(assetID)
@@ -455,7 +454,7 @@ export function createAssetDetailController(deps: AssetDetailControllerDeps) {
         if (deps.activeLibraryUUID() !== libUUID) {
           return
         }
-        deps.setErrorNotice(errorMessage(err))
+        deps.reportError(err)
         const rollbackMap = new Map<number, { rating: number; pickStatus: string }>()
         for (const id of changedIds) {
           if (assetWriteVersion.get(id) === versionMap.get(id)) {
@@ -565,7 +564,7 @@ export function createAssetDetailController(deps: AssetDetailControllerDeps) {
         if (deps.activeLibraryUUID() !== libUUID) {
           return
         }
-        deps.setErrorNotice(errorMessage(err))
+        deps.reportError(err)
         const rollbackMap = new Map<number, { rating: number; pickStatus: string }>()
         for (const id of targetIds) {
           if (assetWriteVersion.get(id) === versionMap.get(id)) {
@@ -603,7 +602,7 @@ export function createAssetDetailController(deps: AssetDetailControllerDeps) {
         ok = true
       } catch (err) {
         if (deps.activeLibraryUUID() === libUUID) {
-          deps.setErrorNotice(errorMessage(err))
+          deps.reportError(err)
         }
       }
     })

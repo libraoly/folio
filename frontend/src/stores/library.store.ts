@@ -1,5 +1,5 @@
 import { createContext, createMemo, createSignal, createStore, useContext, type Accessor } from 'solid-js'
-import { errorMessage } from '@/lib/error'
+import { parseErrorNotice } from '@/lib/error'
 import {
   areFiltersEqual,
   baseScopeKey,
@@ -90,10 +90,22 @@ import {
 
 export { EMPTY_APP_STATE }
 
+export type TransientNoticeTone = 'default' | 'warn' | 'success'
+
 export interface BatchNotice {
   seq: number
-  message: string
+  title: string
+  description?: string
+  tone?: TransientNoticeTone
+  duration?: number
   onUndo?: () => void
+}
+
+export interface ErrorNotice {
+  seq: number
+  title: string
+  description?: string
+  persistent: boolean
 }
 
 export interface LibraryStoreApi {
@@ -196,7 +208,7 @@ export interface LibraryStore {
   retryFailedEpoch: Accessor<number>
   busy: Accessor<boolean>
   addingRoot: Accessor<boolean>
-  errorNotice: Accessor<string | null>
+  errorNotice: Accessor<ErrorNotice | null>
   batchNotice: Accessor<BatchNotice | null>
   activeLibrary: Accessor<LibraryDTO>
   activeLibraryUUID: Accessor<string>
@@ -289,13 +301,20 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
   const [busy, setBusy] = createSignal(false)
   const [addingRoot, setAddingRoot] = createSignal(false)
   const [warningsDismissed, setWarningsDismissed] = createSignal(false)
-  const [errorNotice, setErrorNotice] = createSignal<string | null>(null)
+  const [errorNotice, setErrorNotice] = createSignal<ErrorNotice | null>(null)
   const [batchNotice, setBatchNotice] = createSignal<BatchNotice | null>(null)
   let batchNoticeSeq = 0
+  let errorNoticeSeq = 0
 
-  const emitBatchNotice = (message: string, onUndo?: () => void) => {
+  const emitNotice = (notice: Omit<BatchNotice, 'seq'>) => {
     batchNoticeSeq += 1
-    setBatchNotice({ seq: batchNoticeSeq, message, onUndo })
+    setBatchNotice({ seq: batchNoticeSeq, ...notice })
+  }
+
+  const reportError = (err: unknown, options?: { persistent?: boolean }) => {
+    const parsed = parseErrorNotice(err, options)
+    errorNoticeSeq += 1
+    setErrorNotice({ seq: errorNoticeSeq, ...parsed })
   }
 
   const activeLibrary = createMemo(() => appState().activeLibrary, {
@@ -395,7 +414,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     getAssets: assets,
     setAssets,
     activeLibraryUUID,
-    setErrorNotice,
+    reportError,
   })
 
   const snapshot = createLibrarySnapshotCoordinator({
@@ -415,7 +434,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     clearPreFilterBookmark,
     setWailsConnected,
     setWarningsDismissed,
-    setErrorNotice,
+    reportError,
     resetThumbhashOverrides,
     resetDetailCache: detail.resetDetailCache,
     syncConfirmedAssets: detail.syncConfirmedAssets,
@@ -461,7 +480,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
       const result = await fn()
       return result !== false
     } catch (err) {
-      setErrorNotice(errorMessage(err))
+      reportError(err)
       return false
     } finally {
       actionInFlight = false
@@ -483,7 +502,11 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
       setThumbhashProgress,
       setThumbhashById,
       setLastScanOutcome,
-      setErrorNotice,
+      reportScanError: (notice) => {
+        errorNoticeSeq += 1
+        setErrorNotice({ seq: errorNoticeSeq, ...notice, persistent: true })
+      },
+      emitScanWarning: (notice) => emitNotice({ ...notice, tone: 'warn', duration: 5500 }),
       bumpRetryFailedEpoch: () => setRetryFailedEpoch((n) => n + 1),
       handleIncomingScanAssets: detail.handleIncomingScanAssets,
       snapshot,
@@ -495,18 +518,21 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
       return
     }
     detail.runBatchTriage(assetIDs, { rating }, (prevEntries) => {
-      const label =
+      const title =
         rating === 0
           ? `Cleared rating on ${prevEntries.length} photos`
           : `Rated ${prevEntries.length} photos ${rating}★`
-      emitBatchNotice(label, () => detail.restoreBatchTriage(prevEntries))
+      emitNotice({ title, onUndo: () => detail.restoreBatchTriage(prevEntries) })
     })
   }
 
   const applyPickStatus = (assetIDs: readonly number[], pickStatus: 'none' | 'pick' | 'reject') => {
     detail.runBatchTriage(assetIDs, { pickStatus }, (prevEntries) => {
       const verb = pickStatus === 'pick' ? 'Picked' : pickStatus === 'reject' ? 'Rejected' : 'Cleared flag on'
-      emitBatchNotice(`${verb} ${prevEntries.length} photos`, () => detail.restoreBatchTriage(prevEntries))
+      emitNotice({
+        title: `${verb} ${prevEntries.length} photos`,
+        onUndo: () => detail.restoreBatchTriage(prevEntries),
+      })
     })
   }
 
@@ -687,7 +713,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         setAppState((prev) => ({ ...prev, tags: nextTags }))
         return created
       } catch (err) {
-        setErrorNotice(errorMessage(err))
+        reportError(err)
         return null
       }
     },
@@ -702,7 +728,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         detail.renameTagInCachedDetails(tagID, updated.name)
         return updated
       } catch (err) {
-        setErrorNotice(errorMessage(err))
+        reportError(err)
         return null
       }
     },
@@ -725,7 +751,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         }
         return true
       } catch (err) {
-        setErrorNotice(errorMessage(err))
+        reportError(err)
         return false
       }
     },
@@ -736,7 +762,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
       try {
         return await api.getSelectionTags([...assetIDs])
       } catch (err) {
-        setErrorNotice(errorMessage(err))
+        reportError(err)
         return []
       }
     },
@@ -797,28 +823,31 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
               undoAdded.push(d)
             }
           }
-          emitBatchNotice(`Updated tags on ${uniqueIds.length} photos`, () => {
-            void (async () => {
-              try {
-                const restoredTags = await api.restoreAssetTags(ops)
-                if (activeLibraryUUID() !== libUUID) {
-                  return
+          emitNotice({
+            title: `Updated tags on ${uniqueIds.length} photos`,
+            onUndo: () => {
+              void (async () => {
+                try {
+                  const restoredTags = await api.restoreAssetTags(ops)
+                  if (activeLibraryUUID() !== libUUID) {
+                    return
+                  }
+                  setAppState((prev) => ({ ...prev, tags: restoredTags }))
+                  detail.syncDetailTagDeltas(undoAdded, undoRemoved)
+                  if (currentFilter.tagIds.some((tid) => ops.some((op) => op.tagId === tid))) {
+                    void snapshot.queryFilteredAssets(currentFilter, { mode: 'anchor' })
+                  }
+                } catch (err) {
+                  reportError(err)
                 }
-                setAppState((prev) => ({ ...prev, tags: restoredTags }))
-                detail.syncDetailTagDeltas(undoAdded, undoRemoved)
-                if (currentFilter.tagIds.some((tid) => ops.some((op) => op.tagId === tid))) {
-                  void snapshot.queryFilteredAssets(currentFilter, { mode: 'anchor' })
-                }
-              } catch (err) {
-                setErrorNotice(errorMessage(err))
-              }
-            })()
+              })()
+            },
           })
         }
 
         return res
       } catch (err) {
-        setErrorNotice(errorMessage(err))
+        reportError(err)
         return null
       }
     },
@@ -847,11 +876,23 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
           setRetryFailedEpoch((n) => n + 1)
         }
         if (relocated.length > 0 && unmatchedCount > 0) {
-          emitBatchNotice(`Relocated ${relocated.length} photos (${unmatchedCount} unmatched)`)
+          emitNotice({
+            title: `Relocated ${relocated.length} photos`,
+            description: `${unmatchedCount} selected ${unmatchedCount === 1 ? 'photo' : 'photos'} did not match.`,
+            tone: 'warn',
+          })
         } else if (relocated.length > 0) {
-          emitBatchNotice(`Relocated ${relocated.length} ${relocated.length === 1 ? 'photo' : 'photos'}`)
+          emitNotice({
+            title: `Relocated ${relocated.length} ${relocated.length === 1 ? 'photo' : 'photos'}`,
+            tone: 'success',
+          })
         } else {
-          emitBatchNotice('No matching files found for selected missing photos')
+          emitNotice({
+            title: 'No matching files found',
+            description: 'Select a folder containing the missing photos and try again.',
+            tone: 'warn',
+            duration: 5500,
+          })
         }
         return true
       })
@@ -870,7 +911,9 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         if (purged.length > 0) {
           setAssets((prev) => removeAssetsByIds(prev, new Set(purged)))
           detail.invalidateDetails(purged)
-          emitBatchNotice(`Removed ${purged.length} missing ${purged.length === 1 ? 'entry' : 'entries'} from library`)
+          emitNotice({
+            title: `Removed ${purged.length} missing ${purged.length === 1 ? 'entry' : 'entries'} from library`,
+          })
         }
         return true
       })

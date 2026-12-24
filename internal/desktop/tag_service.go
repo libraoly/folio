@@ -23,11 +23,11 @@ func (s *TagService) ListTags(ctx context.Context) ([]TagDTO, error) {
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return nil, err
+		return nil, s.rt.userError("list tags", err)
 	}
 	rows, err := sess.ListTags(ctx)
 	if err != nil {
-		return nil, err
+		return nil, s.rt.userError("list tags", err)
 	}
 	return tagsWithCountToDTO(rows), nil
 }
@@ -39,11 +39,11 @@ func (s *TagService) CreateTag(ctx context.Context, name string) (TagDTO, error)
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return TagDTO{}, err
+		return TagDTO{}, s.rt.userError("create tag", err)
 	}
 	created, err := sess.CreateTag(ctx, name)
 	if err != nil {
-		return TagDTO{}, err
+		return TagDTO{}, s.rt.userError("create tag", err)
 	}
 	return TagDTO(created), nil
 }
@@ -55,11 +55,11 @@ func (s *TagService) RenameTag(ctx context.Context, tagID int64, name string) (T
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return TagDTO{}, err
+		return TagDTO{}, s.rt.userError("rename tag", err)
 	}
 	updated, err := sess.RenameTag(ctx, tagID, name)
 	if err != nil {
-		return TagDTO{}, err
+		return TagDTO{}, s.rt.userError("rename tag", err)
 	}
 	return TagDTO(updated), nil
 }
@@ -71,9 +71,12 @@ func (s *TagService) DeleteTag(ctx context.Context, tagID int64) error {
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return err
+		return s.rt.userError("delete tag", err)
 	}
-	return sess.DeleteTag(ctx, tagID)
+	if err := sess.DeleteTag(ctx, tagID); err != nil {
+		return s.rt.userError("delete tag", err)
+	}
+	return nil
 }
 
 // GetSelectionTags returns tag usage counts across the specified assetIDs.
@@ -83,11 +86,11 @@ func (s *TagService) GetSelectionTags(ctx context.Context, assetIDs []int64) ([]
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return nil, err
+		return nil, s.rt.userError("get selection tags", err)
 	}
 	rows, err := sess.GetSelectionTags(ctx, assetIDs)
 	if err != nil {
-		return nil, err
+		return nil, s.rt.userError("get selection tags", err)
 	}
 	return selectionTagsToDTO(rows), nil
 }
@@ -99,7 +102,7 @@ func (s *TagService) BatchUpdateAssetTags(ctx context.Context, req BatchAssetTag
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return BatchAssetTagsResultDTO{}, err
+		return BatchAssetTagsResultDTO{}, s.rt.userError("update tags", err)
 	}
 	res, err := sess.BatchUpdateAssetTags(ctx, library.BatchTagUpdate{
 		AssetIDs:     req.AssetIDs,
@@ -107,7 +110,7 @@ func (s *TagService) BatchUpdateAssetTags(ctx context.Context, req BatchAssetTag
 		RemoveTagIDs: req.RemoveTagIDs,
 	})
 	if err != nil {
-		return BatchAssetTagsResultDTO{}, err
+		return BatchAssetTagsResultDTO{}, s.rt.userError("update tags", err)
 	}
 	return BatchAssetTagsResultDTO{
 		Tags:          tagsWithCountToDTO(res.Tags),
@@ -124,7 +127,7 @@ func (s *TagService) RestoreAssetTags(ctx context.Context, ops []TagRestoreOpDTO
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return nil, err
+		return nil, s.rt.userError("restore tags", err)
 	}
 	libOps := make([]library.TagRestoreOp, 0, len(ops))
 	for _, op := range ops {
@@ -137,7 +140,7 @@ func (s *TagService) RestoreAssetTags(ctx context.Context, ops []TagRestoreOpDTO
 	}
 	tags, err := sess.RestoreAssetTags(ctx, libOps)
 	if err != nil {
-		return nil, err
+		return nil, s.rt.userError("restore tags", err)
 	}
 	return tagsWithCountToDTO(tags), nil
 }

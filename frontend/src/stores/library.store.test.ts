@@ -247,7 +247,8 @@ describe('createLibraryStore', () => {
     const ok = await store.createLibrary('Duplicate', false)
     flush()
     expect(ok).toBe(false)
-    expect(store.errorNotice()).toBe('name exists')
+    expect(store.errorNotice()?.title).toBe('name exists')
+    expect(store.errorNotice()?.persistent).toBe(true)
     store.dismissError()
     flush()
     expect(store.errorNotice()).toBeNull()
@@ -380,6 +381,8 @@ describe('createLibraryStore', () => {
       touched: 0,
       missing: 0,
       canceled: true,
+      unreadableFiles: 0,
+      unreadableSampleNames: [],
       errors: [],
     })
     handlers?.onStateChanged('lib-1')
@@ -397,7 +400,7 @@ describe('createLibraryStore', () => {
     const failed = await store.removeRoot(2)
     flush()
     expect(failed).toBe(false)
-    expect(store.errorNotice()).toBe('remove failed')
+    expect(store.errorNotice()?.title).toBe('remove failed')
   })
 
   it('patches thumbhashById O(1) on live events without replacing assets array and handles failed view swap', async () => {
@@ -546,7 +549,7 @@ describe('createLibraryStore', () => {
     store.setAssetRating(1, 2)
     flush()
     expect(store.assets()[0].rating).toBe(2)
-    await vi.waitFor(() => expect(store.errorNotice()).toBe('sqlite busy'))
+    await vi.waitFor(() => expect(store.errorNotice()?.title).toBe('sqlite busy'))
     flush()
     expect(store.assets()[0].rating).toBe(5)
   })
@@ -601,7 +604,7 @@ describe('createLibraryStore', () => {
     store.applyRating([1, 2], 5)
     flush()
     expect(store.assets().map((a) => a.rating)).toEqual([5, 5])
-    await vi.waitFor(() => expect(store.batchNotice()?.message).toContain('Rated 2 photos'))
+    await vi.waitFor(() => expect(store.batchNotice()?.title).toContain('Rated 2 photos'))
 
     store.batchNotice()?.onUndo?.()
     flush()
@@ -632,7 +635,7 @@ describe('createLibraryStore', () => {
     await store.batchUpdateAssetTags([1, 2], ['京都'], [])
     flush()
     expect(store.tags()[0].assetCount).toBe(2)
-    expect(store.batchNotice()?.message).toBe('Updated tags on 2 photos')
+    expect(store.batchNotice()?.title).toBe('Updated tags on 2 photos')
     store.batchNotice()?.onUndo?.()
     await vi.waitFor(() => expect(restoreTagsSpy).toHaveBeenCalledTimes(1))
   })
@@ -776,5 +779,115 @@ describe('createLibraryStore', () => {
     })
     expect(updated).toBe(true)
     await vi.waitFor(() => expect(store.yearFacets()).toHaveLength(2))
+  })
+
+  it('summarizes unreadable scan files as transient warn toast and routes real scan errors to errorNotice', async () => {
+    let handlers: FolioEventHandlers | undefined
+
+    const { store, cleanup } = createRoot((dispose) => {
+      const s = createLibraryStore({
+        api: {
+          isWailsRuntime: () => true,
+          getAppState: async () => makeAppState(),
+          queryAssets: async () => [],
+          addRootDialog: async () => {
+            throw new Error('Cannot add parent folder\n“folio-samples” already includes linked folder “01-lr-ps-png”.')
+          },
+          subscribeFolioEvents: (h) => {
+            handlers = h
+            return () => {}
+          },
+        },
+      })
+      return { store: s, cleanup: dispose }
+    })
+    disposers.push(cleanup)
+
+    const stop = store.start()
+    disposers.push(stop)
+    await vi.waitFor(() => expect(store.wailsConnected()).toBe(true))
+    flush()
+
+    // Two-line validation error parses into title + description with persistent=false, and bumps seq on repeat.
+    store.addRoot()
+    await vi.waitFor(() => expect(store.errorNotice()?.seq).toBe(1))
+    expect(store.errorNotice()).toEqual({
+      seq: 1,
+      title: 'Cannot add parent folder',
+      description: '“folio-samples” already includes linked folder “01-lr-ps-png”.',
+      persistent: false,
+    })
+    store.addRoot()
+    await vi.waitFor(() => expect(store.errorNotice()?.seq).toBe(2))
+
+    store.dismissError()
+    flush()
+
+    const baseSummary = {
+      libraryUuid: 'lib-1',
+      onlineRoots: 1,
+      offlineRoots: 0,
+      newAssets: 1,
+      relinked: 0,
+      updated: 0,
+      touched: 0,
+      missing: 0,
+      canceled: false,
+      unreadableFiles: 0,
+      unreadableSampleNames: [] as string[],
+      errors: [] as string[],
+    }
+
+    handlers?.onScanCompleted({
+      ...baseSummary,
+      unreadableFiles: 1,
+      unreadableSampleNames: ['corrupt_bad_header.png'],
+    })
+    flush()
+    expect(store.errorNotice()).toBeNull()
+    expect(store.batchNotice()?.tone).toBe('warn')
+    expect(store.batchNotice()?.title).toBe('Scan finished with 1 unreadable file')
+    expect(store.batchNotice()?.description).toBe('corrupt_bad_header.png')
+    expect(store.lastScanOutcome().ok).toBe(false)
+
+    handlers?.onScanCompleted({
+      ...baseSummary,
+      unreadableFiles: 3,
+      unreadableSampleNames: ['corrupt_bad_header.png', 'corrupt_truncated.jpg', 'corrupt_zero_byte.png'],
+    })
+    flush()
+    expect(store.errorNotice()).toBeNull()
+    expect(store.batchNotice()?.tone).toBe('warn')
+    expect(store.batchNotice()?.title).toBe('Scan finished with 3 unreadable files')
+    expect(store.batchNotice()?.description).toBe('corrupt_bad_header.png and 2 more.')
+
+    store.dismissBatchNotice()
+    handlers?.onScanCompleted({
+      ...baseSummary,
+      unreadableFiles: 2,
+      unreadableSampleNames: ['corrupt_bad_header.png'],
+      errors: ['Permission denied reading “locked.jpg”.', 'Could not read “sub”.'],
+    })
+    flush()
+    expect(store.errorNotice()).toEqual({
+      seq: 3,
+      title: 'Scan finished with 2 errors',
+      description: 'Permission denied reading “locked.jpg”. (+1 more)',
+      persistent: true,
+    })
+    expect(store.batchNotice()).toBeNull()
+    expect(store.lastScanOutcome().ok).toBe(false)
+
+    store.dismissError()
+    handlers?.onScanCompleted({
+      ...baseSummary,
+      canceled: true,
+      unreadableFiles: 1,
+      unreadableSampleNames: ['corrupt_bad_header.png'],
+      errors: ['canceled'],
+    })
+    flush()
+    expect(store.errorNotice()).toBeNull()
+    expect(store.batchNotice()).toBeNull()
   })
 })

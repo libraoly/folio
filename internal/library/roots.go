@@ -16,6 +16,34 @@ import (
 // or a descendant of an existing root in the same library.
 var ErrOverlappingRoot = errors.New("root path overlaps with an existing root")
 
+// ErrNotDirectory indicates that a selected folder path is not a directory.
+var ErrNotDirectory = errors.New("root path is not a directory")
+
+// OverlapKind describes how a candidate folder path overlaps an existing root.
+type OverlapKind int
+
+const (
+	OverlapSame OverlapKind = iota
+	OverlapContainsExisting
+	OverlapInsideExisting
+)
+
+// OverlappingRootError records the exact folder relationship that prevented adding or relocating a root.
+type OverlappingRootError struct {
+	Kind          OverlapKind
+	CandidatePath string
+	ExistingPath  string
+	ExistingLabel string
+}
+
+func (e *OverlappingRootError) Error() string {
+	return fmt.Sprintf("%s: %s conflicts with %s", ErrOverlappingRoot, e.CandidatePath, e.ExistingPath)
+}
+
+func (e *OverlappingRootError) Unwrap() error {
+	return ErrOverlappingRoot
+}
+
 // AddRoot registers a watched photo folder after validating it exists and does
 // not overlap any existing root in the library.
 func (s *Session) AddRoot(ctx context.Context, absPath string, label string) (sqlcgen.Root, error) {
@@ -44,8 +72,13 @@ func (s *Session) AddRoot(ctx context.Context, absPath string, label string) (sq
 			return fmt.Errorf("list roots: %w", err)
 		}
 		for _, r := range existing {
-			if pathsOverlap(r.AbsPath, canonPath) {
-				return fmt.Errorf("%w: %s conflicts with %s", ErrOverlappingRoot, canonPath, r.AbsPath)
+			if kind, ok := classifyPathOverlap(r.AbsPath, canonPath); ok {
+				return &OverlappingRootError{
+					Kind:          kind,
+					CandidatePath: canonPath,
+					ExistingPath:  r.AbsPath,
+					ExistingLabel: r.Label,
+				}
 			}
 		}
 
@@ -91,8 +124,13 @@ func (s *Session) RelocateRoot(ctx context.Context, rootID int64, newAbsPath str
 		if r.ID == rootID {
 			continue
 		}
-		if pathsOverlap(r.AbsPath, canonPath) {
-			return sqlcgen.Root{}, fmt.Errorf("%w: %s conflicts with %s", ErrOverlappingRoot, canonPath, r.AbsPath)
+		if kind, ok := classifyPathOverlap(r.AbsPath, canonPath); ok {
+			return sqlcgen.Root{}, &OverlappingRootError{
+				Kind:          kind,
+				CandidatePath: canonPath,
+				ExistingPath:  r.AbsPath,
+				ExistingLabel: r.Label,
+			}
 		}
 	}
 
@@ -114,8 +152,13 @@ func (s *Session) RelocateRoot(ctx context.Context, rootID int64, newAbsPath str
 			if r.ID == rootID {
 				continue
 			}
-			if pathsOverlap(r.AbsPath, canonPath) {
-				return fmt.Errorf("%w: %s conflicts with %s", ErrOverlappingRoot, canonPath, r.AbsPath)
+			if kind, ok := classifyPathOverlap(r.AbsPath, canonPath); ok {
+				return &OverlappingRootError{
+					Kind:          kind,
+					CandidatePath: canonPath,
+					ExistingPath:  r.AbsPath,
+					ExistingLabel: r.Label,
+				}
 			}
 		}
 
@@ -202,7 +245,7 @@ func canonicalExistingDir(path string) (string, error) {
 		return "", fmt.Errorf("stat root dir: %w", err)
 	}
 	if !info.IsDir() {
-		return "", fmt.Errorf("root path is not a directory: %s", clean)
+		return "", fmt.Errorf("%w: %s", ErrNotDirectory, clean)
 	}
 	resolved, err := filepath.EvalSymlinks(clean)
 	if err != nil {
@@ -211,10 +254,19 @@ func canonicalExistingDir(path string) (string, error) {
 	return filepath.Clean(resolved), nil
 }
 
-func pathsOverlap(a, b string) bool {
-	ca := filepath.Clean(a)
-	cb := filepath.Clean(b)
-	return isAncestorOrEqual(ca, cb) || isAncestorOrEqual(cb, ca)
+func classifyPathOverlap(existing, candidate string) (OverlapKind, bool) {
+	ce := filepath.Clean(existing)
+	cc := filepath.Clean(candidate)
+	if ce == cc {
+		return OverlapSame, true
+	}
+	if isAncestorOrEqual(cc, ce) {
+		return OverlapContainsExisting, true
+	}
+	if isAncestorOrEqual(ce, cc) {
+		return OverlapInsideExisting, true
+	}
+	return 0, false
 }
 
 func isAncestorOrEqual(base, target string) bool {

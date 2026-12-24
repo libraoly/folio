@@ -49,6 +49,7 @@ func NewRuntime(mgr *library.Manager, logger *slog.Logger) *Runtime {
 				rt.EmitEvent(EventScanBatch, toScanBatchDTO(batch))
 			},
 			OnScanCompleted: func(summary library.ScanSummary) {
+				rt.logScanSummary(summary)
 				rt.EmitEvent(EventScanCompleted, toScanSummaryDTO(summary))
 			},
 			OnPrewarmChanged: func(st library.ThumbPrewarmState) {
@@ -324,6 +325,26 @@ func (rt *Runtime) AppState(ctx context.Context) (AppStateDTO, error) {
 			Total:     thumbhashState.Total,
 		},
 	}, nil
+}
+
+func (rt *Runtime) logScanSummary(summary library.ScanSummary) {
+	if summary.Canceled || rt.logger == nil {
+		return
+	}
+	if len(summary.Errors) > 0 {
+		rt.logger.Warn("catalog scan completed with errors",
+			"library_uuid", summary.LibraryUUID,
+			"error_count", len(summary.Errors),
+			"errors", summary.Errors,
+		)
+	}
+	if summary.UnreadableFiles > 0 {
+		rt.logger.Warn("catalog scan encountered unreadable files",
+			"library_uuid", summary.LibraryUUID,
+			"unreadable_count", summary.UnreadableFiles,
+			"details", summary.UnreadableDetails,
+		)
+	}
 }
 
 func mergeWarnings(groups ...[]string) []string {

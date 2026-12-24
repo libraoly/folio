@@ -15,6 +15,12 @@ import (
 // ErrAssetPathConflict indicates that another indexed asset already occupies the target root and relative path.
 var ErrAssetPathConflict = errors.New("target file is already indexed in this library")
 
+// ErrUnsupportedFormat indicates that a file extension is not a supported photo format.
+var ErrUnsupportedFormat = errors.New("unsupported image format")
+
+// ErrAssetNotMissing indicates that an asset is not in missing status.
+var ErrAssetNotMissing = errors.New("asset is not missing")
+
 // RebindMissingAsset explicitly rebinds a missing asset to a new path (for
 // example when a file was both moved and re-exported between scans), preserving
 // uuid, curation metadata, tags, collections, and EXIF overrides.
@@ -46,7 +52,7 @@ func (s *Session) rebindMissingAsset(ctx context.Context, prober FileProber, ass
 		return fmt.Errorf("get asset %d: %w", assetID, err)
 	}
 	if existing.Status != "missing" {
-		return fmt.Errorf("asset %d is %s, not missing", assetID, existing.Status)
+		return fmt.Errorf("%w: asset %d is %s", ErrAssetNotMissing, assetID, existing.Status)
 	}
 
 	fullPath := filepath.Join(root.AbsPath, filepath.FromSlash(cleanRel))
@@ -55,11 +61,11 @@ func (s *Session) rebindMissingAsset(ctx context.Context, prober FileProber, ass
 		return fmt.Errorf("stat target file: %w", err)
 	}
 	if ShouldIgnore(info.Name(), info.Mode()) || info.IsDir() {
-		return fmt.Errorf("target path is ignored or not a regular file: %s", fullPath)
+		return fmt.Errorf("%w: %s", ErrNotFile, fullPath)
 	}
 	format, mime, ok := ClassifyFormat(info.Name())
 	if !ok {
-		return fmt.Errorf("unsupported image format: %s", info.Name())
+		return fmt.Errorf("%w: %s", ErrUnsupportedFormat, info.Name())
 	}
 
 	hashHex, size, err := HashFile(fullPath)

@@ -34,7 +34,11 @@ func (s *LibraryService) ServiceStartup(ctx context.Context, _ application.Servi
 func (s *LibraryService) GetAppState(ctx context.Context) (AppStateDTO, error) {
 	ctx, cancel := s.rt.CallContext(ctx)
 	defer cancel()
-	return s.rt.AppState(ctx)
+	state, err := s.rt.AppState(ctx)
+	if err != nil {
+		return AppStateDTO{}, s.rt.userError("load library", err)
+	}
+	return state, nil
 }
 
 // SwitchLibrary switches the active UI session to the library at dir.
@@ -42,9 +46,13 @@ func (s *LibraryService) SwitchLibrary(ctx context.Context, dir string) (AppStat
 	ctx, cancel := s.rt.CallContext(ctx)
 	defer cancel()
 	if _, err := s.rt.Manager().SwitchLibrary(ctx, dir); err != nil {
-		return AppStateDTO{}, err
+		return AppStateDTO{}, s.rt.userError("switch library", err)
 	}
-	return s.rt.AppState(ctx)
+	state, err := s.rt.AppState(ctx)
+	if err != nil {
+		return AppStateDTO{}, s.rt.userError("switch library", err)
+	}
+	return state, nil
 }
 
 // CreateLibrary creates a new library under ~/.folio/libraries/ or a chosen directory and activates it.
@@ -55,14 +63,14 @@ func (s *LibraryService) CreateLibrary(ctx context.Context, name string, useCust
 
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
-		return nil, errors.New("library name cannot be empty")
+		return nil, &userFacingError{message: "Library name required\nEnter a name for the new library."}
 	}
 
 	var targetDir string
 	if useCustomDir {
 		chosen, err := s.rt.PickDirectory(ctx, "Choose Library Folder")
 		if err != nil {
-			return nil, err
+			return nil, s.rt.userError("create library", err)
 		}
 		if chosen == "" {
 			return nil, nil
@@ -73,11 +81,11 @@ func (s *LibraryService) CreateLibrary(ctx context.Context, name string, useCust
 	}
 
 	if _, err := s.rt.Manager().CreateLibrary(ctx, targetDir, trimmed); err != nil {
-		return nil, err
+		return nil, s.rt.userError("create library", err)
 	}
 	state, err := s.rt.AppState(ctx)
 	if err != nil {
-		return nil, err
+		return nil, s.rt.userError("create library", err)
 	}
 	return &state, nil
 }
@@ -90,17 +98,17 @@ func (s *LibraryService) OpenLibraryDialog(ctx context.Context) (*AppStateDTO, e
 
 	chosen, err := s.rt.PickDirectory(ctx, "Open Folio Library Folder")
 	if err != nil {
-		return nil, err
+		return nil, s.rt.userError("open library", err)
 	}
 	if chosen == "" {
 		return nil, nil
 	}
 	if _, err := s.rt.Manager().SwitchLibrary(ctx, chosen); err != nil {
-		return nil, err
+		return nil, s.rt.userError("open library", err)
 	}
 	state, err := s.rt.AppState(ctx)
 	if err != nil {
-		return nil, err
+		return nil, s.rt.userError("open library", err)
 	}
 	return &state, nil
 }
@@ -112,9 +120,12 @@ func (s *LibraryService) PurgeThumbCache(ctx context.Context) error {
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return err
+		return s.rt.userError("purge cache", err)
 	}
-	return sess.PurgeThumbCache(ctx)
+	if err := sess.PurgeThumbCache(ctx); err != nil {
+		return s.rt.userError("purge cache", err)
+	}
+	return nil
 }
 
 func resolveUniqueLibraryDir(librariesDir, name string) string {

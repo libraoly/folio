@@ -2,8 +2,10 @@ package library_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -649,5 +651,113 @@ func TestScanWithSingleFileErrorStillRunsPostScanMedia(t *testing.T) {
 	}
 	if thumbs := countThumbFiles(t, sess.ThumbsDir); thumbs != 1 {
 		t.Fatalf("expected 1 grid thumb for good.jpg, got %d", thumbs)
+	}
+}
+
+func TestScanUnreadableProbeFilesReportedSeparatelyFromErrors(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	var mu sync.Mutex
+	var completed []library.ScanSummary
+	backend := &fakeMediaBackend{
+		onRead: func(_ context.Context, path string) error {
+			if strings.HasPrefix(filepath.Base(path), "corrupt_") {
+				return fmt.Errorf("read image properties for %s: ImageIO returned nil", path)
+			}
+			return nil
+		},
+	}
+
+	mgr, err := library.NewManager(
+		ctx,
+		filepath.Join(t.TempDir(), "app"),
+		library.WithMediaBackend(backend),
+		library.WithAutoPrewarmBudget(0),
+		library.WithSessionHooks(library.SessionHooks{
+			OnScanCompleted: func(s library.ScanSummary) {
+				mu.Lock()
+				completed = append(completed, s)
+				mu.Unlock()
+			},
+		}),
+	)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() {
+		if err := mgr.Close(ctx); err != nil {
+			t.Errorf("Manager.Close: %v", err)
+		}
+	}()
+
+	sess := mgr.ActiveSession()
+	rootDir := filepath.Join(t.TempDir(), "CorruptOnly")
+	writeDummyPhoto(t, filepath.Join(rootDir, "good.jpg"))
+	corruptPaths := make([]string, 0, 4)
+	for i := 1; i <= 4; i++ {
+		p := filepath.Join(rootDir, fmt.Sprintf("corrupt_%d.png", i))
+		writeDummyPhoto(t, p)
+		corruptPaths = append(corruptPaths, p)
+	}
+
+	root, err := sess.AddRoot(ctx, rootDir, "CorruptOnly")
+	if err != nil {
+		t.Fatalf("AddRoot: %v", err)
+	}
+	if err := sess.EnqueueScan([]int64{root.ID}); err != nil {
+		t.Fatalf("EnqueueScan: %v", err)
+	}
+	if err := sess.WaitIdle(ctx); err != nil {
+		t.Fatalf("WaitIdle: %v", err)
+	}
+
+	mu.Lock()
+	if len(completed) != 1 {
+		mu.Unlock()
+		t.Fatalf("expected 1 scan summary, got %d", len(completed))
+	}
+	summary := completed[0]
+	mu.Unlock()
+
+	if len(summary.Errors) != 0 {
+		t.Fatalf("expected probe failures not to populate Errors, got %v", summary.Errors)
+	}
+	if summary.UnreadableFiles != 4 {
+		t.Fatalf("UnreadableFiles = %d, want 4", summary.UnreadableFiles)
+	}
+	if len(summary.UnreadableSampleNames) != 3 {
+		t.Fatalf("UnreadableSampleNames len = %d, want 3 (%v)", len(summary.UnreadableSampleNames), summary.UnreadableSampleNames)
+	}
+	if !slices.IsSorted(summary.UnreadableSampleNames) {
+		t.Fatalf("UnreadableSampleNames should be sorted, got %v", summary.UnreadableSampleNames)
+	}
+	for _, name := range summary.UnreadableSampleNames {
+		if !strings.HasPrefix(name, "corrupt_") {
+			t.Fatalf("unexpected sample name %q", name)
+		}
+	}
+	if len(summary.UnreadableDetails) != 4 {
+		t.Fatalf("UnreadableDetails len = %d, want 4", len(summary.UnreadableDetails))
+	}
+	for _, detail := range summary.UnreadableDetails {
+		matchedPath := ""
+		for _, cp := range corruptPaths {
+			if strings.Contains(detail, cp) {
+				matchedPath = cp
+				break
+			}
+		}
+		if matchedPath == "" {
+			t.Fatalf("detail %q missing corrupt file path", detail)
+		}
+		if count := strings.Count(detail, matchedPath); count != 1 {
+			t.Fatalf("detail %q repeated path %q %d times, want 1", detail, matchedPath, count)
+		}
+	}
+
+	assets, err := sess.Store.Queries().ListAssetsByRoot(ctx, root.ID)
+	if err != nil || len(assets) != 5 {
+		t.Fatalf("expected all 5 assets indexed as placeholders, got %d err=%v", len(assets), err)
 	}
 }

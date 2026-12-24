@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 const (
 	defaultScanBatchSize     = 50
 	defaultScanBatchInterval = 200 * time.Millisecond
+	maxUnreadableSampleNames = 3
 )
 
 var errRootExcluded = errors.New("root excluded during scan")
@@ -61,16 +63,19 @@ type ScanOptions struct {
 
 // ScanReport summarizes changes applied by a scan run.
 type ScanReport struct {
-	OnlineRoots    int
-	OfflineRoots   int
-	NewAssets      int
-	Relinked       int
-	Updated        int
-	Touched        int
-	Missing        int
-	UpdatedUUIDs   []string
-	ScannedRootIDs []int64
-	Errors         []string
+	OnlineRoots           int
+	OfflineRoots          int
+	NewAssets             int
+	Relinked              int
+	Updated               int
+	Touched               int
+	Missing               int
+	UpdatedUUIDs          []string
+	ScannedRootIDs        []int64
+	UnreadableFiles       int
+	UnreadableSampleNames []string
+	UnreadableDetails     []string
+	Errors                []string
 }
 
 type walkFile struct {
@@ -142,6 +147,7 @@ func (s *Session) Scan(ctx context.Context, prober FileProber, opts ScanOptions)
 		counts: newScanCountTracker(),
 	}
 	err := r.run()
+	slices.Sort(r.report.UnreadableSampleNames)
 	return r.report, err
 }
 
@@ -336,7 +342,7 @@ func (r *scanRunner) walkSingleRoot(root sqlcgen.Root) error {
 		}
 		if err != nil {
 			wr.walkClean = false
-			rootWalkErrors = append(rootWalkErrors, fmt.Sprintf("walk %s: %v", p, err))
+			rootWalkErrors = append(rootWalkErrors, formatScanFileError("walk", p, err))
 			if d != nil && d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -372,7 +378,7 @@ func (r *scanRunner) walkSingleRoot(root sqlcgen.Root) error {
 		info, err := d.Info()
 		if err != nil {
 			wr.walkClean = false
-			rootWalkErrors = append(rootWalkErrors, fmt.Sprintf("stat %s: %v", p, err))
+			rootWalkErrors = append(rootWalkErrors, formatScanFileError("stat", p, err))
 			return nil
 		}
 		size := info.Size()
@@ -573,7 +579,7 @@ func (r *scanRunner) hashProbeWorker(egCtx context.Context, workCh <-chan walkFi
 				return egCtx.Err()
 			}
 			r.reportMu.Lock()
-			r.report.Errors = append(r.report.Errors, fmt.Sprintf("hash %s: %v", wf.absPath, err))
+			r.report.Errors = append(r.report.Errors, formatScanFileError("hash", wf.absPath, err))
 			markRootUnclean(r.walked, wf.rootID)
 			r.reportMu.Unlock()
 			continue
@@ -619,7 +625,11 @@ func (r *scanRunner) hashProbeWorker(egCtx context.Context, workCh <-chan walkFi
 				return err
 			}
 			r.reportMu.Lock()
-			r.report.Errors = append(r.report.Errors, fmt.Sprintf("probe %s: %v", wf.absPath, err))
+			r.report.UnreadableFiles++
+			if len(r.report.UnreadableSampleNames) < maxUnreadableSampleNames {
+				r.report.UnreadableSampleNames = append(r.report.UnreadableSampleNames, wf.filename)
+			}
+			r.report.UnreadableDetails = append(r.report.UnreadableDetails, formatScanFileError("probe", wf.absPath, err))
 			r.reportMu.Unlock()
 			probeRes = ProbeResult{Orientation: 1}
 		}
@@ -705,4 +715,12 @@ func markRootUnclean(walked []walkedRoot, rootID int64) {
 			return
 		}
 	}
+}
+
+func formatScanFileError(op, absPath string, err error) string {
+	msg := err.Error()
+	if absPath != "" && strings.Contains(msg, absPath) {
+		return fmt.Sprintf("%s: %s", op, msg)
+	}
+	return fmt.Sprintf("%s %s: %s", op, absPath, msg)
 }

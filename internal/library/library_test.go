@@ -132,12 +132,27 @@ func TestRootManagementOverlapAndRelocate(t *testing.T) {
 
 	if _, err := sess.AddRoot(ctx, photosDir, "Dup"); !errors.Is(err, library.ErrOverlappingRoot) {
 		t.Fatalf("expected ErrOverlappingRoot for identical path, got %v", err)
+	} else {
+		var overlapErr *library.OverlappingRootError
+		if !errors.As(err, &overlapErr) || overlapErr.Kind != library.OverlapSame {
+			t.Fatalf("expected OverlapSame, got %+v", err)
+		}
 	}
 	if _, err := sess.AddRoot(ctx, nestedDir, "Nested"); !errors.Is(err, library.ErrOverlappingRoot) {
 		t.Fatalf("expected ErrOverlappingRoot for descendant path, got %v", err)
+	} else {
+		var overlapErr *library.OverlappingRootError
+		if !errors.As(err, &overlapErr) || overlapErr.Kind != library.OverlapInsideExisting {
+			t.Fatalf("expected OverlapInsideExisting, got %+v", err)
+		}
 	}
 	if _, err := sess.AddRoot(ctx, base, "Parent"); !errors.Is(err, library.ErrOverlappingRoot) {
 		t.Fatalf("expected ErrOverlappingRoot for ancestor path, got %v", err)
+	} else {
+		var overlapErr *library.OverlappingRootError
+		if !errors.As(err, &overlapErr) || overlapErr.Kind != library.OverlapContainsExisting {
+			t.Fatalf("expected OverlapContainsExisting, got %+v", err)
+		}
 	}
 
 	root2, err := sess.AddRoot(ctx, siblingPrefixDir, "Photos2")

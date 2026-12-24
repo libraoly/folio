@@ -3,15 +3,17 @@ import { defineSlotRecipe } from '@pandacss/dev'
 export const toast = defineSlotRecipe({
   className: 'folio-toast',
   description:
-    'Top-right toast region below the top chrome; toasts slide-fade in over 220ms and follow horizontal swipes',
-  slots: ['region', 'list', 'root', 'message'],
+    'Top-right toast region below the top chrome; toasts use composite enter/exit transitions, tone icons, and horizontal swipe dismissal',
+  slots: ['region', 'list', 'root', 'icon', 'body', 'title', 'description', 'actions'],
   base: {
     region: {
       position: 'fixed',
       top: '4',
       right: '4',
+      w: 'full',
       maxW: 'toastMax',
       zIndex: 'toast',
+      pointerEvents: 'none',
     },
     list: {
       display: 'flex',
@@ -23,27 +25,46 @@ export const toast = defineSlotRecipe({
       outline: 'none',
     },
     root: {
+      pointerEvents: 'auto',
       bg: 'bg.float',
       border: 'hairline',
+      borderTopColor: 'border.floatTop',
       borderRadius: 'panel',
       boxShadow: 'float',
       px: '3',
       py: '2.5',
       display: 'flex',
       alignItems: 'center',
-      gap: '2',
+      gap: '2.5',
       opacity: 1,
-      transform: 'translateY(0)',
+      transform: 'translate3d(0, 0, 0) scale(1)',
       transitionProperty: 'opacity, transform',
       transitionDuration: 'panel',
       transitionTimingFunction: 'out',
+      "&[data-multiline='true']": {
+        alignItems: 'flex-start',
+      },
       _starting: {
         opacity: 0,
-        transform: 'translateY(-8px)',
+        transform: 'translate3d(0, -6px, 0) scale(0.98)',
+      },
+      _closed: {
+        opacity: 0,
+        transform: 'translate3d(12px, 0, 0) scale(0.98)',
+        transitionDuration: 'exit',
       },
       '&[data-swipe=move]': {
-        transform: 'translateX(var(--kb-toast-swipe-move-x))',
+        transform: 'translate3d(var(--kb-toast-swipe-move-x), 0, 0)',
         transitionProperty: 'none',
+      },
+      '&[data-swipe=cancel]': {
+        transform: 'translate3d(0, 0, 0)',
+        transitionDuration: 'popover',
+      },
+      '&[data-swipe=end]': {
+        opacity: 0,
+        transform: 'translate3d(var(--kb-toast-swipe-end-x), 0, 0)',
+        transitionDuration: 'exit',
       },
       _focusVisible: {
         outlineStyle: 'solid',
@@ -57,29 +78,76 @@ export const toast = defineSlotRecipe({
           opacity: 0,
           transform: 'none',
         },
+        _closed: {
+          opacity: 0,
+          transform: 'none',
+          transitionDuration: 'exit',
+        },
+        '&[data-swipe=move], &[data-swipe=cancel], &[data-swipe=end]': {
+          transform: 'none',
+        },
       },
     },
-    message: {
-      textStyle: 'meta',
-      color: 'fg.default',
+    icon: {
+      w: 'icon',
+      h: 'icon',
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+      color: 'fg.secondary',
+      "&[data-multiline='true']": {
+        mt: '0.5',
+      },
+    },
+    body: {
       flex: '1',
+      minW: '0',
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '0.5',
+    },
+    title: {
+      textStyle: 'control',
+      color: 'fg.default',
+      overflowWrap: 'anywhere',
+    },
+    description: {
+      textStyle: 'meta',
+      color: 'fg.secondary',
+      overflowWrap: 'anywhere',
+    },
+    actions: {
+      display: 'flex',
+      alignItems: 'center',
+      gap: '1.5',
+      flexShrink: 0,
     },
   },
   variants: {
     tone: {
       default: {},
       error: {
-        message: {
+        root: {
+          borderColor: 'status.rejectSoft',
+        },
+        icon: {
           color: 'status.reject',
         },
       },
       warn: {
-        message: {
+        root: {
+          borderColor: 'status.warnSoft',
+        },
+        icon: {
           color: 'status.warn',
         },
       },
       success: {
-        message: {
+        root: {
+          borderColor: 'status.pickSoft',
+        },
+        icon: {
           color: 'status.pick',
         },
       },

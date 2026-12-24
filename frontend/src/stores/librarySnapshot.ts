@@ -8,7 +8,6 @@ import {
   type BaseScope,
   type GridScrollBookmark,
 } from '@/lib/filter'
-import { errorMessage } from '@/lib/error'
 import type {
   AppStateDTO,
   AssetDTO,
@@ -74,7 +73,7 @@ export interface SnapshotCoordinatorDeps {
   clearPreFilterBookmark: () => void
   setWailsConnected: (connected: boolean) => void
   setWarningsDismissed: (dismissed: boolean) => void
-  setErrorNotice: (msg: string | null) => void
+  reportError: (err: unknown, options?: { persistent?: boolean }) => void
   resetThumbhashOverrides: () => void
   resetDetailCache: () => void
   syncConfirmedAssets: (list: readonly AssetDTO[]) => void
@@ -363,7 +362,7 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
         deps.setWailsConnected(false)
         return
       }
-      deps.setErrorNotice(errorMessage(err))
+      deps.reportError(err, { persistent: true })
     } finally {
       finishSnapshot(seq)
     }
@@ -411,7 +410,7 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
         deps.setWailsConnected(false)
         return false
       }
-      deps.setErrorNotice(errorMessage(err))
+      deps.reportError(err, { persistent: true })
       return false
     } finally {
       if (seq === refreshSeq) {
