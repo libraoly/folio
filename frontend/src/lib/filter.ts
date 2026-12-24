@@ -1,10 +1,12 @@
 export type PickStatusValue = 'pick' | 'none' | 'reject'
+export type AssetStatusFilter = '' | 'online' | 'missing'
 
 export type BaseScope = { kind: 'all' } | { kind: 'root'; rootId: number } | { kind: 'tag'; tagId: number }
 
 export interface AssetFilterState {
   query: string
   rootId: number
+  status: AssetStatusFilter
   formats: string[]
   minRating: number
   pickStatuses: PickStatusValue[]
@@ -38,6 +40,7 @@ export function createFilterForScope(scope: BaseScope): AssetFilterState {
       return {
         query: '',
         rootId: scope.rootId > 0 ? scope.rootId : 0,
+        status: '',
         formats: [],
         minRating: 0,
         pickStatuses: [],
@@ -48,6 +51,7 @@ export function createFilterForScope(scope: BaseScope): AssetFilterState {
       return {
         query: '',
         rootId: 0,
+        status: '',
         formats: [],
         minRating: 0,
         pickStatuses: [],
@@ -59,6 +63,7 @@ export function createFilterForScope(scope: BaseScope): AssetFilterState {
       return {
         query: '',
         rootId: 0,
+        status: '',
         formats: [],
         minRating: 0,
         pickStatuses: [],
@@ -71,6 +76,8 @@ export function createFilterForScope(scope: BaseScope): AssetFilterState {
 export function normalizeFilterState(state: AssetFilterState): AssetFilterState {
   const query = state.query.trim()
   const rootId = Number.isInteger(state.rootId) && state.rootId > 0 ? state.rootId : 0
+  const rawStatus = state.status.trim().toLowerCase()
+  const status: AssetStatusFilter = rawStatus === 'online' || rawStatus === 'missing' ? rawStatus : ''
 
   const formatsSeen = new Set<string>()
   const formats: string[] = []
@@ -114,6 +121,7 @@ export function normalizeFilterState(state: AssetFilterState): AssetFilterState 
   return {
     query,
     rootId,
+    status,
     formats,
     minRating,
     pickStatuses,
@@ -128,6 +136,7 @@ export function areFiltersEqual(a: AssetFilterState, b: AssetFilterState): boole
   if (
     na.query !== nb.query ||
     na.rootId !== nb.rootId ||
+    na.status !== nb.status ||
     na.minRating !== nb.minRating ||
     na.captureYear !== nb.captureYear
   ) {
@@ -166,6 +175,9 @@ export function countActiveFacets(state: AssetFilterState, scope: BaseScope): nu
   const base = createFilterForScope(scope)
   let count = 0
   if (norm.rootId !== base.rootId) {
+    count += 1
+  }
+  if (norm.status !== base.status) {
     count += 1
   }
   if (norm.formats.length > 0) {
@@ -249,11 +261,23 @@ export function formatPickStatusLabel(status: PickStatusValue): string {
   }
 }
 
+export function formatAssetStatusLabel(status: AssetStatusFilter): string {
+  switch (status) {
+    case 'missing':
+      return 'Missing'
+    case 'online':
+      return 'Online'
+    default:
+      return 'All Files'
+  }
+}
+
 export function toAssetFilterDTO(state: AssetFilterState) {
   const norm = normalizeFilterState(state)
   return {
     query: norm.query,
     rootId: norm.rootId,
+    status: norm.status,
     formats: norm.formats,
     minRating: norm.minRating,
     pickStatuses: norm.pickStatuses,

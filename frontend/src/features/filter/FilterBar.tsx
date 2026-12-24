@@ -1,6 +1,12 @@
 import { createMemo, Show } from 'solid-js'
 import { css } from 'styled-system/css'
-import { formatFormatLabel, formatPickStatusLabel, type PickStatusValue } from '@/lib/filter'
+import {
+  formatAssetStatusLabel,
+  formatFormatLabel,
+  formatPickStatusLabel,
+  type AssetStatusFilter,
+  type PickStatusValue,
+} from '@/lib/filter'
 import { middleTruncate } from '@/lib/text'
 import { useLibraryStore, useWorkspaceStore } from '@/stores'
 import { Button } from '@/ui'
@@ -171,6 +177,31 @@ export function FilterBar() {
     return 'All Statuses'
   })
 
+  // File availability facet (Online / Missing)
+  const fileStatusOptions = createMemo<FacetOption[]>(() => [
+    {
+      value: '',
+      label: 'All Files',
+      count: library.totalOnline() + library.totalMissing(),
+    },
+    {
+      value: 'online',
+      label: 'Online',
+      count: library.totalOnline(),
+    },
+    {
+      value: 'missing',
+      label: 'Missing',
+      count: library.totalMissing(),
+      swatchTone: 'warn',
+    },
+  ])
+
+  const fileStatusLabel = createMemo(() => {
+    const s = library.filter().status
+    return s ? formatAssetStatusLabel(s) : 'File'
+  })
+
   // Tag facet
   const tagOptions = createMemo<FacetOption[]>(() =>
     library.tags().map((t) => ({
@@ -271,6 +302,17 @@ export function FilterBar() {
           clearLabel="Clear status"
           onToggle={(val) => library.toggleFilterPickStatus(val as PickStatusValue)}
           onClear={() => library.clearFilterPickStatuses()}
+        />
+
+        <FacetChipPopover
+          label={fileStatusLabel()}
+          ariaLabel="Filter by file status"
+          active={library.filter().status !== ''}
+          options={fileStatusOptions()}
+          selectedValues={[library.filter().status]}
+          clearLabel="Clear file status"
+          onToggle={(val) => library.setFilterAssetStatus(val as AssetStatusFilter)}
+          onClear={() => library.setFilterAssetStatus('')}
         />
 
         <FacetChipPopover

@@ -503,3 +503,75 @@ func TestListFacetOptions_AndQueryPlans(t *testing.T) {
 	explain("YearOnly", store.AssetFilter{CaptureYear: 2025, Location: time.UTC}, "idx_assets_captured", true)
 	explain("FTS5_CJK3", store.AssetFilter{Query: "冬日街"}, "fts_assets", false)
 }
+
+func TestQueryGridAssets_StatusFilterAndQueryPlan(t *testing.T) {
+	ctx := context.Background()
+	cat := seedSearchCatalog(t)
+
+	// Mark one asset in root1 and one in root2 as missing so cross-folder missing filter can be verified.
+	if _, err := cat.writer.DB().ExecContext(
+		ctx,
+		`UPDATE assets SET status = 'missing' WHERE id IN (?, ?)`,
+		cat.ids["tokyo_night"],
+		cat.ids["heic_null_date"],
+	); err != nil {
+		t.Fatalf("mark assets missing: %v", err)
+	}
+
+	rows, err := cat.reader.QueryGridAssets(ctx, store.AssetFilter{Status: "missing"})
+	if err != nil {
+		t.Fatalf("Status missing: %v", err)
+	}
+	assertIDs(t, rows, cat.ids["tokyo_night"], cat.ids["heic_null_date"])
+
+	rows, err = cat.reader.QueryGridAssets(ctx, store.AssetFilter{Status: "online"})
+	if err != nil {
+		t.Fatalf("Status online: %v", err)
+	}
+	assertIDs(t, rows, cat.ids["kyoto_winter"], cat.ids["raw_portrait"])
+
+	rows, err = cat.reader.QueryGridAssets(ctx, store.AssetFilter{
+		Query:        "京",
+		RootID:       cat.root2ID,
+		Status:       "missing",
+		Formats:      []string{"heic"},
+		PickStatuses: []string{"none"},
+		Location:     time.UTC,
+	})
+	if err != nil {
+		t.Fatalf("Combined Status missing: %v", err)
+	}
+	assertIDs(t, rows, cat.ids["heic_null_date"])
+
+	rows, err = cat.reader.QueryGridAssets(ctx, store.AssetFilter{Status: "invalid"})
+	if err != nil {
+		t.Fatalf("Invalid status: %v", err)
+	}
+	assertIDs(t, rows)
+
+	query, args, empty := store.BuildAssetQuerySQL(store.AssetFilter{RootID: cat.root1ID, Status: "missing"})
+	if empty {
+		t.Fatalf("Root+Status query unexpectedly empty")
+	}
+	planRows, err := cat.reader.DB().QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, args...)
+	if err != nil {
+		t.Fatalf("Root+Status explain: %v", err)
+	}
+	defer func() { _ = planRows.Close() }()
+	var details []string
+	for planRows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := planRows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatalf("Root+Status scan plan: %v", err)
+		}
+		details = append(details, detail)
+	}
+	joined := strings.Join(details, " | ")
+	if strings.Contains(joined, "TEMP B-TREE") {
+		t.Fatalf("Root+Status triggered TEMP B-TREE: %s", joined)
+	}
+	if !strings.Contains(joined, "idx_assets_root_status_captured") {
+		t.Fatalf("expected idx_assets_root_status_captured in plan, got %s", joined)
+	}
+}

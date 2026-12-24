@@ -11,6 +11,7 @@ import {
   togglePickStatus,
   toggleTagId,
   type AssetFilterState,
+  type AssetStatusFilter,
   type BaseScope,
   type GridScrollBookmark,
   type PickStatusValue,
@@ -227,8 +228,10 @@ export interface LibraryStore {
   refreshData: () => Promise<void>
   selectRoot: (rootID: number) => void
   selectTag: (tagID: number) => void
+  selectMissing: () => void
   setSearchQuery: (query: string) => void
   setFilterRootId: (rootID: number) => void
+  setFilterAssetStatus: (status: AssetStatusFilter) => void
   toggleFilterFormat: (format: string) => void
   clearFilterFormats: () => void
   setFilterMinRating: (minRating: number) => void
@@ -603,8 +606,30 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
       }
       swapScope({ kind: 'tag', tagId: tagID })
     },
+    selectMissing: () => {
+      const nextScope: BaseScope = { kind: 'all' }
+      const nextFilter: AssetFilterState = { ...createFilterForScope(nextScope), status: 'missing' }
+      if (currentBaseScope.kind === 'all' && areFiltersEqual(currentFilter, nextFilter)) {
+        return
+      }
+      if (currentBaseScope.kind === 'all') {
+        applyFilterChange(nextFilter)
+        return
+      }
+      clearPreFilterBookmark()
+      deps.onViewWillChange?.()
+      updateBaseScope(nextScope)
+      updateFilter(nextFilter)
+      deps.onViewReset?.()
+      void snapshot.refreshData({ isViewSwap: true, scope: nextScope, filter: nextFilter })
+    },
     setSearchQuery: (query: string) => applyFilterChange({ ...currentFilter, query }),
     setFilterRootId: (rootID: number) => applyFilterChange({ ...currentFilter, rootId: rootID > 0 ? rootID : 0 }),
+    setFilterAssetStatus: (status: AssetStatusFilter) =>
+      applyFilterChange({
+        ...currentFilter,
+        status: currentFilter.status === status ? '' : status,
+      }),
     toggleFilterFormat: (format: string) =>
       applyFilterChange({ ...currentFilter, formats: toggleFormat(currentFilter.formats, format) }),
     clearFilterFormats: () => applyFilterChange({ ...currentFilter, formats: [] }),
@@ -870,8 +895,15 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         const unmatchedCount = res.unmatchedIds?.length ?? 0
         setAppState(res.state)
         if (relocated.length > 0) {
-          const updatedById = new Map(relocated.map((a) => [a.id, a]))
-          setAssets((prev) => patchAssetsBatch(prev, updatedById))
+          if (currentFilter.status === 'missing') {
+            const removeIds = new Set(relocated.filter((a) => a.status !== 'missing').map((a) => a.id))
+            if (removeIds.size > 0) {
+              setAssets((prev) => removeAssetsByIds(prev, removeIds))
+            }
+          } else {
+            const updatedById = new Map(relocated.map((a) => [a.id, a]))
+            setAssets((prev) => patchAssetsBatch(prev, updatedById))
+          }
           detail.invalidateDetails(relocated.map((a) => a.id))
           setRetryFailedEpoch((n) => n + 1)
         }

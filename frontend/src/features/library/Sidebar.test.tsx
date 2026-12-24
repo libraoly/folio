@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-li
 import { createSignal, flush, type Accessor } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import { CommandProvider } from '@/features/commands'
-import { createFilterForScope } from '@/lib/filter'
+import { createFilterForScope, type AssetFilterState } from '@/lib/filter'
 import {
   EMPTY_APP_STATE,
   LibraryContext,
@@ -61,12 +61,15 @@ interface StoreOverrides {
   totalMissing?: number
   selectedRootId?: number
   selectedTagId?: number
+  filter?: Accessor<AssetFilterState>
   wailsConnected?: boolean
   scanning?: boolean
   busy?: Accessor<boolean>
   addingRoot?: Accessor<boolean>
   onSwitchLibrary?: (dir: string) => void
   onSelectTag?: (tagID: number) => void
+  onSelectMissing?: () => void
+  onSetFilterBarOpen?: (open: boolean) => void
   onCreateTag?: (name: string) => Promise<TagDTO | null>
   onRenameTag?: (tagID: number, name: string) => Promise<TagDTO | null>
   onDeleteTag?: (tagID: number) => Promise<boolean>
@@ -93,7 +96,7 @@ function renderWithStores(ui: () => ReturnType<typeof Sidebar>, overrides: Store
     detailById: {},
     detailLoadingId: () => null,
     baseScope: () => ({ kind: 'all' }),
-    filter: () => createFilterForScope({ kind: 'all' }),
+    filter: overrides.filter ?? (() => createFilterForScope({ kind: 'all' })),
     selectedRootId: () => overrides.selectedRootId ?? 1,
     selectedTagId: () => overrides.selectedTagId ?? 0,
     hasActiveFilters: () => false,
@@ -125,8 +128,10 @@ function renderWithStores(ui: () => ReturnType<typeof Sidebar>, overrides: Store
     refreshData: async () => {},
     selectRoot: vi.fn(),
     selectTag: overrides.onSelectTag ?? vi.fn(),
+    selectMissing: overrides.onSelectMissing ?? vi.fn(),
     setSearchQuery: vi.fn(),
     setFilterRootId: vi.fn(),
+    setFilterAssetStatus: vi.fn(),
     toggleFilterFormat: vi.fn(),
     clearFilterFormats: vi.fn(),
     setFilterMinRating: vi.fn(),
@@ -206,7 +211,7 @@ function renderWithStores(ui: () => ReturnType<typeof Sidebar>, overrides: Store
     setPendingMountScrollRestore: vi.fn(),
     consumePendingMountScrollRestore: () => null,
     filterBarOpen: () => false,
-    setFilterBarOpen: vi.fn(),
+    setFilterBarOpen: overrides.onSetFilterBarOpen ?? vi.fn(),
     toggleFilterBar: vi.fn(),
     registerSearchInputFocus: vi.fn(),
     focusSearchInput: vi.fn(),
@@ -662,5 +667,35 @@ describe('TagList navigation and CRUD dialogs', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete Tag' }))
     await waitFor(() => expect(onDeleteTag).toHaveBeenCalledWith(1))
+  })
+
+  it('shows Missing nav row when missing files exist, invokes selectMissing + opens filter bar, and toggles active state with All Photos', () => {
+    const base = createFilterForScope({ kind: 'all' })
+    const [filter, setFilter] = createSignal<AssetFilterState>(base)
+    const onSelectMissing = vi.fn(() => setFilter({ ...base, status: 'missing' }))
+    const onSetFilterBarOpen = vi.fn()
+
+    const view = renderWithStores(() => <Sidebar />, {
+      totalMissing: 3,
+      selectedRootId: 0,
+      selectedTagId: 0,
+      filter,
+      onSelectMissing,
+      onSetFilterBarOpen,
+    })
+
+    const allPhotosBtn = view.getByRole('button', { name: /All Photos/ })
+    const missingBtn = view.getByRole('button', { name: /Missing/ })
+    expect(allPhotosBtn.getAttribute('data-active')).toBe('true')
+    expect(missingBtn.getAttribute('data-active')).toBe('false')
+    expect(missingBtn.textContent).toContain('3')
+
+    fireEvent.click(missingBtn)
+    flush()
+    expect(onSelectMissing).toHaveBeenCalledTimes(1)
+    expect(onSetFilterBarOpen).toHaveBeenCalledWith(true)
+    expect(allPhotosBtn.getAttribute('data-active')).toBe('false')
+    expect(missingBtn.getAttribute('data-active')).toBe('true')
+    expect(missingBtn.getAttribute('aria-current')).toBe('page')
   })
 })

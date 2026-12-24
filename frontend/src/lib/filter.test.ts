@@ -4,6 +4,7 @@ import {
   baseScopeKey,
   countActiveFacets,
   createFilterForScope,
+  formatAssetStatusLabel,
   formatFormatLabel,
   formatPickStatusLabel,
   isFilterActive,
@@ -21,6 +22,7 @@ describe('filter state helpers', () => {
     expect(all).toEqual({
       query: '',
       rootId: 0,
+      status: '',
       formats: [],
       minRating: 0,
       pickStatuses: [],
@@ -40,9 +42,9 @@ describe('filter state helpers', () => {
     expect(isFilterActive(tagFilter, { kind: 'tag', tagId: 9 })).toBe(false)
     expect(countActiveFacets(tagFilter, { kind: 'tag', tagId: 9 })).toBe(0)
 
-    const narrowed = { ...tagFilter, query: '京都', formats: ['png'], minRating: 4 }
+    const narrowed = { ...tagFilter, query: '京都', status: 'missing' as const, formats: ['png'], minRating: 4 }
     expect(isFilterActive(narrowed, { kind: 'tag', tagId: 9 })).toBe(true)
-    expect(countActiveFacets(narrowed, { kind: 'tag', tagId: 9 })).toBe(2)
+    expect(countActiveFacets(narrowed, { kind: 'tag', tagId: 9 })).toBe(3)
 
     const broadened = { ...tagFilter, tagIds: [] }
     expect(isFilterActive(broadened, { kind: 'tag', tagId: 9 })).toBe(true)
@@ -55,6 +57,7 @@ describe('filter state helpers', () => {
     const a = normalizeFilterState({
       query: '  京都  ',
       rootId: -2,
+      status: 'MISSING' as unknown as '',
       formats: ['PNG', 'raw', 'png', ' '],
       minRating: 9,
       pickStatuses: ['reject', 'pick', 'reject'],
@@ -64,6 +67,7 @@ describe('filter state helpers', () => {
     const b = {
       query: '京都',
       rootId: 0,
+      status: 'missing' as const,
       formats: ['raw', 'png'],
       minRating: 5,
       pickStatuses: ['pick', 'reject'] as Array<'pick' | 'none' | 'reject'>,
@@ -73,6 +77,7 @@ describe('filter state helpers', () => {
     expect(a).toEqual({
       query: '京都',
       rootId: 0,
+      status: 'missing',
       formats: ['png', 'raw'],
       minRating: 5,
       pickStatuses: ['pick', 'reject'],
@@ -80,7 +85,9 @@ describe('filter state helpers', () => {
       captureYear: 2025,
     })
     expect(areFiltersEqual(a, b)).toBe(true)
+    expect(areFiltersEqual(a, { ...b, status: 'online' })).toBe(false)
     expect(toAssetFilterDTO(a)).toEqual(a)
+    expect(normalizeFilterState({ ...a, status: 'bogus' as unknown as '' }).status).toBe('')
 
     expect(toggleFormat(['png'], 'RAW')).toEqual(['png', 'raw'])
     expect(toggleFormat(['png', 'raw'], 'png')).toEqual(['raw'])
@@ -95,6 +102,7 @@ describe('filter state helpers', () => {
       {
         query: 'street',
         rootId: 4,
+        status: 'missing',
         formats: ['jpeg'],
         minRating: 3,
         pickStatuses: ['pick'],
@@ -105,9 +113,13 @@ describe('filter state helpers', () => {
       new Set([2]),
     )
     expect(cleaned.rootId).toBe(0)
+    expect(cleaned.status).toBe('missing')
     expect(cleaned.tagIds).toEqual([2])
     expect(cleaned.query).toBe('street')
 
+    expect(formatAssetStatusLabel('')).toBe('All Files')
+    expect(formatAssetStatusLabel('online')).toBe('Online')
+    expect(formatAssetStatusLabel('missing')).toBe('Missing')
     expect(formatFormatLabel('jpeg')).toBe('JPG')
     expect(formatFormatLabel('heic')).toBe('HEIC')
     expect(formatFormatLabel('raw')).toBe('RAW')

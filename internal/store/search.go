@@ -24,6 +24,7 @@ const (
 type AssetFilter struct {
 	Query        string
 	RootID       int64
+	Status       string
 	Formats      []string
 	MinRating    int64
 	PickStatuses []string
@@ -111,6 +112,10 @@ func EscapeLikePattern(term string) string {
 // ordered by captured_at DESC, id DESC.
 func BuildAssetQuerySQL(filter AssetFilter) (query string, args []any, empty bool) {
 	ftsTerms, shortTerms := ParseSearchTerms(filter.Query)
+	assetStatus, invalidStatus := normalizeAssetStatus(filter.Status)
+	if invalidStatus {
+		return "", nil, true
+	}
 	formats := normalizeFormats(filter.Formats)
 	pickStatuses, invalidPickOnly := normalizePickStatuses(filter.PickStatuses)
 	if invalidPickOnly {
@@ -176,6 +181,11 @@ FROM assets a`)
 	if filter.RootID > 0 {
 		clauses = append(clauses, "a.root_id = ?")
 		args = append(args, filter.RootID)
+	}
+
+	if assetStatus != "" {
+		clauses = append(clauses, "a.status = ?")
+		args = append(args, assetStatus)
 	}
 
 	switch len(formats) {
@@ -421,6 +431,18 @@ func (s *Store) listYearFacetsScan(ctx context.Context, loc *time.Location) ([]Y
 		return b.Year - a.Year
 	})
 	return out, nil
+}
+
+func normalizeAssetStatus(raw string) (string, bool) {
+	norm := strings.ToLower(strings.TrimSpace(raw))
+	switch norm {
+	case "":
+		return "", false
+	case "online", "missing":
+		return norm, false
+	default:
+		return "", true
+	}
 }
 
 func normalizeFormats(raw []string) []string {

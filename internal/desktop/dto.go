@@ -78,6 +78,7 @@ type YearFacetDTO struct {
 type AssetFilterDTO struct {
 	Query        string   `json:"query"`
 	RootID       int64    `json:"rootId"`
+	Status       string   `json:"status"`
 	Formats      []string `json:"formats"`
 	MinRating    int64    `json:"minRating"`
 	PickStatuses []string `json:"pickStatuses"`

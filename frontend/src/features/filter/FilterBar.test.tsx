@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
-import { createFilterForScope, type AssetFilterState, type PickStatusValue } from '@/lib/filter'
+import { createFilterForScope, type AssetFilterState, type AssetStatusFilter, type PickStatusValue } from '@/lib/filter'
 import {
   EMPTY_APP_STATE,
   LibraryContext,
@@ -53,6 +53,9 @@ function renderFilterUI(options: { tags?: TagDTO[] } = {}) {
   const [filter, setFilter] = createSignal<AssetFilterState>(createFilterForScope({ kind: 'all' }))
   const setSearchQuery = vi.fn((query: string) => setFilter((prev) => ({ ...prev, query: query.trim() })))
   const setFilterRootId = vi.fn((rootId: number) => setFilter((prev) => ({ ...prev, rootId })))
+  const setFilterAssetStatus = vi.fn((status: AssetStatusFilter) =>
+    setFilter((prev) => ({ ...prev, status: prev.status === status ? '' : status })),
+  )
   const toggleFilterFormat = vi.fn((fmt: string) =>
     setFilter((prev) => ({
       ...prev,
@@ -85,6 +88,7 @@ function renderFilterUI(options: { tags?: TagDTO[] } = {}) {
   const hasActiveFilters = () =>
     filter().query !== '' ||
     filter().rootId !== 0 ||
+    filter().status !== '' ||
     filter().formats.length > 0 ||
     filter().minRating > 0 ||
     filter().pickStatuses.length > 0 ||
@@ -142,8 +146,10 @@ function renderFilterUI(options: { tags?: TagDTO[] } = {}) {
     refreshData: async () => {},
     selectRoot: vi.fn(),
     selectTag: vi.fn(),
+    selectMissing: vi.fn(),
     setSearchQuery,
     setFilterRootId,
+    setFilterAssetStatus,
     toggleFilterFormat,
     clearFilterFormats: () => setFilter((prev) => ({ ...prev, formats: [] })),
     setFilterMinRating,
@@ -401,6 +407,16 @@ describe('SearchInput and FilterBar', () => {
     fireEvent.click(screen.getByRole('option', { name: /Archive/ }))
     flush()
     expect(filter().rootId).toBe(2)
+
+    // 7. File status (Missing / Online).
+    const fileChip = view.getByLabelText('Filter by file status')
+    fireEvent.click(fileChip)
+    await waitFor(() => expect(screen.getByRole('option', { name: /Missing/ })).toBeTruthy())
+    fireEvent.click(screen.getByRole('option', { name: /Missing/ }))
+    flush()
+    expect(filter().status).toBe('missing')
+    expect(fileChip.textContent).toContain('Missing')
+    expect(fileChip.getAttribute('data-active')).toBe('true')
 
     // Clear button resets all active facets.
     const clearAllBtn = view.getByRole('button', { name: 'Clear' })

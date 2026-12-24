@@ -890,4 +890,70 @@ describe('createLibraryStore', () => {
     expect(store.errorNotice()).toBeNull()
     expect(store.batchNotice()).toBeNull()
   })
+
+  it('filters cross-folder missing assets via setFilterAssetStatus and selectMissing and prunes relocated entries', async () => {
+    const missing1 = { ...makeAsset(1, 1), status: 'missing' }
+    const missing2 = { ...makeAsset(2, 2), status: 'missing' }
+    const online3 = makeAsset(3, 1)
+    const queries: AssetFilterDTO[] = []
+
+    const { store, cleanup } = createRoot((dispose) => {
+      const s = createLibraryStore({
+        api: {
+          isWailsRuntime: () => true,
+          getAppState: async () =>
+            makeAppState({
+              roots: [makeRoot(1, 'A'), makeRoot(2, 'B')],
+              totalOnline: 1,
+              totalMissing: 2,
+            }),
+          queryAssets: async (filter: AssetFilterDTO) => {
+            queries.push(filter)
+            if (filter.status === 'missing') {
+              return filter.rootId > 0 ? [missing1] : [missing1, missing2]
+            }
+            if (filter.status === 'online') {
+              return [online3]
+            }
+            return [online3, missing1, missing2]
+          },
+          relocateMissingAssetDialog: async (assetID: number) => ({
+            relocated: [{ ...makeAsset(assetID, 1), status: 'online' }],
+            unmatchedIds: [],
+            state: makeAppState({
+              roots: [makeRoot(1, 'A'), makeRoot(2, 'B')],
+              totalOnline: 2,
+              totalMissing: 1,
+            }),
+          }),
+          subscribeFolioEvents: () => () => {},
+        },
+      })
+      return { store: s, cleanup: dispose }
+    })
+    disposers.push(cleanup)
+
+    const stop = store.start()
+    disposers.push(stop)
+    await vi.waitFor(() => expect(store.assets()).toHaveLength(3))
+
+    // Filter to missing across folders via facet setter.
+    store.setFilterAssetStatus('missing')
+    await vi.waitFor(() => expect(store.assets().map((a) => a.id)).toEqual([1, 2]))
+    expect(store.filter().status).toBe('missing')
+    expect(store.activeFacetCount()).toBe(1)
+
+    // Switch into a specific root, then use selectMissing() to gather cross-folder missing photos again.
+    store.selectRoot(1)
+    await vi.waitFor(() => expect(store.selectedRootId()).toBe(1))
+    store.selectMissing()
+    await vi.waitFor(() => expect(store.selectedRootId()).toBe(0))
+    await vi.waitFor(() => expect(store.assets().map((a) => a.id)).toEqual([1, 2]))
+    expect(queries[queries.length - 1]).toEqual(expect.objectContaining({ rootId: 0, status: 'missing' }))
+
+    // Relocating a missing asset while filtered to Missing removes it immediately once online.
+    await store.relocateMissingAssets([1])
+    flush()
+    expect(store.assets().map((a) => a.id)).toEqual([2])
+  })
 })

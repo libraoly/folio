@@ -1,4 +1,4 @@
-import { Images, PanelLeft } from '@lucide/solid'
+import { FolderX, Images, PanelLeft } from '@lucide/solid'
 import { createSignal, onSettled, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { drawer, navRow } from 'styled-system/recipes'
@@ -30,6 +30,9 @@ export function Sidebar() {
   })
 
   const isVisible = () => (workspace.isCompact() ? workspace.drawerOpen() : !workspace.sidebarCollapsed())
+  const isMissingActive = () =>
+    library.selectedRootId() === 0 && library.selectedTagId() === 0 && library.filter().status === 'missing'
+  const showMissingRow = () => library.totalMissing() > 0 || isMissingActive()
 
   return (
     <>
@@ -145,8 +148,16 @@ export function Sidebar() {
               <Button
                 unstyled
                 class={navRow()}
-                data-active={library.selectedRootId() === 0 && library.selectedTagId() === 0 ? 'true' : 'false'}
-                aria-current={library.selectedRootId() === 0 && library.selectedTagId() === 0 ? 'page' : undefined}
+                data-active={
+                  library.selectedRootId() === 0 && library.selectedTagId() === 0 && !isMissingActive()
+                    ? 'true'
+                    : 'false'
+                }
+                aria-current={
+                  library.selectedRootId() === 0 && library.selectedTagId() === 0 && !isMissingActive()
+                    ? 'page'
+                    : undefined
+                }
                 onClick={() => {
                   library.selectRoot(0)
                   workspace.closeDrawer()
@@ -166,27 +177,44 @@ export function Sidebar() {
                 </span>
                 <span
                   class={css({
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '1.5',
+                    textStyle: 'mono',
+                    color: 'fg.muted',
                     flexShrink: 0,
                   })}
                 >
-                  <Show when={library.totalMissing() > 0}>
-                    <Badge tone="warn" pad="md" title={`${library.totalMissing()} missing files`}>
-                      {library.totalMissing()} missing
-                    </Badge>
-                  </Show>
-                  <span
-                    class={css({
-                      textStyle: 'mono',
-                      color: 'fg.muted',
-                    })}
-                  >
-                    {library.totalOnline()}
-                  </span>
+                  {library.totalOnline()}
                 </span>
               </Button>
+
+              <Show when={showMissingRow()}>
+                <Button
+                  unstyled
+                  class={navRow()}
+                  data-active={isMissingActive() ? 'true' : 'false'}
+                  aria-current={isMissingActive() ? 'page' : undefined}
+                  onClick={() => {
+                    library.selectMissing()
+                    workspace.setFilterBarOpen(true)
+                    workspace.closeDrawer()
+                  }}
+                >
+                  <span class={css({ display: 'inline-flex', alignItems: 'center', gap: '2', minW: '0' })}>
+                    <FolderX size={15} class={css({ flexShrink: 0 })} />
+                    <span
+                      class={css({
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      })}
+                    >
+                      Missing
+                    </span>
+                  </span>
+                  <Badge tone="warn" pad="md" title={`${library.totalMissing()} missing files`}>
+                    {library.totalMissing()}
+                  </Badge>
+                </Button>
+              </Show>
             </section>
 
             <FolderList />
