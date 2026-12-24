@@ -13,6 +13,15 @@ export type CommandCategory =
   | 'library'
 export type CommandTone = 'default' | 'danger'
 export type ShortcutScope = 'browse' | 'browse-and-lightbox'
+export type CommandTargetScope = 'photo' | 'collection' | 'filter' | 'global'
+export type CommandPalettePriority = 'primary' | 'normal' | 'low'
+export type CommandExecutionSource = 'palette' | 'menu' | 'batchbar' | 'sidebar' | 'shortcut'
+
+export interface CommandExecutionEvent {
+  id: string
+  source: CommandExecutionSource
+  payload?: unknown
+}
 
 export interface CommandShortcut {
   binding?: string
@@ -30,6 +39,9 @@ export interface CommandDefinition<TCtx, TPayload = void> {
   keywords?: readonly string[]
   tone?: CommandTone
   palette?: boolean
+  targetScope?: CommandTargetScope
+  palettePriority?: CommandPalettePriority
+  transfersFocus?: boolean | ((ctx: TCtx, payload: TPayload) => boolean)
   shortcut?: CommandShortcut
   when?: (ctx: TCtx, payload: TPayload) => boolean
   enabled?: (ctx: TCtx, payload: TPayload) => boolean
@@ -44,6 +56,9 @@ interface StoredCommand<TCtx> {
   keywords?: readonly string[]
   tone?: CommandTone
   palette?: boolean
+  targetScope?: CommandTargetScope
+  palettePriority?: CommandPalettePriority
+  transfersFocus?: boolean | ((ctx: TCtx, payload: unknown) => boolean)
   shortcut?: CommandShortcut
   when?: (ctx: TCtx, payload: unknown) => boolean
   enabled?: (ctx: TCtx, payload: unknown) => boolean
@@ -66,7 +81,9 @@ export interface CommandRegistry<TCtx> {
   isActive: <TPayload = void>(id: string, payload?: TPayload) => boolean
   getTitle: <TPayload = void>(id: string, payload?: TPayload) => string
   getShortcutDisplay: (id: string) => string | undefined
-  execute: <TPayload = void>(id: string, payload?: TPayload) => boolean
+  transfersFocus: <TPayload = void>(id: string, payload?: TPayload) => boolean
+  execute: <TPayload = void>(id: string, payload?: TPayload, source?: CommandExecutionSource) => boolean
+  subscribeExecution: (listener: (event: CommandExecutionEvent) => void) => () => void
   attachShortcuts: (options: AttachShortcutsOptions) => () => void
 }
 
@@ -91,6 +108,13 @@ function isModalOrMenuOpen(excludeLightbox: boolean): boolean {
 
 export function createCommandRegistry<TCtx>(getContext: () => TCtx): CommandRegistry<TCtx> {
   const commands = new Map<string, StoredCommand<TCtx>>()
+  const executionListeners = new Set<(event: CommandExecutionEvent) => void>()
+
+  const notifyExecution = (id: string, source: CommandExecutionSource, payload: unknown) => {
+    for (const listener of executionListeners) {
+      listener({ id, source, payload })
+    }
+  }
 
   const register = <TPayload = void>(cmd: CommandDefinition<TCtx, TPayload>) => {
     commands.set(cmd.id, cmd as unknown as StoredCommand<TCtx>)
@@ -149,7 +173,15 @@ export function createCommandRegistry<TCtx>(getContext: () => TCtx): CommandRegi
 
   const getShortcutDisplay = (id: string): string | undefined => commands.get(id)?.shortcut?.display
 
-  const execute = <TPayload = void>(id: string, payload?: TPayload): boolean => {
+  const transfersFocus = <TPayload = void>(id: string, payload?: TPayload): boolean => {
+    const cmd = commands.get(id)
+    if (!cmd || cmd.transfersFocus === undefined) {
+      return false
+    }
+    return typeof cmd.transfersFocus === 'function' ? cmd.transfersFocus(getContext(), payload) : cmd.transfersFocus
+  }
+
+  const execute = <TPayload = void>(id: string, payload?: TPayload, source?: CommandExecutionSource): boolean => {
     const cmd = commands.get(id)
     if (!cmd) {
       return false
@@ -162,7 +194,17 @@ export function createCommandRegistry<TCtx>(getContext: () => TCtx): CommandRegi
       return false
     }
     cmd.run(ctx, payload)
+    if (source !== undefined) {
+      notifyExecution(id, source, payload)
+    }
     return true
+  }
+
+  const subscribeExecution = (listener: (event: CommandExecutionEvent) => void): (() => void) => {
+    executionListeners.add(listener)
+    return () => {
+      executionListeners.delete(listener)
+    }
   }
 
   const attachShortcuts = (options: AttachShortcutsOptions): (() => void) => {
@@ -204,6 +246,7 @@ export function createCommandRegistry<TCtx>(getContext: () => TCtx): CommandRegi
         }
         e.preventDefault()
         cmd.run(ctx, undefined)
+        notifyExecution(cmd.id, 'shortcut', undefined)
       }
       if (sc.binding) {
         keyMap[sc.binding] = handler
@@ -227,7 +270,9 @@ export function createCommandRegistry<TCtx>(getContext: () => TCtx): CommandRegi
     isActive,
     getTitle,
     getShortcutDisplay,
+    transfersFocus,
     execute,
+    subscribeExecution,
     attachShortcuts,
   }
 }

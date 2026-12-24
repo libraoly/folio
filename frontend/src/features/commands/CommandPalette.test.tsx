@@ -2,10 +2,12 @@ import { cleanup, fireEvent, render } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import { createFilterForScope } from '@/lib/filter'
+import { recordPaletteUsage } from '@/lib/commandUsage'
 import {
   EMPTY_APP_STATE,
   LibraryContext,
   WorkspaceContext,
+  type AssetDTO,
   type CollectionDTO,
   type LibraryStore,
   type RootDTO,
@@ -17,10 +19,12 @@ import { CommandPalette } from './CommandPalette'
 import { createFolioCommandRegistry } from './folioCommands'
 
 const isMacPlatform = typeof navigator === 'object' && /Mac|iPod|iPhone|iPad/.test(navigator.platform)
+const modOpts = isMacPlatform ? { metaKey: true } : { ctrlKey: true }
 
 afterEach(() => {
   cleanup()
   document.body.innerHTML = ''
+  window.localStorage.clear()
 })
 
 function makeCollection(id: number, title: string, itemCount: number): CollectionDTO {
@@ -38,16 +42,193 @@ function makeCollection(id: number, title: string, itemCount: number): Collectio
   }
 }
 
+function makeAsset(id: number, overrides: Partial<AssetDTO> = {}): AssetDTO {
+  return {
+    id,
+    uuid: `uuid-${id}`,
+    rev: 1,
+    rootId: 1,
+    relPath: `L104089${id}.PNG`,
+    filename: `L104089${id}.PNG`,
+    status: 'online',
+    format: 'png',
+    width: 1200,
+    height: 800,
+    thumbhash: '',
+    rating: 0,
+    pickStatus: 'none',
+    capturedAt: 1700000000 + id,
+    thumbUrl: `/thumbs/lib/uuid-${id}/1/grid`,
+    previewUrl: `/thumbs/lib/uuid-${id}/1/preview`,
+    ...overrides,
+  }
+}
+
+function mountPalette(opts?: {
+  initialOpen?: boolean
+  assets?: AssetDTO[]
+  selectedIds?: number[]
+  lightboxOpen?: boolean
+  lightboxAssetId?: number | null
+  collections?: CollectionDTO[]
+  roots?: RootDTO[]
+  tags?: TagDTO[]
+  targetCollectionId?: number
+  hasActiveFilters?: boolean
+  selectionTags?: Array<{ tagId: number; name: string; count: number }>
+}) {
+  const [open, setOpen] = createSignal(opts?.initialOpen ?? true)
+  const [selectedIds, setSelectedIds] = createSignal<ReadonlySet<number>>(new Set(opts?.selectedIds ?? []))
+  const selectCollection = vi.fn()
+  const selectRoot = vi.fn()
+  const selectTag = vi.fn()
+  const toggleBadges = vi.fn()
+  const closeLightbox = vi.fn()
+  const closeDrawer = vi.fn()
+  const applyRating = vi.fn()
+  const applyPickStatus = vi.fn()
+  const relocateMissingAssets = vi.fn(async () => {})
+  const addAssetsToCollection = vi.fn(async () => null)
+  const createCollection = vi.fn(async () => null)
+  const getSelectionTags = vi.fn(async () => opts?.selectionTags ?? [])
+  const batchUpdateAssetTags = vi.fn(async () => null)
+  const rescan = vi.fn()
+
+  const collections = opts?.collections ?? []
+  const targetCollection =
+    opts?.targetCollectionId && opts.targetCollectionId > 0
+      ? (collections.find((c) => c.id === opts.targetCollectionId) ?? null)
+      : null
+
+  const library = {
+    wailsConnected: () => true,
+    busy: () => false,
+    addingRoot: () => false,
+    isScanning: () => false,
+    hasRoots: () => (opts?.roots ? opts.roots.length > 0 : true),
+    hasActiveFilters: () => Boolean(opts?.hasActiveFilters),
+    appState: () => EMPTY_APP_STATE,
+    activeLibraryUUID: () => 'lib-test-1',
+    assets: () => opts?.assets ?? [],
+    baseScope: () => ({ kind: 'all' }),
+    filter: () => createFilterForScope({ kind: 'all' }),
+    selectedRootId: () => 0,
+    selectedTagId: () => 0,
+    selectedCollectionId: () => 0,
+    activeCollection: () => null,
+    targetCollectionId: () => opts?.targetCollectionId ?? 0,
+    targetCollection: () => targetCollection,
+    collections: () => collections,
+    activeRoots: () => opts?.roots ?? [],
+    tags: () => opts?.tags ?? [],
+    registeredLibraries: () => [EMPTY_APP_STATE.activeLibrary],
+    totalOnline: () => 40,
+    totalMissing: () => 0,
+    selectCollection,
+    selectRoot,
+    selectTag,
+    selectMissing: vi.fn(),
+    switchLibrary: vi.fn(),
+    clearFilters: vi.fn(),
+    applyRating,
+    applyPickStatus,
+    relocateMissingAssets,
+    addAssetsToCollection,
+    createCollection,
+    getSelectionTags,
+    batchUpdateAssetTags,
+    rescan,
+    addRoot: vi.fn(),
+    prewarmRoot: vi.fn(),
+    relocateRoot: vi.fn(),
+    purgeCache: vi.fn(),
+    setTargetCollection: vi.fn(),
+    setCollectionCover: vi.fn(),
+    removeAssetsFromCollection: vi.fn(),
+  } as unknown as LibraryStore
+
+  const workspace = {
+    mode: () => 'dark',
+    toggleMode: vi.fn(),
+    commandPaletteOpen: open,
+    setCommandPaletteOpen: setOpen,
+    toggleCommandPalette: () => setOpen((v) => !v),
+    lightboxOpen: () => Boolean(opts?.lightboxOpen),
+    lightboxAssetId: () => opts?.lightboxAssetId ?? null,
+    selectedAssetIds: selectedIds,
+    selectedCount: () => selectedIds().size,
+    primarySelectedAssetId: () => Array.from(selectedIds())[0] ?? null,
+    hasSelection: () => selectedIds().size > 0,
+    showBadges: () => false,
+    toggleBadges,
+    browseInspectorOpen: () => false,
+    lightboxInspectorOpen: () => false,
+    filterBarOpen: () => false,
+    closeLightbox,
+    closeDrawer,
+    toggleSidebar: vi.fn(),
+    stepDensity: vi.fn(),
+    toggleBrowseInspector: vi.fn(),
+    toggleLightboxInspector: vi.fn(),
+    toggleFilterBar: vi.fn(),
+    focusSearchInput: vi.fn(),
+    selectAllAssets: vi.fn(),
+    clearSelection: () => setSelectedIds(new Set<number>()),
+    openLightbox: vi.fn(),
+    setTagEditorOpen: vi.fn(),
+    setPurgeMissingIds: vi.fn(),
+    setCreateLibOpen: vi.fn(),
+    openCollectionPicker: vi.fn(),
+    setFilterBarOpen: vi.fn(),
+  } as unknown as WorkspaceStore
+
+  const registry = createFolioCommandRegistry(() => ({ workspace, library, dialogs: {} }))
+
+  const view = render(() => (
+    <WorkspaceContext value={workspace}>
+      <LibraryContext value={library}>
+        <CommandProvider registry={registry}>
+          <CommandPalette />
+        </CommandProvider>
+      </LibraryContext>
+    </WorkspaceContext>
+  ))
+  flush()
+
+  return {
+    view,
+    open,
+    setOpen,
+    setSelectedIds,
+    selectCollection,
+    selectRoot,
+    selectTag,
+    toggleBadges,
+    applyRating,
+    applyPickStatus,
+    relocateMissingAssets,
+    addAssetsToCollection,
+    createCollection,
+    getSelectionTags,
+    batchUpdateAssetTags,
+    rescan,
+  }
+}
+
+function getInput(): HTMLInputElement {
+  const el = document.querySelector("input[aria-label='Command palette search']")
+  if (!(el instanceof HTMLInputElement)) {
+    throw new Error('Command palette search input not found')
+  }
+  return el
+}
+
+function getOptionTexts(): string[] {
+  return Array.from(document.querySelectorAll("[role='option']")).map((el) => el.textContent ?? '')
+}
+
 describe('CommandPalette', () => {
   it('filters CJK collections/folders/commands, navigates via keyboard, toggles Cmd+K, and guards IME Esc', () => {
-    const [open, setOpen] = createSignal(true)
-    const selectCollection = vi.fn()
-    const selectRoot = vi.fn()
-    const selectTag = vi.fn()
-    const toggleBadges = vi.fn()
-    const closeLightbox = vi.fn()
-    const closeDrawer = vi.fn()
-
     const colKyoto = makeCollection(10, '京都冬日精选', 12)
     const rootFinals: RootDTO = {
       id: 1,
@@ -62,123 +243,275 @@ describe('CommandPalette', () => {
     }
     const tagStreet: TagDTO = { id: 3, name: '街拍', assetCount: 9 }
 
-    const library = {
-      wailsConnected: () => true,
-      busy: () => false,
-      addingRoot: () => false,
-      isScanning: () => false,
-      hasRoots: () => true,
-      hasActiveFilters: () => false,
-      appState: () => EMPTY_APP_STATE,
-      assets: () => [],
-      baseScope: () => ({ kind: 'all' }),
-      filter: () => createFilterForScope({ kind: 'all' }),
-      selectedRootId: () => 0,
-      selectedTagId: () => 0,
-      selectedCollectionId: () => 0,
-      activeCollection: () => null,
-      targetCollectionId: () => 10,
-      targetCollection: () => colKyoto,
-      collections: () => [colKyoto],
-      activeRoots: () => [rootFinals],
-      tags: () => [tagStreet],
-      registeredLibraries: () => [EMPTY_APP_STATE.activeLibrary],
-      totalOnline: () => 40,
-      totalMissing: () => 0,
-      selectCollection,
-      selectRoot,
-      selectTag,
-      selectMissing: vi.fn(),
-      switchLibrary: vi.fn(),
-      clearFilters: vi.fn(),
-      applyRating: vi.fn(),
-      applyPickStatus: vi.fn(),
-      rescan: vi.fn(),
-      addRoot: vi.fn(),
-    } as unknown as LibraryStore
+    const ctx = mountPalette({
+      collections: [colKyoto],
+      roots: [rootFinals],
+      tags: [tagStreet],
+      targetCollectionId: 10,
+    })
 
-    const workspace = {
-      mode: () => 'dark',
-      toggleMode: vi.fn(),
-      commandPaletteOpen: open,
-      setCommandPaletteOpen: setOpen,
-      toggleCommandPalette: () => setOpen((v) => !v),
-      lightboxOpen: () => false,
-      lightboxAssetId: () => null,
-      selectedAssetIds: () => new Set<number>(),
-      primarySelectedAssetId: () => null,
-      hasSelection: () => false,
-      showBadges: () => false,
-      toggleBadges,
-      browseInspectorOpen: () => false,
-      lightboxInspectorOpen: () => false,
-      filterBarOpen: () => false,
-      closeLightbox,
-      closeDrawer,
-      toggleSidebar: vi.fn(),
-      stepDensity: vi.fn(),
-      toggleBrowseInspector: vi.fn(),
-      toggleLightboxInspector: vi.fn(),
-      toggleFilterBar: vi.fn(),
-      focusSearchInput: vi.fn(),
-      selectAllAssets: vi.fn(),
-      clearSelection: vi.fn(),
-      openLightbox: vi.fn(),
-      setTagEditorOpen: vi.fn(),
-      setPurgeMissingIds: vi.fn(),
-      setCreateLibOpen: vi.fn(),
-      openCollectionPicker: vi.fn(),
-      setFilterBarOpen: vi.fn(),
-    } as unknown as WorkspaceStore
-
-    const registry = createFolioCommandRegistry(() => ({ workspace, library, dialogs: {} }))
-
-    render(() => (
-      <WorkspaceContext value={workspace}>
-        <LibraryContext value={library}>
-          <CommandProvider registry={registry}>
-            <CommandPalette />
-          </CommandProvider>
-        </LibraryContext>
-      </WorkspaceContext>
-    ))
-    flush()
-
-    const input = document.querySelector("input[aria-label='Command palette search']") as HTMLInputElement
-    expect(input).toBeTruthy()
-    // Footer displays active B target collection pill.
+    const input = getInput()
     expect(document.body.textContent).toContain('京都冬日精选')
 
-    // Filter by CJK substring "京都" and execute via Enter.
     fireEvent.input(input, { target: { value: '京都' } })
     flush()
+    // Search mode renders accessory label.
+    expect(document.body.textContent).toContain('Collection')
     fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
     flush()
-    expect(selectCollection).toHaveBeenCalledWith(10)
-    expect(open()).toBe(false)
+    expect(ctx.selectCollection).toHaveBeenCalledWith(10)
+    expect(ctx.open()).toBe(false)
 
-    // Reopen and execute a command via fuzzy query + keyboard arrow navigation.
-    setOpen(true)
+    ctx.setOpen(true)
     flush()
-    const input2 = document.querySelector("input[aria-label='Command palette search']") as HTMLInputElement
+    const input2 = getInput()
     fireEvent.input(input2, { target: { value: 'badges' } })
     flush()
     fireEvent.keyDown(input2, { key: 'Enter', code: 'Enter' })
     flush()
-    expect(toggleBadges).toHaveBeenCalledTimes(1)
-    expect(open()).toBe(false)
+    expect(ctx.toggleBadges).toHaveBeenCalledTimes(1)
+    expect(ctx.open()).toBe(false)
 
-    // Reopen, verify IME Esc does not close, normal Esc closes, and Cmd+K toggles closed.
-    setOpen(true)
+    ctx.setOpen(true)
     flush()
-    const input3 = document.querySelector("input[aria-label='Command palette search']") as HTMLInputElement
+    const input3 = getInput()
     fireEvent.keyDown(input3, { key: 'Escape', code: 'Escape', isComposing: true })
     flush()
-    expect(open()).toBe(true)
+    expect(ctx.open()).toBe(true)
 
-    const modOpts = isMacPlatform ? { metaKey: true } : { ctrlKey: true }
     fireEvent.keyDown(input3, { key: 'k', code: 'KeyK', ...modOpts })
     flush()
-    expect(open()).toBe(false)
+    expect(ctx.open()).toBe(false)
+  })
+
+  it('surfaces photo context section with missing.relocate on top and state-aware demotion', () => {
+    const assets = [makeAsset(1, { filename: 'L1040892.PNG', status: 'missing', pickStatus: 'pick', rating: 3 })]
+    mountPalette({
+      assets,
+      selectedIds: [1],
+    })
+
+    const options = getOptionTexts()
+    expect(document.body.textContent).toContain('Selected Photo · L1040892.PNG')
+    expect(document.body.textContent).toContain('Target: L1040892.PNG')
+    expect(options[0]).toContain('Relocate Missing Photo…')
+    // Set Rating… is primary and Pick is demoted because photo is already Pick.
+    const setRatingIdx = options.findIndex((t) => t.includes('Set Rating…'))
+    const pickIdx = options.findIndex((t) => t.startsWith('Pick'))
+    expect(setRatingIdx).toBeGreaterThan(0)
+    expect(pickIdx).toBeGreaterThan(setRatingIdx)
+    // Individual triage.rate.0..5 commands are hidden from the root palette.
+    expect(options.some((t) => t.includes('Rate 4 Stars'))).toBe(false)
+  })
+
+  it('supports merged Set Rating sub-view, 0-5 direct keys, Esc/Backspace back, and inline rate N', () => {
+    const assets = [makeAsset(1, { rating: 3 }), makeAsset(2, { rating: 3 })]
+    const ctx = mountPalette({
+      assets,
+      selectedIds: [1, 2],
+    })
+
+    const input = getInput()
+    fireEvent.input(input, { target: { value: 'set rating' } })
+    flush()
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+    flush()
+
+    // Pushed rate sub-view without closing palette.
+    expect(ctx.open()).toBe(true)
+    expect(document.querySelector("[data-palette-breadcrumb='rate']")).toBeTruthy()
+    expect(getOptionTexts()[0]).toContain('Clear Rating')
+
+    // Esc pops back to root and restores saved query without closing dialog.
+    fireEvent.keyDown(input, { key: 'Escape', code: 'Escape' })
+    flush()
+    expect(ctx.open()).toBe(true)
+    expect(document.querySelector("[data-palette-breadcrumb='rate']")).toBeNull()
+    expect(getInput().value).toBe('set rating')
+
+    // Re-enter rate view and press Backspace on empty query to pop back.
+    fireEvent.keyDown(getInput(), { key: 'Enter', code: 'Enter' })
+    flush()
+    expect(getInput().value).toBe('')
+    fireEvent.keyDown(getInput(), { key: 'Backspace', code: 'Backspace' })
+    flush()
+    expect(document.querySelector("[data-palette-breadcrumb='rate']")).toBeNull()
+    expect(getInput().value).toBe('set rating')
+
+    // Enter rate view again and press digit '5' for direct application.
+    fireEvent.keyDown(getInput(), { key: 'Enter', code: 'Enter' })
+    flush()
+    fireEvent.keyDown(getInput(), { key: '5', code: 'Digit5' })
+    flush()
+    expect(ctx.applyRating).toHaveBeenCalledWith([1, 2], 5)
+    expect(ctx.open()).toBe(false)
+
+    // Reopen and use inline "rate 4" shortcut.
+    ctx.setOpen(true)
+    flush()
+    const input2 = getInput()
+    fireEvent.input(input2, { target: { value: 'rate 4' } })
+    flush()
+    expect(getOptionTexts()[0]).toContain('Set Rating (2) → 4 Stars')
+    fireEvent.keyDown(input2, { key: 'Enter', code: 'Enter' })
+    flush()
+    expect(ctx.applyRating).toHaveBeenCalledWith([1, 2], 4)
+    expect(ctx.open()).toBe(false)
+  })
+
+  it('freezes session ranking while open, learns query affinity, and resets via palette.resetRanking', () => {
+    const colA = makeCollection(1, 'Alpha Album', 2)
+    const colB = makeCollection(2, 'Ambient Shots', 5)
+    const ctx = mountPalette({
+      initialOpen: false,
+      collections: [colA, colB],
+    })
+
+    // Seed usage while closed, then open and verify mutation during open does not reorder.
+    ctx.setOpen(true)
+    flush()
+    fireEvent.input(getInput(), { target: { value: 'a' } })
+    flush()
+    const initialFirst = getOptionTexts()[0]
+
+    // Mutate localStorage behind the scenes while palette stays open.
+    recordPaletteUsage('lib-test-1', 'nav:col:2', {
+      source: 'palette',
+      query: 'a',
+    })
+    recordPaletteUsage('lib-test-1', 'nav:col:2', {
+      source: 'palette',
+      query: 'a',
+    })
+    fireEvent.input(getInput(), { target: { value: 'am' } })
+    flush()
+    fireEvent.input(getInput(), { target: { value: 'a' } })
+    flush()
+    expect(getOptionTexts()[0]).toBe(initialFirst)
+
+    // Reopen: frozen snapshot refreshes and now Ambient Shots wins query 'a'.
+    ctx.setOpen(false)
+    flush()
+    ctx.setOpen(true)
+    flush()
+    fireEvent.input(getInput(), { target: { value: 'a' } })
+    flush()
+    expect(getOptionTexts()[0]).toContain('Ambient Shots')
+
+    // Execute Reset Command Ranking.
+    fireEvent.input(getInput(), { target: { value: 'reset command ranking' } })
+    flush()
+    fireEvent.keyDown(getInput(), { key: 'Enter', code: 'Enter' })
+    flush()
+    expect(ctx.open()).toBe(false)
+
+    ctx.setOpen(true)
+    flush()
+    fireEvent.input(getInput(), { target: { value: 'a' } })
+    flush()
+    expect(getOptionTexts()[0]).toBe(initialFirst)
+  })
+
+  it('supports prefix scopes, entity Cmd+Enter secondary actions, Tab entity actions, and fallback creation', async () => {
+    const col = makeCollection(10, 'Print Finals', 3)
+    const root: RootDTO = {
+      id: 4,
+      absPath: '/Volumes/Photos/Street',
+      label: 'Street',
+      status: 'online',
+      onlineCount: 12,
+      missingCount: 0,
+      lastScanAt: 100,
+      scanning: false,
+      prewarming: false,
+    }
+    const tag: TagDTO = { id: 8, name: 'Film', assetCount: 4 }
+    const ctx = mountPalette({
+      assets: [makeAsset(1), makeAsset(2)],
+      selectedIds: [1, 2],
+      collections: [col],
+      roots: [root],
+      tags: [tag],
+      selectionTags: [{ tagId: 8, name: 'Film', count: 2 }],
+    })
+
+    // @ prefix lists only collections and Cmd+Enter adds selected photos.
+    fireEvent.input(getInput(), { target: { value: '@Print' } })
+    flush()
+    const colOptions = getOptionTexts()
+    expect(colOptions).toHaveLength(1)
+    expect(colOptions[0]).toContain('Print Finals')
+    expect(document.body.textContent).toContain('⌘↵ Add 2 photos')
+    fireEvent.keyDown(getInput(), { key: 'Enter', code: 'Enter', ...modOpts })
+    flush()
+    expect(ctx.addAssetsToCollection).toHaveBeenCalledWith(10, [1, 2])
+    expect(ctx.open()).toBe(false)
+
+    // # prefix + Cmd+Enter toggles tag off because all 2 selected assets already have it.
+    ctx.setOpen(true)
+    flush()
+    fireEvent.input(getInput(), { target: { value: '#Film' } })
+    flush()
+    fireEvent.keyDown(getInput(), { key: 'Enter', code: 'Enter', ...modOpts })
+    await Promise.resolve()
+    await Promise.resolve()
+    flush()
+    expect(ctx.getSelectionTags).toHaveBeenCalledWith([1, 2])
+    expect(ctx.batchUpdateAssetTags).toHaveBeenCalledWith([1, 2], [], [8])
+
+    // / prefix + Tab opens Folder entity-actions sub-panel.
+    ctx.setOpen(true)
+    flush()
+    fireEvent.input(getInput(), { target: { value: '/Street' } })
+    flush()
+    fireEvent.keyDown(getInput(), { key: 'Tab', code: 'Tab' })
+    flush()
+    expect(document.querySelector("[data-palette-breadcrumb='entity-actions']")).toBeTruthy()
+    expect(getOptionTexts()).toEqual(
+      expect.arrayContaining([expect.stringContaining('Open Folder'), expect.stringContaining('Rescan Folder')]),
+    )
+    fireEvent.keyDown(getInput(), { key: 'Escape', code: 'Escape' })
+    flush()
+    expect(getInput().value).toBe('/Street')
+
+    // Zero-result fallback offers collection & tag creation when photos are selected.
+    fireEvent.input(getInput(), { target: { value: 'HokkaidoTrip' } })
+    flush()
+    const fallbacks = getOptionTexts()
+    expect(fallbacks).toHaveLength(2)
+    expect(fallbacks[0]).toContain('Create Collection “HokkaidoTrip” with 2 selected photos')
+    expect(fallbacks[1]).toContain('Create Tag “HokkaidoTrip” and apply to 2 selected photos')
+    fireEvent.keyDown(getInput(), { key: 'Enter', code: 'Enter' })
+    flush()
+    expect(ctx.createCollection).toHaveBeenCalledWith('HokkaidoTrip', '', { initialAssetIds: [1, 2] })
+  })
+
+  it('pins and unpins commands with Shift+Cmd+P and truncates Navigation groups at 8 in empty search', () => {
+    const collections = Array.from({ length: 10 }, (_, i) => makeCollection(i + 1, `Collection ${i + 1}`, i + 1))
+    mountPalette({ collections })
+
+    // 10 collections -> truncated to 8 in empty search with caption.
+    const emptyOptions = getOptionTexts()
+    expect(emptyOptions.filter((t) => t.includes('Collection '))).toHaveLength(8)
+    expect(document.body.textContent).toContain('+2 more — type to search')
+
+    // Pin a command via Shift+Cmd+P.
+    fireEvent.input(getInput(), { target: { value: 'Toggle Format Badges' } })
+    flush()
+    fireEvent.keyDown(getInput(), { key: 'p', code: 'KeyP', shiftKey: true, ...modOpts })
+    flush()
+    expect(document.body.textContent).toContain('Pinned · 1/5')
+
+    // Clear query -> Pinned section appears at top.
+    fireEvent.input(getInput(), { target: { value: '' } })
+    flush()
+    const sections = Array.from(document.querySelectorAll("[role='listbox'] > div")).map((el) => el.textContent)
+    expect(sections[0]).toBe('Pinned')
+    expect(getOptionTexts()[0]).toContain('Toggle Format Badges')
+
+    // Unpin with Shift+Cmd+P.
+    fireEvent.keyDown(getInput(), { key: 'p', code: 'KeyP', shiftKey: true, ...modOpts })
+    flush()
+    expect(document.body.textContent).toContain('Unpinned')
   })
 })

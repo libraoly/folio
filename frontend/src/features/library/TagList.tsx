@@ -2,7 +2,8 @@ import { Ellipsis, Pencil, Plus, Tag, Trash2 } from '@lucide/solid'
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import { css, cx } from 'styled-system/css'
 import { navRow } from 'styled-system/recipes'
-import { CommandMenuItem, useCommands } from '@/features/commands'
+import { CommandMenuItem, resolveActiveLibraryUuid, useCommands } from '@/features/commands'
+import { recordPaletteUsage } from '@/lib/commandUsage'
 import { useLibraryStore, useWorkspaceStore, type TagDTO } from '@/stores'
 import {
   Button,
@@ -75,7 +76,7 @@ export function TagList() {
           aria-label="Create tag"
           title="Create tag"
           disabled={!library.wailsConnected()}
-          onClick={() => commands.execute('tag.create')}
+          onClick={() => commands.execute('tag.create', undefined, 'sidebar')}
         >
           <Plus size={14} />
         </Button>
@@ -104,6 +105,10 @@ export function TagList() {
                       aria-current={isActive() ? 'page' : undefined}
                       title={tag().name}
                       onClick={() => {
+                        recordPaletteUsage(resolveActiveLibraryUuid(library), `nav:tag:${tag().id}`, {
+                          source: 'sidebar',
+                          isPhotoContext: false,
+                        })
                         library.selectTag(tag().id)
                         workspace.closeDrawer()
                       }}

@@ -3,8 +3,9 @@ import { createSignal, onSettled, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { drawer, navRow } from 'styled-system/recipes'
 import { CollectionFormDialog, DeleteCollectionDialog, type CollectionFormState } from '@/features/collections'
-import { useRegisterCommandDialogs } from '@/features/commands'
+import { resolveActiveLibraryUuid, useRegisterCommandDialogs } from '@/features/commands'
 import { DeleteTagDialog, TagFormDialog, type TagFormState } from '@/features/tags'
+import { recordPaletteUsage } from '@/lib/commandUsage'
 import { useLibraryStore, useWorkspaceStore, type CollectionDTO, type RootDTO, type TagDTO } from '@/stores'
 import { Badge, Button, FolioMark } from '@/ui'
 import { CollectionList } from './CollectionList'
@@ -167,6 +168,10 @@ export function Sidebar() {
                 data-active={isAllPhotosActive() ? 'true' : 'false'}
                 aria-current={isAllPhotosActive() ? 'page' : undefined}
                 onClick={() => {
+                  recordPaletteUsage(resolveActiveLibraryUuid(library), 'nav:all', {
+                    source: 'sidebar',
+                    isPhotoContext: false,
+                  })
                   library.selectRoot(0)
                   workspace.closeDrawer()
                 }}
@@ -201,6 +206,10 @@ export function Sidebar() {
                   data-active={isMissingActive() ? 'true' : 'false'}
                   aria-current={isMissingActive() ? 'page' : undefined}
                   onClick={() => {
+                    recordPaletteUsage(resolveActiveLibraryUuid(library), 'nav:missing', {
+                      source: 'sidebar',
+                      isPhotoContext: false,
+                    })
                     library.selectMissing()
                     workspace.setFilterBarOpen(true)
                     workspace.closeDrawer()

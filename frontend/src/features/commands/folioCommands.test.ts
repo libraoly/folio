@@ -9,6 +9,7 @@ import {
   type TagDTO,
   type WorkspaceStore,
 } from '@/stores'
+import { GLOBAL_USAGE_STORAGE_KEY, LIBRARY_USAGE_STORAGE_PREFIX, recordPaletteUsage } from '@/lib/commandUsage'
 import { createFolioCommandRegistry } from './folioCommands'
 
 const isMacPlatform = typeof navigator === 'object' && /Mac|iPod|iPhone|iPad/.test(navigator.platform)
@@ -343,5 +344,65 @@ describe('folioCommands', () => {
     }))
     r3.execute('collection.quickAdd')
     expect(requestCreateCollection).toHaveBeenCalledWith({ initialAssetIds: [1, 3], setAsTarget: true })
+  })
+
+  it('hides triage.rate.0..5 from palette while preserving shortcuts, sets metadata, and resets usage ranking', () => {
+    window.localStorage.clear()
+    const assets = [makeAsset(1), makeAsset(2)]
+    assets[0].pickStatus = 'pick'
+    assets[1].pickStatus = 'pick'
+
+    const { workspace, library } = makeStubs({
+      selectedIds: [1, 2],
+      assets,
+      collections: [
+        {
+          id: 7,
+          title: 'Target',
+          description: '',
+          coverAssetId: null,
+          effectiveCoverAssetId: null,
+          coverThumbUrl: '',
+          coverThumbhash: '',
+          itemCount: 0,
+          createdAt: 100,
+          updatedAt: 200,
+        },
+      ],
+      targetCollectionId: 0,
+    })
+
+    const registry = createFolioCommandRegistry(() => ({ workspace, library, dialogs: {} }))
+    expect(registry.get('triage.rate.4')?.palette).toBe(false)
+    expect(registry.get('triage.setRating')?.targetScope).toBe('photo')
+    expect(registry.get('triage.setRating')?.palettePriority).toBe('primary')
+    expect(registry.getShortcutDisplay('triage.setRating')).toBe('0–5')
+    expect(registry.getTitle('triage.setRating')).toBe('Set Rating (2)…')
+
+    expect(registry.isActive('triage.pick')).toBe(true)
+    expect(registry.isActive('triage.reject')).toBe(false)
+
+    // Dynamic transfersFocus on collection.quickAdd.
+    expect(registry.transfersFocus('collection.quickAdd')).toBe(true)
+
+    // Execution source tracking.
+    const events: Array<{ id: string; source: string }> = []
+    cleanups.push(registry.subscribeExecution((ev) => events.push({ id: ev.id, source: ev.source })))
+    registry.execute('triage.pick', undefined, 'batchbar')
+    expect(events).toEqual([{ id: 'triage.pick', source: 'batchbar' }])
+
+    // palette.resetRanking clears both global and library buckets.
+    const libUuid = 'lib-test-1'
+    const libWithUuid = { ...library, activeLibraryUUID: () => libUuid } as unknown as LibraryStore
+    const regWithUuid = createFolioCommandRegistry(() => ({ workspace, library: libWithUuid, dialogs: {} }))
+    recordPaletteUsage(libUuid, 'cmd:triage.pick', { source: 'palette' })
+    recordPaletteUsage(libUuid, 'nav:col:7', { source: 'sidebar' })
+    expect(window.localStorage.getItem(GLOBAL_USAGE_STORAGE_KEY)).not.toBeNull()
+    expect(window.localStorage.getItem(`${LIBRARY_USAGE_STORAGE_PREFIX}${libUuid}`)).not.toBeNull()
+
+    regWithUuid.execute('palette.resetRanking')
+    expect(window.localStorage.getItem(GLOBAL_USAGE_STORAGE_KEY)).toBeNull()
+    expect(window.localStorage.getItem(`${LIBRARY_USAGE_STORAGE_PREFIX}${libUuid}`)).toBeNull()
+    window.localStorage.clear()
   })
 })

@@ -204,7 +204,11 @@ export function CollectionHeader(props: CollectionHeaderProps) {
           <span>{isTarget() ? 'Target' : 'Set Target'}</span>
         </Button>
 
-        <Button variant="secondary" size="sm" onClick={() => commands.execute('collection.edit', props.collection)}>
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => commands.execute('collection.edit', props.collection, 'menu')}
+        >
           <Pencil size={12} />
           <span>Edit</span>
         </Button>

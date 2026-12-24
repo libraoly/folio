@@ -101,7 +101,7 @@ export function PhotoGridContextMenu(props: PhotoGridContextMenuProps) {
           disabled={!commands.isEnabled('triage.rate.1')}
           label="Rating"
           onChange={(nextRating) => {
-            commands.execute(`triage.rate.${nextRating}`)
+            commands.execute(`triage.rate.${nextRating}`, undefined, 'menu')
             closeMenu()
           }}
         />

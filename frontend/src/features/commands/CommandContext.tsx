@@ -1,8 +1,14 @@
-import { createContext, Show, useContext, type ParentProps } from 'solid-js'
+import { createContext, onSettled, Show, useContext, type ParentProps } from 'solid-js'
 import type { JSX } from '@solidjs/web'
+import { recordPaletteUsage } from '@/lib/commandUsage'
 import { useLibraryStore, useWorkspaceStore } from '@/stores'
 import { MenuItem } from '@/ui'
-import { createFolioCommandRegistry, type FolioCommandDialogs, type FolioCommandRegistry } from './folioCommands'
+import {
+  createFolioCommandRegistry,
+  resolveActiveLibraryUuid,
+  type FolioCommandDialogs,
+  type FolioCommandRegistry,
+} from './folioCommands'
 
 export const CommandContext = createContext<FolioCommandRegistry | null>(null)
 export const CommandDialogsContext = createContext<((dialogs: FolioCommandDialogs) => () => void) | null>(null)
@@ -24,6 +30,32 @@ export function CommandProvider(props: CommandProviderProps) {
       library,
       dialogs: activeDialogs,
     }))
+
+  onSettled(() => {
+    return registry.subscribeExecution((ev) => {
+      if (ev.source !== 'menu' && ev.source !== 'batchbar' && ev.source !== 'sidebar') {
+        return
+      }
+      if (ev.id === 'command.palette' || ev.id === 'palette.resetRanking') {
+        return
+      }
+      let usageKey: string
+      if (ev.id.startsWith('triage.rate.')) {
+        usageKey = 'cmd:triage.setRating'
+      } else {
+        const def = registry.get(ev.id)
+        if (!def || def.palette === false) {
+          return
+        }
+        usageKey = `cmd:${ev.id}`
+      }
+      const isPhotoContext = workspace.lightboxOpen() || workspace.selectedAssetIds().size > 0
+      recordPaletteUsage(resolveActiveLibraryUuid(library), usageKey, {
+        source: ev.source,
+        isPhotoContext,
+      })
+    })
+  })
 
   const registerDialogs = (next: FolioCommandDialogs) => {
     const prev = { ...activeDialogs }
@@ -83,7 +115,7 @@ export function CommandMenuItem<TPayload = void>(props: CommandMenuItemProps<TPa
         shortcut={shortcut()}
         active={commands.isActive(props.id, props.payload)}
         class={props.class}
-        onSelect={() => commands.execute(props.id, props.payload)}
+        onSelect={() => commands.execute(props.id, props.payload, 'menu')}
       >
         {props.icon}
         <span>{title()}</span>

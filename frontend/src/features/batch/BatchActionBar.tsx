@@ -173,7 +173,7 @@ export function BatchActionBar() {
             size="iconXs"
             aria-label="Clear selection"
             title="Clear selection (Esc)"
-            onClick={() => commands.execute('selection.clear')}
+            onClick={() => commands.execute('selection.clear', undefined, 'batchbar')}
           >
             <X size={13} />
           </Button>
@@ -185,7 +185,7 @@ export function BatchActionBar() {
             mixed={ratingSummary().mixed}
             label="Batch rating"
             onChange={(nextRating) => {
-              commands.execute(`triage.rate.${nextRating}`)
+              commands.execute(`triage.rate.${nextRating}`, undefined, 'batchbar')
             }}
           />
 
@@ -197,7 +197,7 @@ export function BatchActionBar() {
               data-active={pickSummary() === 'pick' ? 'true' : 'false'}
               aria-pressed={pickSummary() === 'pick' ? 'true' : 'false'}
               title="Pick selected (P)"
-              onClick={() => commands.execute('triage.pick')}
+              onClick={() => commands.execute('triage.pick', undefined, 'batchbar')}
             >
               <Flag size={11} />
               Pick
@@ -209,7 +209,7 @@ export function BatchActionBar() {
               data-active={pickSummary() === 'reject' ? 'true' : 'false'}
               aria-pressed={pickSummary() === 'reject' ? 'true' : 'false'}
               title="Reject selected (X)"
-              onClick={() => commands.execute('triage.reject')}
+              onClick={() => commands.execute('triage.reject', undefined, 'batchbar')}
             >
               <Ban size={11} />
               Reject
@@ -220,7 +220,7 @@ export function BatchActionBar() {
               data-tone="none"
               data-active="false"
               title="Unflag selected (U)"
-              onClick={() => commands.execute('triage.unflag')}
+              onClick={() => commands.execute('triage.unflag', undefined, 'batchbar')}
             >
               Unflag
             </button>
@@ -276,7 +276,7 @@ export function BatchActionBar() {
               size="sm"
               disabled={!commands.isEnabled('collection.removeSelected')}
               title="Remove selected from collection (⌫)"
-              onClick={() => commands.execute('collection.removeSelected')}
+              onClick={() => commands.execute('collection.removeSelected', undefined, 'batchbar')}
             >
               <Trash2 size={13} />
               <span>Remove</span>
@@ -289,7 +289,7 @@ export function BatchActionBar() {
               variant="secondary"
               size="sm"
               disabled={!commands.isEnabled('missing.relocate')}
-              onClick={() => commands.execute('missing.relocate')}
+              onClick={() => commands.execute('missing.relocate', undefined, 'batchbar')}
             >
               <FolderSearch size={13} />
               <span>Relocate ({missingCount()})</span>
@@ -298,7 +298,7 @@ export function BatchActionBar() {
               variant="danger"
               size="sm"
               disabled={!commands.isEnabled('missing.purge')}
-              onClick={() => commands.execute('missing.purge')}
+              onClick={() => commands.execute('missing.purge', undefined, 'batchbar')}
             >
               <Trash2 size={13} />
               <span>Purge ({missingCount()})</span>

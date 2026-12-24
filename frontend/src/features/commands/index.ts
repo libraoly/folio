@@ -11,6 +11,7 @@ export {
 } from './CommandContext'
 export {
   createFolioCommandRegistry,
+  resolveActiveLibraryUuid,
   resolveCommandTargetIds,
   resolveMissingTargetIds,
   type FolioCommandContext,

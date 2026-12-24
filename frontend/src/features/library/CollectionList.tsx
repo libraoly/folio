@@ -2,7 +2,8 @@ import { Ellipsis, Layers, Pencil, Plus, RotateCcw, Trash2 } from '@lucide/solid
 import { createSignal, For, Show } from 'solid-js'
 import { css, cx } from 'styled-system/css'
 import { navRow } from 'styled-system/recipes'
-import { CommandMenuItem, useCommands } from '@/features/commands'
+import { CommandMenuItem, resolveActiveLibraryUuid, useCommands } from '@/features/commands'
+import { recordPaletteUsage } from '@/lib/commandUsage'
 import { useLibraryStore, useWorkspaceStore, type CollectionDTO } from '@/stores'
 import {
   Badge,
@@ -59,7 +60,7 @@ export function CollectionList() {
           aria-label="New collection"
           title="New collection"
           disabled={!library.wailsConnected()}
-          onClick={() => commands.execute('collection.create')}
+          onClick={() => commands.execute('collection.create', undefined, 'sidebar')}
         >
           <Plus size={14} />
         </Button>
@@ -89,6 +90,10 @@ export function CollectionList() {
                       aria-current={isActive() ? 'page' : undefined}
                       title={col().title}
                       onClick={() => {
+                        recordPaletteUsage(resolveActiveLibraryUuid(library), `nav:col:${col().id}`, {
+                          source: 'sidebar',
+                          isPhotoContext: false,
+                        })
                         library.selectCollection(col().id)
                         workspace.closeDrawer()
                       }}

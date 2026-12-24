@@ -89,4 +89,55 @@ describe('createCommandRegistry', () => {
     expect(browseSpy).not.toHaveBeenCalled()
     expect(bothSpy).toHaveBeenCalledTimes(1)
   })
+
+  it('evaluates transfersFocus metadata and emits execution source events', () => {
+    let dynamicTransfer = false
+    const events: Array<{ id: string; source: string; payload?: unknown }> = []
+    const registry = createCommandRegistry(() => ({ dynamicTransfer }))
+
+    registry.register<string>({
+      id: 'sample.static',
+      title: 'Static',
+      category: 'view',
+      targetScope: 'global',
+      palettePriority: 'primary',
+      transfersFocus: true,
+      shortcut: { binding: 'KeyK', display: 'K', scope: 'browse' },
+      run: vi.fn(),
+    })
+
+    registry.register({
+      id: 'sample.dynamic',
+      title: 'Dynamic',
+      category: 'collection',
+      transfersFocus: (ctx) => ctx.dynamicTransfer,
+      run: vi.fn(),
+    })
+
+    expect(registry.transfersFocus('sample.static')).toBe(true)
+    expect(registry.transfersFocus('sample.missing')).toBe(false)
+    expect(registry.transfersFocus('sample.dynamic')).toBe(false)
+    dynamicTransfer = true
+    expect(registry.transfersFocus('sample.dynamic')).toBe(true)
+
+    const unsub = registry.subscribeExecution((ev) => events.push(ev))
+    cleanups.push(unsub)
+    cleanups.push(registry.attachShortcuts({ isLightboxOpen: () => false }))
+
+    registry.execute('sample.static', 'payload-1')
+    expect(events).toEqual([])
+
+    registry.execute('sample.static', 'payload-2', 'menu')
+    expect(events).toEqual([{ id: 'sample.static', source: 'menu', payload: 'payload-2' }])
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', bubbles: true }))
+    expect(events).toEqual([
+      { id: 'sample.static', source: 'menu', payload: 'payload-2' },
+      { id: 'sample.static', source: 'shortcut', payload: undefined },
+    ])
+
+    unsub()
+    registry.execute('sample.dynamic', undefined, 'palette')
+    expect(events).toHaveLength(2)
+  })
 })

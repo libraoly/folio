@@ -2,7 +2,8 @@ import { Ellipsis, Folder, FolderPlus, HardDrive, Images, LoaderCircle, RefreshC
 import { createSignal, For, Show } from 'solid-js'
 import { css, cx } from 'styled-system/css'
 import { navRow } from 'styled-system/recipes'
-import { CommandMenuItem } from '@/features/commands'
+import { CommandMenuItem, resolveActiveLibraryUuid } from '@/features/commands'
+import { recordPaletteUsage } from '@/lib/commandUsage'
 import { middleTruncate } from '@/lib/text'
 import { useLibraryStore, useWorkspaceStore, type RootDTO } from '@/stores'
 import {
@@ -102,6 +103,10 @@ export function FolderList() {
                       data-offline={isOffline() ? 'true' : 'false'}
                       title={root().absPath}
                       onClick={() => {
+                        recordPaletteUsage(resolveActiveLibraryUuid(library), `nav:root:${root().id}`, {
+                          source: 'sidebar',
+                          isPhotoContext: false,
+                        })
                         library.selectRoot(root().id)
                         workspace.closeDrawer()
                       }}

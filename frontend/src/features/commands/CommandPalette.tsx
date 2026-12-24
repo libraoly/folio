@@ -2,6 +2,7 @@ import {
   Ban,
   BookOpen,
   CheckSquare,
+  ChevronRight,
   Eye,
   Flag,
   FlagOff,
@@ -17,12 +18,14 @@ import {
   PanelLeft,
   PanelRight,
   Pencil,
+  Pin,
   Plus,
   RefreshCw,
   RotateCcw,
   Search,
   SlidersHorizontal,
   Star,
+  StarOff,
   Sun,
   Tag,
   Terminal,
@@ -32,55 +35,72 @@ import {
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { css } from 'styled-system/css'
-import type { CommandCategory } from '@/lib/commandRegistry'
+import {
+  rankPaletteItems,
+  type ParsedPaletteQuery,
+  type QuickRatingMatch,
+  type RankedPaletteResult,
+} from '@/lib/commandRanking'
 import { scoreCommandItem, splitHighlightSegments, type MatchRange } from '@/lib/commandSearch'
-import { middleTruncate } from '@/lib/text'
+import {
+  readCommandUsageSnapshot,
+  recordPaletteUsage,
+  togglePinnedCommandKey,
+  type CommandUsageSnapshot,
+} from '@/lib/commandUsage'
 import { useLibraryStore, useWorkspaceStore } from '@/stores'
 import { Badge, CommandDialog } from '@/ui'
 import { useCommands } from './CommandContext'
+import { resolveActiveLibraryUuid } from './folioCommands'
+import {
+  buildEntityActionItems,
+  buildRatingSubViewItems,
+  buildRootCandidates,
+  buildValidLibraryKeys,
+  buildZeroResultFallbacks,
+  formatPhotoTargetLabel,
+  resolvePaletteContext,
+  type PaletteContext,
+  type PaletteIconKind,
+  type PaletteRootCandidate,
+  type PaletteView,
+  type SecondaryPaletteAction,
+} from './paletteModel'
 
-interface PaletteItem {
+interface PaletteSession {
+  libraryUuid: string
+  validLibraryKeys: Set<string>
+  context: PaletteContext
+  usage: CommandUsageSnapshot
+  candidates: PaletteRootCandidate[]
+  openedAt: number
+}
+
+interface DisplayRow {
   key: string
-  section: 'Navigation' | 'Commands' | 'Libraries'
-  categoryLabel: string
+  section: string
   title: string
   subtitle?: string
-  keywords?: readonly string[]
+  titleRanges: MatchRange[]
   shortcut?: string
   badgeText?: string
   badgeTone?: 'neutral' | 'warn' | 'accent'
+  accessoryLabel?: string
   tone?: 'default' | 'danger'
   active?: boolean
+  pinned?: boolean
+  pinnable?: boolean
   transfersFocus?: boolean
-  icon: () => JSX.Element
-  run: () => void
-  titleRanges: MatchRange[]
-  score: number
-}
-
-const FOCUS_TRANSFER_COMMANDS = new Set([
-  'filter.focusSearch',
-  'tags.editSelection',
-  'collection.addToPicker',
-  'collection.create',
-  'collection.editActive',
-  'collection.deleteActive',
-  'tag.create',
-  'library.newLibrary',
-  'missing.purge',
-])
-
-const CATEGORY_LABELS: Record<CommandCategory, string> = {
-  view: 'View',
-  selection: 'Selection',
-  filter: 'Filter',
-  triage: 'Triage',
-  tags: 'Tags',
-  collection: 'Collection',
-  missing: 'Missing',
-  folder: 'Folder',
-  tag: 'Tag',
-  library: 'Library',
+  skipUsageRecord?: boolean
+  usageKey?: string
+  iconKind: PaletteIconKind
+  quickRating?: QuickRatingMatch
+  secondaryAction?: SecondaryPaletteAction
+  canOpenEntityActions?: boolean
+  hasAfterTruncationNote?: boolean
+  onRun: () => void
+  onSecondaryRun?: () => void
+  onOpenEntityActions?: () => void
 }
 
 const inputBarClass = css({
@@ -90,6 +110,28 @@ const inputBarClass = css({
   display: 'flex',
   alignItems: 'center',
   gap: '2.5',
+})
+
+const breadcrumbChipClass = css({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '1',
+  maxW: 'searchInput',
+  px: '2',
+  py: '0.5',
+  borderRadius: 'control',
+  bg: 'bg.raised',
+  color: 'fg.default',
+  textStyle: 'meta',
+  flexShrink: 0,
+  userSelect: 'none',
+})
+
+const breadcrumbTextClass = css({
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+  minW: '0',
 })
 
 const inputFieldClass = css({
@@ -121,6 +163,14 @@ const sectionLabelClass = css({
   textStyle: 'badge',
   letterSpacing: 'kicker',
   textTransform: 'uppercase',
+  color: 'fg.muted',
+  userSelect: 'none',
+})
+
+const truncationNoteClass = css({
+  px: '2.5',
+  py: '1',
+  textStyle: 'meta',
   color: 'fg.muted',
   userSelect: 'none',
 })
@@ -204,6 +254,12 @@ const rowRightClass = css({
   flexShrink: 0,
 })
 
+const accessoryLabelClass = css({
+  textStyle: 'meta',
+  color: 'fg.muted',
+  flexShrink: 0,
+})
+
 const kbdClass = css({
   textStyle: 'mono',
   fontSize: 'badge',
@@ -230,6 +286,21 @@ const footerClass = css({
   userSelect: 'none',
 })
 
+const footerLeftClass = css({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '2',
+  minW: '0',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+})
+
+const footerRightClass = css({
+  flexShrink: 0,
+  whiteSpace: 'nowrap',
+})
+
 const emptyStateClass = css({
   py: '6',
   px: '4',
@@ -238,7 +309,7 @@ const emptyStateClass = css({
   color: 'fg.muted',
 })
 
-function commandIcon(id: string, isDarkMode: boolean): JSX.Element {
+function renderCommandIcon(id: string, isDarkMode: boolean): JSX.Element {
   switch (id) {
     case 'view.toggleSidebar':
       return <PanelLeft size={14} />
@@ -252,6 +323,8 @@ function commandIcon(id: string, isDarkMode: boolean): JSX.Element {
       return <PanelRight size={14} />
     case 'view.toggleTheme':
       return isDarkMode ? <Sun size={14} /> : <Moon size={14} />
+    case 'palette.resetRanking':
+      return <RotateCcw size={14} />
     case 'filter.focusSearch':
       return <Search size={14} />
     case 'filter.toggleBar':
@@ -267,12 +340,19 @@ function commandIcon(id: string, isDarkMode: boolean): JSX.Element {
       return <Ban size={14} />
     case 'triage.unflag':
       return <FlagOff size={14} />
+    case 'triage.setRating':
+      return <Star size={14} />
     case 'tags.editSelection':
     case 'tag.create':
       return <Tag size={14} />
+    case 'tag.rename':
+      return <Pencil size={14} />
+    case 'tag.delete':
+      return <Trash2 size={14} />
     case 'collection.create':
     case 'collection.addToPicker':
     case 'collection.toggleActiveTarget':
+    case 'collection.toggleTarget':
       return <Layers size={14} />
     case 'collection.quickAdd':
       return <Plus size={14} />
@@ -280,26 +360,56 @@ function commandIcon(id: string, isDarkMode: boolean): JSX.Element {
       return <Images size={14} />
     case 'collection.removeSelected':
     case 'collection.deleteActive':
+    case 'collection.delete':
     case 'missing.purge':
+    case 'library.purgeCache':
+    case 'folder.remove':
       return <Trash2 size={14} />
     case 'collection.editActive':
+    case 'collection.edit':
       return <Pencil size={14} />
     case 'collection.resetActiveCover':
+    case 'collection.resetCover':
       return <RotateCcw size={14} />
     case 'missing.relocate':
+    case 'folder.relocate':
       return <FolderSearch size={14} />
-    case 'library.addFolder':
-      return <FolderPlus size={14} />
+    case 'folder.rescan':
     case 'library.rescanAll':
       return <RefreshCw size={14} />
+    case 'folder.prewarm':
+      return <Images size={14} />
+    case 'library.addFolder':
+      return <FolderPlus size={14} />
     case 'library.newLibrary':
     case 'library.openLibrary':
       return <BookOpen size={14} />
     default:
-      if (id.startsWith('triage.rate.')) {
-        return <Star size={14} />
-      }
       return <Terminal size={14} />
+  }
+}
+
+function renderPaletteIcon(iconKind: PaletteIconKind, isDarkMode: boolean): JSX.Element {
+  switch (iconKind.kind) {
+    case 'nav-all':
+      return <Images size={14} />
+    case 'nav-missing':
+      return <FolderX size={14} />
+    case 'nav-collection':
+      return <Layers size={14} />
+    case 'nav-folder':
+      return iconKind.offline ? <HardDrive size={14} /> : <Folder size={14} />
+    case 'nav-tag':
+      return <Tag size={14} />
+    case 'library':
+      return <BookOpen size={14} />
+    case 'fallback-collection':
+    case 'fallback-tag':
+      return <Plus size={14} />
+    case 'rate-clear':
+      return <StarOff size={14} />
+    case 'command':
+      return renderCommandIcon(iconKind.id, isDarkMode)
   }
 }
 
@@ -312,9 +422,13 @@ export function CommandPalette() {
   let listEl: HTMLDivElement | undefined
   const rowRefs = new Map<string, HTMLButtonElement>()
 
+  const [session, setSession] = createSignal<PaletteSession | null>(null)
+  const [pinnedKeys, setPinnedKeys] = createSignal<string[]>([])
+  const [viewStack, setViewStack] = createSignal<PaletteView[]>([{ kind: 'root' }])
   const [query, setQuery] = createSignal('')
   const [highlightIndex, setHighlightIndex] = createSignal(0)
   const [pointerMoved, setPointerMoved] = createSignal(false)
+  const [pinFeedback, setPinFeedback] = createSignal<string | null>(null)
 
   let skipNextCloseAutoFocus = false
 
@@ -322,13 +436,40 @@ export function CommandPalette() {
     () => workspace.commandPaletteOpen(),
     (isOpen) => {
       if (!isOpen) {
+        setSession(null)
+        setViewStack([{ kind: 'root' }])
         setQuery('')
         setHighlightIndex(0)
         setPointerMoved(false)
+        setPinFeedback(null)
         return
       }
-      setPointerMoved(false)
+
+      const snap = untrack(() => {
+        const now = Date.now()
+        const libraryUuid = resolveActiveLibraryUuid(library)
+        const validLibraryKeys = buildValidLibraryKeys(library)
+        const context = resolvePaletteContext(library, workspace)
+        const usage = readCommandUsageSnapshot(libraryUuid, { validLibraryKeys })
+        const candidates = buildRootCandidates({ library, workspace, commands, context })
+        return {
+          libraryUuid,
+          validLibraryKeys,
+          context,
+          usage,
+          candidates,
+          openedAt: now,
+        }
+      })
+
+      setSession(snap)
+      setPinnedKeys(snap.usage.pinnedKeys)
+      setViewStack([{ kind: 'root' }])
+      setQuery('')
       setHighlightIndex(0)
+      setPointerMoved(false)
+      setPinFeedback(null)
+
       const raf = window.requestAnimationFrame(() => {
         inputEl?.focus()
       })
@@ -336,210 +477,303 @@ export function CommandPalette() {
     },
   )
 
-  const allItems = createMemo<PaletteItem[]>(() => {
-    if (!workspace.commandPaletteOpen()) {
+  const activeView = createMemo<PaletteView>(() => {
+    const stack = viewStack()
+    return stack[stack.length - 1] ?? { kind: 'root' }
+  })
+
+  const rootRankResult = createMemo<RankedPaletteResult<PaletteRootCandidate> | null>(() => {
+    const snap = session()
+    const view = activeView()
+    if (!snap || view.kind !== 'root') {
+      return null
+    }
+    return rankPaletteItems({
+      candidates: snap.candidates,
+      context: snap.context,
+      usage: snap.usage,
+      pinnedKeys: pinnedKeys(),
+      rawQuery: query(),
+      now: snap.openedAt,
+    })
+  })
+
+  const activeParsedQuery = createMemo<ParsedPaletteQuery | null>(() => rootRankResult()?.parsedQuery ?? null)
+
+  const pushRateView = (ctx: PaletteContext, savedRootQuery: string) => {
+    setViewStack((prev) => [
+      ...prev,
+      {
+        kind: 'rate',
+        targetIds: ctx.targetIds,
+        targetLabel: formatPhotoTargetLabel(ctx),
+        currentRating: ctx.commonRating,
+        savedRootQuery,
+      },
+    ])
+    setQuery('')
+    setHighlightIndex(0)
+    setPinFeedback(null)
+    inputEl?.focus()
+  }
+
+  const pushEntityActionsView = (candidate: PaletteRootCandidate, savedRootQuery: string) => {
+    const entity = candidate.entityMeta
+    if (!entity) {
+      return
+    }
+    setViewStack((prev) => [
+      ...prev,
+      {
+        kind: 'entity-actions',
+        entity,
+        savedRootQuery,
+      },
+    ])
+    setQuery('')
+    setHighlightIndex(0)
+    setPinFeedback(null)
+    inputEl?.focus()
+  }
+
+  const popView = () => {
+    const stack = viewStack()
+    if (stack.length <= 1) {
+      return
+    }
+    const popped = stack[stack.length - 1]
+    setViewStack(stack.slice(0, -1))
+    const restoredQuery = popped.kind === 'root' ? '' : popped.savedRootQuery
+    setQuery(restoredQuery)
+    setHighlightIndex(0)
+    setPinFeedback(null)
+    window.requestAnimationFrame(() => {
+      if (inputEl) {
+        inputEl.focus()
+        const len = restoredQuery.length
+        inputEl.setSelectionRange(len, len)
+      }
+    })
+  }
+
+  const recordUsageForRun = (key: string | undefined, queryUsed: string) => {
+    const snap = session()
+    if (!snap || !key) {
+      return
+    }
+    const isPhotoContext = snap.context.mode === 'lightbox' || snap.context.mode === 'photo-selection'
+    recordPaletteUsage(snap.libraryUuid, key, {
+      source: 'palette',
+      query: queryUsed,
+      isPhotoContext,
+      validLibraryKeys: snap.validLibraryKeys,
+    })
+  }
+
+  const displayRows = createMemo<DisplayRow[]>(() => {
+    const snap = session()
+    if (!snap) {
+      return []
+    }
+    const view = activeView()
+
+    if (view.kind === 'rate') {
+      const q = query().trim()
+      const ratingItems = buildRatingSubViewItems(view.currentRating)
+      const rows: DisplayRow[] = []
+      for (const item of ratingItems) {
+        if (q) {
+          const hit = scoreCommandItem(q, {
+            title: item.title,
+            keywords: item.keywords,
+          })
+          if (!hit) {
+            continue
+          }
+          rows.push({
+            key: item.key,
+            section: 'Set Rating',
+            title: item.title,
+            titleRanges: hit.titleRanges,
+            shortcut: item.shortcut,
+            active: item.active,
+            iconKind: item.rating === 0 ? { kind: 'rate-clear' } : { kind: 'command', id: 'triage.setRating' },
+            onRun: () => {
+              library.applyRating(view.targetIds, item.rating)
+              recordUsageForRun('cmd:triage.setRating', view.savedRootQuery)
+            },
+          })
+        } else {
+          rows.push({
+            key: item.key,
+            section: 'Set Rating',
+            title: item.title,
+            titleRanges: [],
+            shortcut: item.shortcut,
+            active: item.active,
+            iconKind: item.rating === 0 ? { kind: 'rate-clear' } : { kind: 'command', id: 'triage.setRating' },
+            onRun: () => {
+              library.applyRating(view.targetIds, item.rating)
+              recordUsageForRun('cmd:triage.setRating', view.savedRootQuery)
+            },
+          })
+        }
+      }
+      return rows
+    }
+
+    if (view.kind === 'entity-actions') {
+      const q = query().trim()
+      const actionItems = buildEntityActionItems({
+        entity: view.entity,
+        context: snap.context,
+        library,
+        workspace,
+        commands,
+      })
+      const rows: DisplayRow[] = []
+      for (const item of actionItems) {
+        const hit = q
+          ? scoreCommandItem(q, {
+              title: item.title,
+              subtitle: item.subtitle,
+            })
+          : { score: 1, titleRanges: [] }
+        if (!hit) {
+          continue
+        }
+        rows.push({
+          key: item.key,
+          section: view.entity.title,
+          title: item.title,
+          subtitle: item.subtitle,
+          titleRanges: hit.titleRanges,
+          shortcut: item.shortcut,
+          tone: item.tone,
+          active: item.active,
+          transfersFocus: item.transfersFocus,
+          skipUsageRecord: item.skipUsageRecord,
+          usageKey: item.skipUsageRecord ? undefined : view.entity.key,
+          iconKind: item.iconKind,
+          onRun: item.run,
+        })
+      }
+      return rows
+    }
+
+    const ranked = rootRankResult()
+    if (!ranked) {
       return []
     }
 
-    const items: PaletteItem[] = []
-    const isLightbox = workspace.lightboxOpen()
-
-    const navigateAndReveal = (fn: () => void) => {
-      if (isLightbox) {
-        workspace.closeLightbox()
-      }
-      fn()
-      workspace.closeDrawer()
-    }
-
-    // Navigation: All Photos & Missing
-    items.push({
-      key: 'nav:all',
-      section: 'Navigation',
-      categoryLabel: 'Catalog',
-      title: 'All Photos',
-      subtitle: `${library.totalOnline()} photos`,
-      keywords: ['all', 'photos', 'catalog', 'library', 'home'],
-      active:
-        library.selectedRootId() === 0 &&
-        library.selectedTagId() === 0 &&
-        library.selectedCollectionId() === 0 &&
-        library.filter().status !== 'missing',
-      icon: () => <Images size={14} />,
-      run: () => navigateAndReveal(() => library.selectRoot(0)),
-      titleRanges: [],
-      score: 1,
-    })
-
-    if (library.totalMissing() > 0) {
-      items.push({
-        key: 'nav:missing',
-        section: 'Navigation',
-        categoryLabel: 'Catalog',
-        title: 'Missing Photos',
-        badgeText: String(library.totalMissing()),
-        badgeTone: 'warn',
-        keywords: ['missing', 'offline', 'relocate'],
-        active:
-          library.selectedRootId() === 0 &&
-          library.selectedTagId() === 0 &&
-          library.selectedCollectionId() === 0 &&
-          library.filter().status === 'missing',
-        icon: () => <FolderX size={14} />,
-        run: () =>
-          navigateAndReveal(() => {
-            library.selectMissing()
-            workspace.setFilterBarOpen(true)
-          }),
-        titleRanges: [],
-        score: 1,
+    if (ranked.items.length === 0 && ranked.parsedQuery.term.length > 0) {
+      const fallbacks = buildZeroResultFallbacks({
+        parsedQuery: ranked.parsedQuery,
+        context: snap.context,
+        library,
       })
-    }
-
-    // Collections
-    const targetColId = library.targetCollectionId()
-    for (const col of library.collections()) {
-      const isTarget = col.id === targetColId
-      items.push({
-        key: `nav:col:${col.id}`,
-        section: 'Navigation',
-        categoryLabel: 'Collection',
-        title: col.title,
-        subtitle: `${col.itemCount} ${col.itemCount === 1 ? 'photo' : 'photos'}`,
-        keywords: ['collection', 'curate', col.description].filter(Boolean),
-        badgeText: isTarget ? 'B' : undefined,
-        badgeTone: isTarget ? 'accent' : undefined,
-        active: library.selectedCollectionId() === col.id,
-        icon: () => <Layers size={14} />,
-        run: () => navigateAndReveal(() => library.selectCollection(col.id)),
+      return fallbacks.map((fb) => ({
+        key: fb.key,
+        section: 'Create',
+        title: fb.title,
         titleRanges: [],
-        score: 1,
-      })
+        accessoryLabel: fb.accessoryLabel,
+        iconKind: fb.iconKind,
+        skipUsageRecord: true,
+        onRun: fb.run,
+      }))
     }
 
-    // Folders
-    for (const root of library.activeRoots()) {
-      items.push({
-        key: `nav:root:${root.id}`,
-        section: 'Navigation',
-        categoryLabel: 'Folder',
-        title: root.label || middleTruncate(root.absPath, 28),
-        subtitle: middleTruncate(root.absPath, 36),
-        keywords: ['folder', 'root', root.absPath],
-        badgeText: root.status === 'offline' ? 'Offline' : String(root.onlineCount),
-        badgeTone: 'neutral',
-        active: library.selectedRootId() === root.id,
-        icon: () => (root.status === 'offline' ? <HardDrive size={14} /> : <Folder size={14} />),
-        run: () => navigateAndReveal(() => library.selectRoot(root.id)),
-        titleRanges: [],
-        score: 1,
-      })
-    }
+    const isSearchMode = !ranked.showSectionHeaders
+    const lastNavIdx = ranked.items.reduce((acc, r, i) => (r.section === 'Navigation' ? i : acc), -1)
 
-    // Tags
-    for (const tag of library.tags()) {
-      items.push({
-        key: `nav:tag:${tag.id}`,
-        section: 'Navigation',
-        categoryLabel: 'Tag',
-        title: tag.name,
-        subtitle: `${tag.assetCount} ${tag.assetCount === 1 ? 'photo' : 'photos'}`,
-        keywords: ['tag', 'label'],
-        active: library.selectedTagId() === tag.id,
-        icon: () => <Tag size={14} />,
-        run: () => navigateAndReveal(() => library.selectTag(tag.id)),
-        titleRanges: [],
-        score: 1,
-      })
-    }
+    return ranked.items.map((entry, idx) => {
+      const item = entry.item
+      const isSetRating = item.commandId === 'triage.setRating'
+      const quickRating = entry.quickRating
+      const title =
+        isSetRating && quickRating ? `${item.title.replace(/…$/, '')} → ${quickRating.previewSuffix}` : item.title
+      const skipUsageRecord = item.commandId === 'palette.resetRanking'
+      const secondaryAction = item.secondaryAction
 
-    // Registry Commands
-    const isDark = workspace.mode() === 'dark'
-    for (const cmd of commands.list()) {
-      if (cmd.palette === false) {
-        continue
-      }
-      if (isLightbox && cmd.shortcut?.scope === 'browse') {
-        continue
-      }
-      if (!commands.isVisible(cmd.id) || !commands.isEnabled(cmd.id)) {
-        continue
-      }
-      const title = commands.getTitle(cmd.id)
-      const transfersFocus =
-        FOCUS_TRANSFER_COMMANDS.has(cmd.id) || (cmd.id === 'collection.quickAdd' && library.targetCollectionId() === 0)
-      items.push({
-        key: `cmd:${cmd.id}`,
-        section: 'Commands',
-        categoryLabel: CATEGORY_LABELS[cmd.category],
+      return {
+        key: item.key,
+        section: entry.section,
         title,
-        keywords: cmd.keywords,
-        shortcut: cmd.shortcut?.display,
-        tone: cmd.tone,
-        active: commands.isActive(cmd.id),
-        transfersFocus,
-        icon: () => commandIcon(cmd.id, isDark),
-        run: () => {
-          commands.execute(cmd.id)
-        },
-        titleRanges: [],
-        score: 1,
-      })
-    }
-
-    // Inactive Libraries
-    for (const lib of library.registeredLibraries()) {
-      if (lib.active) {
-        continue
-      }
-      items.push({
-        key: `lib:${lib.uuid}`,
-        section: 'Libraries',
-        categoryLabel: 'Library',
-        title: `Switch to “${lib.name}”`,
-        subtitle: middleTruncate(lib.dir, 36),
-        keywords: ['library', 'switch', 'catalog', lib.name],
-        icon: () => <BookOpen size={14} />,
-        run: () => library.switchLibrary(lib.dir),
-        titleRanges: [],
-        score: 1,
-      })
-    }
-
-    return items
-  })
-
-  const filteredItems = createMemo<PaletteItem[]>(() => {
-    const q = query().trim()
-    const base = allItems()
-    if (!q) {
-      return base
-    }
-    const matched: PaletteItem[] = []
-    for (const item of base) {
-      const hit = scoreCommandItem(q, {
-        title: item.title,
         subtitle: item.subtitle,
-        keywords: item.keywords,
-        categoryLabel: item.categoryLabel,
-      })
-      if (!hit) {
-        continue
+        titleRanges: entry.titleRanges,
+        shortcut: item.commandId ? commands.getShortcutDisplay(item.commandId) : undefined,
+        badgeText: item.badgeText,
+        badgeTone: item.badgeTone,
+        accessoryLabel: isSearchMode ? item.accessoryLabel : undefined,
+        tone: item.tone,
+        active: item.active,
+        pinned: entry.pinned,
+        pinnable: item.pinnable,
+        transfersFocus: item.transfersFocus,
+        skipUsageRecord,
+        usageKey: skipUsageRecord ? undefined : item.key,
+        iconKind: item.iconKind,
+        quickRating,
+        secondaryAction,
+        canOpenEntityActions: Boolean(item.entityMeta),
+        hasAfterTruncationNote: idx === lastNavIdx && ranked.truncatedNavigationCount > 0,
+        onRun: () => {
+          if (isSetRating) {
+            if (quickRating) {
+              library.applyRating(snap.context.targetIds, quickRating.rating)
+              recordUsageForRun('cmd:triage.setRating', query())
+              workspace.setCommandPaletteOpen(false)
+              return
+            }
+            pushRateView(snap.context, query())
+            return
+          }
+          if (!skipUsageRecord) {
+            recordUsageForRun(item.key, query())
+          }
+          if (item.transfersFocus) {
+            skipNextCloseAutoFocus = true
+          }
+          workspace.setCommandPaletteOpen(false)
+          item.run()
+        },
+        onSecondaryRun: secondaryAction
+          ? () => {
+              recordUsageForRun(item.key, query())
+              if (secondaryAction.transfersFocus) {
+                skipNextCloseAutoFocus = true
+              }
+              workspace.setCommandPaletteOpen(false)
+              secondaryAction.run()
+            }
+          : undefined,
+        onOpenEntityActions: item.entityMeta
+          ? () => {
+              pushEntityActionsView(item, query())
+            }
+          : undefined,
       }
-      matched.push({
-        ...item,
-        titleRanges: hit.titleRanges,
-        score: hit.score,
-      })
-    }
-    matched.sort((a, b) => b.score - a.score)
-    return matched
+    })
   })
 
-  const showSectionHeaders = createMemo(() => query().trim().length === 0)
+  const showSectionHeaders = createMemo(() => {
+    const view = activeView()
+    if (view.kind !== 'root') {
+      return false
+    }
+    return rootRankResult()?.showSectionHeaders ?? true
+  })
+
+  const truncatedNavigationCount = createMemo(() => {
+    if (activeView().kind !== 'root') {
+      return 0
+    }
+    return rootRankResult()?.truncatedNavigationCount ?? 0
+  })
 
   createEffect(
-    () => filteredItems().length,
+    () => displayRows().length,
     (count) => {
       if (count <= 0) {
         setHighlightIndex(0)
@@ -550,20 +784,56 @@ export function CommandPalette() {
   )
 
   const scrollHighlightedIntoView = (idx: number) => {
-    const item = filteredItems()[idx]
-    if (!item || !listEl) {
+    const row = displayRows()[idx]
+    if (!row || !listEl) {
       return
     }
-    const el = rowRefs.get(item.key)
+    const el = rowRefs.get(row.key)
     el?.scrollIntoView({ block: 'nearest' })
   }
 
-  const executeItem = (item: PaletteItem) => {
-    if (item.transfersFocus) {
+  const executeRow = (row: DisplayRow) => {
+    const view = activeView()
+    if (view.kind === 'root') {
+      row.onRun()
+      return
+    }
+    if (row.transfersFocus) {
       skipNextCloseAutoFocus = true
     }
+    if (!row.skipUsageRecord && row.usageKey) {
+      recordUsageForRun(row.usageKey, view.savedRootQuery)
+    }
     workspace.setCommandPaletteOpen(false)
-    item.run()
+    row.onRun()
+  }
+
+  const handleTogglePin = (row: DisplayRow | undefined) => {
+    const snap = session()
+    if (!snap || activeView().kind !== 'root' || !row || !row.pinnable) {
+      return
+    }
+    const res = togglePinnedCommandKey(snap.libraryUuid, row.key, {
+      validLibraryKeys: snap.validLibraryKeys,
+    })
+    setPinnedKeys(res.pinnedKeys)
+    if (res.status === 'pinned') {
+      setPinFeedback(`Pinned · ${res.pinnedKeys.length}/5`)
+    } else if (res.status === 'unpinned') {
+      setPinFeedback('Unpinned')
+    } else {
+      setPinFeedback('Pin limit reached (5 max)')
+    }
+  }
+
+  const parseDigitKey = (e: KeyboardEvent): number | null => {
+    if (/^[0-5]$/.test(e.key)) {
+      return Number(e.key)
+    }
+    if (/^Digit[0-5]$/.test(e.code)) {
+      return Number(e.code.slice(5))
+    }
+    return null
   }
 
   const handleInputKeyDown = (e: KeyboardEvent & { currentTarget: HTMLInputElement }) => {
@@ -576,7 +846,54 @@ export function CommandPalette() {
       workspace.setCommandPaletteOpen(false)
       return
     }
-    const list = filteredItems()
+
+    const view = activeView()
+
+    if (view.kind === 'rate' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      const trimmed = query().trim()
+      if (trimmed === '' || /^[0-5]$/.test(trimmed)) {
+        const digit = parseDigitKey(e)
+        if (digit !== null) {
+          e.preventDefault()
+          library.applyRating(view.targetIds, digit)
+          recordUsageForRun('cmd:triage.setRating', view.savedRootQuery)
+          workspace.setCommandPaletteOpen(false)
+          return
+        }
+      }
+    }
+
+    const list = displayRows()
+    const currentRow = list[highlightIndex()]
+
+    if (view.kind === 'root' && (e.metaKey || e.ctrlKey) && e.shiftKey && e.code === 'KeyP') {
+      e.preventDefault()
+      handleTogglePin(currentRow)
+      return
+    }
+
+    if (view.kind === 'root' && (e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      if (currentRow?.onSecondaryRun) {
+        e.preventDefault()
+        currentRow.onSecondaryRun()
+      }
+      return
+    }
+
+    if (view.kind === 'root' && e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+      e.preventDefault()
+      if (currentRow?.onOpenEntityActions) {
+        currentRow.onOpenEntityActions()
+      }
+      return
+    }
+
+    if (e.key === 'Backspace' && view.kind !== 'root' && query() === '') {
+      e.preventDefault()
+      popView()
+      return
+    }
+
     if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) {
       e.preventDefault()
       if (list.length > 0) {
@@ -597,18 +914,82 @@ export function CommandPalette() {
     }
     if (e.key === 'Enter') {
       e.preventDefault()
-      const item = list[highlightIndex()]
-      if (item) {
-        executeItem(item)
+      if (currentRow) {
+        executeRow(currentRow)
       }
       return
     }
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
-      workspace.setCommandPaletteOpen(false)
+      if (viewStack().length > 1) {
+        popView()
+      } else {
+        workspace.setCommandPaletteOpen(false)
+      }
     }
   }
+
+  const inputPlaceholder = createMemo(() => {
+    const view = activeView()
+    if (view.kind === 'rate') {
+      return 'Press 0–5 or choose a rating…'
+    }
+    if (view.kind === 'entity-actions') {
+      return `Choose an action for “${view.entity.title}”…`
+    }
+    return 'Type a command or jump to collection, folder, tag…'
+  })
+
+  const emptyMessage = createMemo(() => {
+    const view = activeView()
+    if (view.kind === 'rate') {
+      return 'No matching ratings.'
+    }
+    if (view.kind === 'entity-actions') {
+      return 'No matching actions.'
+    }
+    const parsed = activeParsedQuery()
+    if (parsed?.prefixChar === '@') {
+      return 'No matching collections.'
+    }
+    if (parsed?.prefixChar === '#') {
+      return 'No matching tags.'
+    }
+    if (parsed?.prefixChar === '/') {
+      return 'No matching folders.'
+    }
+    return 'No matching commands or views.'
+  })
+
+  const highlightedRow = createMemo(() => displayRows()[highlightIndex()])
+
+  const footerRightText = createMemo(() => {
+    const view = activeView()
+    if (view.kind === 'rate') {
+      return '0–5 Rate · ↵ Apply · Esc Back'
+    }
+    if (view.kind === 'entity-actions') {
+      return '↵ Run · Esc Back'
+    }
+    const row = highlightedRow()
+    if (!row) {
+      return 'Esc Close'
+    }
+    if (row.secondaryAction && row.canOpenEntityActions) {
+      return `↵ Open · ⌘↵ ${row.secondaryAction.label} · Tab Actions`
+    }
+    if (row.canOpenEntityActions) {
+      return '↵ Open · Tab Actions'
+    }
+    if (row.key === 'cmd:triage.setRating' && !row.quickRating) {
+      return '↵ Choose Rating · Esc Close'
+    }
+    if (row.pinnable) {
+      return `↵ Run · ${row.pinned ? '⇧⌘P Unpin' : '⇧⌘P Pin'} · Esc Close`
+    }
+    return '↵ Run · Esc Close'
+  })
 
   return (
     <CommandDialog
@@ -626,8 +1007,13 @@ export function CommandPalette() {
         }
       }}
       onEscapeKeyDown={(e) => {
-        if (e.isComposing || e.keyCode === 229) {
+        if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) {
           e.preventDefault()
+          return
+        }
+        if (viewStack().length > 1) {
+          e.preventDefault()
+          popView()
         }
       }}
     >
@@ -639,18 +1025,48 @@ export function CommandPalette() {
         }}
       >
         <div class={inputBarClass}>
-          <Search size={15} class={css({ color: 'fg.muted', flexShrink: 0 })} aria-hidden="true" />
+          <Show
+            when={activeView().kind !== 'root'}
+            fallback={<Search size={15} class={css({ color: 'fg.muted', flexShrink: 0 })} aria-hidden="true" />}
+          >
+            {(() => {
+              const view = activeView()
+              if (view.kind === 'rate') {
+                return (
+                  <span class={breadcrumbChipClass} data-palette-breadcrumb="rate">
+                    <Star size={12} class={css({ flexShrink: 0 })} />
+                    <span class={breadcrumbTextClass}>Set Rating · {view.targetLabel}</span>
+                  </span>
+                )
+              }
+              if (view.kind === 'entity-actions') {
+                const kindLabel =
+                  view.entity.kind === 'collection' ? 'Collection' : view.entity.kind === 'folder' ? 'Folder' : 'Tag'
+                return (
+                  <span class={breadcrumbChipClass} data-palette-breadcrumb="entity-actions">
+                    <span class={breadcrumbTextClass}>
+                      {kindLabel} · {view.entity.title}
+                    </span>
+                    <ChevronRight size={12} class={css({ flexShrink: 0, color: 'fg.muted' })} />
+                  </span>
+                )
+              }
+              return null
+            })()}
+          </Show>
+
           <input
             ref={(el) => {
               inputEl = el
             }}
             type="text"
             value={query()}
-            placeholder="Type a command or jump to collection, folder, tag…"
+            placeholder={inputPlaceholder()}
             aria-label="Command palette search"
             onInput={(e) => {
               setQuery(e.currentTarget.value)
               setHighlightIndex(0)
+              setPinFeedback(null)
             }}
             onKeyDown={handleInputKeyDown}
             class={inputFieldClass}
@@ -668,12 +1084,9 @@ export function CommandPalette() {
           aria-label="Command results"
           class={listWrapClass}
         >
-          <Show
-            when={filteredItems().length > 0}
-            fallback={<p class={emptyStateClass}>No matching commands or views.</p>}
-          >
-            <For each={filteredItems()} keyed={(item) => item.key}>
-              {(item, idx) => {
+          <Show when={displayRows().length > 0} fallback={<p class={emptyStateClass}>{emptyMessage()}</p>}>
+            <For each={displayRows()} keyed={(row) => row.key}>
+              {(row, idx) => {
                 const showHeader = createMemo(() => {
                   if (!showSectionHeaders()) {
                     return false
@@ -682,20 +1095,21 @@ export function CommandPalette() {
                   if (curIdx === 0) {
                     return true
                   }
-                  const prev = filteredItems()[curIdx - 1]
-                  return prev ? prev.section !== item().section : false
+                  const prev = displayRows()[curIdx - 1]
+                  return prev ? prev.section !== row().section : false
                 })
                 const highlighted = () => highlightIndex() === idx()
-                const segments = createMemo(() => splitHighlightSegments(item().title, item().titleRanges))
+                const segments = createMemo(() => splitHighlightSegments(row().title, row().titleRanges))
+                const isDarkMode = () => workspace.mode() === 'dark'
 
                 return (
                   <>
                     <Show when={showHeader()}>
-                      <div class={sectionLabelClass}>{item().section}</div>
+                      <div class={sectionLabelClass}>{row().section}</div>
                     </Show>
                     <button
                       ref={(el) => {
-                        const key = untrack(item).key
+                        const key = untrack(row).key
                         rowRefs.set(key, el)
                         return () => {
                           if (rowRefs.get(key) === el) {
@@ -707,17 +1121,17 @@ export function CommandPalette() {
                       role="option"
                       aria-selected={highlighted() ? 'true' : 'false'}
                       data-highlighted={highlighted() ? 'true' : 'false'}
-                      data-tone={item().tone ?? 'default'}
+                      data-tone={row().tone ?? 'default'}
                       class={rowBtnClass}
                       onPointerEnter={() => {
                         if (pointerMoved()) {
                           setHighlightIndex(idx())
                         }
                       }}
-                      onClick={() => executeItem(item())}
+                      onClick={() => executeRow(row())}
                     >
                       <span class={rowLeftClass}>
-                        <span class={iconBoxClass}>{item().icon()}</span>
+                        <span class={iconBoxClass}>{renderPaletteIcon(row().iconKind, isDarkMode())}</span>
                         <span class={rowTitleWrapClass}>
                           <span class={rowTitleClass}>
                             <For each={segments()}>
@@ -730,20 +1144,29 @@ export function CommandPalette() {
                               )}
                             </For>
                           </span>
-                          <Show when={item().subtitle}>{(sub) => <span class={rowSubtitleClass}>{sub()}</span>}</Show>
+                          <Show when={row().subtitle}>{(sub) => <span class={rowSubtitleClass}>{sub()}</span>}</Show>
                         </span>
                       </span>
 
                       <span class={rowRightClass}>
-                        <Show when={item().badgeText}>
-                          {(text) => <Badge tone={item().badgeTone ?? 'neutral'}>{text()}</Badge>}
+                        <Show when={row().pinned}>
+                          <Pin size={11} class={css({ color: 'fg.muted', flexShrink: 0 })} aria-label="Pinned" />
                         </Show>
-                        <Show when={item().active}>
+                        <Show when={row().accessoryLabel}>
+                          {(label) => <span class={accessoryLabelClass}>{label()}</span>}
+                        </Show>
+                        <Show when={row().badgeText}>
+                          {(text) => <Badge tone={row().badgeTone ?? 'neutral'}>{text()}</Badge>}
+                        </Show>
+                        <Show when={row().active}>
                           <Badge tone="neutral">Active</Badge>
                         </Show>
-                        <Show when={item().shortcut}>{(sc) => <kbd class={kbdClass}>{sc()}</kbd>}</Show>
+                        <Show when={row().shortcut}>{(sc) => <kbd class={kbdClass}>{sc()}</kbd>}</Show>
                       </span>
                     </button>
+                    <Show when={row().hasAfterTruncationNote && truncatedNavigationCount() > 0}>
+                      <div class={truncationNoteClass}>+{truncatedNavigationCount()} more — type to search</div>
+                    </Show>
                   </>
                 )
               }}
@@ -752,17 +1175,59 @@ export function CommandPalette() {
         </div>
 
         <div class={footerClass}>
-          <span>↑↓ Navigate · ↵ Run · Esc Close</span>
-          <Show when={library.targetCollection()}>
-            {(target) => (
-              <span class={css({ display: 'inline-flex', alignItems: 'center', gap: '1.5', minW: '0' })}>
-                <Badge tone="accent">B</Badge>
-                <span class={css({ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' })}>
-                  {target().title}
-                </span>
-              </span>
-            )}
-          </Show>
+          <span class={footerLeftClass}>
+            <Show
+              when={pinFeedback()}
+              fallback={
+                <Show
+                  when={(() => {
+                    const view = activeView()
+                    if (view.kind === 'rate') {
+                      return `Set Rating · ${view.targetLabel}`
+                    }
+                    if (view.kind === 'entity-actions') {
+                      return view.entity.title
+                    }
+                    return null
+                  })()}
+                  fallback={
+                    <Show
+                      when={(() => {
+                        const ctx = session()?.context
+                        if (!ctx || (ctx.mode !== 'lightbox' && ctx.mode !== 'photo-selection')) {
+                          return null
+                        }
+                        return `Target: ${formatPhotoTargetLabel(ctx)}`
+                      })()}
+                      fallback={
+                        <Show
+                          when={library.targetCollection()}
+                          fallback={<span>&gt; Cmd · @ Col · # Tag · / Folder</span>}
+                        >
+                          {(target) => (
+                            <span class={css({ display: 'inline-flex', alignItems: 'center', gap: '1.5', minW: '0' })}>
+                              <Badge tone="accent">B</Badge>
+                              <span class={css({ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' })}>
+                                {target().title}
+                              </span>
+                            </span>
+                          )}
+                        </Show>
+                      }
+                    >
+                      {(targetSummary) => <span>{targetSummary()}</span>}
+                    </Show>
+                  }
+                >
+                  {(subLabel) => <span>{subLabel()}</span>}
+                </Show>
+              }
+            >
+              {(msg) => <span>{msg()}</span>}
+            </Show>
+          </span>
+
+          <span class={footerRightClass}>{footerRightText()}</span>
         </div>
       </div>
     </CommandDialog>

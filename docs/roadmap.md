@@ -105,7 +105,7 @@ Each slice's Deliverables define its scope; every deliverable must be implemente
   - [x] Reordering spike before implementation: decide whether ordering happens in the justified layout or in a uniform-grid/list ordering mode, and select a SolidJS 2.0-compatible drag library (ask before adding the dependency; record the decision in [docs/technology.md](technology.md)).
   - [x] Drag-and-drop manual item ordering inside a collection.
 - **Command Palette**
-  - [x] `Cmd+K` palette over the S3a command registry.
+  - [x] Context-aware `Cmd+K` palette over the S3a command registry (`0ms` open snapshot freeze, dual-bucket `localStorage` Frecency + Query Affinity ranking with `palette.resetRanking`, state-aware demotion, danger-action guards, 8-per-group empty-search `Navigation` truncation, merged `Set Rating…` sub-view with `0`–`5` direct keys and inline `rate N`, `⌘↵`/`Tab` entity actions, `>`/`@`/`#`/`/` prefix scopes, zero-result collection/tag creation, and `⇧⌘P` pinning).
 
 **Done when**: You can group selected photos into named collections, arrange their display order, set covers, and switch between collections and folders from the sidebar or `Cmd+K`. Dragging tracks the pointer without lag, neighbours make room smoothly, and cancelling a drag with Esc restores the original order.
 
