@@ -71,16 +71,6 @@ export function FilterBar() {
 
   const isScrolled = createMemo(() => library.assets().length > 0 && workspace.gridScrolled())
 
-  const baseRootId = createMemo(() => {
-    const scope = library.baseScope()
-    return scope.kind === 'root' ? scope.rootId : 0
-  })
-
-  const baseTagIds = createMemo(() => {
-    const scope = library.baseScope()
-    return scope.kind === 'tag' ? [scope.tagId] : []
-  })
-
   // Folder facet
   const folderOptions = createMemo<FacetOption[]>(() => {
     const roots = library.activeRoots()
@@ -211,12 +201,6 @@ export function FilterBar() {
     })),
   )
 
-  const tagActive = createMemo(() => {
-    const cur = library.filter().tagIds
-    const base = baseTagIds()
-    return cur.length !== base.length || cur.some((id, idx) => base[idx] !== id)
-  })
-
   const tagLabel = createMemo(() => {
     const ids = library.filter().tagIds
     if (ids.length === 0) {
@@ -257,16 +241,18 @@ export function FilterBar() {
       class={barClass}
     >
       <div class={chipsRowClass}>
-        <FacetChipPopover
-          label={folderLabel()}
-          ariaLabel="Filter by folder"
-          active={library.filter().rootId !== baseRootId()}
-          options={folderOptions()}
-          selectedValues={[String(library.filter().rootId)]}
-          clearLabel="Reset folder"
-          onToggle={(val) => library.setFilterRootId(Number(val))}
-          onClear={() => library.setFilterRootId(baseRootId())}
-        />
+        <Show when={library.baseScope().kind !== 'root'}>
+          <FacetChipPopover
+            label={folderLabel()}
+            ariaLabel="Filter by folder"
+            active={library.filter().rootId > 0}
+            options={folderOptions()}
+            selectedValues={[String(library.filter().rootId)]}
+            clearLabel="Reset folder"
+            onToggle={(val) => library.setFilterRootId(Number(val))}
+            onClear={() => library.setFilterRootId(0)}
+          />
+        </Show>
 
         <FacetChipPopover
           label={formatLabel()}
@@ -315,20 +301,22 @@ export function FilterBar() {
           onClear={() => library.setFilterAssetStatus('')}
         />
 
-        <FacetChipPopover
-          label={tagLabel()}
-          ariaLabel="Filter by tags"
-          active={tagActive()}
-          multiple
-          searchable={library.tags().length > 6}
-          searchPlaceholder="Filter tags…"
-          options={tagOptions()}
-          selectedValues={library.filter().tagIds.map(String)}
-          emptyLabel="No tags yet."
-          clearLabel="Clear tags"
-          onToggle={(val) => library.toggleFilterTagId(Number(val))}
-          onClear={() => library.clearFilterTags()}
-        />
+        <Show when={library.baseScope().kind !== 'tag'}>
+          <FacetChipPopover
+            label={tagLabel()}
+            ariaLabel="Filter by tags"
+            active={library.filter().tagIds.length > 0}
+            multiple
+            searchable={library.tags().length > 6}
+            searchPlaceholder="Filter tags…"
+            options={tagOptions()}
+            selectedValues={library.filter().tagIds.map(String)}
+            emptyLabel="No tags yet."
+            clearLabel="Clear tags"
+            onToggle={(val) => library.toggleFilterTagId(Number(val))}
+            onClear={() => library.clearFilterTags()}
+          />
+        </Show>
 
         <FacetChipPopover
           label={yearLabel()}

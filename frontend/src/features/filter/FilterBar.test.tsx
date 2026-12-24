@@ -1,7 +1,14 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
-import { createFilterForScope, type AssetFilterState, type AssetStatusFilter, type PickStatusValue } from '@/lib/filter'
+import {
+  createFilterForScope,
+  isFilterActive,
+  type AssetFilterState,
+  type AssetStatusFilter,
+  type BaseScope,
+  type PickStatusValue,
+} from '@/lib/filter'
 import {
   EMPTY_APP_STATE,
   LibraryContext,
@@ -49,8 +56,9 @@ function makeTags(count: number): TagDTO[] {
   }))
 }
 
-function renderFilterUI(options: { tags?: TagDTO[] } = {}) {
-  const [filter, setFilter] = createSignal<AssetFilterState>(createFilterForScope({ kind: 'all' }))
+function renderFilterUI(options: { tags?: TagDTO[]; baseScope?: BaseScope } = {}) {
+  const [baseScope, setBaseScope] = createSignal<BaseScope>(options.baseScope ?? { kind: 'all' })
+  const [filter, setFilter] = createSignal<AssetFilterState>(createFilterForScope(baseScope()))
   const setSearchQuery = vi.fn((query: string) => setFilter((prev) => ({ ...prev, query: query.trim() })))
   const setFilterRootId = vi.fn((rootId: number) => setFilter((prev) => ({ ...prev, rootId })))
   const setFilterAssetStatus = vi.fn((status: AssetStatusFilter) =>
@@ -82,18 +90,10 @@ function renderFilterUI(options: { tags?: TagDTO[] } = {}) {
   const setFilterCaptureYear = vi.fn((y: number) =>
     setFilter((prev) => ({ ...prev, captureYear: prev.captureYear === y ? 0 : y })),
   )
-  const clearFilters = vi.fn(() => setFilter(createFilterForScope({ kind: 'all' })))
+  const clearFilters = vi.fn(() => setFilter(createFilterForScope(baseScope())))
 
   const tagList = options.tags ?? makeTags(8)
-  const hasActiveFilters = () =>
-    filter().query !== '' ||
-    filter().rootId !== 0 ||
-    filter().status !== '' ||
-    filter().formats.length > 0 ||
-    filter().minRating > 0 ||
-    filter().pickStatuses.length > 0 ||
-    filter().tagIds.length > 0 ||
-    filter().captureYear > 0
+  const hasActiveFilters = () => isFilterActive(filter(), baseScope())
 
   const libraryStore: LibraryStore = {
     wailsConnected: () => true,
@@ -107,10 +107,16 @@ function renderFilterUI(options: { tags?: TagDTO[] } = {}) {
     thumbhashById: {},
     detailById: {},
     detailLoadingId: () => null,
-    baseScope: () => ({ kind: 'all' }),
+    baseScope,
     filter,
-    selectedRootId: () => 0,
-    selectedTagId: () => 0,
+    selectedRootId: () => {
+      const s = baseScope()
+      return s.kind === 'root' ? s.rootId : 0
+    },
+    selectedTagId: () => {
+      const s = baseScope()
+      return s.kind === 'tag' ? s.tagId : 0
+    },
     hasActiveFilters,
     activeFacetCount: () => 0,
     queryLoading: () => false,
@@ -284,6 +290,7 @@ function renderFilterUI(options: { tags?: TagDTO[] } = {}) {
   return {
     view,
     filter,
+    setBaseScope,
     setSearchQuery,
     clearFilters,
     focusSearchInput: () => workspaceStore.focusSearchInput(),
@@ -424,5 +431,37 @@ describe('SearchInput and FilterBar', () => {
     flush()
     expect(clearFilters).toHaveBeenCalledTimes(1)
     expect(filter()).toEqual(createFilterForScope({ kind: 'all' }))
+  })
+
+  it('hides Folder chip in folder scope and Tag chip in tag scope, keeping both in All Photos', () => {
+    const { view, setBaseScope } = renderFilterUI({ baseScope: { kind: 'root', rootId: 1 } })
+
+    expect(view.queryByLabelText('Filter by folder')).toBeNull()
+    expect(view.getByLabelText('Filter by tags')).toBeTruthy()
+    expect(view.getByLabelText('Filter by format')).toBeTruthy()
+    expect(view.getByLabelText('Filter by rating')).toBeTruthy()
+    expect(view.getByLabelText('Filter by pick status')).toBeTruthy()
+    expect(view.getByLabelText('Filter by file status')).toBeTruthy()
+    expect(view.getByLabelText('Filter by capture year')).toBeTruthy()
+
+    setBaseScope({ kind: 'tag', tagId: 1 })
+    flush()
+    expect(view.queryByLabelText('Filter by folder')).toBeTruthy()
+    expect(view.queryByLabelText('Filter by tags')).toBeNull()
+    expect(view.getByLabelText('Filter by format')).toBeTruthy()
+    expect(view.getByLabelText('Filter by rating')).toBeTruthy()
+    expect(view.getByLabelText('Filter by pick status')).toBeTruthy()
+    expect(view.getByLabelText('Filter by file status')).toBeTruthy()
+    expect(view.getByLabelText('Filter by capture year')).toBeTruthy()
+
+    setBaseScope({ kind: 'all' })
+    flush()
+    expect(view.queryByLabelText('Filter by folder')).toBeTruthy()
+    expect(view.queryByLabelText('Filter by tags')).toBeTruthy()
+
+    setBaseScope({ kind: 'root', rootId: 2 })
+    flush()
+    expect(view.queryByLabelText('Filter by folder')).toBeNull()
+    expect(view.queryByLabelText('Filter by tags')).toBeTruthy()
   })
 })
