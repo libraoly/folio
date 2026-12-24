@@ -106,6 +106,11 @@ export interface WorkspaceStore {
   commandPaletteOpen: Accessor<boolean>
   setCommandPaletteOpen: (open: boolean) => void
   toggleCommandPalette: () => void
+  openCommandPalette: (initialQuery?: string) => void
+  consumeCommandPaletteInitialQuery: () => string
+  shortcutsHelpOpen: Accessor<boolean>
+  setShortcutsHelpOpen: (open: boolean) => void
+  toggleShortcutsHelp: () => void
   collectionPickerOpen: Accessor<boolean>
   collectionPickerForQuickAdd: Accessor<boolean>
   openCollectionPicker: (options?: { forQuickAdd?: boolean }) => void
@@ -157,6 +162,8 @@ export function createWorkspaceStore(): WorkspaceStore {
   const [createLibOpen, setCreateLibOpen] = createSignal(false)
   const [tagEditorOpen, setTagEditorOpen] = createSignal(false)
   const [commandPaletteOpen, setCommandPaletteOpen] = createSignal(false)
+  const [shortcutsHelpOpen, setShortcutsHelpOpen] = createSignal(false)
+  let pendingCommandPaletteQuery = ''
   const [collectionPickerState, setCollectionPickerState] = createSignal<{ open: boolean; forQuickAdd: boolean }>({
     open: false,
     forQuickAdd: false,
@@ -397,8 +404,28 @@ export function createWorkspaceStore(): WorkspaceStore {
     tagEditorOpen,
     setTagEditorOpen,
     commandPaletteOpen,
-    setCommandPaletteOpen,
-    toggleCommandPalette: () => setCommandPaletteOpen((prev) => !prev),
+    setCommandPaletteOpen: (open: boolean) => {
+      if (!open) {
+        pendingCommandPaletteQuery = ''
+      }
+      setCommandPaletteOpen(open)
+    },
+    toggleCommandPalette: () => {
+      pendingCommandPaletteQuery = ''
+      setCommandPaletteOpen((prev) => !prev)
+    },
+    openCommandPalette: (initialQuery = '') => {
+      pendingCommandPaletteQuery = initialQuery
+      setCommandPaletteOpen(true)
+    },
+    consumeCommandPaletteInitialQuery: () => {
+      const q = pendingCommandPaletteQuery
+      pendingCommandPaletteQuery = ''
+      return q
+    },
+    shortcutsHelpOpen,
+    setShortcutsHelpOpen,
+    toggleShortcutsHelp: () => setShortcutsHelpOpen((prev) => !prev),
     collectionPickerOpen: () => collectionPickerState().open,
     collectionPickerForQuickAdd: () => collectionPickerState().forQuickAdd,
     openCollectionPicker: (options?: { forQuickAdd?: boolean }) => {

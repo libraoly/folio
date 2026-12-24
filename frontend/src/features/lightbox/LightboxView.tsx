@@ -1,5 +1,7 @@
+import { createHotkey, HotkeysProvider, useAppHotkeys, useHotkeysContext } from '@tanstack/solid-hotkeys'
 import { createEffect, createMemo, createSignal, onSettled, Show, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
+import { folioAppHotkeys } from '@/features/commands'
 import { buildThumbUrl } from '@/features/grid/thumbCache'
 import { decodeThumbHashDataURL } from '@/features/grid/thumbhash'
 import { InspectorPanel, type TextMetadataPatch } from '@/features/inspector'
@@ -110,26 +112,74 @@ const mainColumnClass = css({
   position: 'relative',
 })
 
-function hasOverlayAboveLightbox(): boolean {
-  return Boolean(
-    document.querySelector(
-      "[role='dialog']:not([data-lightbox='true']):not([data-closed]), [role='alertdialog']:not([data-closed]), [role='menu']:not([data-closed])",
-    ),
-  )
-}
+function LightboxHotkeys(props: {
+  onPrev: () => void
+  onNext: () => void
+  onClose: () => void
+  onEscape: () => void
+  onToggleChrome: () => void
+  onToggleZoom: () => void
+  onZoomIn: () => void
+  onZoomOut: () => void
+  onZoomReset: () => void
+}) {
+  const ctx = useHotkeysContext()
+  const appHotkeys = ctx?.appHotkeysStore ? useAppHotkeys() : null
+  const getDef = <K extends keyof typeof folioAppHotkeys>(id: K) =>
+    appHotkeys ? appHotkeys()[id] : folioAppHotkeys[id]
 
-function isEditableElement(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) {
-    return false
-  }
-  if (target.isContentEditable) {
-    return true
-  }
-  const tag = target.tagName
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+  createHotkey(
+    () => getDef('lightbox.prev'),
+    () => props.onPrev(),
+  )
+  createHotkey(
+    () => getDef('lightbox.next'),
+    () => props.onNext(),
+  )
+  createHotkey(
+    () => getDef('lightbox.close'),
+    (e) => {
+      if (e.repeat) {
+        return
+      }
+      props.onClose()
+    },
+  )
+  createHotkey(
+    () => getDef('lightbox.escape'),
+    (e) => {
+      if (e.repeat) {
+        return
+      }
+      props.onEscape()
+    },
+  )
+  createHotkey(
+    () => getDef('lightbox.toggleChrome'),
+    () => props.onToggleChrome(),
+  )
+  createHotkey(
+    () => getDef('lightbox.toggleZoom'),
+    () => props.onToggleZoom(),
+  )
+  createHotkey(
+    () => getDef('lightbox.zoomIn'),
+    () => props.onZoomIn(),
+  )
+  createHotkey(
+    () => getDef('lightbox.zoomOut'),
+    () => props.onZoomOut(),
+  )
+  createHotkey(
+    () => getDef('lightbox.zoomReset'),
+    () => props.onZoomReset(),
+  )
+
+  return null
 }
 
 export function LightboxView(props: LightboxViewProps) {
+  const parentHotkeys = useHotkeysContext()
   let rootEl: HTMLDivElement | undefined
   let stageEl: HTMLDivElement | undefined
   let frameEl: HTMLDivElement | undefined
@@ -702,53 +752,6 @@ export function LightboxView(props: LightboxViewProps) {
       observer?.observe(stageEl)
     }
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || hasOverlayAboveLightbox() || e.isComposing || e.keyCode === 229) {
-        return
-      }
-      if (isEditableElement(e.target)) {
-        return
-      }
-      if (!e.altKey && (e.code === 'Equal' || e.code === 'NumpadAdd')) {
-        e.preventDefault()
-        stepZoom(1)
-        return
-      }
-      if (!e.altKey && (e.code === 'Minus' || e.code === 'NumpadSubtract')) {
-        e.preventDefault()
-        stepZoom(-1)
-        return
-      }
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && (e.code === 'Digit0' || e.code === 'Numpad0')) {
-        e.preventDefault()
-        resetZoom()
-        return
-      }
-      if (e.metaKey || e.ctrlKey || e.altKey) {
-        return
-      }
-      if ((e.code === 'Space' || e.key === ' ') && !e.shiftKey) {
-        e.preventDefault()
-        if (!e.repeat) {
-          requestClose()
-        }
-        return
-      }
-      if (e.key === 'Tab') {
-        e.preventDefault()
-        props.onToggleChrome()
-      } else if (e.key === 'ArrowLeft') {
-        e.preventDefault()
-        stepPrev()
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault()
-        stepNext()
-      } else if (e.code === 'KeyZ') {
-        e.preventDefault()
-        toggleZoom()
-      }
-    }
-
     const preventNativePinch = (e: Event) => {
       e.preventDefault()
     }
@@ -763,14 +766,12 @@ export function LightboxView(props: LightboxViewProps) {
     root?.addEventListener('gesturechange', preventNativePinch, { passive: false })
     root?.addEventListener('gestureend', preventNativePinch, { passive: false })
     root?.addEventListener('wheel', preventNativeCtrlWheel, { passive: false })
-    window.addEventListener('keydown', handleKeyDown)
     return () => {
       disposed = true
       root?.removeEventListener('gesturestart', preventNativePinch)
       root?.removeEventListener('gesturechange', preventNativePinch)
       root?.removeEventListener('gestureend', preventNativePinch)
       root?.removeEventListener('wheel', preventNativeCtrlWheel)
-      window.removeEventListener('keydown', handleKeyDown)
       observer?.disconnect()
       clearPreviewTimers()
       clearZoomHudTimer()
@@ -782,130 +783,167 @@ export function LightboxView(props: LightboxViewProps) {
     }
   })
 
+  const handleEscape = () => {
+    if (props.compactInspector && props.inspectorOpen) {
+      props.onCloseInspector()
+      return
+    }
+    if (isZoomed()) {
+      resetZoom()
+      return
+    }
+    requestClose()
+  }
+
+  const hasParentHotkeys = Boolean(parentHotkeys)
+
   return (
-    <div
-      ref={(el) => {
-        rootEl = el
+    <HotkeysProvider
+      appHotkeys={hasParentHotkeys ? undefined : folioAppHotkeys}
+      scope="lightbox"
+      exclusive={{ allow: ['global', 'photo', 'navigation'] }}
+      defaultOptions={{
+        hotkey: {
+          target: typeof window !== 'undefined' ? window : undefined,
+          ignoreDefaultPrevented: true,
+        },
       }}
-      role="dialog"
-      data-lightbox="true"
-      aria-modal="true"
-      aria-label={activeAsset()?.filename ?? 'Lightbox'}
-      class={overlayClass}
     >
-      <div class={mainColumnClass}>
-        <Show when={activeAsset()}>
-          {(asset) => (
-            <>
-              <LightboxTopBar
-                asset={asset()}
-                activeIndex={activeIndex()}
-                totalAssets={props.assets.length}
-                chromeHidden={props.chromeHidden}
-                inspectorOpen={props.inspectorOpen}
-                isZoomed={isZoomed()}
-                zoomLabel={zoomLabel()}
-                canZoom={canZoom()}
-                showTrafficLightInset={props.showTrafficLightInset}
-                onSetRating={props.onSetRating}
-                onSetPickStatus={props.onSetPickStatus}
-                onToggleZoom={() => toggleZoom()}
-                onToggleChrome={props.onToggleChrome}
-                onToggleInspector={props.onToggleInspector}
-              />
-
-              <LightboxStage
-                asset={asset()}
-                thumbUrl={thumbUrl()}
-                previewUrl={previewUrl()}
-                thumbhashDataUrl={thumbhashDataUrl()}
-                fittedDimensions={fittedDimensions()}
-                canZoom={canZoom()}
-                isZoomed={isZoomed()}
-                zoomScale={zoomTransform().scale}
-                panOffset={{ x: zoomTransform().x, y: zoomTransform().y }}
-                zoomLabel={zoomLabel()}
-                showZoomHud={showZoomHud()}
-                isPanning={isPanning()}
-                previewLoaded={previewLoaded()}
-                previewInstant={previewInstant()}
-                previewFailed={previewFailed()}
-                showFallback={showFallback()}
-                fallbackBlurred={fallbackBlurred()}
-                fallbackFadingOut={fallbackFadingOut()}
-                fadePreview={fadePreview()}
-                showLoadingRing={showLoadingRing()}
-                chromeHidden={props.chromeHidden}
-                canStepPrev={canStepPrev()}
-                canStepNext={canStepNext()}
-                onPinchStart={handlePinchStart}
-                onPinchMove={handlePinchMove}
-                onPinchEnd={handlePinchEnd}
-                onWheelZoom={handleWheelZoom}
-                onWheelPan={handleWheelPan}
-                onPointerPanStart={handlePointerPanStart}
-                onPointerPanMove={handlePointerPanMove}
-                onPointerPanEnd={handlePointerPanEnd}
-                onStageEl={(el) => {
-                  stageEl = el
-                }}
-                onFrameEl={(el) => {
-                  frameEl = el
-                }}
-                onPreviewImgEl={(el, cleared) => {
-                  if (el) {
-                    previewImgEl = el
-                  } else if (!cleared || previewImgEl === cleared) {
-                    previewImgEl = undefined
-                  }
-                }}
-                onToggleZoom={toggleZoom}
-                onStepPrev={stepPrev}
-                onStepNext={stepNext}
-                onPreviewLoad={handlePreviewLoad}
-                onPreviewError={handlePreviewError}
-              />
-
-              <Filmstrip
-                assets={props.assets}
-                activeAssetId={asset().id}
-                thumbEpoch={props.thumbEpoch}
-                hidden={props.chromeHidden}
-                onSelectAsset={props.onSelectAsset}
-              />
-            </>
-          )}
-        </Show>
-      </div>
-
-      <InspectorPanel
-        open={props.inspectorOpen && !props.chromeHidden}
-        compact={props.compactInspector}
-        instant={chromeInstant()}
-        mode="lightbox"
-        asset={activeAsset()}
-        detail={props.detail}
-        detailLoading={props.detailLoading}
-        allTags={props.allTags}
-        allCollections={props.allCollections}
-        targetCollectionId={props.targetCollectionId}
-        onLoadDetail={props.onLoadDetail}
-        onClose={props.onCloseInspector}
-        onSetRating={props.onSetRating}
-        onSetPickStatus={props.onSetPickStatus}
-        onGetSelectionTags={props.onGetSelectionTags}
-        onBatchUpdateTags={props.onBatchUpdateTags}
-        onSelectCollection={props.onSelectCollection}
-        onGetSelectionCollections={props.onGetSelectionCollections}
-        onAddAssetsToCollection={props.onAddAssetsToCollection}
-        onRemoveAssetsFromCollection={props.onRemoveAssetsFromCollection}
-        onCreateCollection={props.onCreateCollection}
-        onSetTargetCollection={props.onSetTargetCollection}
-        onRelocateMissing={props.onRelocateMissing}
-        onPurgeMissing={props.onPurgeMissing}
-        onUpdateTextMetadata={props.onUpdateTextMetadata}
-        onUpdateExifOverride={props.onUpdateExifOverride}
+      <LightboxHotkeys
+        onPrev={stepPrev}
+        onNext={stepNext}
+        onClose={requestClose}
+        onEscape={handleEscape}
+        onToggleChrome={() => props.onToggleChrome()}
+        onToggleZoom={() => toggleZoom()}
+        onZoomIn={() => stepZoom(1)}
+        onZoomOut={() => stepZoom(-1)}
+        onZoomReset={resetZoom}
       />
-    </div>
+      <div
+        ref={(el) => {
+          rootEl = el
+        }}
+        role="dialog"
+        data-lightbox="true"
+        aria-modal="true"
+        aria-label={activeAsset()?.filename ?? 'Lightbox'}
+        class={overlayClass}
+      >
+        <div class={mainColumnClass}>
+          <Show when={activeAsset()}>
+            {(asset) => (
+              <>
+                <LightboxTopBar
+                  asset={asset()}
+                  activeIndex={activeIndex()}
+                  totalAssets={props.assets.length}
+                  chromeHidden={props.chromeHidden}
+                  inspectorOpen={props.inspectorOpen}
+                  isZoomed={isZoomed()}
+                  zoomLabel={zoomLabel()}
+                  canZoom={canZoom()}
+                  showTrafficLightInset={props.showTrafficLightInset}
+                  onSetRating={props.onSetRating}
+                  onSetPickStatus={props.onSetPickStatus}
+                  onToggleZoom={() => toggleZoom()}
+                  onToggleChrome={props.onToggleChrome}
+                  onToggleInspector={props.onToggleInspector}
+                />
+
+                <LightboxStage
+                  asset={asset()}
+                  thumbUrl={thumbUrl()}
+                  previewUrl={previewUrl()}
+                  thumbhashDataUrl={thumbhashDataUrl()}
+                  fittedDimensions={fittedDimensions()}
+                  canZoom={canZoom()}
+                  isZoomed={isZoomed()}
+                  zoomScale={zoomTransform().scale}
+                  panOffset={{ x: zoomTransform().x, y: zoomTransform().y }}
+                  zoomLabel={zoomLabel()}
+                  showZoomHud={showZoomHud()}
+                  isPanning={isPanning()}
+                  previewLoaded={previewLoaded()}
+                  previewInstant={previewInstant()}
+                  previewFailed={previewFailed()}
+                  showFallback={showFallback()}
+                  fallbackBlurred={fallbackBlurred()}
+                  fallbackFadingOut={fallbackFadingOut()}
+                  fadePreview={fadePreview()}
+                  showLoadingRing={showLoadingRing()}
+                  chromeHidden={props.chromeHidden}
+                  canStepPrev={canStepPrev()}
+                  canStepNext={canStepNext()}
+                  onPinchStart={handlePinchStart}
+                  onPinchMove={handlePinchMove}
+                  onPinchEnd={handlePinchEnd}
+                  onWheelZoom={handleWheelZoom}
+                  onWheelPan={handleWheelPan}
+                  onPointerPanStart={handlePointerPanStart}
+                  onPointerPanMove={handlePointerPanMove}
+                  onPointerPanEnd={handlePointerPanEnd}
+                  onStageEl={(el) => {
+                    stageEl = el
+                  }}
+                  onFrameEl={(el) => {
+                    frameEl = el
+                  }}
+                  onPreviewImgEl={(el, cleared) => {
+                    if (el) {
+                      previewImgEl = el
+                    } else if (!cleared || previewImgEl === cleared) {
+                      previewImgEl = undefined
+                    }
+                  }}
+                  onToggleZoom={toggleZoom}
+                  onStepPrev={stepPrev}
+                  onStepNext={stepNext}
+                  onPreviewLoad={handlePreviewLoad}
+                  onPreviewError={handlePreviewError}
+                />
+
+                <Filmstrip
+                  assets={props.assets}
+                  activeAssetId={asset().id}
+                  thumbEpoch={props.thumbEpoch}
+                  hidden={props.chromeHidden}
+                  onSelectAsset={props.onSelectAsset}
+                />
+              </>
+            )}
+          </Show>
+        </div>
+
+        <InspectorPanel
+          open={props.inspectorOpen && !props.chromeHidden}
+          compact={props.compactInspector}
+          instant={chromeInstant()}
+          mode="lightbox"
+          asset={activeAsset()}
+          detail={props.detail}
+          detailLoading={props.detailLoading}
+          allTags={props.allTags}
+          allCollections={props.allCollections}
+          targetCollectionId={props.targetCollectionId}
+          onLoadDetail={props.onLoadDetail}
+          onClose={props.onCloseInspector}
+          onSetRating={props.onSetRating}
+          onSetPickStatus={props.onSetPickStatus}
+          onGetSelectionTags={props.onGetSelectionTags}
+          onBatchUpdateTags={props.onBatchUpdateTags}
+          onSelectCollection={props.onSelectCollection}
+          onGetSelectionCollections={props.onGetSelectionCollections}
+          onAddAssetsToCollection={props.onAddAssetsToCollection}
+          onRemoveAssetsFromCollection={props.onRemoveAssetsFromCollection}
+          onCreateCollection={props.onCreateCollection}
+          onSetTargetCollection={props.onSetTargetCollection}
+          onRelocateMissing={props.onRelocateMissing}
+          onPurgeMissing={props.onPurgeMissing}
+          onUpdateTextMetadata={props.onUpdateTextMetadata}
+          onUpdateExifOverride={props.onUpdateExifOverride}
+        />
+      </div>
+    </HotkeysProvider>
   )
 }

@@ -1,3 +1,4 @@
+import { createHotkey, HotkeysProvider, useAppHotkeys, useHotkeysContext } from '@tanstack/solid-hotkeys'
 import {
   children,
   createEffect,
@@ -12,7 +13,7 @@ import {
 } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { css } from 'styled-system/css'
-import { CommandContext } from '@/features/commands'
+import { CommandContext, folioAppHotkeys } from '@/features/commands'
 import { areOrdersEqual, nudgeAssetsInOrder } from '@/lib/collectionOrder'
 import type { GridScrollBookmark } from '@/lib/filter'
 import type { AssetDTO, GridBridgeHooks, ViewSwapHooks } from '@/stores'
@@ -20,7 +21,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/ui'
 import { createGridDragController } from './gridDrag'
 import { GridDragGhost } from './GridDragGhost'
 import { createGridFlipController, type PositionedTile, type VisualTileRect } from './gridFlip'
-import { createGridKeyDownHandler } from './gridKeyboard'
+import { createGridKeyboardActions, type GridKeyboardActions } from './gridKeyboard'
 import { computeJustifiedLayout, getVisibleRowRange, resolveNextTargetRowHeight } from './justifiedLayout'
 import { PhotoGridContextMenu, type GridContextTarget, type GridRatingSummary } from './PhotoGridContextMenu'
 import { PhotoTile, type TileClickModifiers } from './PhotoTile'
@@ -104,10 +105,90 @@ function sameLayoutGeometry(a: readonly AssetDTO[], b: readonly AssetDTO[]): boo
   return true
 }
 
+function PhotoGridHotkeys(props: {
+  actions: GridKeyboardActions
+  enabled: boolean
+  canOpenLightbox: boolean
+  canNudge: boolean
+  registerStandaloneEscape: boolean
+}) {
+  const ctx = useHotkeysContext()
+  const appHotkeys = ctx?.appHotkeysStore ? useAppHotkeys() : null
+  const getDef = <K extends keyof typeof folioAppHotkeys>(id: K) =>
+    appHotkeys ? appHotkeys()[id] : folioAppHotkeys[id]
+
+  const isEnabled = () => props.enabled
+
+  createHotkey(
+    () => getDef('grid.moveLeft'),
+    () => props.actions.move('left', false),
+    () => ({ enabled: isEnabled() }),
+  )
+  createHotkey(
+    () => getDef('grid.moveRight'),
+    () => props.actions.move('right', false),
+    () => ({ enabled: isEnabled() }),
+  )
+  createHotkey(
+    () => getDef('grid.moveUp'),
+    () => props.actions.move('up', false),
+    () => ({ enabled: isEnabled() }),
+  )
+  createHotkey(
+    () => getDef('grid.moveDown'),
+    () => props.actions.move('down', false),
+    () => ({ enabled: isEnabled() }),
+  )
+  createHotkey(
+    () => getDef('grid.extendLeft'),
+    () => props.actions.move('left', true),
+    () => ({ enabled: isEnabled() }),
+  )
+  createHotkey(
+    () => getDef('grid.extendRight'),
+    () => props.actions.move('right', true),
+    () => ({ enabled: isEnabled() }),
+  )
+  createHotkey(
+    () => getDef('grid.extendUp'),
+    () => props.actions.move('up', true),
+    () => ({ enabled: isEnabled() }),
+  )
+  createHotkey(
+    () => getDef('grid.extendDown'),
+    () => props.actions.move('down', true),
+    () => ({ enabled: isEnabled() }),
+  )
+
+  createHotkey(
+    () => getDef('collection.nudgeLeft'),
+    () => props.actions.nudge(-1),
+    () => ({ enabled: isEnabled() && props.canNudge }),
+  )
+  createHotkey(
+    () => getDef('collection.nudgeRight'),
+    () => props.actions.nudge(1),
+    () => ({ enabled: isEnabled() && props.canNudge }),
+  )
+  createHotkey(
+    () => getDef('asset.openLightbox'),
+    (e) => props.actions.openLightbox(e),
+    () => ({ enabled: isEnabled() && props.canOpenLightbox }),
+  )
+  createHotkey(
+    () => getDef('selection.clear'),
+    () => props.actions.clearSelection(),
+    () => ({ enabled: isEnabled() && props.registerStandaloneEscape }),
+  )
+
+  return null
+}
+
 export function PhotoGrid(props: PhotoGridProps) {
   let scrollEl: HTMLDivElement | undefined
   const [headerEl, setHeaderEl] = createSignal<HTMLDivElement | undefined>(undefined)
   const commands = useContext(CommandContext)
+  const parentHotkeys = useHotkeysContext()
   const [containerWidth, setContainerWidth] = createSignal(900)
   const [viewportHeight, setViewportHeight] = createSignal(720)
   const resolvedHeader = children(() => props.header)
@@ -516,6 +597,102 @@ export function PhotoGrid(props: PhotoGridProps) {
     { defer: true },
   )
 
+  let disposed = false
+  let pendingFocusRaf: number | null = null
+  const cancelPendingFocus = () => {
+    if (pendingFocusRaf !== null) {
+      window.cancelAnimationFrame(pendingFocusRaf)
+      pendingFocusRaf = null
+    }
+  }
+
+  const focusTile = (targetId: number) => {
+    cancelPendingFocus()
+    const tile = scrollEl?.querySelector<HTMLButtonElement>(`[data-photo-tile='true'][data-asset-id='${targetId}']`)
+    if (tile) {
+      tile.focus({ preventScroll: true })
+      return
+    }
+    pendingFocusRaf = window.requestAnimationFrame(() => {
+      pendingFocusRaf = null
+      if (disposed || untrack(resolvedPrimaryId) !== targetId) {
+        return
+      }
+      const nextTile = scrollEl?.querySelector<HTMLButtonElement>(
+        `[data-photo-tile='true'][data-asset-id='${targetId}']`,
+      )
+      nextTile?.focus({ preventScroll: true })
+    })
+  }
+
+  const getViewportBounds = () => {
+    if (!scrollEl) {
+      return null
+    }
+    const curScrollTop = scrollEl.scrollTop
+    const curHeight = scrollEl.clientHeight > 0 ? scrollEl.clientHeight : untrack(viewportHeight)
+    if (curHeight <= 0) {
+      return null
+    }
+    const topInset = props.topInset ?? 0
+    const bottomInset = props.bottomInset ?? 0
+    const top = curScrollTop + topInset
+    const bottom = curScrollTop + curHeight - bottomInset
+    if (bottom <= top) {
+      return { top: curScrollTop, bottom: curScrollTop + curHeight }
+    }
+    return { top, bottom }
+  }
+
+  const handleNudgeOrder = (delta: -1 | 1) => {
+    if (!untrack(canReorder) || !scrollEl) {
+      return
+    }
+    const list = untrack(currentAssets)
+    const selected = props.selectedAssetIds
+    if (list.length <= 1 || selected.size === 0) {
+      return
+    }
+    const curIds = list.map((a) => a.id)
+    const nextIds = nudgeAssetsInOrder(curIds, selected, delta)
+    if (areOrdersEqual(nextIds, curIds)) {
+      return
+    }
+    const rects = flip.captureVisualRects()
+    flip.cancelActiveFlip()
+    flip.setPendingFlip({
+      rects,
+      anchorState: null,
+      targetScrollTop: scrollEl.scrollTop,
+      fadeNewTiles: false,
+    })
+    flip.setLayoutMode('reflow')
+    flip.scheduleIdleReset()
+    props.onReorderAssets?.(nextIds)
+    flip.bumpFlipSeq()
+    const primaryId = untrack(resolvedPrimaryId)
+    if (primaryId !== null) {
+      window.requestAnimationFrame(() => {
+        scroll.ensureRowVisible(primaryId)
+      })
+    }
+  }
+
+  const keyboardActions = createGridKeyboardActions({
+    isLightboxOpen: () => Boolean(props.lightboxOpen),
+    getPrimarySelectedId: () => resolvedPrimaryId(),
+    getAssets: () => props.assets,
+    getLayout: layout,
+    getViewportBounds,
+    onSelectSingle: (id) => props.onSelectAsset(id),
+    onExtendRange: props.onExtendSelection,
+    onOpenLightbox: props.onOpenLightbox,
+    canReorder,
+    onNudgeOrder: handleNudgeOrder,
+    ensureRowVisible: scroll.ensureRowVisible,
+    focusTile,
+  })
+
   onSettled(() => {
     if (!scrollEl) {
       return
@@ -538,102 +715,6 @@ export function PhotoGrid(props: PhotoGridProps) {
       }
     })
     observer.observe(scrollEl)
-
-    let disposed = false
-    let pendingFocusRaf: number | null = null
-    const cancelPendingFocus = () => {
-      if (pendingFocusRaf !== null) {
-        window.cancelAnimationFrame(pendingFocusRaf)
-        pendingFocusRaf = null
-      }
-    }
-
-    const focusTile = (targetId: number) => {
-      cancelPendingFocus()
-      const tile = scrollEl?.querySelector<HTMLButtonElement>(`[data-photo-tile='true'][data-asset-id='${targetId}']`)
-      if (tile) {
-        tile.focus({ preventScroll: true })
-        return
-      }
-      pendingFocusRaf = window.requestAnimationFrame(() => {
-        pendingFocusRaf = null
-        if (disposed || untrack(resolvedPrimaryId) !== targetId) {
-          return
-        }
-        const nextTile = scrollEl?.querySelector<HTMLButtonElement>(
-          `[data-photo-tile='true'][data-asset-id='${targetId}']`,
-        )
-        nextTile?.focus({ preventScroll: true })
-      })
-    }
-
-    const getViewportBounds = () => {
-      if (!scrollEl) {
-        return null
-      }
-      const curScrollTop = scrollEl.scrollTop
-      const curHeight = scrollEl.clientHeight > 0 ? scrollEl.clientHeight : untrack(viewportHeight)
-      if (curHeight <= 0) {
-        return null
-      }
-      const topInset = props.topInset ?? 0
-      const bottomInset = props.bottomInset ?? 0
-      const top = curScrollTop + topInset
-      const bottom = curScrollTop + curHeight - bottomInset
-      if (bottom <= top) {
-        return { top: curScrollTop, bottom: curScrollTop + curHeight }
-      }
-      return { top, bottom }
-    }
-
-    const handleNudgeOrder = (delta: -1 | 1) => {
-      if (!untrack(canReorder) || !scrollEl) {
-        return
-      }
-      const list = untrack(currentAssets)
-      const selected = props.selectedAssetIds
-      if (list.length <= 1 || selected.size === 0) {
-        return
-      }
-      const curIds = list.map((a) => a.id)
-      const nextIds = nudgeAssetsInOrder(curIds, selected, delta)
-      if (areOrdersEqual(nextIds, curIds)) {
-        return
-      }
-      const rects = flip.captureVisualRects()
-      flip.cancelActiveFlip()
-      flip.setPendingFlip({
-        rects,
-        anchorState: null,
-        targetScrollTop: scrollEl.scrollTop,
-        fadeNewTiles: false,
-      })
-      flip.setLayoutMode('reflow')
-      flip.scheduleIdleReset()
-      props.onReorderAssets?.(nextIds)
-      flip.bumpFlipSeq()
-      const primaryId = untrack(resolvedPrimaryId)
-      if (primaryId !== null) {
-        window.requestAnimationFrame(() => {
-          scroll.ensureRowVisible(primaryId)
-        })
-      }
-    }
-
-    const handleKeyDown = createGridKeyDownHandler({
-      isLightboxOpen: () => Boolean(props.lightboxOpen),
-      getPrimarySelectedId: () => resolvedPrimaryId(),
-      getAssets: () => props.assets,
-      getLayout: layout,
-      getViewportBounds,
-      onSelectSingle: (id) => props.onSelectAsset(id),
-      onExtendRange: props.onExtendSelection,
-      onOpenLightbox: props.onOpenLightbox,
-      canReorder,
-      onNudgeOrder: handleNudgeOrder,
-      ensureRowVisible: scroll.ensureRowVisible,
-      focusTile,
-    })
 
     props.onRegisterDensityStepper?.(handleDensityStep)
     props.onRegisterViewSwapHooks?.({ prepare: flip.prepareViewSwap, cancel: flip.cancelViewSwap })
@@ -670,7 +751,6 @@ export function PhotoGrid(props: PhotoGridProps) {
       flip.bumpFlipSeq()
     }
 
-    window.addEventListener('keydown', handleKeyDown)
     return () => {
       disposed = true
       cancelPendingFocus()
@@ -678,7 +758,6 @@ export function PhotoGrid(props: PhotoGridProps) {
       props.onRegisterViewSwapHooks?.(null)
       props.onRegisterGridBridgeHooks?.(null)
       setPredecodeTargets([])
-      window.removeEventListener('keydown', handleKeyDown)
       observer.disconnect()
       drag.cleanup()
       flip.cleanup()
@@ -813,9 +892,82 @@ export function PhotoGrid(props: PhotoGridProps) {
     </div>
   )
 
+  const hotkeysEnabled = () => !props.lightboxOpen && drag.draggingIds().size === 0
+  const hasParentHotkeys = Boolean(parentHotkeys)
+
   return (
-    <Show when={commands} fallback={gridBody}>
+    <Show
+      when={commands}
+      fallback={
+        <Show
+          when={hasParentHotkeys}
+          fallback={
+            <HotkeysProvider
+              appHotkeys={folioAppHotkeys}
+              scope="browse"
+              enabled={!props.lightboxOpen}
+              defaultOptions={{
+                hotkey: {
+                  target: typeof window !== 'undefined' ? window : undefined,
+                  ignoreDefaultPrevented: true,
+                },
+              }}
+            >
+              <PhotoGridHotkeys
+                actions={keyboardActions}
+                enabled={hotkeysEnabled()}
+                canOpenLightbox={resolvedPrimaryId() !== null}
+                canNudge={canReorder() && resolvedPrimaryId() !== null}
+                registerStandaloneEscape={true}
+              />
+              {gridBody}
+            </HotkeysProvider>
+          }
+        >
+          <PhotoGridHotkeys
+            actions={keyboardActions}
+            enabled={hotkeysEnabled()}
+            canOpenLightbox={resolvedPrimaryId() !== null}
+            canNudge={canReorder() && resolvedPrimaryId() !== null}
+            registerStandaloneEscape={false}
+          />
+          {gridBody}
+        </Show>
+      }
+    >
       <ContextMenu onOpenChange={setContextMenuOpen}>
+        <Show
+          when={hasParentHotkeys}
+          fallback={
+            <HotkeysProvider
+              appHotkeys={folioAppHotkeys}
+              scope="browse"
+              enabled={!props.lightboxOpen}
+              defaultOptions={{
+                hotkey: {
+                  target: typeof window !== 'undefined' ? window : undefined,
+                  ignoreDefaultPrevented: true,
+                },
+              }}
+            >
+              <PhotoGridHotkeys
+                actions={keyboardActions}
+                enabled={hotkeysEnabled()}
+                canOpenLightbox={resolvedPrimaryId() !== null}
+                canNudge={canReorder() && resolvedPrimaryId() !== null}
+                registerStandaloneEscape={true}
+              />
+            </HotkeysProvider>
+          }
+        >
+          <PhotoGridHotkeys
+            actions={keyboardActions}
+            enabled={hotkeysEnabled()}
+            canOpenLightbox={resolvedPrimaryId() !== null}
+            canNudge={canReorder() && resolvedPrimaryId() !== null}
+            registerStandaloneEscape={false}
+          />
+        </Show>
         <ContextMenuTrigger
           onContextMenu={handleGridContextMenu}
           class={css({ flex: '1', minW: '0', minH: '0', h: 'full', display: 'flex' })}

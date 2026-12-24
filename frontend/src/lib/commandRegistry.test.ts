@@ -1,93 +1,64 @@
-import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
+import { describe, expect, it, vi } from 'vite-plus/test'
 import { createCommandRegistry } from './commandRegistry'
 
 describe('createCommandRegistry', () => {
-  const cleanups: Array<() => void> = []
-
-  afterEach(() => {
-    while (cleanups.length > 0) {
-      cleanups.pop()?.()
-    }
-    document.body.innerHTML = ''
-  })
-
-  it('executes commands via registry and enforces when/enabled predicates', () => {
+  it('executes commands via registry and enforces when/enabled/active predicates', () => {
     let allowRun = false
+    let activeFlag = false
     const runSpy = vi.fn()
-    const registry = createCommandRegistry(() => ({ allowRun }))
+    const registry = createCommandRegistry(() => ({ allowRun, activeFlag }))
 
     registry.register({
       id: 'sample.act',
       title: (ctx) => (ctx.allowRun ? 'Run Ready' : 'Locked'),
       category: 'view',
+      hotkeyId: 'view.toggleBadges',
+      scope: 'browse',
       enabled: (ctx) => ctx.allowRun,
+      active: (ctx) => ctx.activeFlag,
       run: runSpy,
     })
 
     expect(registry.getTitle('sample.act')).toBe('Locked')
+    expect(registry.isVisible('sample.act')).toBe(true)
     expect(registry.isEnabled('sample.act')).toBe(false)
+    expect(registry.isActive('sample.act')).toBe(false)
     expect(registry.execute('sample.act')).toBe(false)
     expect(runSpy).not.toHaveBeenCalled()
 
     allowRun = true
+    activeFlag = true
     expect(registry.getTitle('sample.act')).toBe('Run Ready')
+    expect(registry.isActive('sample.act')).toBe(true)
+    expect(registry.get('sample.act')?.hotkeyId).toBe('view.toggleBadges')
+    expect(registry.get('sample.act')?.scope).toBe('browse')
     expect(registry.execute('sample.act')).toBe(true)
     expect(runSpy).toHaveBeenCalledTimes(1)
   })
 
-  it('guards IME composition, repeat, editables, and modal scope on shortcuts', () => {
-    let lightboxOpen = false
-    const browseSpy = vi.fn()
-    const bothSpy = vi.fn()
-    const repeatSpy = vi.fn()
+  it('supports payloaded commands and when visibility predicate', () => {
+    let showCommand = false
+    const runSpy = vi.fn()
+    const registry = createCommandRegistry(() => ({ showCommand }))
 
-    const registry = createCommandRegistry(() => ({}))
-    registry.register({
-      id: 'browse.only',
-      title: 'Browse Only',
-      category: 'view',
-      shortcut: { binding: 'KeyJ', display: 'J', scope: 'browse' },
-      run: browseSpy,
-    })
-    registry.register({
-      id: 'both.action',
-      title: 'Both',
-      category: 'triage',
-      shortcut: { binding: 'KeyP', display: 'P', scope: 'browse-and-lightbox' },
-      run: bothSpy,
-    })
-    registry.register({
-      id: 'repeat.action',
-      title: 'Repeat',
-      category: 'view',
-      shortcut: { binding: 'BracketRight', display: ']', allowRepeat: true, scope: 'browse' },
-      run: repeatSpy,
+    registry.register<number>({
+      id: 'sample.payload',
+      title: (_ctx, id) => `Item ${id}`,
+      category: 'folder',
+      when: (ctx, id) => ctx.showCommand && id > 0,
+      run: (_ctx, id) => runSpy(id),
     })
 
-    cleanups.push(registry.attachShortcuts({ isLightboxOpen: () => lightboxOpen }))
+    expect(registry.isVisible('sample.payload', 3)).toBe(false)
+    expect(registry.isEnabled('sample.payload', 3)).toBe(false)
+    expect(registry.execute('sample.payload', 3)).toBe(false)
 
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', code: 'KeyJ', isComposing: true, bubbles: true }))
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', code: 'KeyJ', repeat: true, bubbles: true }))
-    expect(browseSpy).not.toHaveBeenCalled()
-
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: '】', code: 'BracketRight', repeat: true, bubbles: true }))
-    expect(repeatSpy).toHaveBeenCalledTimes(1)
-
-    const input = document.createElement('input')
-    document.body.appendChild(input)
-    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', code: 'KeyJ', bubbles: true }))
-    expect(browseSpy).not.toHaveBeenCalled()
-
-    lightboxOpen = true
-    const lb = document.createElement('div')
-    lb.setAttribute('role', 'dialog')
-    lb.setAttribute('data-lightbox', 'true')
-    document.body.appendChild(lb)
-
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', code: 'KeyJ', bubbles: true }))
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', code: 'KeyP', bubbles: true }))
-    expect(browseSpy).not.toHaveBeenCalled()
-    expect(bothSpy).toHaveBeenCalledTimes(1)
+    showCommand = true
+    expect(registry.isVisible('sample.payload', 0)).toBe(false)
+    expect(registry.isVisible('sample.payload', 3)).toBe(true)
+    expect(registry.getTitle('sample.payload', 3)).toBe('Item 3')
+    expect(registry.execute('sample.payload', 3)).toBe(true)
+    expect(runSpy).toHaveBeenCalledWith(3)
   })
 
   it('evaluates transfersFocus metadata and emits execution source events', () => {
@@ -102,7 +73,7 @@ describe('createCommandRegistry', () => {
       targetScope: 'global',
       palettePriority: 'primary',
       transfersFocus: true,
-      shortcut: { binding: 'KeyK', display: 'K', scope: 'browse' },
+      shortcutHint: '0–5',
       run: vi.fn(),
     })
 
@@ -121,8 +92,6 @@ describe('createCommandRegistry', () => {
     expect(registry.transfersFocus('sample.dynamic')).toBe(true)
 
     const unsub = registry.subscribeExecution((ev) => events.push(ev))
-    cleanups.push(unsub)
-    cleanups.push(registry.attachShortcuts({ isLightboxOpen: () => false }))
 
     registry.execute('sample.static', 'payload-1')
     expect(events).toEqual([])
@@ -130,10 +99,10 @@ describe('createCommandRegistry', () => {
     registry.execute('sample.static', 'payload-2', 'menu')
     expect(events).toEqual([{ id: 'sample.static', source: 'menu', payload: 'payload-2' }])
 
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', bubbles: true }))
+    registry.execute('sample.dynamic', undefined, 'shortcut')
     expect(events).toEqual([
       { id: 'sample.static', source: 'menu', payload: 'payload-2' },
-      { id: 'sample.static', source: 'shortcut', payload: undefined },
+      { id: 'sample.dynamic', source: 'shortcut', payload: undefined },
     ])
 
     unsub()

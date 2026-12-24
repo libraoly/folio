@@ -1,4 +1,5 @@
 import * as KobalteDialog from '@kobalte/core/dialog'
+import { HotkeysProvider } from '@tanstack/solid-hotkeys'
 import type { JSX } from '@solidjs/web'
 import { css } from 'styled-system/css'
 import { commandDialog } from 'styled-system/recipes'
@@ -6,6 +7,7 @@ import { commandDialog } from 'styled-system/recipes'
 export interface CommandDialogProps {
   open: boolean
   ariaLabel: string
+  hotkeyScope?: string
   onOpenChange: (open: boolean) => void
   onOpenAutoFocus?: (event: Event) => void
   onCloseAutoFocus?: (event: Event) => void
@@ -36,7 +38,9 @@ export function CommandDialog(props: CommandDialogProps) {
             onEscapeKeyDown={props.onEscapeKeyDown}
           >
             <KobalteDialog.Title class={srOnlyTitleClass}>{props.ariaLabel}</KobalteDialog.Title>
-            {props.children}
+            <HotkeysProvider scope={props.hotkeyScope ?? 'command-palette'} exclusive enabled={props.open}>
+              {props.children}
+            </HotkeysProvider>
           </KobalteDialog.Content>
         </div>
       </KobalteDialog.Portal>

@@ -1,9 +1,10 @@
+import { HotkeysProvider } from '@tanstack/solid-hotkeys'
 import { createEffect, createMemo, onSettled, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { BatchActionBar } from '@/features/batch'
 import { TopBar } from '@/features/chrome/TopBar'
 import { CollectionHeader, CollectionPickerDialog } from '@/features/collections'
-import { CommandPalette } from '@/features/commands'
+import { BrowseHotkeys, ChordHintHud, CommandPalette, ShortcutsDialog } from '@/features/commands'
 import { FilterBar } from '@/features/filter'
 import { PhotoGrid } from '@/features/grid/PhotoGrid'
 import type { TileClickModifiers } from '@/features/grid/PhotoTile'
@@ -122,231 +123,238 @@ export function AppShell() {
         overflow: 'hidden',
       })}
     >
-      <div
-        inert={workspace.lightboxOpen()}
-        aria-hidden={workspace.lightboxOpen() ? 'true' : undefined}
-        class={css({
-          flex: '1',
-          minW: '0',
-          h: 'full',
-          display: 'flex',
-          flexDirection: 'row',
-          overflow: 'hidden',
-        })}
-      >
-        <Sidebar />
-
+      <HotkeysProvider scope="browse" enabled={!workspace.lightboxOpen()}>
+        <BrowseHotkeys />
         <div
+          inert={workspace.lightboxOpen()}
+          aria-hidden={workspace.lightboxOpen() ? 'true' : undefined}
           class={css({
             flex: '1',
-            minH: '0',
             minW: '0',
+            h: 'full',
             display: 'flex',
-            flexDirection: 'column',
-            position: 'relative',
+            flexDirection: 'row',
             overflow: 'hidden',
           })}
         >
+          <Sidebar />
+
           <div
-            ref={(el) => {
-              topChromeEl = el
-            }}
             class={css({
-              position: 'absolute',
-              top: '0',
-              left: '0',
-              right: '0',
-              zIndex: 'sticky',
+              flex: '1',
+              minH: '0',
+              minW: '0',
               display: 'flex',
               flexDirection: 'column',
-              pointerEvents: 'none',
+              position: 'relative',
+              overflow: 'hidden',
             })}
           >
-            <TopBar />
+            <div
+              ref={(el) => {
+                topChromeEl = el
+              }}
+              class={css({
+                position: 'absolute',
+                top: '0',
+                left: '0',
+                right: '0',
+                zIndex: 'sticky',
+                display: 'flex',
+                flexDirection: 'column',
+                pointerEvents: 'none',
+              })}
+            >
+              <TopBar />
 
-            <Show when={workspace.filterBarOpen() && (library.hasRoots() || library.assets().length > 0)}>
-              <FilterBar />
-            </Show>
+              <Show when={workspace.filterBarOpen() && (library.hasRoots() || library.assets().length > 0)}>
+                <FilterBar />
+              </Show>
 
-            <Banner
-              items={library.activeWarnings()}
-              dismissLabel="Dismiss storage warning"
-              onDismiss={() => library.dismissWarnings()}
-            />
-          </div>
+              <Banner
+                items={library.activeWarnings()}
+                dismissLabel="Dismiss storage warning"
+                onDismiss={() => library.dismissWarnings()}
+              />
+            </div>
 
-          <Show
-            when={library.hasRoots() || library.assets().length > 0 || library.activeCollection() !== null}
-            fallback={<EmptyLibraryState />}
-          >
             <Show
-              when={library.assets().length > 0}
-              fallback={
-                <div
-                  data-theme-surface="true"
-                  style={{ 'padding-top': `${workspace.topChromeHeight() + 12}px` }}
-                  class={css({
-                    flex: '1',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    px: '3',
-                    bg: 'bg.canvas',
-                    opacity: 1,
-                    transitionProperty: 'opacity',
-                    transitionDuration: 'popover',
-                    transitionTimingFunction: 'out',
-                    _starting: {
-                      opacity: 0,
-                    },
-                  })}
-                >
-                  <Show when={library.activeCollection()}>
-                    {(col) => (
-                      <CollectionHeader
-                        collection={col()}
-                        filteredCount={0}
-                        hasActiveFilters={library.hasActiveFilters()}
-                      />
-                    )}
-                  </Show>
+              when={library.hasRoots() || library.assets().length > 0 || library.activeCollection() !== null}
+              fallback={<EmptyLibraryState />}
+            >
+              <Show
+                when={library.assets().length > 0}
+                fallback={
                   <div
+                    data-theme-surface="true"
+                    style={{ 'padding-top': `${workspace.topChromeHeight() + 12}px` }}
                     class={css({
                       flex: '1',
                       display: 'flex',
                       flexDirection: 'column',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '3',
-                      p: '6',
+                      px: '3',
+                      bg: 'bg.canvas',
+                      opacity: 1,
+                      transitionProperty: 'opacity',
+                      transitionDuration: 'popover',
+                      transitionTimingFunction: 'out',
+                      _starting: {
+                        opacity: 0,
+                      },
                     })}
                   >
-                    <p class={css({ textStyle: 'body', color: 'fg.muted', textAlign: 'center' })}>
-                      <Show
-                        when={library.hasActiveFilters()}
-                        fallback={
-                          library.activeCollection()
-                            ? 'This collection is empty. Select photos in All Photos or Folders and press B to add them.'
-                            : library.currentViewScanning()
-                              ? 'Scanning folder contents…'
-                              : 'No indexed photos in this view yet.'
-                        }
-                      >
-                        No photos match the current filters.
-                      </Show>
-                    </p>
-                    <Show when={library.hasActiveFilters()}>
-                      <Button variant="secondary" size="sm" onClick={() => library.clearFilters()}>
-                        Clear Filters
-                      </Button>
+                    <Show when={library.activeCollection()}>
+                      {(col) => (
+                        <CollectionHeader
+                          collection={col()}
+                          filteredCount={0}
+                          hasActiveFilters={library.hasActiveFilters()}
+                        />
+                      )}
                     </Show>
+                    <div
+                      class={css({
+                        flex: '1',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '3',
+                        p: '6',
+                      })}
+                    >
+                      <p class={css({ textStyle: 'body', color: 'fg.muted', textAlign: 'center' })}>
+                        <Show
+                          when={library.hasActiveFilters()}
+                          fallback={
+                            library.activeCollection()
+                              ? 'This collection is empty. Select photos in All Photos or Folders and press B to add them.'
+                              : library.currentViewScanning()
+                                ? 'Scanning folder contents…'
+                                : 'No indexed photos in this view yet.'
+                          }
+                        >
+                          No photos match the current filters.
+                        </Show>
+                      </p>
+                      <Show when={library.hasActiveFilters()}>
+                        <Button variant="secondary" size="sm" onClick={() => library.clearFilters()}>
+                          Clear Filters
+                        </Button>
+                      </Show>
+                    </div>
                   </div>
-                </div>
-              }
-            >
-              <PhotoGrid
-                assets={library.assets()}
-                thumbhashes={library.thumbhashById}
-                targetRowHeight={workspace.targetRowHeight()}
-                selectedAssetIds={workspace.selectedAssetIds()}
-                primarySelectedId={workspace.primarySelectedAssetId()}
-                showBadges={workspace.showBadges()}
-                thumbEpoch={library.thumbEpoch()}
-                retryFailedEpoch={library.retryFailedEpoch()}
-                sidebarOpenOnDesktop={workspace.sidebarOpenOnDesktop()}
-                inspectorOpenOnDesktop={browseInspectorDesktop()}
-                lightboxOpen={workspace.lightboxOpen()}
-                viewKey={library.viewKey()}
-                topInset={workspace.topChromeHeight()}
-                bottomInset={workspace.isMultiSelect() && !workspace.lightboxOpen() ? 64 : 0}
-                header={
-                  <Show when={library.activeCollection()}>
-                    {(col) => (
-                      <CollectionHeader
-                        collection={col()}
-                        filteredCount={library.assets().length}
-                        hasActiveFilters={library.hasActiveFilters()}
-                      />
-                    )}
-                  </Show>
                 }
-                headerHeightEstimate={library.activeCollection() ? 88 : 0}
-                canReorder={library.canReorderActiveCollection()}
-                onReorderAssets={(orderedIds) => {
-                  void library.reorderActiveCollection(orderedIds)
-                }}
-                onDraggingChange={workspace.setDraggingCollection}
-                onTargetRowHeightChange={workspace.setTargetRowHeight}
-                onRegisterDensityStepper={workspace.registerDensityStepper}
-                onRegisterViewSwapHooks={workspace.registerViewSwapHooks}
-                onRegisterGridBridgeHooks={workspace.registerGridBridgeHooks}
-                consumePendingMountScrollRestore={workspace.consumePendingMountScrollRestore}
-                onScrolledChange={workspace.setGridScrolled}
-                onSelectAsset={handleGridSelectAsset}
-                onToggleSelectAsset={workspace.toggleSelectAsset}
-                onExtendSelection={(targetId) => {
-                  workspace.selectRangeToAsset(
-                    targetId,
-                    library.assets().map((a) => a.id),
-                    false,
-                  )
-                }}
-                onOpenLightbox={workspace.openLightbox}
-              />
-            </Show>
+              >
+                <PhotoGrid
+                  assets={library.assets()}
+                  thumbhashes={library.thumbhashById}
+                  targetRowHeight={workspace.targetRowHeight()}
+                  selectedAssetIds={workspace.selectedAssetIds()}
+                  primarySelectedId={workspace.primarySelectedAssetId()}
+                  showBadges={workspace.showBadges()}
+                  thumbEpoch={library.thumbEpoch()}
+                  retryFailedEpoch={library.retryFailedEpoch()}
+                  sidebarOpenOnDesktop={workspace.sidebarOpenOnDesktop()}
+                  inspectorOpenOnDesktop={browseInspectorDesktop()}
+                  lightboxOpen={workspace.lightboxOpen()}
+                  viewKey={library.viewKey()}
+                  topInset={workspace.topChromeHeight()}
+                  bottomInset={workspace.isMultiSelect() && !workspace.lightboxOpen() ? 64 : 0}
+                  header={
+                    <Show when={library.activeCollection()}>
+                      {(col) => (
+                        <CollectionHeader
+                          collection={col()}
+                          filteredCount={library.assets().length}
+                          hasActiveFilters={library.hasActiveFilters()}
+                        />
+                      )}
+                    </Show>
+                  }
+                  headerHeightEstimate={library.activeCollection() ? 88 : 0}
+                  canReorder={library.canReorderActiveCollection()}
+                  onReorderAssets={(orderedIds) => {
+                    void library.reorderActiveCollection(orderedIds)
+                  }}
+                  onDraggingChange={workspace.setDraggingCollection}
+                  onTargetRowHeightChange={workspace.setTargetRowHeight}
+                  onRegisterDensityStepper={workspace.registerDensityStepper}
+                  onRegisterViewSwapHooks={workspace.registerViewSwapHooks}
+                  onRegisterGridBridgeHooks={workspace.registerGridBridgeHooks}
+                  consumePendingMountScrollRestore={workspace.consumePendingMountScrollRestore}
+                  onScrolledChange={workspace.setGridScrolled}
+                  onSelectAsset={handleGridSelectAsset}
+                  onToggleSelectAsset={workspace.toggleSelectAsset}
+                  onExtendSelection={(targetId) => {
+                    workspace.selectRangeToAsset(
+                      targetId,
+                      library.assets().map((a) => a.id),
+                      false,
+                    )
+                  }}
+                  onOpenLightbox={workspace.openLightbox}
+                />
+              </Show>
 
-            <BatchActionBar />
+              <BatchActionBar />
+            </Show>
+          </div>
+
+          <Show when={hasPhotos()}>
+            <InspectorPanel
+              open={browseInspectorOpen()}
+              compact={workspace.isCompactInspector()}
+              mode="browse"
+              asset={selectedAsset()}
+              selectedAssets={selectedAssets()}
+              detail={(() => {
+                const id = workspace.primarySelectedAssetId()
+                return id !== null ? (library.detailById[id] ?? null) : null
+              })()}
+              detailLoading={
+                workspace.primarySelectedAssetId() !== null &&
+                library.detailLoadingId() === workspace.primarySelectedAssetId()
+              }
+              allTags={library.tags()}
+              allCollections={library.collections()}
+              targetCollectionId={library.targetCollectionId()}
+              onLoadDetail={(id) => {
+                void library.loadAssetDetail(id)
+              }}
+              onClose={() => workspace.closeBrowseInspector()}
+              onSetRating={library.setAssetRating}
+              onSetPickStatus={library.setAssetPickStatus}
+              onBatchSetRating={(ids, rating) => {
+                library.applyRating(ids, rating)
+              }}
+              onBatchSetPickStatus={(ids, pickStatus) => {
+                library.applyPickStatus(ids, pickStatus)
+              }}
+              onGetSelectionTags={library.getSelectionTags}
+              onBatchUpdateTags={library.batchUpdateAssetTags}
+              onSelectCollection={(cid) => library.selectCollection(cid)}
+              onGetSelectionCollections={library.getSelectionCollections}
+              onAddAssetsToCollection={(cid, ids) => library.addAssetsToCollection(cid, ids)}
+              onRemoveAssetsFromCollection={(cid, ids) => library.removeAssetsFromCollection(cid, ids)}
+              onCreateCollection={(title, ids, setAsTarget) =>
+                library.createCollection(title, '', { initialAssetIds: ids, setAsTarget })
+              }
+              onSetTargetCollection={(cid) => library.setTargetCollection(cid)}
+              onRelocateMissing={(ids) => {
+                void library.relocateMissingAssets(ids)
+              }}
+              onPurgeMissing={(ids) => workspace.setPurgeMissingIds([...ids])}
+              onUpdateTextMetadata={library.updateAssetTextMetadata}
+              onUpdateExifOverride={library.updateAssetExifOverride}
+            />
           </Show>
         </div>
+      </HotkeysProvider>
 
-        <Show when={hasPhotos()}>
-          <InspectorPanel
-            open={browseInspectorOpen()}
-            compact={workspace.isCompactInspector()}
-            mode="browse"
-            asset={selectedAsset()}
-            selectedAssets={selectedAssets()}
-            detail={(() => {
-              const id = workspace.primarySelectedAssetId()
-              return id !== null ? (library.detailById[id] ?? null) : null
-            })()}
-            detailLoading={
-              workspace.primarySelectedAssetId() !== null &&
-              library.detailLoadingId() === workspace.primarySelectedAssetId()
-            }
-            allTags={library.tags()}
-            allCollections={library.collections()}
-            targetCollectionId={library.targetCollectionId()}
-            onLoadDetail={(id) => {
-              void library.loadAssetDetail(id)
-            }}
-            onClose={() => workspace.closeBrowseInspector()}
-            onSetRating={library.setAssetRating}
-            onSetPickStatus={library.setAssetPickStatus}
-            onBatchSetRating={(ids, rating) => {
-              library.applyRating(ids, rating)
-            }}
-            onBatchSetPickStatus={(ids, pickStatus) => {
-              library.applyPickStatus(ids, pickStatus)
-            }}
-            onGetSelectionTags={library.getSelectionTags}
-            onBatchUpdateTags={library.batchUpdateAssetTags}
-            onSelectCollection={(cid) => library.selectCollection(cid)}
-            onGetSelectionCollections={library.getSelectionCollections}
-            onAddAssetsToCollection={(cid, ids) => library.addAssetsToCollection(cid, ids)}
-            onRemoveAssetsFromCollection={(cid, ids) => library.removeAssetsFromCollection(cid, ids)}
-            onCreateCollection={(title, ids, setAsTarget) =>
-              library.createCollection(title, '', { initialAssetIds: ids, setAsTarget })
-            }
-            onSetTargetCollection={(cid) => library.setTargetCollection(cid)}
-            onRelocateMissing={(ids) => {
-              void library.relocateMissingAssets(ids)
-            }}
-            onPurgeMissing={(ids) => workspace.setPurgeMissingIds([...ids])}
-            onUpdateTextMetadata={library.updateAssetTextMetadata}
-            onUpdateExifOverride={library.updateAssetExifOverride}
-          />
-        </Show>
-      </div>
+      <HotkeysProvider scope="drag" exclusive enabled={workspace.draggingCollection()}>
+        {null}
+      </HotkeysProvider>
 
       <Show when={workspace.lightboxOpen() && activeLightboxAsset()}>
         {(asset) => (
@@ -402,6 +410,8 @@ export function AppShell() {
       <TagEditorDialog />
       <CollectionPickerDialog />
       <CommandPalette />
+      <ShortcutsDialog />
+      <ChordHintHud />
       <PurgeMissingDialog />
 
       <ToastRegion topInset={workspace.topChromeHeight()} />

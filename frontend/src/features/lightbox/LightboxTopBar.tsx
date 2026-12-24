@@ -1,6 +1,7 @@
 import { Ban, Eye, EyeOff, Flag, Maximize2, Minimize2, PanelRight } from '@lucide/solid'
 import { Show } from 'solid-js'
 import { css } from 'styled-system/css'
+import { ShortcutTooltip, useHotkeyAria } from '@/features/commands'
 import { middleTruncate } from '@/lib/text'
 import type { AssetDTO } from '@/platform/bindings'
 import { Badge, Button, StarRating } from '@/ui'
@@ -117,6 +118,12 @@ const flagPillBtnClass = css({
 })
 
 export function LightboxTopBar(props: LightboxTopBarProps) {
+  const pickAria = useHotkeyAria(() => 'triage.pick')
+  const rejectAria = useHotkeyAria(() => 'triage.reject')
+  const zoomAria = useHotkeyAria(() => 'lightbox.toggleZoom')
+  const chromeAria = useHotkeyAria(() => 'lightbox.toggleChrome')
+  const inspectorAria = useHotkeyAria(() => 'view.toggleInspector')
+
   return (
     <header class={topBarClass} data-hidden={props.chromeHidden ? 'true' : 'false'} inert={props.chromeHidden}>
       <div class={topLeftClass}>
@@ -150,72 +157,82 @@ export function LightboxTopBar(props: LightboxTopBarProps) {
             onChange={(rating) => props.onSetRating(props.asset.id, rating)}
             label="Lightbox rating"
           />
-          <button
-            type="button"
-            class={flagPillBtnClass}
-            data-tone="pick"
-            data-active={props.asset.pickStatus === 'pick' ? 'true' : 'false'}
-            aria-label="Pick photo"
-            aria-pressed={props.asset.pickStatus === 'pick' ? 'true' : 'false'}
-            title="Pick (P)"
-            onClick={() => props.onSetPickStatus(props.asset.id, props.asset.pickStatus === 'pick' ? 'none' : 'pick')}
-          >
-            <Flag size={13} />
-          </button>
-          <button
-            type="button"
-            class={flagPillBtnClass}
-            data-tone="reject"
-            data-active={props.asset.pickStatus === 'reject' ? 'true' : 'false'}
-            aria-label="Reject photo"
-            aria-pressed={props.asset.pickStatus === 'reject' ? 'true' : 'false'}
-            title="Reject (X)"
-            onClick={() =>
-              props.onSetPickStatus(props.asset.id, props.asset.pickStatus === 'reject' ? 'none' : 'reject')
-            }
-          >
-            <Ban size={13} />
-          </button>
+          <ShortcutTooltip label="Pick" hotkeyId="triage.pick">
+            <button
+              type="button"
+              class={flagPillBtnClass}
+              data-tone="pick"
+              data-active={props.asset.pickStatus === 'pick' ? 'true' : 'false'}
+              aria-label="Pick photo"
+              aria-pressed={props.asset.pickStatus === 'pick' ? 'true' : 'false'}
+              aria-keyshortcuts={pickAria()}
+              onClick={() => props.onSetPickStatus(props.asset.id, props.asset.pickStatus === 'pick' ? 'none' : 'pick')}
+            >
+              <Flag size={13} />
+            </button>
+          </ShortcutTooltip>
+          <ShortcutTooltip label="Reject" hotkeyId="triage.reject">
+            <button
+              type="button"
+              class={flagPillBtnClass}
+              data-tone="reject"
+              data-active={props.asset.pickStatus === 'reject' ? 'true' : 'false'}
+              aria-label="Reject photo"
+              aria-pressed={props.asset.pickStatus === 'reject' ? 'true' : 'false'}
+              aria-keyshortcuts={rejectAria()}
+              onClick={() =>
+                props.onSetPickStatus(props.asset.id, props.asset.pickStatus === 'reject' ? 'none' : 'reject')
+              }
+            >
+              <Ban size={13} />
+            </button>
+          </ShortcutTooltip>
         </div>
 
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={!props.canZoom}
-          aria-label={props.isZoomed ? 'Zoom to fit' : 'Zoom to 100%'}
-          aria-pressed={props.isZoomed ? 'true' : 'false'}
-          title="Zoom Fit / 100% (Z) · Pinch or +/- to zoom"
-          onClick={() => props.onToggleZoom()}
-        >
-          <Show when={!props.isZoomed} fallback={<Minimize2 size={13} />}>
-            <Maximize2 size={13} />
-          </Show>
-          <span class={zoomLabelClass}>{props.zoomLabel}</span>
-        </Button>
+        <ShortcutTooltip label="Zoom Fit / 100% · Pinch or +/-" hotkeyId="lightbox.toggleZoom">
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={!props.canZoom}
+            aria-label={props.isZoomed ? 'Zoom to fit' : 'Zoom to 100%'}
+            aria-pressed={props.isZoomed ? 'true' : 'false'}
+            aria-keyshortcuts={zoomAria()}
+            onClick={() => props.onToggleZoom()}
+          >
+            <Show when={!props.isZoomed} fallback={<Minimize2 size={13} />}>
+              <Maximize2 size={13} />
+            </Show>
+            <span class={zoomLabelClass}>{props.zoomLabel}</span>
+          </Button>
+        </ShortcutTooltip>
 
-        <Button
-          variant="ghost"
-          size="iconSm"
-          aria-label="Toggle chrome"
-          aria-pressed={!props.chromeHidden ? 'true' : 'false'}
-          title="Hide chrome (Tab)"
-          onClick={() => props.onToggleChrome()}
-        >
-          <Show when={props.chromeHidden} fallback={<EyeOff size={14} />}>
-            <Eye size={14} />
-          </Show>
-        </Button>
+        <ShortcutTooltip label={props.chromeHidden ? 'Show chrome' : 'Hide chrome'} hotkeyId="lightbox.toggleChrome">
+          <Button
+            variant="ghost"
+            size="iconSm"
+            aria-label="Toggle chrome"
+            aria-pressed={!props.chromeHidden ? 'true' : 'false'}
+            aria-keyshortcuts={chromeAria()}
+            onClick={() => props.onToggleChrome()}
+          >
+            <Show when={props.chromeHidden} fallback={<EyeOff size={14} />}>
+              <Eye size={14} />
+            </Show>
+          </Button>
+        </ShortcutTooltip>
 
-        <Button
-          variant="ghost"
-          size="iconSm"
-          aria-label="Toggle inspector"
-          aria-pressed={props.inspectorOpen ? 'true' : 'false'}
-          title="Toggle inspector (I)"
-          onClick={() => props.onToggleInspector()}
-        >
-          <PanelRight size={14} />
-        </Button>
+        <ShortcutTooltip label="Toggle inspector" hotkeyId="view.toggleInspector">
+          <Button
+            variant="ghost"
+            size="iconSm"
+            aria-label="Toggle inspector"
+            aria-pressed={props.inspectorOpen ? 'true' : 'false'}
+            aria-keyshortcuts={inspectorAria()}
+            onClick={() => props.onToggleInspector()}
+          >
+            <PanelRight size={14} />
+          </Button>
+        </ShortcutTooltip>
       </div>
     </header>
   )

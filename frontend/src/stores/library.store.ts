@@ -252,6 +252,7 @@ export interface LibraryStore {
   addingRoot: Accessor<boolean>
   errorNotice: Accessor<ErrorNotice | null>
   batchNotice: Accessor<BatchNotice | null>
+  canUndoBatchNotice: Accessor<boolean>
   activeLibrary: Accessor<LibraryDTO>
   activeLibraryUUID: Accessor<string>
   viewKey: Accessor<string>
@@ -297,6 +298,7 @@ export interface LibraryStore {
   dismissWarnings: () => void
   dismissError: () => void
   dismissBatchNotice: () => void
+  undoBatchNotice: () => boolean
   loadAssetDetail: (assetID: number, options?: { force?: boolean }) => Promise<AssetDetailDTO | null>
   setAssetRating: (assetID: number, rating: number) => void
   setAssetPickStatus: (assetID: number, pickStatus: 'none' | 'pick' | 'reject') => void
@@ -730,6 +732,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     addingRoot,
     errorNotice,
     batchNotice,
+    canUndoBatchNotice: () => Boolean(batchNotice()?.onUndo),
     activeLibrary,
     activeLibraryUUID,
     viewKey,
@@ -869,6 +872,16 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     dismissWarnings: () => setWarningsDismissed(true),
     dismissError: () => setErrorNotice(null),
     dismissBatchNotice: () => setBatchNotice(null),
+    undoBatchNotice: () => {
+      const notice = batchNotice()
+      if (!notice?.onUndo) {
+        return false
+      }
+      const runUndo = notice.onUndo
+      setBatchNotice(null)
+      runUndo()
+      return true
+    },
     loadAssetDetail: detail.loadAssetDetail,
     setAssetRating: (assetID: number, rating: number) => applyRating([assetID], rating),
     setAssetPickStatus: (assetID: number, pickStatus: 'none' | 'pick' | 'reject') =>

@@ -1,6 +1,7 @@
 import * as KobalteAlertDialog from '@kobalte/core/alert-dialog'
+import { HotkeysProvider } from '@tanstack/solid-hotkeys'
 import type { JSX } from '@solidjs/web'
-import { Show } from 'solid-js'
+import { createUniqueId, Show } from 'solid-js'
 import { dialog } from 'styled-system/recipes'
 import { Button } from './Button'
 
@@ -10,6 +11,7 @@ export interface AlertDialogProps {
   description?: JSX.Element
   cancelLabel?: string
   cancelDisabled?: boolean
+  hotkeyScope?: string
   onOpenChange: (open: boolean) => void
   action: JSX.Element
   children?: JSX.Element
@@ -17,27 +19,35 @@ export interface AlertDialogProps {
 
 export function AlertDialog(props: AlertDialogProps) {
   const styles = dialog()
+  const defaultScope = `alert-dialog-${createUniqueId()}`
   return (
     <KobalteAlertDialog.Root open={props.open} onOpenChange={props.onOpenChange}>
       <KobalteAlertDialog.Portal>
         <KobalteAlertDialog.Overlay class={styles.backdrop} />
         <div class={styles.positioner}>
           <KobalteAlertDialog.Content class={styles.content}>
-            <KobalteAlertDialog.Title class={styles.title}>{props.title}</KobalteAlertDialog.Title>
-            <Show when={props.description}>
-              {(desc) => (
-                <KobalteAlertDialog.Description class={styles.description}>{desc()}</KobalteAlertDialog.Description>
-              )}
-            </Show>
+            <HotkeysProvider scope={props.hotkeyScope ?? defaultScope} exclusive enabled={props.open}>
+              <KobalteAlertDialog.Title class={styles.title}>{props.title}</KobalteAlertDialog.Title>
+              <Show when={props.description}>
+                {(desc) => (
+                  <KobalteAlertDialog.Description class={styles.description}>{desc()}</KobalteAlertDialog.Description>
+                )}
+              </Show>
 
-            {props.children}
+              {props.children}
 
-            <div class={styles.footer}>
-              <KobalteAlertDialog.CloseButton as={Button} variant="secondary" size="md" disabled={props.cancelDisabled}>
-                {props.cancelLabel ?? 'Cancel'}
-              </KobalteAlertDialog.CloseButton>
-              {props.action}
-            </div>
+              <div class={styles.footer}>
+                <KobalteAlertDialog.CloseButton
+                  as={Button}
+                  variant="secondary"
+                  size="md"
+                  disabled={props.cancelDisabled}
+                >
+                  {props.cancelLabel ?? 'Cancel'}
+                </KobalteAlertDialog.CloseButton>
+                {props.action}
+              </div>
+            </HotkeysProvider>
           </KobalteAlertDialog.Content>
         </div>
       </KobalteAlertDialog.Portal>

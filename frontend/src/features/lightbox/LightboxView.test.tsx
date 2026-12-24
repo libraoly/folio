@@ -1,8 +1,10 @@
+import { HotkeysProvider } from '@tanstack/solid-hotkeys'
 import { cleanup, fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { token } from 'styled-system/tokens'
 import { rgbaToThumbHash } from 'thumbhash'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
+import { folioAppHotkeys } from '@/features/commands'
 import type { AssetDTO, AssetDetailDTO } from '@/platform/bindings'
 import { Filmstrip } from './Filmstrip'
 import { LightboxView } from './LightboxView'
@@ -468,10 +470,12 @@ describe('LightboxView', () => {
     expect(previewImg.getAttribute('data-loaded')).toBe('true')
   })
 
-  it('handles Tab chrome toggle in 0ms, Z zoom toggle, Filmstrip selection, Space close without Back button, and ignores Escape', () => {
+  it('handles Tab chrome toggle in 0ms, Z zoom toggle, Filmstrip selection, and layered Escape', () => {
     const assets = [makeAsset(1), makeAsset(2), makeAsset(3)]
     const [activeId, setActiveId] = createSignal(2)
     const [chromeHidden, setChromeHidden] = createSignal(false)
+    const [inspectorOpen, setInspectorOpen] = createSignal(true)
+    const [compactInspector, setCompactInspector] = createSignal(false)
     const onClose = vi.fn()
     const ensureGridAssetVisible = vi.fn()
 
@@ -481,16 +485,16 @@ describe('LightboxView', () => {
         activeAssetId={activeId()}
         thumbEpoch={0}
         chromeHidden={chromeHidden()}
-        inspectorOpen={true}
-        compactInspector={false}
+        inspectorOpen={inspectorOpen()}
+        compactInspector={compactInspector()}
         detail={null}
         detailLoading={false}
         ensureGridAssetVisible={ensureGridAssetVisible}
         onSelectAsset={setActiveId}
         onClose={onClose}
         onToggleChrome={() => setChromeHidden((prev) => !prev)}
-        onToggleInspector={vi.fn()}
-        onCloseInspector={vi.fn()}
+        onToggleInspector={() => setInspectorOpen((prev) => !prev)}
+        onCloseInspector={() => setInspectorOpen(false)}
         onLoadDetail={vi.fn()}
         onSetRating={vi.fn()}
         onSetPickStatus={vi.fn()}
@@ -547,16 +551,65 @@ describe('LightboxView', () => {
     // Back button is removed from Lightbox top bar.
     expect(view.queryByRole('button', { name: 'Back to grid' })).toBeNull()
 
-    // Escape without an above overlay does not close Lightbox.
+    // Layered Escape:
+    // 1. Compact inspector closes before zoom or Lightbox.
+    setCompactInspector(true)
+    flush()
     fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' })
+    flush()
+    expect(inspectorOpen()).toBe(false)
     expect(onClose).not.toHaveBeenCalled()
 
-    // Space repeat does not close Lightbox; non-repeat Space closes and asks Grid to keep the active asset visible.
+    // 2. Zoomed state resets to Fit before closing Lightbox.
+    fireEvent.keyDown(window, { key: 'z', code: 'KeyZ' })
+    flush()
+    expect(view.getByRole('button', { name: 'Zoom to fit' }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' })
+    flush()
+    expect(view.getByRole('button', { name: 'Zoom to 100%' }).getAttribute('aria-pressed')).toBe('false')
+    expect(onClose).not.toHaveBeenCalled()
+
+    // 3. Unzoomed with no overlays closes Lightbox on Escape.
+    fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' })
+    expect(ensureGridAssetVisible).toHaveBeenCalledWith(3)
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores Space repeat and closes Lightbox directly on Space', () => {
+    const assets = [makeAsset(1), makeAsset(2)]
+    const onClose = vi.fn()
+    const ensureGridAssetVisible = vi.fn()
+
+    render(() => (
+      <LightboxView
+        assets={assets}
+        activeAssetId={2}
+        thumbEpoch={0}
+        chromeHidden={false}
+        inspectorOpen={false}
+        compactInspector={false}
+        detail={null}
+        detailLoading={false}
+        ensureGridAssetVisible={ensureGridAssetVisible}
+        onSelectAsset={vi.fn()}
+        onClose={onClose}
+        onToggleChrome={vi.fn()}
+        onToggleInspector={vi.fn()}
+        onCloseInspector={vi.fn()}
+        onLoadDetail={vi.fn()}
+        onSetRating={vi.fn()}
+        onSetPickStatus={vi.fn()}
+        onUpdateTextMetadata={vi.fn(async () => true)}
+        onUpdateExifOverride={vi.fn(async () => true)}
+      />
+    ))
+    flush()
+
     fireEvent.keyDown(window, { key: ' ', code: 'Space', repeat: true })
     expect(onClose).not.toHaveBeenCalled()
 
     fireEvent.keyDown(window, { key: ' ', code: 'Space' })
-    expect(ensureGridAssetVisible).toHaveBeenCalledWith(3)
+    expect(ensureGridAssetVisible).toHaveBeenCalledWith(2)
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
@@ -648,11 +701,9 @@ describe('LightboxView', () => {
     flush()
     await waitFor(() => expect(document.body.querySelector("input[aria-label='Filter or create tag']")).toBeNull())
 
-    // Show chrome again: Escape still does not close Lightbox, while Space closes it once no overlay sits above it.
+    // Show chrome again: Space closes Lightbox once no overlay sits above it.
     setChromeHidden(false)
     flush()
-    fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' })
-    expect(onClose).not.toHaveBeenCalled()
     fireEvent.keyDown(window, { key: ' ', code: 'Space' })
     expect(onClose).toHaveBeenCalledTimes(1)
   })
@@ -879,26 +930,34 @@ describe('LightboxView', () => {
     })
 
     const view = render(() => (
-      <LightboxView
-        assets={assets}
-        activeAssetId={1}
-        thumbEpoch={0}
-        chromeHidden={chromeHidden()}
-        inspectorOpen={false}
-        compactInspector={false}
-        detail={null}
-        detailLoading={false}
-        onSelectAsset={vi.fn()}
-        onClose={vi.fn()}
-        onToggleChrome={() => setChromeHidden((prev) => !prev)}
-        onToggleInspector={vi.fn()}
-        onCloseInspector={vi.fn()}
-        onLoadDetail={vi.fn()}
-        onSetRating={vi.fn()}
-        onSetPickStatus={vi.fn()}
-        onUpdateTextMetadata={vi.fn(async () => true)}
-        onUpdateExifOverride={vi.fn(async () => true)}
-      />
+      <HotkeysProvider
+        appHotkeys={folioAppHotkeys}
+        defaultOptions={{
+          platform: 'mac',
+          hotkey: { target: window, ignoreDefaultPrevented: true },
+        }}
+      >
+        <LightboxView
+          assets={assets}
+          activeAssetId={1}
+          thumbEpoch={0}
+          chromeHidden={chromeHidden()}
+          inspectorOpen={false}
+          compactInspector={false}
+          detail={null}
+          detailLoading={false}
+          onSelectAsset={vi.fn()}
+          onClose={vi.fn()}
+          onToggleChrome={() => setChromeHidden((prev) => !prev)}
+          onToggleInspector={vi.fn()}
+          onCloseInspector={vi.fn()}
+          onLoadDetail={vi.fn()}
+          onSetRating={vi.fn()}
+          onSetPickStatus={vi.fn()}
+          onUpdateTextMetadata={vi.fn(async () => true)}
+          onUpdateExifOverride={vi.fn(async () => true)}
+        />
+      </HotkeysProvider>
     ))
     flush()
 

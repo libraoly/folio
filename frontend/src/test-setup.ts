@@ -1,3 +1,6 @@
+import { HotkeyManager, KeyStateTracker } from '@tanstack/solid-hotkeys'
+import { afterEach } from 'vite-plus/test'
+
 const originalFetch = typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null
 
 function resolveRequestUrl(input: RequestInfo | URL): string {
@@ -37,3 +40,8 @@ globalThis.fetch = stubFetch
 if (typeof window !== 'undefined') {
   window.fetch = stubFetch
 }
+
+afterEach(() => {
+  HotkeyManager.resetInstance()
+  KeyStateTracker.resetInstance()
+})

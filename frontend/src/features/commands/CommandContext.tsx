@@ -3,12 +3,14 @@ import type { JSX } from '@solidjs/web'
 import { recordPaletteUsage } from '@/lib/commandUsage'
 import { useLibraryStore, useWorkspaceStore } from '@/stores'
 import { MenuItem } from '@/ui'
+import { isFolioHotkeyId } from './appHotkeys'
 import {
   createFolioCommandRegistry,
   resolveActiveLibraryUuid,
   type FolioCommandDialogs,
   type FolioCommandRegistry,
 } from './folioCommands'
+import { ShortcutKbd } from './ShortcutKbd'
 
 export const CommandContext = createContext<FolioCommandRegistry | null>(null)
 export const CommandDialogsContext = createContext<((dialogs: FolioCommandDialogs) => () => void) | null>(null)
@@ -36,7 +38,12 @@ export function CommandProvider(props: CommandProviderProps) {
       if (ev.source !== 'menu' && ev.source !== 'batchbar' && ev.source !== 'sidebar') {
         return
       }
-      if (ev.id === 'command.palette' || ev.id === 'palette.resetRanking') {
+      if (
+        ev.id === 'command.palette' ||
+        ev.id === 'help.shortcuts' ||
+        ev.id === 'edit.undo' ||
+        ev.id === 'palette.resetRanking'
+      ) {
         return
       }
       let usageKey: string
@@ -105,14 +112,29 @@ export function CommandMenuItem<TPayload = void>(props: CommandMenuItemProps<TPa
   const visible = () => commands.isVisible(props.id, props.payload)
   const disabled = () => !commands.isEnabled(props.id, props.payload)
   const title = () => props.label ?? commands.getTitle(props.id, props.payload)
-  const shortcut = () => (props.showShortcut === false ? undefined : commands.getShortcutDisplay(props.id))
+  const shortcutEl = () => {
+    if (props.showShortcut === false) {
+      return undefined
+    }
+    const def = cmd()
+    if (!def) {
+      return undefined
+    }
+    if (def.hotkeyId && isFolioHotkeyId(def.hotkeyId)) {
+      return <ShortcutKbd id={def.hotkeyId} />
+    }
+    if (def.shortcutHint) {
+      return <ShortcutKbd label={def.shortcutHint} />
+    }
+    return undefined
+  }
 
   return (
     <Show when={visible()}>
       <MenuItem
         tone={cmd()?.tone}
         disabled={disabled()}
-        shortcut={shortcut()}
+        shortcut={shortcutEl()}
         active={commands.isActive(props.id, props.payload)}
         class={props.class}
         onSelect={() => commands.execute(props.id, props.payload, 'menu')}

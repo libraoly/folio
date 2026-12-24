@@ -176,6 +176,8 @@ export const tokens = defineTokens({
     gridMin: { value: '560px' },
     cmdk: { value: '560px' },
     modalSm: { value: '440px' },
+    shortcutsModalW: { value: '680px' },
+    shortcutsModalMaxH: { value: '520px' },
     exportModalW: { value: '960px' },
     exportModalH: { value: '640px' },
     exportFooter: { value: '56px' },

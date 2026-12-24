@@ -1,21 +1,63 @@
 import * as KobalteContextMenu from '@kobalte/core/context-menu'
 import * as KobalteDropdownMenu from '@kobalte/core/dropdown-menu'
+import { HotkeysProvider } from '@tanstack/solid-hotkeys'
 import type { JSX } from '@solidjs/web'
-import { omit, Show } from 'solid-js'
+import { createContext, createSignal, createUniqueId, omit, Show, untrack, useContext, type Accessor } from 'solid-js'
 import { cx } from 'styled-system/css'
 import { menu } from 'styled-system/recipes'
 
-export const DropdownMenu = KobalteDropdownMenu.Root
+const MenuOpenContext = createContext<Accessor<boolean>>(() => true)
+
+export function DropdownMenu(props: KobalteDropdownMenu.DropdownMenuRootProps) {
+  const [internalOpen, setInternalOpen] = createSignal(untrack(() => props.defaultOpen ?? false))
+  const isOpen = () => props.open ?? internalOpen()
+  const rest = omit(props, 'open', 'onOpenChange')
+
+  return (
+    <MenuOpenContext value={isOpen}>
+      <KobalteDropdownMenu.Root
+        open={props.open}
+        onOpenChange={(next) => {
+          setInternalOpen(next)
+          props.onOpenChange?.(next)
+        }}
+        {...rest}
+      />
+    </MenuOpenContext>
+  )
+}
+
 export const DropdownMenuTrigger = KobalteDropdownMenu.Trigger
-export const ContextMenu = KobalteContextMenu.Root
+
+export function ContextMenu(props: KobalteContextMenu.ContextMenuRootProps) {
+  const [internalOpen, setInternalOpen] = createSignal(false)
+  const rest = omit(props, 'onOpenChange')
+
+  return (
+    <MenuOpenContext value={internalOpen}>
+      <KobalteContextMenu.Root
+        onOpenChange={(next) => {
+          setInternalOpen(next)
+          props.onOpenChange?.(next)
+        }}
+        {...rest}
+      />
+    </MenuOpenContext>
+  )
+}
+
 export const ContextMenuTrigger = KobalteContextMenu.Trigger
 
 export function DropdownMenuContent(props: { children: JSX.Element; class?: string }) {
   const styles = menu()
+  const isOpen = useContext(MenuOpenContext)
+  const scopeId = `menu-${createUniqueId()}`
   return (
     <KobalteDropdownMenu.Portal>
       <KobalteDropdownMenu.Content class={cx(styles.content, props.class)}>
-        {props.children}
+        <HotkeysProvider scope={scopeId} exclusive enabled={isOpen()}>
+          {props.children}
+        </HotkeysProvider>
       </KobalteDropdownMenu.Content>
     </KobalteDropdownMenu.Portal>
   )
@@ -23,9 +65,15 @@ export function DropdownMenuContent(props: { children: JSX.Element; class?: stri
 
 export function ContextMenuContent(props: { children: JSX.Element; class?: string }) {
   const styles = menu()
+  const isOpen = useContext(MenuOpenContext)
+  const scopeId = `context-menu-${createUniqueId()}`
   return (
     <KobalteContextMenu.Portal>
-      <KobalteContextMenu.Content class={cx(styles.content, props.class)}>{props.children}</KobalteContextMenu.Content>
+      <KobalteContextMenu.Content class={cx(styles.content, props.class)}>
+        <HotkeysProvider scope={scopeId} exclusive enabled={isOpen()}>
+          {props.children}
+        </HotkeysProvider>
+      </KobalteContextMenu.Content>
     </KobalteContextMenu.Portal>
   )
 }
@@ -33,7 +81,7 @@ export function ContextMenuContent(props: { children: JSX.Element; class?: strin
 export interface MenuItemProps {
   tone?: 'default' | 'danger'
   disabled?: boolean
-  shortcut?: string
+  shortcut?: JSX.Element
   active?: boolean
   textValue?: string
   onSelect?: () => void

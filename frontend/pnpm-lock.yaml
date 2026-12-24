@@ -21,6 +21,9 @@ importers:
       '@solidjs/web':
         specifier: ^2.0.4
         version: 2.0.4(solid-js@2.0.4)
+      '@tanstack/solid-hotkeys':
+        specifier: 1.1.0
+        version: 1.1.0(solid-js@2.0.4)
       '@wailsio/runtime':
         specifier: 3.1.0
         version: 3.1.0
@@ -30,9 +33,6 @@ importers:
       thumbhash:
         specifier: ^0.1.1
         version: 0.1.1
-      tinykeys:
-        specifier: ^4.0.1
-        version: 4.0.1
     devDependencies:
       '@pandacss/dev':
         specifier: ^2.6.0
@@ -922,6 +922,16 @@ packages:
   '@swc/helpers@0.5.24':
     resolution: {integrity: sha512-6tcXo4kA8HgGO7AVmawB57RYi/piBPYVHVcO6dXjX+SZw8GoHmi262sp4v2Ha2kNP9Cx84qei27yT+fjS1lxgg==}
 
+  '@tanstack/hotkeys@1.1.0':
+    resolution: {integrity: sha512-p3/D+XIgHS3x3JVD6zD14z13INQsBoPAzIMkB8byrp1uLKxg5PIy2dLthC2foq6ZXTWHv3gRI6TTfVewJQA9Gw==}
+    engines: {node: '>=20'}
+
+  '@tanstack/solid-hotkeys@1.1.0':
+    resolution: {integrity: sha512-1tIs5CmrDp4FLKXzbPp/vQepPLXebxkAAGNr33Dt4Rnhh7rpyBIQCk1+QuS9z86cs7u9au7WhRBz5AyMU6OkBQ==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      solid-js: ^2.0.0
+
   '@testing-library/dom@10.4.2':
     resolution: {integrity: sha512-yzr2S9HyAIdhz2/6qHgbs665Q7PKVcDF05vsOlHPxG1mo36gKVesdYVeDLnXgfjJ03CrKRk08knc6+E/9m8v2Q==}
     engines: {node: '>=18'}
@@ -1676,10 +1686,6 @@ packages:
   tinyglobby@0.2.17:
     resolution: {integrity: sha512-wXR/dYpcqKmfWpEdZjiKJOwCNFndD0DMnrW/cYjVGttEkBfVgcLFHoNrlj47mjOVic9yyNu65alsgF4NQyTa2g==}
     engines: {node: '>=12.0.0'}
-
-  tinykeys@4.0.1:
-    resolution: {integrity: sha512-rClxhLQl+I5UMB5Ny7sfnZqDNa51u7h7h4gJV2UWslwADHEw75IuVPCnWrpO/otM7jHrHpwcZdRHd+//SiI55A==}
-    engines: {node: '>=22'}
 
   tinypool@2.2.0:
     resolution: {integrity: sha512-jBrmx4lYmaC9k/mgPbylxs7kBUxHtD8256up+HjLaDFfXScKJQyil+SWXSvhAtT7XHo+yTVlpB81PGmHP8oLSQ==}
@@ -2502,6 +2508,13 @@ snapshots:
 
   '@swc/helpers@0.5.24': {}
 
+  '@tanstack/hotkeys@1.1.0': {}
+
+  '@tanstack/solid-hotkeys@1.1.0(solid-js@2.0.4)':
+    dependencies:
+      '@tanstack/hotkeys': 1.1.0
+      solid-js: 2.0.4
+
   '@testing-library/dom@10.4.2':
     dependencies:
       '@babel/code-frame': 7.29.17
@@ -3075,8 +3088,6 @@ snapshots:
     dependencies:
       fdir: 6.5.0(picomatch@4.0.7)
       picomatch: 4.0.7
-
-  tinykeys@4.0.1: {}
 
   tinypool@2.2.0: {}
 

@@ -1,3 +1,4 @@
+import { HotkeysProvider } from '@tanstack/solid-hotkeys'
 import { cleanup, fireEvent, render } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
@@ -14,6 +15,7 @@ import {
   type TagDTO,
   type WorkspaceStore,
 } from '@/stores'
+import { folioAppHotkeys } from './appHotkeys'
 import { CommandProvider } from './CommandContext'
 import { CommandPalette } from './CommandPalette'
 import { createFolioCommandRegistry } from './folioCommands'
@@ -78,6 +80,7 @@ function mountPalette(opts?: {
   selectionTags?: Array<{ tagId: number; name: string; count: number }>
 }) {
   const [open, setOpen] = createSignal(opts?.initialOpen ?? true)
+  let pendingInitialQuery = ''
   const [selectedIds, setSelectedIds] = createSignal<ReadonlySet<number>>(new Set(opts?.selectedIds ?? []))
   const selectCollection = vi.fn()
   const selectRoot = vi.fn()
@@ -124,6 +127,9 @@ function mountPalette(opts?: {
     registeredLibraries: () => [EMPTY_APP_STATE.activeLibrary],
     totalOnline: () => 40,
     totalMissing: () => 0,
+    batchNotice: () => null,
+    canUndoBatchNotice: () => false,
+    undoBatchNotice: vi.fn(() => false),
     selectCollection,
     selectRoot,
     selectTag,
@@ -151,8 +157,28 @@ function mountPalette(opts?: {
     mode: () => 'dark',
     toggleMode: vi.fn(),
     commandPaletteOpen: open,
-    setCommandPaletteOpen: setOpen,
-    toggleCommandPalette: () => setOpen((v) => !v),
+    setCommandPaletteOpen: (next: boolean) => {
+      if (!next) {
+        pendingInitialQuery = ''
+      }
+      setOpen(next)
+    },
+    toggleCommandPalette: () => {
+      pendingInitialQuery = ''
+      setOpen((v) => !v)
+    },
+    openCommandPalette: (initialQuery = '') => {
+      pendingInitialQuery = initialQuery
+      setOpen(true)
+    },
+    consumeCommandPaletteInitialQuery: () => {
+      const q = pendingInitialQuery
+      pendingInitialQuery = ''
+      return q
+    },
+    shortcutsHelpOpen: () => false,
+    setShortcutsHelpOpen: vi.fn(),
+    toggleShortcutsHelp: vi.fn(),
     lightboxOpen: () => Boolean(opts?.lightboxOpen),
     lightboxAssetId: () => opts?.lightboxAssetId ?? null,
     selectedAssetIds: selectedIds,
@@ -161,11 +187,15 @@ function mountPalette(opts?: {
     hasSelection: () => selectedIds().size > 0,
     showBadges: () => false,
     toggleBadges,
+    isCompact: () => false,
+    isCompactInspector: () => false,
+    drawerOpen: () => false,
     browseInspectorOpen: () => false,
     lightboxInspectorOpen: () => false,
     filterBarOpen: () => false,
     closeLightbox,
     closeDrawer,
+    closeBrowseInspector: vi.fn(),
     toggleSidebar: vi.fn(),
     stepDensity: vi.fn(),
     toggleBrowseInspector: vi.fn(),
@@ -185,19 +215,28 @@ function mountPalette(opts?: {
   const registry = createFolioCommandRegistry(() => ({ workspace, library, dialogs: {} }))
 
   const view = render(() => (
-    <WorkspaceContext value={workspace}>
-      <LibraryContext value={library}>
-        <CommandProvider registry={registry}>
-          <CommandPalette />
-        </CommandProvider>
-      </LibraryContext>
-    </WorkspaceContext>
+    <HotkeysProvider
+      appHotkeys={folioAppHotkeys}
+      defaultOptions={{
+        platform: isMacPlatform ? 'mac' : 'windows',
+        hotkey: { target: window, ignoreDefaultPrevented: true },
+      }}
+    >
+      <WorkspaceContext value={workspace}>
+        <LibraryContext value={library}>
+          <CommandProvider registry={registry}>
+            <CommandPalette />
+          </CommandProvider>
+        </LibraryContext>
+      </WorkspaceContext>
+    </HotkeysProvider>
   ))
   flush()
 
   return {
     view,
     open,
+    workspace,
     setOpen,
     setSelectedIds,
     selectCollection,
@@ -513,5 +552,28 @@ describe('CommandPalette', () => {
     fireEvent.keyDown(getInput(), { key: 'p', code: 'KeyP', shiftKey: true, ...modOpts })
     flush()
     expect(document.body.textContent).toContain('Unpinned')
+  })
+
+  it('prefills initial query via openCommandPalette and resets on toggleCommandPalette', () => {
+    const ctx = mountPalette({
+      initialOpen: false,
+      collections: [makeCollection(10, 'Print Finals', 3)],
+    })
+
+    ctx.workspace.openCommandPalette('@')
+    flush()
+    expect(ctx.open()).toBe(true)
+    expect(getInput().value).toBe('@')
+    expect(getOptionTexts()).toHaveLength(1)
+    expect(getOptionTexts()[0]).toContain('Print Finals')
+
+    ctx.workspace.toggleCommandPalette()
+    flush()
+    expect(ctx.open()).toBe(false)
+
+    ctx.workspace.toggleCommandPalette()
+    flush()
+    expect(ctx.open()).toBe(true)
+    expect(getInput().value).toBe('')
   })
 })

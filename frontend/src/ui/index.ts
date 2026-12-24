@@ -5,6 +5,7 @@ export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from '.
 export { CommandDialog, type CommandDialogProps } from './CommandDialog'
 export { Dialog, DialogFooter, type DialogProps } from './Dialog'
 export { FolioMark, type FolioMarkProps } from './FolioMark'
+export { Kbd, type KbdProps } from './Kbd'
 export {
   ContextMenu,
   ContextMenuContent,

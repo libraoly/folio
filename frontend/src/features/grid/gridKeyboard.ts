@@ -6,6 +6,8 @@ export interface GridViewportBounds {
   bottom: number
 }
 
+export type GridMoveDirection = 'left' | 'right' | 'up' | 'down'
+
 export interface GridKeyboardDeps {
   isLightboxOpen: () => boolean
   getPrimarySelectedId: () => number | null
@@ -79,12 +81,12 @@ function pickViewportEntryId(
   rows: readonly LayoutRow[],
   assets: readonly AssetDTO[],
   bounds: GridViewportBounds | null,
-  key: string,
+  dir: GridMoveDirection,
 ): number | null {
   if (assets.length === 0) {
     return null
   }
-  const pickFromEnd = key === 'ArrowLeft' || key === 'ArrowUp'
+  const pickFromEnd = dir === 'left' || dir === 'up'
   if (bounds) {
     const visibleRows = resolveVisibleViewportRows(rows, bounds)
     if (visibleRows.length > 0) {
@@ -98,101 +100,71 @@ function pickViewportEntryId(
   return pickFromEnd ? assets[assets.length - 1].id : assets[0].id
 }
 
-export function createGridKeyDownHandler(deps: GridKeyboardDeps) {
-  return (e: KeyboardEvent) => {
-    if (deps.isLightboxOpen() || e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.metaKey || e.ctrlKey) {
-      return
-    }
-    if (e.altKey && e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') {
-      return
-    }
-    const target = e.target
-    if (
-      target instanceof HTMLElement &&
-      (target.tagName === 'INPUT' ||
-        target.tagName === 'TEXTAREA' ||
-        target.tagName === 'SELECT' ||
-        target.isContentEditable)
-    ) {
-      return
-    }
-    if (document.querySelector("[role='dialog'], [role='alertdialog'], [role='menu']")) {
-      return
-    }
+export function isEditableKeyboardTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false
+  }
+  if (target.isContentEditable) {
+    return true
+  }
+  const tag = target.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+}
 
-    const selectedId = deps.getPrimarySelectedId()
-    if ((e.code === 'Space' || e.key === ' ' || e.key === 'Enter') && !e.shiftKey && selectedId !== null) {
-      const isOtherInteractive =
-        target instanceof HTMLElement &&
-        target.dataset.photoTile !== 'true' &&
-        Boolean(
-          target.closest("button, a, summary, [role='button'], [role='radio'], [role='switch'], [role='menuitem']"),
-        )
-      if (!isOtherInteractive) {
-        e.preventDefault()
-        if (!e.repeat) {
-          deps.onOpenLightbox?.(selectedId)
-        }
-        return
-      }
-    }
+export function isNonTileInteractiveTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false
+  }
+  if (target.dataset.photoTile === 'true') {
+    return false
+  }
+  return Boolean(
+    target.closest("button, a, summary, [role='button'], [role='radio'], [role='switch'], [role='menuitem']"),
+  )
+}
 
-    if (e.key === 'Escape' && !e.shiftKey) {
-      if (selectedId !== null) {
-        e.preventDefault()
-        deps.onSelectSingle(null)
-      }
+export interface GridKeyboardActions {
+  move: (dir: GridMoveDirection, extend: boolean) => void
+  openLightbox: (e: KeyboardEvent) => void
+  nudge: (delta: -1 | 1) => void
+  clearSelection: () => void
+}
+
+export function createGridKeyboardActions(deps: GridKeyboardDeps): GridKeyboardActions {
+  const move = (dir: GridMoveDirection, extend: boolean) => {
+    if (deps.isLightboxOpen()) {
       return
     }
-
-    if (
-      e.altKey &&
-      !e.metaKey &&
-      !e.ctrlKey &&
-      (e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
-      deps.canReorder?.() &&
-      selectedId !== null
-    ) {
-      e.preventDefault()
-      if (!e.repeat) {
-        deps.onNudgeOrder?.(e.key === 'ArrowRight' ? 1 : -1)
-      }
-      return
-    }
-
-    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'ArrowUp' && e.key !== 'ArrowDown') {
-      return
-    }
-
     const currentAssets = deps.getAssets()
     if (currentAssets.length === 0) {
       return
     }
 
+    const selectedId = deps.getPrimarySelectedId()
     const rows = deps.getLayout().rows
     const bounds = deps.getViewportBounds?.() ?? null
     const selectedRowInfo = selectedId !== null ? findRowForAsset(rows, selectedId) : null
     let nextId: number | null = null
 
     if (selectedId === null) {
-      nextId = pickViewportEntryId(rows, currentAssets, bounds, e.key)
-    } else if (!e.shiftKey && bounds && (!selectedRowInfo || !isRowInViewport(selectedRowInfo.row, bounds))) {
-      nextId = pickViewportEntryId(rows, currentAssets, bounds, e.key)
-    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      nextId = pickViewportEntryId(rows, currentAssets, bounds, dir)
+    } else if (!extend && bounds && (!selectedRowInfo || !isRowInViewport(selectedRowInfo.row, bounds))) {
+      nextId = pickViewportEntryId(rows, currentAssets, bounds, dir)
+    } else if (dir === 'left' || dir === 'right') {
       const currentIndex = currentAssets.findIndex((a) => a.id === selectedId)
       if (currentIndex === -1) {
-        nextId = pickViewportEntryId(rows, currentAssets, bounds, e.key)
+        nextId = pickViewportEntryId(rows, currentAssets, bounds, dir)
       } else {
-        const delta = e.key === 'ArrowRight' ? 1 : -1
+        const delta = dir === 'right' ? 1 : -1
         const nextIndex = Math.max(0, Math.min(currentAssets.length - 1, currentIndex + delta))
         nextId = currentAssets[nextIndex].id
       }
     } else {
       const rowInfo = selectedRowInfo
       if (!rowInfo) {
-        nextId = pickViewportEntryId(rows, currentAssets, bounds, e.key)
+        nextId = pickViewportEntryId(rows, currentAssets, bounds, dir)
       } else {
-        const targetRowIdx = e.key === 'ArrowDown' ? rowInfo.index + 1 : rowInfo.index - 1
+        const targetRowIdx = dir === 'down' ? rowInfo.index + 1 : rowInfo.index - 1
         if (targetRowIdx >= 0 && targetRowIdx < rows.length) {
           const candidateRow = rows[targetRowIdx].items
           let best = candidateRow[0]
@@ -211,9 +183,8 @@ export function createGridKeyDownHandler(deps: GridKeyboardDeps) {
       }
     }
 
-    e.preventDefault()
     if (nextId !== null && nextId !== selectedId) {
-      if (e.shiftKey && deps.onExtendRange) {
+      if (extend && deps.onExtendRange) {
         deps.onExtendRange(nextId)
       } else {
         deps.onSelectSingle(nextId)
@@ -221,5 +192,42 @@ export function createGridKeyDownHandler(deps: GridKeyboardDeps) {
       deps.ensureRowVisible(nextId)
       deps.focusTile?.(nextId)
     }
+  }
+
+  const openLightbox = (e: KeyboardEvent) => {
+    if (e.repeat || deps.isLightboxOpen()) {
+      return
+    }
+    const selectedId = deps.getPrimarySelectedId()
+    if (selectedId === null) {
+      return
+    }
+    if (isEditableKeyboardTarget(e.target) || isNonTileInteractiveTarget(e.target)) {
+      return
+    }
+    e.preventDefault()
+    e.stopPropagation()
+    deps.onOpenLightbox?.(selectedId)
+  }
+
+  const nudge = (delta: -1 | 1) => {
+    if (deps.isLightboxOpen() || !deps.canReorder?.() || deps.getPrimarySelectedId() === null) {
+      return
+    }
+    deps.onNudgeOrder?.(delta)
+  }
+
+  const clearSelection = () => {
+    if (deps.isLightboxOpen() || deps.getPrimarySelectedId() === null) {
+      return
+    }
+    deps.onSelectSingle(null)
+  }
+
+  return {
+    move,
+    openLightbox,
+    nudge,
+    clearSelection,
   }
 }

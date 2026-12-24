@@ -3,7 +3,12 @@ import { createSignal, onSettled, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { drawer, navRow } from 'styled-system/recipes'
 import { CollectionFormDialog, DeleteCollectionDialog, type CollectionFormState } from '@/features/collections'
-import { resolveActiveLibraryUuid, useRegisterCommandDialogs } from '@/features/commands'
+import {
+  resolveActiveLibraryUuid,
+  ShortcutTooltip,
+  useHotkeyAria,
+  useRegisterCommandDialogs,
+} from '@/features/commands'
 import { DeleteTagDialog, TagFormDialog, type TagFormState } from '@/features/tags'
 import { recordPaletteUsage } from '@/lib/commandUsage'
 import { useLibraryStore, useWorkspaceStore, type CollectionDTO, type RootDTO, type TagDTO } from '@/stores'
@@ -24,6 +29,7 @@ export function Sidebar() {
   const [collectionForm, setCollectionForm] = createSignal<CollectionFormState>(null)
   const [confirmDeleteCollection, setConfirmDeleteCollection] = createSignal<CollectionDTO | null>(null)
   const drawerStyles = drawer()
+  const sidebarAria = useHotkeyAria(() => 'view.toggleSidebar')
 
   onSettled(() => {
     return registerCommandDialogs?.({
@@ -115,16 +121,18 @@ export function Sidebar() {
               />
             </Show>
 
-            <Button
-              variant="ghost"
-              size="iconSm"
-              style={{ '--wails-draggable': 'no-drag' }}
-              aria-label="Toggle sidebar"
-              title="Toggle sidebar (⌘\)"
-              onClick={() => (workspace.isCompact() ? workspace.closeDrawer() : workspace.toggleSidebarCollapse())}
-            >
-              <PanelLeft size={15} />
-            </Button>
+            <ShortcutTooltip label="Toggle sidebar" hotkeyId="view.toggleSidebar">
+              <Button
+                variant="ghost"
+                size="iconSm"
+                style={{ '--wails-draggable': 'no-drag' }}
+                aria-label="Toggle sidebar"
+                aria-keyshortcuts={sidebarAria()}
+                onClick={() => (workspace.isCompact() ? workspace.closeDrawer() : workspace.toggleSidebarCollapse())}
+              >
+                <PanelLeft size={15} />
+              </Button>
+            </ShortcutTooltip>
           </div>
 
           <div

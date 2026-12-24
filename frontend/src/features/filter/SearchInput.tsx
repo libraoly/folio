@@ -2,6 +2,7 @@ import { Search, X } from '@lucide/solid'
 import { createEffect, createSignal, onSettled, Show, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
 import { useLibraryStore, useWorkspaceStore } from '@/stores'
+import { Kbd } from '@/ui'
 
 const SEARCH_DEBOUNCE_MS = 120
 const IME_COMPOSITION_DEBOUNCE_MS = 60
@@ -77,20 +78,6 @@ const clearBtnClass = css({
       transform: 'none',
     },
   },
-})
-
-const kbdHintClass = css({
-  textStyle: 'badge',
-  fontFamily: 'mono',
-  color: 'fg.muted',
-  bg: 'bg.fill',
-  border: 'hairline',
-  borderRadius: 'badge',
-  px: '1',
-  lineHeight: 'badge',
-  flexShrink: 0,
-  pointerEvents: 'none',
-  userSelect: 'none',
 })
 
 export function SearchInput() {
@@ -217,9 +204,7 @@ export function SearchInput() {
         when={draft().length > 0}
         fallback={
           <Show when={!focused() && !disabled()}>
-            <kbd class={kbdHintClass} aria-hidden="true">
-              /
-            </kbd>
+            <Kbd label="/" />
           </Show>
         }
       >

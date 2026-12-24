@@ -8,6 +8,7 @@ import type {
 import type { CommandCategory, CommandTone } from '@/lib/commandRegistry'
 import { middleTruncate } from '@/lib/text'
 import type { AssetDTO, CollectionDTO, LibraryStore, RootDTO, TagDTO, WorkspaceStore } from '@/stores'
+import type { FolioHotkeyId } from './appHotkeys'
 import type { FolioCommandRegistry } from './folioCommands'
 
 export const CATEGORY_LABELS: Record<CommandCategory, string> = {
@@ -78,6 +79,8 @@ export type PaletteIconKind =
 export interface PaletteRootCandidate extends RankablePaletteItem {
   badgeText?: string
   badgeTone?: 'neutral' | 'warn' | 'accent'
+  hotkeyId?: FolioHotkeyId
+  shortcutHint?: string
   transfersFocus?: boolean
   pinnable: boolean
   iconKind: PaletteIconKind
@@ -262,6 +265,7 @@ export function buildRootCandidates(params: {
     categoryLabel: 'Catalog',
     title: 'All Photos',
     subtitle: `${library.totalOnline()} photos`,
+    hotkeyId: 'nav.allPhotos',
     keywords: ['all', 'photos', 'catalog', 'library', 'home'],
     active:
       library.selectedRootId() === 0 &&
@@ -284,6 +288,7 @@ export function buildRootCandidates(params: {
       title: 'Missing Photos',
       badgeText: String(library.totalMissing()),
       badgeTone: 'warn',
+      hotkeyId: 'nav.missing',
       keywords: ['missing', 'offline', 'relocate'],
       active:
         library.selectedRootId() === 0 &&
@@ -429,7 +434,7 @@ export function buildRootCandidates(params: {
     if (cmd.palette === false) {
       continue
     }
-    if (isLightbox && cmd.shortcut?.scope === 'browse') {
+    if (isLightbox && cmd.scope === 'browse') {
       continue
     }
     if (!commands.isVisible(cmd.id) || !commands.isEnabled(cmd.id)) {

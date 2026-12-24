@@ -57,13 +57,138 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     keywords: ['command', 'palette', 'search', 'jump'],
     palette: false,
     targetScope: 'global',
-    shortcut: {
-      binding: '$mod+KeyK',
-      display: '⌘K',
-      allowInEditable: true,
-      scope: 'browse-and-lightbox',
-    },
+    hotkeyId: 'command.palette',
+    scope: 'global',
     run: (ctx) => ctx.workspace.toggleCommandPalette(),
+  })
+
+  registry.register({
+    id: 'help.shortcuts',
+    title: 'Keyboard Shortcuts…',
+    category: 'view',
+    keywords: ['help', 'shortcuts', 'hotkeys', 'keymap', 'cheatsheet', '快捷键'],
+    targetScope: 'global',
+    transfersFocus: true,
+    hotkeyId: 'help.shortcuts',
+    scope: 'global',
+    run: (ctx) => ctx.workspace.toggleShortcutsHelp(),
+  })
+
+  registry.register({
+    id: 'edit.undo',
+    title: (ctx) => {
+      const notice = ctx.library.batchNotice()
+      return notice?.title ? `Undo: ${notice.title}` : 'Undo Batch Action'
+    },
+    category: 'triage',
+    keywords: ['undo', 'revert', '撤销'],
+    targetScope: 'global',
+    hotkeyId: 'edit.undo',
+    scope: 'global',
+    enabled: (ctx) => ctx.library.canUndoBatchNotice(),
+    run: (ctx) => {
+      ctx.library.undoBatchNotice()
+    },
+  })
+
+  registry.register({
+    id: 'nav.allPhotos',
+    title: 'Go to All Photos',
+    category: 'view',
+    keywords: ['all', 'photos', 'catalog', 'go'],
+    palette: false,
+    targetScope: 'global',
+    hotkeyId: 'nav.allPhotos',
+    scope: 'navigation',
+    run: (ctx) => {
+      if (ctx.workspace.lightboxOpen()) {
+        ctx.workspace.closeLightbox()
+      }
+      ctx.library.selectRoot(0)
+      ctx.workspace.closeDrawer()
+    },
+  })
+
+  registry.register({
+    id: 'nav.missing',
+    title: 'Go to Missing Photos',
+    category: 'view',
+    keywords: ['missing', 'offline', 'go'],
+    palette: false,
+    targetScope: 'global',
+    hotkeyId: 'nav.missing',
+    scope: 'navigation',
+    enabled: (ctx) => ctx.library.totalMissing() > 0,
+    run: (ctx) => {
+      if (ctx.workspace.lightboxOpen()) {
+        ctx.workspace.closeLightbox()
+      }
+      ctx.library.selectMissing()
+      ctx.workspace.setFilterBarOpen(true)
+      ctx.workspace.closeDrawer()
+    },
+  })
+
+  registry.register({
+    id: 'nav.targetCollection',
+    title: 'Go to Target Collection',
+    category: 'collection',
+    keywords: ['target', 'collection', 'go', 'quick'],
+    palette: false,
+    targetScope: 'collection',
+    hotkeyId: 'nav.targetCollection',
+    scope: 'navigation',
+    enabled: (ctx) => ctx.library.targetCollectionId() > 0,
+    run: (ctx) => {
+      const targetId = ctx.library.targetCollectionId()
+      if (targetId <= 0) {
+        return
+      }
+      if (ctx.workspace.lightboxOpen()) {
+        ctx.workspace.closeLightbox()
+      }
+      ctx.library.selectCollection(targetId)
+      ctx.workspace.closeDrawer()
+    },
+  })
+
+  registry.register({
+    id: 'nav.jumpCollections',
+    title: 'Jump to Collection…',
+    category: 'collection',
+    keywords: ['collection', 'jump', 'go'],
+    palette: false,
+    targetScope: 'global',
+    transfersFocus: true,
+    hotkeyId: 'nav.jumpCollections',
+    scope: 'navigation',
+    run: (ctx) => ctx.workspace.openCommandPalette('@'),
+  })
+
+  registry.register({
+    id: 'nav.jumpFolders',
+    title: 'Jump to Folder…',
+    category: 'folder',
+    keywords: ['folder', 'jump', 'go'],
+    palette: false,
+    targetScope: 'global',
+    transfersFocus: true,
+    hotkeyId: 'nav.jumpFolders',
+    scope: 'navigation',
+    run: (ctx) => ctx.workspace.openCommandPalette('/'),
+  })
+
+  registry.register({
+    id: 'nav.jumpTags',
+    title: 'Jump to Tag…',
+    category: 'tag',
+    keywords: ['tag', 'jump', 'go'],
+    palette: false,
+    targetScope: 'global',
+    transfersFocus: true,
+    hotkeyId: 'nav.jumpTags',
+    scope: 'navigation',
+    run: (ctx) => ctx.workspace.openCommandPalette('#'),
   })
 
   registry.register({
@@ -72,7 +197,8 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     category: 'view',
     keywords: ['sidebar', 'navigation', 'folders'],
     targetScope: 'global',
-    shortcut: { binding: '$mod+Backslash', display: '⌘\\', scope: 'browse' },
+    hotkeyId: 'view.toggleSidebar',
+    scope: 'browse',
     run: (ctx) => ctx.workspace.toggleSidebar(),
   })
 
@@ -83,7 +209,8 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     keywords: ['zoom', 'density', 'smaller'],
     targetScope: 'global',
     palettePriority: 'low',
-    shortcut: { binding: 'BracketLeft', display: '[', allowRepeat: true, scope: 'browse' },
+    hotkeyId: 'view.densityDecrease',
+    scope: 'browse',
     run: (ctx) => ctx.workspace.stepDensity(-1),
   })
 
@@ -94,7 +221,8 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     keywords: ['zoom', 'density', 'larger'],
     targetScope: 'global',
     palettePriority: 'low',
-    shortcut: { binding: 'BracketRight', display: ']', allowRepeat: true, scope: 'browse' },
+    hotkeyId: 'view.densityIncrease',
+    scope: 'browse',
     run: (ctx) => ctx.workspace.stepDensity(1),
   })
 
@@ -104,7 +232,8 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     category: 'view',
     keywords: ['badges', 'raw', 'png', 'jpg'],
     targetScope: 'global',
-    shortcut: { binding: 'KeyJ', display: 'J', scope: 'browse' },
+    hotkeyId: 'view.toggleBadges',
+    scope: 'browse',
     active: (ctx) => ctx.workspace.showBadges(),
     run: (ctx) => ctx.workspace.toggleBadges(),
   })
@@ -115,7 +244,8 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     category: 'view',
     keywords: ['inspector', 'exif', 'metadata'],
     targetScope: 'global',
-    shortcut: { binding: 'KeyI', display: 'I', scope: 'browse-and-lightbox' },
+    hotkeyId: 'view.toggleInspector',
+    scope: 'photo',
     enabled: (ctx) => ctx.workspace.lightboxOpen() || ctx.library.assets().length > 0,
     active: (ctx) =>
       ctx.workspace.lightboxOpen() ? ctx.workspace.lightboxInspectorOpen() : ctx.workspace.browseInspectorOpen(),
@@ -156,13 +286,8 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     keywords: ['search', 'find', 'query', 'cjk'],
     targetScope: 'filter',
     transfersFocus: true,
-    shortcut: {
-      binding: '$mod+KeyF',
-      extraBindings: ['Slash'],
-      display: '⌘F',
-      allowInEditable: true,
-      scope: 'browse',
-    },
+    hotkeyId: 'filter.focusSearch',
+    scope: 'browse',
     enabled: (ctx) => ctx.library.hasRoots() || ctx.library.assets().length > 0,
     run: (ctx) => ctx.workspace.focusSearchInput(),
   })
@@ -173,7 +298,8 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     category: 'filter',
     keywords: ['filter', 'facets', 'format', 'rating', 'year'],
     targetScope: 'filter',
-    shortcut: { binding: 'KeyF', display: 'F', scope: 'browse' },
+    hotkeyId: 'filter.toggleBar',
+    scope: 'browse',
     enabled: (ctx) => ctx.library.hasRoots() || ctx.library.assets().length > 0,
     active: (ctx) => ctx.workspace.filterBarOpen(),
     run: (ctx) => ctx.workspace.toggleFilterBar(),
@@ -186,7 +312,8 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     keywords: ['clear', 'reset', 'filter', 'search'],
     targetScope: 'filter',
     palettePriority: 'primary',
-    shortcut: { binding: '$mod+Shift+Backspace', display: '⇧⌘⌫', scope: 'browse' },
+    hotkeyId: 'filter.clearAll',
+    scope: 'browse',
     enabled: (ctx) => ctx.library.hasActiveFilters(),
     run: (ctx) => ctx.library.clearFilters(),
   })
@@ -197,7 +324,8 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     category: 'selection',
     keywords: ['select', 'all'],
     targetScope: 'global',
-    shortcut: { binding: '$mod+KeyA', display: '⌘A', scope: 'browse' },
+    hotkeyId: 'selection.selectAll',
+    scope: 'browse',
     enabled: (ctx) => ctx.library.assets().length > 0,
     run: (ctx) => {
       ctx.workspace.selectAllAssets(ctx.library.assets().map((a) => a.id))
@@ -211,9 +339,23 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     keywords: ['deselect', 'clear'],
     targetScope: 'global',
     palettePriority: 'low',
-    shortcut: { display: 'Esc', scope: 'browse' },
-    enabled: (ctx) => ctx.workspace.hasSelection(),
-    run: (ctx) => ctx.workspace.clearSelection(),
+    hotkeyId: 'selection.clear',
+    scope: 'browse',
+    enabled: (ctx) =>
+      Boolean(ctx.workspace.isCompact?.() && ctx.workspace.drawerOpen?.()) ||
+      Boolean(ctx.workspace.isCompactInspector?.() && ctx.workspace.browseInspectorOpen?.()) ||
+      ctx.workspace.hasSelection(),
+    run: (ctx) => {
+      if (ctx.workspace.isCompact?.() && ctx.workspace.drawerOpen?.()) {
+        ctx.workspace.closeDrawer?.()
+        return
+      }
+      if (ctx.workspace.isCompactInspector?.() && ctx.workspace.browseInspectorOpen?.()) {
+        ctx.workspace.closeBrowseInspector?.()
+        return
+      }
+      ctx.workspace.clearSelection()
+    },
   })
 
   registry.register({
@@ -223,7 +365,8 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     keywords: ['preview', 'inspect', 'zoom', 'lightbox'],
     targetScope: 'photo',
     palettePriority: 'primary',
-    shortcut: { display: 'Space', scope: 'browse' },
+    hotkeyId: 'asset.openLightbox',
+    scope: 'browse',
     when: (ctx) => !ctx.workspace.lightboxOpen() && resolveCommandTargetIds(ctx).length > 0,
     enabled: (ctx) => ctx.workspace.primarySelectedAssetId() !== null,
     run: (ctx) => {
@@ -241,7 +384,8 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     keywords: ['flag', 'pick', 'keep'],
     targetScope: 'photo',
     palettePriority: 'primary',
-    shortcut: { binding: 'KeyP', display: 'P', scope: 'browse-and-lightbox' },
+    hotkeyId: 'triage.pick',
+    scope: 'photo',
     enabled: (ctx) => resolveCommandTargetIds(ctx).length > 0,
     active: (ctx) => {
       const targets = resolveTargetAssets(ctx)
@@ -261,7 +405,8 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     category: 'triage',
     keywords: ['flag', 'reject'],
     targetScope: 'photo',
-    shortcut: { binding: 'KeyX', display: 'X', scope: 'browse-and-lightbox' },
+    hotkeyId: 'triage.reject',
+    scope: 'photo',
     enabled: (ctx) => resolveCommandTargetIds(ctx).length > 0,
     active: (ctx) => {
       const targets = resolveTargetAssets(ctx)
@@ -281,7 +426,8 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     category: 'triage',
     keywords: ['flag', 'clear', 'unflag'],
     targetScope: 'photo',
-    shortcut: { binding: 'KeyU', display: 'U', scope: 'browse-and-lightbox' },
+    hotkeyId: 'triage.unflag',
+    scope: 'photo',
     enabled: (ctx) => resolveCommandTargetIds(ctx).length > 0,
     run: (ctx) => {
       const ids = resolveCommandTargetIds(ctx)
@@ -299,7 +445,8 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
       keywords: ['rate', 'star', String(rating)],
       palette: false,
       targetScope: 'photo',
-      shortcut: { binding: `Digit${rating}`, display: String(rating), scope: 'browse-and-lightbox' },
+      hotkeyId: `triage.rate.${rating}`,
+      scope: 'photo',
       enabled: (ctx) => resolveCommandTargetIds(ctx).length > 0,
       run: (ctx) => {
         const ids = resolveCommandTargetIds(ctx)
@@ -320,7 +467,8 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     keywords: ['rate', 'rating', 'star', 'stars', 'clear', '0', '1', '2', '3', '4', '5', '评分', '星级'],
     targetScope: 'photo',
     palettePriority: 'primary',
-    shortcut: { display: '0–5', scope: 'browse-and-lightbox' },
+    shortcutHint: '0–5',
+    scope: 'photo',
     enabled: (ctx) => resolveCommandTargetIds(ctx).length > 0,
     run: () => {},
   })
@@ -336,7 +484,8 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     targetScope: 'photo',
     palettePriority: 'primary',
     transfersFocus: true,
-    shortcut: { binding: 'KeyT', display: 'T', scope: 'browse-and-lightbox' },
+    hotkeyId: 'tags.editSelection',
+    scope: 'photo',
     enabled: (ctx) => resolveCommandTargetIds(ctx).length > 0,
     run: (ctx) => {
       if (resolveCommandTargetIds(ctx).length > 0) {
@@ -373,7 +522,8 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     targetScope: 'photo',
     palettePriority: 'primary',
     transfersFocus: (ctx) => ctx.library.targetCollectionId() === 0,
-    shortcut: { binding: 'KeyB', display: 'B', scope: 'browse-and-lightbox' },
+    hotkeyId: 'collection.quickAdd',
+    scope: 'photo',
     enabled: (ctx) => ctx.library.wailsConnected() && resolveCommandTargetIds(ctx).length > 0,
     run: (ctx) => {
       const ids = resolveCommandTargetIds(ctx)
@@ -452,12 +602,8 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     keywords: ['collection', 'remove', 'unlink'],
     tone: 'danger',
     targetScope: 'photo',
-    shortcut: {
-      binding: 'Backspace',
-      extraBindings: ['Delete'],
-      display: '⌫',
-      scope: 'browse',
-    },
+    hotkeyId: 'collection.removeSelected',
+    scope: 'browse',
     when: (ctx) =>
       ctx.library.baseScope().kind === 'collection' &&
       !ctx.workspace.lightboxOpen() &&

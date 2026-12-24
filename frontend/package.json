@@ -18,10 +18,10 @@
     "@kobalte/core": "^2.1.0",
     "@lucide/solid": "^1.88.0",
     "@solidjs/web": "^2.0.4",
+    "@tanstack/solid-hotkeys": "1.1.0",
     "@wailsio/runtime": "3.1.0",
     "solid-js": "^2.0.4",
-    "thumbhash": "^0.1.1",
-    "tinykeys": "^4.0.1"
+    "thumbhash": "^0.1.1"
   },
   "devDependencies": {
     "@pandacss/dev": "^2.6.0",

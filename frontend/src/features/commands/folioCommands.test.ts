@@ -1,4 +1,3 @@
-import { createRoot } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import {
   EMPTY_APP_STATE,
@@ -11,8 +10,6 @@ import {
 } from '@/stores'
 import { GLOBAL_USAGE_STORAGE_KEY, LIBRARY_USAGE_STORAGE_PREFIX, recordPaletteUsage } from '@/lib/commandUsage'
 import { createFolioCommandRegistry } from './folioCommands'
-
-const isMacPlatform = typeof navigator === 'object' && /Mac|iPod|iPhone|iPad/.test(navigator.platform)
 
 function makeAsset(id: number, status = 'online'): AssetDTO {
   return {
@@ -43,6 +40,12 @@ function makeStubs(opts?: {
   collectionId?: number
   targetCollectionId?: number
   collections?: CollectionDTO[]
+  totalMissing?: number
+  canUndo?: boolean
+  isCompact?: boolean
+  drawerOpen?: boolean
+  isCompactInspector?: boolean
+  browseInspectorOpen?: boolean
 }) {
   const selectedIds = new Set(opts?.selectedIds ?? [])
   const assets = opts?.assets ?? [makeAsset(1), makeAsset(2), makeAsset(3)]
@@ -63,6 +66,7 @@ function makeStubs(opts?: {
     selectAllAssets: vi.fn(),
     clearSelection: vi.fn(),
     openLightbox: vi.fn(),
+    closeLightbox: vi.fn(),
     lightboxOpen: () => Boolean(opts?.lightboxOpen),
     lightboxAssetId: () => opts?.lightboxAssetId ?? null,
     toggleSidebar: vi.fn(),
@@ -70,15 +74,23 @@ function makeStubs(opts?: {
     toggleBadges: vi.fn(),
     showBadges: () => false,
     toggleBrowseInspector: vi.fn(),
+    closeBrowseInspector: vi.fn(),
     toggleLightboxInspector: vi.fn(),
-    browseInspectorOpen: () => false,
+    browseInspectorOpen: () => Boolean(opts?.browseInspectorOpen),
     lightboxInspectorOpen: () => false,
+    isCompact: () => Boolean(opts?.isCompact),
+    isCompactInspector: () => Boolean(opts?.isCompactInspector),
+    drawerOpen: () => Boolean(opts?.drawerOpen),
+    closeDrawer: vi.fn(),
     setTagEditorOpen: vi.fn(),
     setPurgeMissingIds: vi.fn(),
     toggleCommandPalette: vi.fn(),
+    openCommandPalette: vi.fn(),
+    toggleShortcutsHelp: vi.fn(),
     openCollectionPicker: vi.fn(),
     setCreateLibOpen: vi.fn(),
     filterBarOpen: () => false,
+    setFilterBarOpen: vi.fn(),
     toggleFilterBar: vi.fn(),
     focusSearchInput: vi.fn(),
   } as unknown as WorkspaceStore
@@ -92,6 +104,10 @@ function makeStubs(opts?: {
     hasActiveFilters: () => true,
     appState: () => EMPTY_APP_STATE,
     assets: () => assets,
+    totalMissing: () => opts?.totalMissing ?? 0,
+    batchNotice: () => (opts?.canUndo ? { seq: 1, title: 'Marked 2 Pick', onUndo: vi.fn() } : null),
+    canUndoBatchNotice: () => Boolean(opts?.canUndo),
+    undoBatchNotice: vi.fn(() => Boolean(opts?.canUndo)),
     baseScope: () =>
       opts?.collectionId && opts.collectionId > 0
         ? { kind: 'collection', collectionId: opts.collectionId }
@@ -101,6 +117,9 @@ function makeStubs(opts?: {
     targetCollectionId: () => opts?.targetCollectionId ?? 0,
     targetCollection: () => targetCollection,
     collections: () => collections,
+    selectRoot: vi.fn(),
+    selectCollection: vi.fn(),
+    selectMissing: vi.fn(),
     applyRating: vi.fn(),
     applyPickStatus: vi.fn(),
     relocateMissingAssets: vi.fn(),
@@ -119,98 +138,104 @@ function makeStubs(opts?: {
   return { workspace, library }
 }
 
-function dispatchKey(
-  target: EventTarget,
-  opts: {
-    key: string
-    code: string
-    metaKey?: boolean
-    ctrlKey?: boolean
-    altKey?: boolean
-    shiftKey?: boolean
-    repeat?: boolean
-    isComposing?: boolean
-  },
-) {
-  const ev = new KeyboardEvent('keydown', {
-    key: opts.key,
-    code: opts.code,
-    metaKey: Boolean(opts.metaKey),
-    ctrlKey: Boolean(opts.ctrlKey),
-    altKey: Boolean(opts.altKey),
-    shiftKey: Boolean(opts.shiftKey),
-    repeat: Boolean(opts.repeat),
-    isComposing: Boolean(opts.isComposing),
-    bubbles: true,
-    cancelable: true,
-  })
-  target.dispatchEvent(ev)
-  return ev
-}
-
 describe('folioCommands', () => {
-  const cleanups: Array<() => void> = []
-
   afterEach(() => {
-    while (cleanups.length > 0) {
-      cleanups.pop()?.()
-    }
-    document.body.innerHTML = ''
+    window.localStorage.clear()
   })
 
-  it('routes shortcuts and menu execution identically across single and multi-selection', () => {
+  it('executes single, multi-selection, and lightbox commands consistently', () => {
     const { workspace, library } = makeStubs({ selectedIds: [1, 2] })
     const registry = createFolioCommandRegistry(() => ({ workspace, library, dialogs: {} }))
-    cleanups.push(registry.attachShortcuts({ isLightboxOpen: () => workspace.lightboxOpen() }))
 
-    dispatchKey(window, { key: 'p', code: 'KeyP' })
+    expect(registry.execute('triage.pick', undefined, 'shortcut')).toBe(true)
     expect(library.applyPickStatus).toHaveBeenCalledWith([1, 2], 'pick')
 
-    registry.execute('triage.pick')
-    expect(library.applyPickStatus).toHaveBeenCalledTimes(2)
-    expect(library.applyPickStatus).toHaveBeenLastCalledWith([1, 2], 'pick')
-
-    dispatchKey(window, { key: '4', code: 'Digit4' })
+    expect(registry.execute('triage.rate.4', undefined, 'menu')).toBe(true)
     expect(library.applyRating).toHaveBeenCalledWith([1, 2], 4)
 
-    dispatchKey(window, { key: 't', code: 'KeyT' })
+    expect(registry.execute('tags.editSelection', undefined, 'shortcut')).toBe(true)
     expect(workspace.setTagEditorOpen).toHaveBeenCalledWith(true)
 
-    const modOpts = isMacPlatform ? { metaKey: true } : { ctrlKey: true }
-    dispatchKey(window, { key: 'a', code: 'KeyA', ...modOpts })
+    expect(registry.execute('selection.selectAll', undefined, 'shortcut')).toBe(true)
     expect(workspace.selectAllAssets).toHaveBeenCalledWith([1, 2, 3])
+
+    const lb = makeStubs({ lightboxOpen: true, lightboxAssetId: 3, selectedIds: [1, 2] })
+    const lbReg = createFolioCommandRegistry(() => ({ workspace: lb.workspace, library: lb.library, dialogs: {} }))
+    lbReg.execute('view.toggleInspector')
+    expect(lb.workspace.toggleLightboxInspector).toHaveBeenCalledTimes(1)
+    lbReg.execute('triage.reject')
+    expect(lb.library.applyPickStatus).toHaveBeenCalledWith([3], 'reject')
   })
 
-  it('targets active lightbox asset when lightbox is open and blocks browse-only shortcuts', () => {
-    const { workspace, library } = makeStubs({
+  it('routes navigation, undo, help, and layered selection.clear commands', () => {
+    const col: CollectionDTO = {
+      id: 7,
+      title: 'Print Finals',
+      description: '',
+      coverAssetId: null,
+      effectiveCoverAssetId: 1,
+      coverThumbUrl: '',
+      coverThumbhash: '',
+      itemCount: 3,
+      createdAt: 100,
+      updatedAt: 200,
+    }
+    const s = makeStubs({
       lightboxOpen: true,
-      lightboxAssetId: 3,
+      lightboxAssetId: 1,
       selectedIds: [1, 2],
+      collections: [col],
+      targetCollectionId: 7,
+      totalMissing: 2,
+      canUndo: true,
     })
-    const registry = createFolioCommandRegistry(() => ({ workspace, library, dialogs: {} }))
-    cleanups.push(registry.attachShortcuts({ isLightboxOpen: () => workspace.lightboxOpen() }))
+    const reg = createFolioCommandRegistry(() => ({ workspace: s.workspace, library: s.library, dialogs: {} }))
 
-    const lightbox = document.createElement('div')
-    lightbox.setAttribute('role', 'dialog')
-    lightbox.setAttribute('data-lightbox', 'true')
-    document.body.appendChild(lightbox)
+    expect(reg.getTitle('edit.undo')).toBe('Undo: Marked 2 Pick')
+    expect(reg.execute('edit.undo')).toBe(true)
+    expect(s.library.undoBatchNotice).toHaveBeenCalledTimes(1)
 
-    const modOpts = isMacPlatform ? { metaKey: true } : { ctrlKey: true }
-    dispatchKey(window, { key: 'a', code: 'KeyA', ...modOpts })
-    dispatchKey(window, { key: '[', code: 'BracketLeft' })
-    dispatchKey(window, { key: 'j', code: 'KeyJ' })
-    expect(workspace.selectAllAssets).not.toHaveBeenCalled()
-    expect(workspace.stepDensity).not.toHaveBeenCalled()
-    expect(workspace.toggleBadges).not.toHaveBeenCalled()
+    expect(reg.execute('help.shortcuts')).toBe(true)
+    expect(s.workspace.toggleShortcutsHelp).toHaveBeenCalledTimes(1)
 
-    dispatchKey(window, { key: 'i', code: 'KeyI' })
-    expect(workspace.toggleLightboxInspector).toHaveBeenCalledTimes(1)
+    reg.execute('nav.allPhotos')
+    expect(s.workspace.closeLightbox).toHaveBeenCalledTimes(1)
+    expect(s.library.selectRoot).toHaveBeenCalledWith(0)
 
-    dispatchKey(window, { key: 'x', code: 'KeyX' })
-    expect(library.applyPickStatus).toHaveBeenCalledWith([3], 'reject')
+    reg.execute('nav.missing')
+    expect(s.library.selectMissing).toHaveBeenCalledTimes(1)
+    expect(s.workspace.setFilterBarOpen).toHaveBeenCalledWith(true)
+
+    reg.execute('nav.targetCollection')
+    expect(s.library.selectCollection).toHaveBeenCalledWith(7)
+
+    reg.execute('nav.jumpCollections')
+    expect(s.workspace.openCommandPalette).toHaveBeenLastCalledWith('@')
+    reg.execute('nav.jumpFolders')
+    expect(s.workspace.openCommandPalette).toHaveBeenLastCalledWith('/')
+    reg.execute('nav.jumpTags')
+    expect(s.workspace.openCommandPalette).toHaveBeenLastCalledWith('#')
+
+    // Layered selection.clear: drawer -> compact inspector -> selection
+    const layered = makeStubs({
+      selectedIds: [1],
+      isCompact: true,
+      drawerOpen: true,
+      isCompactInspector: true,
+      browseInspectorOpen: true,
+    })
+    const layeredReg = createFolioCommandRegistry(() => ({
+      workspace: layered.workspace,
+      library: layered.library,
+      dialogs: {},
+    }))
+    layeredReg.execute('selection.clear')
+    expect(layered.workspace.closeDrawer).toHaveBeenCalledTimes(1)
+    expect(layered.workspace.closeBrowseInspector).not.toHaveBeenCalled()
+    expect(layered.workspace.clearSelection).not.toHaveBeenCalled()
   })
 
-  it('filters missing-only commands, folder commands, and tag commands via registry predicates', () => {
+  it('filters missing-only, folder, tag, and B quick-add fallback commands', () => {
     const { workspace, library } = makeStubs({
       selectedIds: [1, 2],
       assets: [makeAsset(1, 'online'), makeAsset(2, 'missing')],
@@ -248,52 +273,7 @@ describe('folioCommands', () => {
     const tag: TagDTO = { id: 9, name: '京都', assetCount: 2 }
     registry.execute('tag.rename', tag)
     expect(requestRenameTag).toHaveBeenCalledWith(tag)
-  })
 
-  it('handles Chinese IME backslash and brackets safely inside createRoot', () => {
-    createRoot((dispose) => {
-      cleanups.push(dispose)
-      const { workspace, library } = makeStubs()
-      const registry = createFolioCommandRegistry(() => ({ workspace, library, dialogs: {} }))
-      cleanups.push(registry.attachShortcuts({ isLightboxOpen: () => false }))
-
-      const modOpts = isMacPlatform ? { metaKey: true } : { ctrlKey: true }
-      dispatchKey(window, { key: '、', code: 'Backslash', ...modOpts })
-      dispatchKey(window, { key: '【', code: 'BracketLeft', repeat: true })
-      dispatchKey(window, { key: '】', code: 'BracketRight' })
-      expect(workspace.toggleSidebar).toHaveBeenCalledTimes(1)
-      expect(workspace.stepDensity).toHaveBeenCalledTimes(2)
-      expect(workspace.stepDensity).toHaveBeenNthCalledWith(1, -1)
-      expect(workspace.stepDensity).toHaveBeenNthCalledWith(2, 1)
-    })
-  })
-
-  it('triggers filter.focusSearch via Cmd+F (even in inputs) and /, filter.toggleBar via F, and filter.clearAll via Cmd+Shift+Backspace', () => {
-    const { workspace, library } = makeStubs()
-    const registry = createFolioCommandRegistry(() => ({ workspace, library, dialogs: {} }))
-    cleanups.push(registry.attachShortcuts({ isLightboxOpen: () => false }))
-
-    const modOpts = isMacPlatform ? { metaKey: true } : { ctrlKey: true }
-
-    dispatchKey(window, { key: '/', code: 'Slash' })
-    expect(workspace.focusSearchInput).toHaveBeenCalledTimes(1)
-
-    const input = document.createElement('input')
-    document.body.appendChild(input)
-    dispatchKey(input, { key: '/', code: 'Slash' })
-    expect(workspace.focusSearchInput).toHaveBeenCalledTimes(1)
-
-    dispatchKey(input, { key: 'f', code: 'KeyF', ...modOpts })
-    expect(workspace.focusSearchInput).toHaveBeenCalledTimes(2)
-
-    dispatchKey(window, { key: 'f', code: 'KeyF' })
-    expect(workspace.toggleFilterBar).toHaveBeenCalledTimes(1)
-
-    dispatchKey(window, { key: 'Backspace', code: 'Backspace', shiftKey: true, ...modOpts })
-    expect(library.clearFilters).toHaveBeenCalledTimes(1)
-  })
-
-  it('routes Cmd+K palette, B quick-add fallbacks, collection cover/remove, and blocks shortcuts while dragging', () => {
     const col: CollectionDTO = {
       id: 7,
       title: 'Print Finals',
@@ -307,34 +287,18 @@ describe('folioCommands', () => {
       updatedAt: 200,
     }
 
-    // 1. Target collection set -> B adds directly
     const s1 = makeStubs({ selectedIds: [1, 2], collections: [col], targetCollectionId: 7, collectionId: 7 })
     const r1 = createFolioCommandRegistry(() => ({ workspace: s1.workspace, library: s1.library, dialogs: {} }))
-    let blocked = false
-    cleanups.push(r1.attachShortcuts({ isLightboxOpen: () => false, isBlocked: () => blocked }))
-
-    const modOpts = isMacPlatform ? { metaKey: true } : { ctrlKey: true }
-    dispatchKey(window, { key: 'k', code: 'KeyK', ...modOpts })
-    expect(s1.workspace.toggleCommandPalette).toHaveBeenCalledTimes(1)
-
-    dispatchKey(window, { key: 'b', code: 'KeyB' })
+    r1.execute('collection.quickAdd')
     expect(s1.library.addAssetsToCollection).toHaveBeenCalledWith(7, [1, 2])
-
-    dispatchKey(window, { key: 'Backspace', code: 'Backspace' })
+    r1.execute('collection.removeSelected')
     expect(s1.library.removeAssetsFromCollection).toHaveBeenCalledWith(7, [1, 2])
 
-    // While blocked (dragging), shortcuts do not fire.
-    blocked = true
-    dispatchKey(window, { key: 'p', code: 'KeyP' })
-    expect(s1.library.applyPickStatus).not.toHaveBeenCalled()
-
-    // 2. Collections exist, no target -> B opens quick-add picker
     const s2 = makeStubs({ selectedIds: [1], collections: [col], targetCollectionId: 0 })
     const r2 = createFolioCommandRegistry(() => ({ workspace: s2.workspace, library: s2.library, dialogs: {} }))
     r2.execute('collection.quickAdd')
     expect(s2.workspace.openCollectionPicker).toHaveBeenCalledWith({ forQuickAdd: true })
 
-    // 3. Zero collections -> B opens Create Collection pre-bound to selection & target
     const requestCreateCollection = vi.fn()
     const s3 = makeStubs({ selectedIds: [1, 3], collections: [], targetCollectionId: 0 })
     const r3 = createFolioCommandRegistry(() => ({
@@ -346,8 +310,7 @@ describe('folioCommands', () => {
     expect(requestCreateCollection).toHaveBeenCalledWith({ initialAssetIds: [1, 3], setAsTarget: true })
   })
 
-  it('hides triage.rate.0..5 from palette while preserving shortcuts, sets metadata, and resets usage ranking', () => {
-    window.localStorage.clear()
+  it('hides triage.rate.0..5 and nav.* from palette, sets metadata, and resets usage ranking', () => {
     const assets = [makeAsset(1), makeAsset(2)]
     assets[0].pickStatus = 'pick'
     assets[1].pickStatus = 'pick'
@@ -374,24 +337,22 @@ describe('folioCommands', () => {
 
     const registry = createFolioCommandRegistry(() => ({ workspace, library, dialogs: {} }))
     expect(registry.get('triage.rate.4')?.palette).toBe(false)
+    expect(registry.get('nav.allPhotos')?.palette).toBe(false)
     expect(registry.get('triage.setRating')?.targetScope).toBe('photo')
     expect(registry.get('triage.setRating')?.palettePriority).toBe('primary')
-    expect(registry.getShortcutDisplay('triage.setRating')).toBe('0–5')
+    expect(registry.get('triage.setRating')?.shortcutHint).toBe('0–5')
     expect(registry.getTitle('triage.setRating')).toBe('Set Rating (2)…')
 
     expect(registry.isActive('triage.pick')).toBe(true)
     expect(registry.isActive('triage.reject')).toBe(false)
-
-    // Dynamic transfersFocus on collection.quickAdd.
     expect(registry.transfersFocus('collection.quickAdd')).toBe(true)
 
-    // Execution source tracking.
     const events: Array<{ id: string; source: string }> = []
-    cleanups.push(registry.subscribeExecution((ev) => events.push({ id: ev.id, source: ev.source })))
+    const unsub = registry.subscribeExecution((ev) => events.push({ id: ev.id, source: ev.source }))
     registry.execute('triage.pick', undefined, 'batchbar')
     expect(events).toEqual([{ id: 'triage.pick', source: 'batchbar' }])
+    unsub()
 
-    // palette.resetRanking clears both global and library buckets.
     const libUuid = 'lib-test-1'
     const libWithUuid = { ...library, activeLibraryUUID: () => libUuid } as unknown as LibraryStore
     const regWithUuid = createFolioCommandRegistry(() => ({ workspace, library: libWithUuid, dialogs: {} }))
@@ -403,6 +364,5 @@ describe('folioCommands', () => {
     regWithUuid.execute('palette.resetRanking')
     expect(window.localStorage.getItem(GLOBAL_USAGE_STORAGE_KEY)).toBeNull()
     expect(window.localStorage.getItem(`${LIBRARY_USAGE_STORAGE_PREFIX}${libUuid}`)).toBeNull()
-    window.localStorage.clear()
   })
 })

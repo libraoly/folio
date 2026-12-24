@@ -1,7 +1,7 @@
 import { Moon, PanelLeft, PanelRight, RefreshCw, SlidersHorizontal, Sun } from '@lucide/solid'
 import { createMemo, Show, useContext } from 'solid-js'
 import { css } from 'styled-system/css'
-import { CommandContext } from '@/features/commands'
+import { CommandContext, ShortcutKbd, ShortcutTooltip, useHotkeyAria } from '@/features/commands'
 import { SearchInput } from '@/features/filter'
 import { useLibraryStore, useWorkspaceStore } from '@/stores'
 import { Button } from '@/ui'
@@ -11,6 +11,10 @@ export function TopBar() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
   const commands = useContext(CommandContext)
+  const sidebarAria = useHotkeyAria(() => 'view.toggleSidebar')
+  const filterAria = useHotkeyAria(() => 'filter.toggleBar')
+  const paletteAria = useHotkeyAria(() => 'command.palette')
+  const inspectorAria = useHotkeyAria(() => 'view.toggleInspector')
 
   const isScrolled = createMemo(
     () => library.assets().length > 0 && workspace.gridScrolled() && !workspace.filterBarOpen(),
@@ -93,16 +97,18 @@ export function TopBar() {
               />
             </Show>
 
-            <Button
-              variant="ghost"
-              size="iconSm"
-              style={{ '--wails-draggable': 'no-drag' }}
-              aria-label="Toggle sidebar"
-              title="Toggle sidebar (⌘\)"
-              onClick={() => workspace.toggleSidebar()}
-            >
-              <PanelLeft size={15} />
-            </Button>
+            <ShortcutTooltip label="Toggle sidebar" hotkeyId="view.toggleSidebar">
+              <Button
+                variant="ghost"
+                size="iconSm"
+                style={{ '--wails-draggable': 'no-drag' }}
+                aria-label="Toggle sidebar"
+                aria-keyshortcuts={sidebarAria()}
+                onClick={() => workspace.toggleSidebar()}
+              >
+                <PanelLeft size={15} />
+              </Button>
+            </ShortcutTooltip>
 
             <span aria-hidden="true" class={css({ h: 'icon', borderLeft: 'hairline', flexShrink: 0 })} />
           </div>
@@ -156,35 +162,39 @@ export function TopBar() {
       >
         <Show when={library.hasRoots() || library.assets().length > 0}>
           <SearchInput />
-          <Button
-            variant="ghost"
-            size={library.activeFacetCount() > 0 ? 'sm' : 'iconSm'}
-            aria-label="Toggle filter bar"
-            aria-pressed={workspace.filterBarOpen() ? 'true' : 'false'}
-            data-active={library.activeFacetCount() > 0 ? 'true' : 'false'}
-            title="Toggle filter bar (F)"
-            class={css({ gap: '1' })}
-            onClick={() => workspace.toggleFilterBar()}
-          >
-            <SlidersHorizontal size={14} />
-            <Show when={library.activeFacetCount() > 0}>
-              <span class={css({ textStyle: 'badge', fontFamily: 'mono', color: 'accent.default' })}>
-                {library.activeFacetCount()}
-              </span>
-            </Show>
-          </Button>
+          <ShortcutTooltip label="Toggle filter bar" hotkeyId="filter.toggleBar">
+            <Button
+              variant="ghost"
+              size={library.activeFacetCount() > 0 ? 'sm' : 'iconSm'}
+              aria-label="Toggle filter bar"
+              aria-pressed={workspace.filterBarOpen() ? 'true' : 'false'}
+              aria-keyshortcuts={filterAria()}
+              data-active={library.activeFacetCount() > 0 ? 'true' : 'false'}
+              class={css({ gap: '1' })}
+              onClick={() => workspace.toggleFilterBar()}
+            >
+              <SlidersHorizontal size={14} />
+              <Show when={library.activeFacetCount() > 0}>
+                <span class={css({ textStyle: 'badge', fontFamily: 'mono', color: 'accent.default' })}>
+                  {library.activeFacetCount()}
+                </span>
+              </Show>
+            </Button>
+          </ShortcutTooltip>
         </Show>
         <Show when={commands}>
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label="Command palette"
-            title="Command palette (⌘K)"
-            class={css({ px: '1.5', textStyle: 'mono', fontSize: 'badge', color: 'fg.muted' })}
-            onClick={() => commands?.execute('command.palette')}
-          >
-            ⌘K
-          </Button>
+          <ShortcutTooltip label="Command palette" hotkeyId="command.palette">
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label="Command palette"
+              aria-keyshortcuts={paletteAria()}
+              class={css({ px: '1.5' })}
+              onClick={() => commands?.execute('command.palette')}
+            >
+              <ShortcutKbd id="command.palette" />
+            </Button>
+          </ShortcutTooltip>
         </Show>
         <ActivityControl />
         <Button
@@ -290,17 +300,19 @@ export function TopBar() {
           </span>
         </Button>
 
-        <Button
-          variant="ghost"
-          size="iconSm"
-          disabled={library.assets().length === 0}
-          aria-label="Toggle inspector"
-          aria-pressed={workspace.browseInspectorOpen() ? 'true' : 'false'}
-          title="Toggle inspector (I)"
-          onClick={() => workspace.toggleBrowseInspector()}
-        >
-          <PanelRight size={14} />
-        </Button>
+        <ShortcutTooltip label="Toggle inspector" hotkeyId="view.toggleInspector">
+          <Button
+            variant="ghost"
+            size="iconSm"
+            disabled={library.assets().length === 0}
+            aria-label="Toggle inspector"
+            aria-pressed={workspace.browseInspectorOpen() ? 'true' : 'false'}
+            aria-keyshortcuts={inspectorAria()}
+            onClick={() => workspace.toggleBrowseInspector()}
+          >
+            <PanelRight size={14} />
+          </Button>
+        </ShortcutTooltip>
       </div>
     </header>
   )

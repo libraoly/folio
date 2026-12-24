@@ -32,6 +32,7 @@ import {
   Trash2,
   X,
 } from '@lucide/solid'
+import { createHotkey, useAppHotkeys, useHotkeysContext } from '@tanstack/solid-hotkeys'
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { css } from 'styled-system/css'
@@ -49,9 +50,11 @@ import {
   type CommandUsageSnapshot,
 } from '@/lib/commandUsage'
 import { useLibraryStore, useWorkspaceStore } from '@/stores'
-import { Badge, CommandDialog } from '@/ui'
+import { Badge, CommandDialog, Kbd } from '@/ui'
+import { folioAppHotkeys, isFolioHotkeyId, type FolioHotkeyId } from './appHotkeys'
 import { useCommands } from './CommandContext'
 import { resolveActiveLibraryUuid } from './folioCommands'
+import { ShortcutKbd } from './ShortcutKbd'
 import {
   buildEntityActionItems,
   buildRatingSubViewItems,
@@ -82,6 +85,7 @@ interface DisplayRow {
   title: string
   subtitle?: string
   titleRanges: MatchRange[]
+  hotkeyId?: FolioHotkeyId
   shortcut?: string
   badgeText?: string
   badgeTone?: 'neutral' | 'warn' | 'accent'
@@ -260,18 +264,6 @@ const accessoryLabelClass = css({
   flexShrink: 0,
 })
 
-const kbdClass = css({
-  textStyle: 'mono',
-  fontSize: 'badge',
-  color: 'fg.muted',
-  bg: 'bg.fill',
-  border: 'hairline',
-  borderRadius: 'badge',
-  px: '1.5',
-  py: '0.5',
-  flexShrink: 0,
-})
-
 const footerClass = css({
   h: 'cmdkFooterH',
   px: '4',
@@ -413,6 +405,24 @@ function renderPaletteIcon(iconKind: PaletteIconKind, isDarkMode: boolean): JSX.
   }
 }
 
+function CommandPaletteToggleHotkey(props: { open: boolean; onClose: () => void }) {
+  const ctx = useHotkeysContext()
+  const appHotkeys = ctx?.appHotkeysStore ? useAppHotkeys() : null
+
+  createHotkey(
+    () => (appHotkeys ? appHotkeys()['command.palette'] : folioAppHotkeys['command.palette']),
+    () => {
+      props.onClose()
+    },
+    () => ({
+      scope: 'command-palette',
+      enabled: props.open,
+    }),
+  )
+
+  return null
+}
+
 export function CommandPalette() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
@@ -445,6 +455,7 @@ export function CommandPalette() {
         return
       }
 
+      const initialQuery = untrack(() => workspace.consumeCommandPaletteInitialQuery())
       const snap = untrack(() => {
         const now = Date.now()
         const libraryUuid = resolveActiveLibraryUuid(library)
@@ -465,13 +476,18 @@ export function CommandPalette() {
       setSession(snap)
       setPinnedKeys(snap.usage.pinnedKeys)
       setViewStack([{ kind: 'root' }])
-      setQuery('')
+      setQuery(initialQuery)
       setHighlightIndex(0)
       setPointerMoved(false)
       setPinFeedback(null)
 
       const raf = window.requestAnimationFrame(() => {
-        inputEl?.focus()
+        if (inputEl) {
+          inputEl.focus()
+          if (initialQuery.length > 0) {
+            inputEl.setSelectionRange(initialQuery.length, initialQuery.length)
+          }
+        }
       })
       return () => window.cancelAnimationFrame(raf)
     },
@@ -696,13 +712,18 @@ export function CommandPalette() {
       const skipUsageRecord = item.commandId === 'palette.resetRanking'
       const secondaryAction = item.secondaryAction
 
+      const cmdDef = item.commandId ? commands.get(item.commandId) : undefined
+      const rawHotkeyId = item.hotkeyId ?? cmdDef?.hotkeyId
+      const hotkeyId = rawHotkeyId && isFolioHotkeyId(rawHotkeyId) ? rawHotkeyId : undefined
+
       return {
         key: item.key,
         section: entry.section,
         title,
         subtitle: item.subtitle,
         titleRanges: entry.titleRanges,
-        shortcut: item.commandId ? commands.getShortcutDisplay(item.commandId) : undefined,
+        hotkeyId,
+        shortcut: item.shortcutHint ?? cmdDef?.shortcutHint,
         badgeText: item.badgeText,
         badgeTone: item.badgeTone,
         accessoryLabel: isSearchMode ? item.accessoryLabel : undefined,
@@ -838,12 +859,6 @@ export function CommandPalette() {
 
   const handleInputKeyDown = (e: KeyboardEvent & { currentTarget: HTMLInputElement }) => {
     if (e.isComposing || e.keyCode === 229) {
-      return
-    }
-    if ((e.metaKey || e.ctrlKey) && e.code === 'KeyK') {
-      e.preventDefault()
-      e.stopPropagation()
-      workspace.setCommandPaletteOpen(false)
       return
     }
 
@@ -986,9 +1001,9 @@ export function CommandPalette() {
       return '↵ Choose Rating · Esc Close'
     }
     if (row.pinnable) {
-      return `↵ Run · ${row.pinned ? '⇧⌘P Unpin' : '⇧⌘P Pin'} · Esc Close`
+      return `↵ Run · ${row.pinned ? '⇧⌘P Unpin' : '⇧⌘P Pin'} · ? Shortcuts · Esc Close`
     }
-    return '↵ Run · Esc Close'
+    return '↵ Run · ? Shortcuts · Esc Close'
   })
 
   return (
@@ -1017,6 +1032,10 @@ export function CommandPalette() {
         }
       }}
     >
+      <CommandPaletteToggleHotkey
+        open={workspace.commandPaletteOpen()}
+        onClose={() => workspace.setCommandPaletteOpen(false)}
+      />
       <div
         onPointerMove={() => {
           if (!pointerMoved()) {
@@ -1071,9 +1090,7 @@ export function CommandPalette() {
             onKeyDown={handleInputKeyDown}
             class={inputFieldClass}
           />
-          <kbd class={kbdClass} aria-hidden="true">
-            Esc
-          </kbd>
+          <Kbd label="Esc" size="md" />
         </div>
 
         <div
@@ -1161,7 +1178,12 @@ export function CommandPalette() {
                         <Show when={row().active}>
                           <Badge tone="neutral">Active</Badge>
                         </Show>
-                        <Show when={row().shortcut}>{(sc) => <kbd class={kbdClass}>{sc()}</kbd>}</Show>
+                        <Show
+                          when={row().hotkeyId}
+                          fallback={<Show when={row().shortcut}>{(sc) => <Kbd label={sc()} size="md" />}</Show>}
+                        >
+                          {(id) => <ShortcutKbd id={id()} size="md" />}
+                        </Show>
                       </span>
                     </button>
                     <Show when={row().hasAfterTruncationNote && truncatedNavigationCount() > 0}>
