@@ -1,10 +1,10 @@
 import { fireEvent, render } from '@solidjs/testing-library'
-import { createSignal, createStore, flush } from 'solid-js'
+import { createSignal, createStore, flush, Show } from 'solid-js'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import type { AssetDTO } from '@/stores'
 import { PhotoGrid } from './PhotoGrid'
 import { tileCheckClass } from './photoTile.styles'
-import { installPhotoGridTestCleanup, makeAsset } from './photoGridTestUtils'
+import { installPhotoGridTestCleanup, makeAsset, parseTileXY } from './photoGridTestUtils'
 import { markThumbDecoded } from './thumbCache'
 
 installPhotoGridTestCleanup()
@@ -12,13 +12,17 @@ installPhotoGridTestCleanup()
 describe('PhotoGrid reactivity, tile DOM isolation, and predecode gating', () => {
   it('omits tile check indicator SVG on hover or selection in S1', () => {
     const [selectedId, setSelectedId] = createSignal<number | null>(null)
+    const selectedSet = () => {
+      const id = selectedId()
+      return id === null ? new Set<number>() : new Set([id])
+    }
     const view = render(() => (
       <div style={{ width: '1120px', height: '720px' }}>
         <div style={{ width: '900px', height: '720px' }}>
           <PhotoGrid
             assets={[makeAsset(1), makeAsset(2)]}
             targetRowHeight={220}
-            selectedAssetIds={selectedId() === null ? new Set() : new Set([selectedId()!])}
+            selectedAssetIds={selectedSet()}
             primarySelectedId={selectedId()}
             showBadges={true}
             thumbEpoch={0}
@@ -72,7 +76,7 @@ describe('PhotoGrid reactivity, tile DOM isolation, and predecode gating', () =>
     expect(tileCheckClass).toContain("button[data-multi-active='true'][data-selected='true']")
     expect(tileCheckClass).not.toMatch(/\[button\[data-selected='true'\]_/)
     expect(tileCheckClass).not.toContain(':hover')
-    const ticks = Array.from(overlay!.querySelectorAll('[data-corner-tick]')).map((el) =>
+    const ticks = Array.from(overlay?.querySelectorAll('[data-corner-tick]') ?? []).map((el) =>
       el.getAttribute('data-corner-tick'),
     )
     expect(ticks).toEqual(['top-left', 'top-right', 'bottom-left', 'bottom-right'])
@@ -164,13 +168,17 @@ describe('PhotoGrid reactivity, tile DOM isolation, and predecode gating', () =>
   it('updates only previously and newly selected tiles on selection changes', () => {
     const assets = [makeAsset(1), makeAsset(2), makeAsset(3)]
     const [selectedId, setSelectedId] = createSignal<number | null>(1)
+    const selectedSet = () => {
+      const id = selectedId()
+      return id === null ? new Set<number>() : new Set([id])
+    }
 
     const view = render(() => (
       <div style={{ width: '900px', height: '720px' }}>
         <PhotoGrid
           assets={assets}
           targetRowHeight={220}
-          selectedAssetIds={selectedId() === null ? new Set() : new Set([selectedId()!])}
+          selectedAssetIds={selectedSet()}
           primarySelectedId={selectedId()}
           showBadges={false}
           thumbEpoch={0}
@@ -254,5 +262,110 @@ describe('PhotoGrid reactivity, tile DOM isolation, and predecode gating', () =>
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it('resolves Show-wrapped header once, preserves instance across updates, and unmounts cleanly on null', () => {
+    let mountCount = 0
+    let unmountCount = 0
+
+    function ProbeHeader(props: { data: { id: number; itemCount: number } }) {
+      mountCount += 1
+      return (
+        <div
+          data-probe-header="true"
+          ref={() => {
+            return () => {
+              unmountCount += 1
+            }
+          }}
+        >
+          {props.data.id}:{props.data.itemCount}
+        </div>
+      )
+    }
+
+    const [headerData, setHeaderData] = createSignal<{ id: number; itemCount: number } | null>({
+      id: 1,
+      itemCount: 3,
+    })
+
+    const view = render(() => (
+      <div style={{ width: '900px', height: '720px' }}>
+        <PhotoGrid
+          assets={[makeAsset(1)]}
+          targetRowHeight={220}
+          selectedAssetIds={new Set()}
+          showBadges={false}
+          thumbEpoch={0}
+          sidebarOpenOnDesktop={false}
+          viewKey="lib-1:c:1"
+          header={<Show when={headerData()}>{(data) => <ProbeHeader data={data()} />}</Show>}
+          headerHeightEstimate={headerData() ? 88 : 0}
+          onSelectAsset={vi.fn()}
+        />
+      </div>
+    ))
+    flush()
+
+    expect(mountCount).toBe(1)
+    expect(unmountCount).toBe(0)
+    const firstNode = view.container.querySelector("[data-probe-header='true']")
+    expect(firstNode?.textContent).toBe('1:3')
+    expect(parseTileXY(view.getByLabelText('IMG_1.JPG')).top).toBe(100)
+
+    setHeaderData({ id: 1, itemCount: 5 })
+    flush()
+    expect(mountCount).toBe(1)
+    expect(view.container.querySelector("[data-probe-header='true']")).toBe(firstNode)
+    expect(firstNode?.textContent).toBe('1:5')
+
+    setHeaderData(null)
+    flush()
+    expect(view.container.querySelector("[data-probe-header='true']")).toBeNull()
+    expect(parseTileXY(view.getByLabelText('IMG_1.JPG')).top).toBe(12)
+
+    setHeaderData({ id: 2, itemCount: 7 })
+    flush()
+    expect(mountCount).toBe(2)
+    expect(view.container.querySelector("[data-probe-header='true']")?.textContent).toBe('2:7')
+    expect(parseTileXY(view.getByLabelText('IMG_1.JPG')).top).toBe(100)
+
+    setHeaderData(null)
+    flush()
+    expect(view.container.querySelector("[data-probe-header='true']")).toBeNull()
+    expect(parseTileXY(view.getByLabelText('IMG_1.JPG')).top).toBe(12)
+
+    // Also verify starting from null -> non-null -> null.
+    const [lateData, setLateData] = createSignal<{ id: number; itemCount: number } | null>(null)
+    const lateView = render(() => (
+      <div style={{ width: '900px', height: '720px' }}>
+        <PhotoGrid
+          assets={[makeAsset(2)]}
+          targetRowHeight={220}
+          selectedAssetIds={new Set()}
+          showBadges={false}
+          thumbEpoch={0}
+          sidebarOpenOnDesktop={false}
+          viewKey="lib-1:all"
+          header={<Show when={lateData()}>{(data) => <ProbeHeader data={data()} />}</Show>}
+          headerHeightEstimate={lateData() ? 88 : 0}
+          onSelectAsset={vi.fn()}
+        />
+      </div>
+    ))
+    flush()
+    expect(lateView.container.querySelector("[data-probe-header='true']")).toBeNull()
+    expect(parseTileXY(lateView.getByLabelText('IMG_2.JPG')).top).toBe(12)
+
+    setLateData({ id: 3, itemCount: 9 })
+    flush()
+    expect(mountCount).toBe(3)
+    expect(lateView.container.querySelector("[data-probe-header='true']")?.textContent).toBe('3:9')
+    expect(parseTileXY(lateView.getByLabelText('IMG_2.JPG')).top).toBe(100)
+
+    setLateData(null)
+    flush()
+    expect(lateView.container.querySelector("[data-probe-header='true']")).toBeNull()
+    expect(parseTileXY(lateView.getByLabelText('IMG_2.JPG')).top).toBe(12)
   })
 })

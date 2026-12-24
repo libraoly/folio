@@ -38,7 +38,7 @@ export interface GridDragControllerDeps {
   getSelectedIds: () => ReadonlySet<number>
   getLayout: () => JustifiedLayoutResult
   getThumbEpoch: () => number
-  getFlip: () => GridDragFlipAdapter
+  getFlip: () => GridDragFlipAdapter | undefined
   commitScrollTop: (top: number) => void
   onReorderAssets?: (orderedIds: number[]) => void
   onDraggingChange?: (dragging: boolean) => void
@@ -131,11 +131,11 @@ export function createGridDragController(deps: GridDragControllerDeps) {
 
   const applySwapPreview = (nextAssets: AssetDTO[], skipUuids: ReadonlySet<string>) => {
     const scrollEl = deps.getScrollEl()
-    if (!scrollEl) {
+    const flip = deps.getFlip()
+    if (!scrollEl || !flip) {
       setPreviewAssets(nextAssets)
       return
     }
-    const flip = deps.getFlip()
     const rects = flip.captureVisualRects()
     flip.cancelActiveFlip()
     flip.setPendingFlip({
@@ -255,8 +255,8 @@ export function createGridDragController(deps: GridDragControllerDeps) {
       return
     }
 
-    if (curPreview && scrollEl) {
-      const flip = deps.getFlip()
+    const flip = deps.getFlip()
+    if (curPreview && scrollEl && flip) {
       const rects = flip.captureVisualRects()
       flip.cancelActiveFlip()
       flip.setPendingFlip({
@@ -342,7 +342,7 @@ export function createGridDragController(deps: GridDragControllerDeps) {
         const compactedIds = moveAssetsToIndex(baselineIds, draggedIds, remainingBefore)
         if (!areOrdersEqual(compactedIds, baselineIds)) {
           const byId = new Map(assets.map((a) => [a.id, a]))
-          initialAssets = compactedIds.map((id) => byId.get(id)!).filter(Boolean)
+          initialAssets = compactedIds.map((id) => byId.get(id)).filter((a): a is AssetDTO => a !== undefined)
         }
       }
 

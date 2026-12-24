@@ -259,13 +259,15 @@ export function AppShell() {
                 topInset={workspace.topChromeHeight()}
                 bottomInset={workspace.isMultiSelect() && !workspace.lightboxOpen() ? 64 : 0}
                 header={
-                  library.activeCollection() ? (
-                    <CollectionHeader
-                      collection={library.activeCollection()!}
-                      filteredCount={library.assets().length}
-                      hasActiveFilters={library.hasActiveFilters()}
-                    />
-                  ) : undefined
+                  <Show when={library.activeCollection()}>
+                    {(col) => (
+                      <CollectionHeader
+                        collection={col()}
+                        filteredCount={library.assets().length}
+                        hasActiveFilters={library.hasActiveFilters()}
+                      />
+                    )}
+                  </Show>
                 }
                 headerHeightEstimate={library.activeCollection() ? 88 : 0}
                 canReorder={library.canReorderActiveCollection()}

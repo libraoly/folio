@@ -49,7 +49,12 @@ describe('PhotoGrid drag-and-drop reordering', () => {
         onReorderAssets={(ids) => {
           reorders.push(ids)
           const byId = new Map(assets().map((a) => [a.id, a]))
-          setAssets(ids.map((id) => byId.get(id)!))
+          setAssets(
+            ids.flatMap((id) => {
+              const found = byId.get(id)
+              return found ? [found] : []
+            }),
+          )
         }}
         onDraggingChange={(d) => draggingStates.push(d)}
         onSelectAsset={(id) => setSelectedIds(id ? new Set([id]) : new Set())}
@@ -161,7 +166,12 @@ describe('PhotoGrid drag-and-drop reordering', () => {
         onReorderAssets={(ids) => {
           reorders.push(ids)
           const byId = new Map(assets().map((a) => [a.id, a]))
-          setAssets(ids.map((id) => byId.get(id)!))
+          setAssets(
+            ids.flatMap((id) => {
+              const found = byId.get(id)
+              return found ? [found] : []
+            }),
+          )
         }}
         onSelectAsset={() => {}}
       />

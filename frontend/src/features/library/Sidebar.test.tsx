@@ -16,6 +16,13 @@ import {
 import { EmptyLibraryState } from './EmptyLibraryState'
 import { Sidebar } from './Sidebar'
 
+function requireElement<T extends Element>(el: T | null | undefined, label: string): T {
+  if (!el) {
+    throw new Error(`Expected ${label}`)
+  }
+  return el
+}
+
 const LIBRARIES: readonly LibraryDTO[] = [
   {
     uuid: 'lib-default',
@@ -387,9 +394,8 @@ describe('Sidebar split header and bottom library switcher', () => {
     const onRescan = vi.fn()
     const view = renderWithStores(() => <Sidebar />, { onRescan })
 
-    const folderRow = view.getByTitle('/Users/test/Pictures/Wallpaper').parentElement
-    expect(folderRow).not.toBeNull()
-    fireEvent.contextMenu(folderRow!)
+    const folderRow = requireElement(view.getByTitle('/Users/test/Pictures/Wallpaper').parentElement, 'folder row')
+    fireEvent.contextMenu(folderRow)
 
     await waitFor(() => {
       expect(screen.getByRole('menuitem', { name: 'Rescan Folder' })).toBeTruthy()
@@ -439,7 +445,10 @@ describe('Sidebar split header and bottom library switcher', () => {
     expect(view.queryByLabelText('Scanning Wallpaper')).toBeNull()
     expect(view.queryByLabelText('Scanning Portraits')).toBeNull()
 
-    const portraitsRow = view.getByTitle('/Users/test/Pictures/Portraits').parentElement!
+    const portraitsRow = requireElement(
+      view.getByTitle('/Users/test/Pictures/Portraits').parentElement,
+      'portraits row',
+    )
     fireEvent.contextMenu(portraitsRow)
     await waitFor(() => {
       const rescanPortraits = screen.getByRole('menuitem', { name: 'Rescan Folder' })
@@ -448,7 +457,10 @@ describe('Sidebar split header and bottom library switcher', () => {
       expect(prewarmPortraits.getAttribute('aria-disabled')).toBe('true')
     })
 
-    const wallpaperRow = view.getByTitle('/Users/test/Pictures/Wallpaper').parentElement!
+    const wallpaperRow = requireElement(
+      view.getByTitle('/Users/test/Pictures/Wallpaper').parentElement,
+      'wallpaper row',
+    )
     fireEvent.contextMenu(wallpaperRow)
     await waitFor(() => {
       const rescanWallpaper = screen.getByRole('menuitem', { name: 'Rescan Folder' })
@@ -485,7 +497,7 @@ describe('Sidebar split header and bottom library switcher', () => {
       scanning: true,
     })
 
-    const initialRow = view.getByTitle('/Users/test/Pictures/Wallpaper').parentElement!
+    const initialRow = requireElement(view.getByTitle('/Users/test/Pictures/Wallpaper').parentElement, 'initial row')
     const actionsBtn = view.getByLabelText('Actions for Wallpaper')
     fireEvent.keyDown(actionsBtn, { key: 'Enter' })
 
@@ -527,7 +539,7 @@ describe('Sidebar split header and bottom library switcher', () => {
       expect(view.getAllByText('104')).toHaveLength(2)
     })
 
-    const currentRow = view.getByTitle('/Users/test/Pictures/Wallpaper').parentElement!
+    const currentRow = requireElement(view.getByTitle('/Users/test/Pictures/Wallpaper').parentElement, 'current row')
     expect(currentRow).toBe(initialRow)
 
     const persistedRemoveItem = screen.getByRole('menuitem', { name: 'Remove Folder…' })
@@ -612,7 +624,7 @@ describe('RemoveRootDialog failure handling', () => {
     const onRemoveRoot = vi.fn(async () => false)
     const view = renderWithStores(() => <Sidebar />, { onRemoveRoot })
 
-    const row = view.getByTitle('/Users/test/Pictures/Wallpaper').parentElement!
+    const row = requireElement(view.getByTitle('/Users/test/Pictures/Wallpaper').parentElement, 'folder row')
     fireEvent.contextMenu(row)
     await waitFor(() => expect(screen.getByRole('menuitem', { name: 'Remove Folder…' })).toBeTruthy())
 
@@ -655,10 +667,10 @@ describe('TagList navigation and CRUD dialogs', () => {
     const createInput = screen.getByLabelText('Tag Name') as HTMLInputElement
     fireEvent.input(createInput, { target: { value: '夜景' } })
     flush()
-    fireEvent.submit(createInput.closest('form')!)
+    fireEvent.submit(requireElement(createInput.closest('form'), 'create tag form'))
     await waitFor(() => expect(onCreateTag).toHaveBeenCalledWith('夜景'))
 
-    fireEvent.contextMenu(view.getByTitle('人像').parentElement!)
+    fireEvent.contextMenu(requireElement(view.getByTitle('人像').parentElement, 'tag row'))
     await waitFor(() => expect(screen.getByRole('menuitem', { name: 'Rename Tag…' })).toBeTruthy())
     const renameItem = screen.getByRole('menuitem', { name: 'Rename Tag…' })
     fireEvent.pointerDown(renameItem, { button: 0, pointerType: 'mouse' })
@@ -668,7 +680,7 @@ describe('TagList navigation and CRUD dialogs', () => {
     const renameInput = screen.getByLabelText('Tag Name') as HTMLInputElement
     fireEvent.input(renameInput, { target: { value: 'Portrait' } })
     flush()
-    fireEvent.submit(renameInput.closest('form')!)
+    fireEvent.submit(requireElement(renameInput.closest('form'), 'rename tag form'))
     await waitFor(() => expect(onRenameTag).toHaveBeenCalledWith(1, 'Portrait'))
   })
 
@@ -683,7 +695,7 @@ describe('TagList navigation and CRUD dialogs', () => {
       onDeleteTag,
     })
 
-    fireEvent.contextMenu(view.getByTitle('人像').parentElement!)
+    fireEvent.contextMenu(requireElement(view.getByTitle('人像').parentElement, 'tag row'))
     await waitFor(() => expect(screen.getByRole('menuitem', { name: 'Delete Tag…' })).toBeTruthy())
     const deleteItem = screen.getByRole('menuitem', { name: 'Delete Tag…' })
     fireEvent.pointerDown(deleteItem, { button: 0, pointerType: 'mouse' })

@@ -41,17 +41,21 @@ export function ProgressBar(props: ProgressBarProps) {
     return Math.min(1, Math.max(0, props.value / m))
   }
 
+  const resolvedValueLabel = () => {
+    const label = props.valueLabel
+    if (label !== undefined) {
+      return () => label
+    }
+    return props.getValueLabel
+  }
+
   return (
     <KobalteProgress.Root
       value={clampedValue()}
       minValue={0}
       maxValue={safeMax()}
       indeterminate={props.indeterminate}
-      {...(props.valueLabel !== undefined
-        ? { getValueLabel: () => props.valueLabel! }
-        : props.getValueLabel !== undefined
-          ? { getValueLabel: props.getValueLabel }
-          : {})}
+      getValueLabel={resolvedValueLabel()}
       class={cx(styles().root, props.class)}
       {...rest}
     >

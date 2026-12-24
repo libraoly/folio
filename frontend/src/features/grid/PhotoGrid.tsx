@@ -1,4 +1,5 @@
 import {
+  children,
   createEffect,
   createMemo,
   createProjection,
@@ -109,28 +110,27 @@ export function PhotoGrid(props: PhotoGridProps) {
   const commands = useContext(CommandContext)
   const [containerWidth, setContainerWidth] = createSignal(900)
   const [viewportHeight, setViewportHeight] = createSignal(720)
-  const [measuredHeaderHeight, setMeasuredHeaderHeight] = createSignal(
-    untrack(() => (props.header ? (props.headerHeightEstimate ?? 0) : 0)),
-  )
+  const resolvedHeader = children(() => props.header)
+  const hasHeader = createMemo(() => {
+    const value = resolvedHeader()
+    return Array.isArray(value) ? value.length > 0 : Boolean(value)
+  })
+  const [measuredHeaderHeight, setMeasuredHeaderHeight] = createSignal<number | null>(null)
   const [contextMenuOpen, setContextMenuOpen] = createSignal(false)
   const [contextTarget, setContextTarget] = createSignal<GridContextTarget>('canvas')
-  const headerOffset = createMemo(() => (props.header ? measuredHeaderHeight() : 0))
+  const headerOffset = createMemo(() => {
+    if (!hasHeader()) {
+      return 0
+    }
+    return measuredHeaderHeight() ?? props.headerHeightEstimate ?? 0
+  })
 
   createEffect(
-    () => Boolean(props.header),
-    (hasHeader) => {
-      if (!hasHeader) {
-        setMeasuredHeaderHeight(0)
-      } else if (untrack(measuredHeaderHeight) === 0 && props.headerHeightEstimate) {
-        setMeasuredHeaderHeight(props.headerHeightEstimate)
-      }
-    },
-  )
-
-  createEffect(
-    () => headerEl(),
+    () => (hasHeader() ? headerEl() : undefined),
     (el) => {
       if (!el) {
+        setMeasuredHeaderHeight(null)
+        setHeaderEl(undefined)
         return
       }
       if (el.offsetHeight > 0) {
@@ -219,7 +219,7 @@ export function PhotoGrid(props: PhotoGridProps) {
     getSelectedIds: () => props.selectedAssetIds,
     getLayout: () => layoutAccessor(),
     getThumbEpoch: currentThumbEpoch,
-    getFlip: () => flipRef!,
+    getFlip: () => flipRef,
     commitScrollTop: (top) => commitScrollTopFn(top),
     onReorderAssets: (orderedIds) => props.onReorderAssets?.(orderedIds),
     onDraggingChange: (dragging) => props.onDraggingChange?.(dragging),
@@ -753,24 +753,22 @@ export function PhotoGrid(props: PhotoGridProps) {
         style={{ height: `${layout().totalHeight + (props.bottomInset ?? 0)}px` }}
         class={gridSurfaceClass}
       >
-        <Show when={props.header}>
-          {(headerContent) => (
-            <div
-              ref={(el) => setHeaderEl(el)}
-              onContextMenu={(e) => e.stopPropagation()}
-              style={{ top: `${props.topInset ?? 0}px` }}
-              class={css({
-                position: 'absolute',
-                left: '0',
-                right: '0',
-                px: '3',
-                pt: '2',
-                zIndex: 'base',
-              })}
-            >
-              {headerContent()}
-            </div>
-          )}
+        <Show when={hasHeader()}>
+          <div
+            ref={(el) => setHeaderEl(el)}
+            onContextMenu={(e) => e.stopPropagation()}
+            style={{ top: `${props.topInset ?? 0}px` }}
+            class={css({
+              position: 'absolute',
+              left: '0',
+              right: '0',
+              px: '3',
+              pt: '2',
+              zIndex: 'base',
+            })}
+          >
+            {resolvedHeader()}
+          </div>
         </Show>
         <For each={visibleTiles()} keyed={(tile) => tile.asset.uuid}>
           {(tile) => {

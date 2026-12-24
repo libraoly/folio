@@ -232,11 +232,12 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
         !bufferedPrewarm.libraryUuid ||
         bufferedPrewarm.libraryUuid === next.activeLibrary.uuid)
     ) {
-      const activeIds = new Set(bufferedPrewarm.rootIds)
+      const prewarm = bufferedPrewarm
+      const activeIds = new Set(prewarm.rootIds)
       const prevRoots = next.roots ?? []
       let rootsChanged = false
       const mappedRoots = prevRoots.map((r) => {
-        const nextPrewarming = bufferedPrewarm!.active && activeIds.has(r.id)
+        const nextPrewarming = prewarm.active && activeIds.has(r.id)
         if (r.prewarming === nextPrewarming) {
           return r
         }
@@ -244,10 +245,10 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
         return { ...r, prewarming: nextPrewarming }
       })
       resolvedPrewarm = {
-        active: bufferedPrewarm.active,
-        manual: bufferedPrewarm.manual,
-        completed: bufferedPrewarm.completed,
-        total: bufferedPrewarm.total,
+        active: prewarm.active,
+        manual: prewarm.manual,
+        completed: prewarm.completed,
+        total: prewarm.total,
       }
       resolvedState = {
         ...next,

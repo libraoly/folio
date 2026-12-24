@@ -245,7 +245,10 @@ describe('CreateLibraryDialog', () => {
 
     const form = nameInput.closest('form')
     expect(form).not.toBeNull()
-    fireEvent.submit(form!)
+    if (!form) {
+      throw new Error('Expected form element')
+    }
+    fireEvent.submit(form)
 
     await waitFor(() => {
       expect(createLibrary).toHaveBeenCalledWith('Client Archive', true)

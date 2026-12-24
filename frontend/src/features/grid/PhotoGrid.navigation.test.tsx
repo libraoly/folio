@@ -20,6 +20,10 @@ describe('PhotoGrid navigation and keyboard interaction', () => {
   it('deselects on blank canvas click or Escape and navigates with arrow keys', () => {
     const assets = [makeAsset(1), makeAsset(2), makeAsset(3), makeAsset(4)]
     const [selectedId, setSelectedId] = createSignal<number | null>(1)
+    const selectedSet = () => {
+      const id = selectedId()
+      return id === null ? new Set<number>() : new Set([id])
+    }
 
     const view = render(() => (
       <div style={{ width: '1120px', height: '720px' }}>
@@ -27,7 +31,7 @@ describe('PhotoGrid navigation and keyboard interaction', () => {
           <PhotoGrid
             assets={assets}
             targetRowHeight={220}
-            selectedAssetIds={selectedId() === null ? new Set() : new Set([selectedId()!])}
+            selectedAssetIds={selectedSet()}
             primarySelectedId={selectedId()}
             showBadges={true}
             thumbEpoch={0}
@@ -152,6 +156,10 @@ describe('PhotoGrid navigation and keyboard interaction', () => {
     ]
     const [selectedId, setSelectedId] = createSignal<number | null>(1)
     const [inspectorOpen, setInspectorOpen] = createSignal(false)
+    const selectedSet = () => {
+      const id = selectedId()
+      return id === null ? new Set<number>() : new Set([id])
+    }
 
     const view = render(() => (
       <div style={{ width: '1200px', height: '420px' }}>
@@ -159,7 +167,7 @@ describe('PhotoGrid navigation and keyboard interaction', () => {
           <PhotoGrid
             assets={assets}
             targetRowHeight={200}
-            selectedAssetIds={selectedId() === null ? new Set() : new Set([selectedId()!])}
+            selectedAssetIds={selectedSet()}
             primarySelectedId={selectedId()}
             showBadges={false}
             thumbEpoch={0}
@@ -200,7 +208,8 @@ describe('PhotoGrid navigation and keyboard interaction', () => {
 
     // Reflow triggers cleanly when desktop inspector opens.
     const rootEl = view.container.firstElementChild as HTMLDivElement
-    const scrollEl = rootEl.firstElementChild!.firstElementChild as HTMLDivElement
+    const gridOuter = rootEl.firstElementChild as HTMLDivElement
+    const scrollEl = gridOuter.firstElementChild as HTMLDivElement
     setupScrollMetrics(scrollEl, 1200, 420, rootEl, 1200)
 
     setInspectorOpen(true)
@@ -349,7 +358,7 @@ describe('PhotoGrid navigation and keyboard interaction', () => {
       </WorkspaceContext>
     ))
 
-    const scrollEl = view.container.querySelector("[data-grid-surface='true']")!.parentElement as HTMLDivElement
+    const scrollEl = view.container.querySelector("[data-grid-surface='true']")?.parentElement as HTMLDivElement
     setupScrollMetrics(scrollEl, 900, 720)
     flush()
 
@@ -463,7 +472,10 @@ describe('PhotoGrid navigation and keyboard interaction', () => {
     flush()
     const firstPickedId = primaryId()
     expect(firstPickedId).not.toBeNull()
-    expect(firstPickedId!).toBeGreaterThan(6)
+    if (firstPickedId === null) {
+      throw new Error('Expected firstPickedId')
+    }
+    expect(firstPickedId).toBeGreaterThan(6)
     expect(scrollEl.scrollTop).toBeGreaterThanOrEqual(1100)
     const firstPickedTile = view.getByLabelText(`IMG_${firstPickedId}.JPG`)
     expect(document.activeElement).toBe(firstPickedTile)
@@ -477,8 +489,11 @@ describe('PhotoGrid navigation and keyboard interaction', () => {
     flush()
     const lastVisiblePickedId = primaryId()
     expect(lastVisiblePickedId).not.toBeNull()
-    expect(lastVisiblePickedId!).toBeGreaterThan(firstPickedId!)
-    expect(lastVisiblePickedId!).toBeLessThan(48)
+    if (lastVisiblePickedId === null) {
+      throw new Error('Expected lastVisiblePickedId')
+    }
+    expect(lastVisiblePickedId).toBeGreaterThan(firstPickedId)
+    expect(lastVisiblePickedId).toBeLessThan(48)
     expect(scrollEl.scrollTop).toBeGreaterThanOrEqual(1100)
     expect(document.activeElement).toBe(view.getByLabelText(`IMG_${lastVisiblePickedId}.JPG`))
 

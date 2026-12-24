@@ -45,6 +45,9 @@ export default defineConfig(({ mode }) => ({
       typeAware: true,
       typeCheck: true,
     },
+    rules: {
+      'typescript/no-non-null-assertion': 'error',
+    },
     overrides: [
       {
         files: ['src/lib/**/*.{ts,tsx}'],

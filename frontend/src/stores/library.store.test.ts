@@ -997,7 +997,7 @@ describe('createLibraryStore', () => {
                 [2, a2],
                 [3, a3],
               ])
-              return colOrder.map((id) => map.get(id)!).filter(Boolean)
+              return colOrder.map((id) => map.get(id)).filter((a): a is AssetDTO => a !== undefined)
             }
             return [a1, a2, a3]
           },

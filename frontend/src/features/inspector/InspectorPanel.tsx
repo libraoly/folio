@@ -283,6 +283,33 @@ export function InspectorPanel(props: InspectorPanelProps) {
   const missingAssets = createMemo(() => selectionList().filter((a) => a.status === 'missing'))
   const missingIds = createMemo(() => missingAssets().map((a) => a.id))
 
+  const tagActions = createMemo(() => {
+    const getSelectionTags = props.onGetSelectionTags
+    const batchUpdateTags = props.onBatchUpdateTags
+    if (!getSelectionTags || !batchUpdateTags) {
+      return null
+    }
+    return { getSelectionTags, batchUpdateTags }
+  })
+
+  const collectionActions = createMemo(() => {
+    const getSelectionCollections = props.onGetSelectionCollections
+    const addAssets = props.onAddAssetsToCollection
+    const removeAssets = props.onRemoveAssetsFromCollection
+    const createCollection = props.onCreateCollection
+    const setTargetCollection = props.onSetTargetCollection
+    if (!getSelectionCollections || !addAssets || !removeAssets || !createCollection || !setTargetCollection) {
+      return null
+    }
+    return {
+      getSelectionCollections,
+      addAssets,
+      removeAssets,
+      createCollection,
+      setTargetCollection,
+    }
+  })
+
   const formatBreakdown = createMemo(() => {
     const counts = new Map<string, number>()
     for (const a of selectionList()) {
@@ -454,39 +481,37 @@ export function InspectorPanel(props: InspectorPanelProps) {
                       </div>
                     </section>
 
-                    <Show when={props.onGetSelectionTags && props.onBatchUpdateTags}>
-                      <InspectorTagsSection
-                        assetIds={selectionIds()}
-                        allTags={props.allTags ?? []}
-                        disabled={!props.open}
-                        onLoadSelectionTags={(ids) => props.onGetSelectionTags!(ids)}
-                        onApplyTags={(addNames, removeTagIds) =>
-                          props.onBatchUpdateTags!(selectionIds(), addNames, removeTagIds)
-                        }
-                      />
+                    <Show when={tagActions()}>
+                      {(actions) => (
+                        <InspectorTagsSection
+                          assetIds={selectionIds()}
+                          allTags={props.allTags ?? []}
+                          disabled={!props.open}
+                          onLoadSelectionTags={(ids) => actions().getSelectionTags(ids)}
+                          onApplyTags={(addNames, removeTagIds) =>
+                            actions().batchUpdateTags(selectionIds(), addNames, removeTagIds)
+                          }
+                        />
+                      )}
                     </Show>
 
-                    <Show
-                      when={
-                        props.onGetSelectionCollections &&
-                        props.onAddAssetsToCollection &&
-                        props.onRemoveAssetsFromCollection &&
-                        props.onCreateCollection &&
-                        props.onSetTargetCollection
-                      }
-                    >
-                      <InspectorCollectionsSection
-                        assetIds={selectionIds()}
-                        allCollections={props.allCollections ?? []}
-                        targetCollectionId={props.targetCollectionId ?? 0}
-                        disabled={!props.open}
-                        onSelectCollection={props.onSelectCollection}
-                        onLoadSelectionCollections={(ids) => props.onGetSelectionCollections!(ids)}
-                        onAddAssets={props.onAddAssetsToCollection!}
-                        onRemoveAssets={props.onRemoveAssetsFromCollection!}
-                        onCreateCollection={props.onCreateCollection!}
-                        onSetTargetCollection={props.onSetTargetCollection!}
-                      />
+                    <Show when={collectionActions()}>
+                      {(actions) => (
+                        <InspectorCollectionsSection
+                          assetIds={selectionIds()}
+                          allCollections={props.allCollections ?? []}
+                          targetCollectionId={props.targetCollectionId ?? 0}
+                          disabled={!props.open}
+                          onSelectCollection={props.onSelectCollection}
+                          onLoadSelectionCollections={(ids) => actions().getSelectionCollections(ids)}
+                          onAddAssets={(cid, ids) => actions().addAssets(cid, ids)}
+                          onRemoveAssets={(cid, ids) => actions().removeAssets(cid, ids)}
+                          onCreateCollection={(title, ids, setAsTarget) =>
+                            actions().createCollection(title, ids, setAsTarget)
+                          }
+                          onSetTargetCollection={(cid) => actions().setTargetCollection(cid)}
+                        />
+                      )}
                     </Show>
 
                     <Show when={missingIds().length > 0 && (props.onRelocateMissing || props.onPurgeMissing)}>
@@ -644,41 +669,39 @@ export function InspectorPanel(props: InspectorPanelProps) {
                     >
                       {(detail) => (
                         <>
-                          <Show when={props.onGetSelectionTags && props.onBatchUpdateTags}>
-                            <InspectorTagsSection
-                              assetIds={[detail().asset.id]}
-                              singleTags={detail().tags ?? []}
-                              allTags={props.allTags ?? []}
-                              disabled={!props.open}
-                              onLoadSelectionTags={(ids) => props.onGetSelectionTags!(ids)}
-                              onApplyTags={(addNames, removeTagIds) =>
-                                props.onBatchUpdateTags!([detail().asset.id], addNames, removeTagIds)
-                              }
-                            />
+                          <Show when={tagActions()}>
+                            {(actions) => (
+                              <InspectorTagsSection
+                                assetIds={[detail().asset.id]}
+                                singleTags={detail().tags ?? []}
+                                allTags={props.allTags ?? []}
+                                disabled={!props.open}
+                                onLoadSelectionTags={(ids) => actions().getSelectionTags(ids)}
+                                onApplyTags={(addNames, removeTagIds) =>
+                                  actions().batchUpdateTags([detail().asset.id], addNames, removeTagIds)
+                                }
+                              />
+                            )}
                           </Show>
 
-                          <Show
-                            when={
-                              props.onGetSelectionCollections &&
-                              props.onAddAssetsToCollection &&
-                              props.onRemoveAssetsFromCollection &&
-                              props.onCreateCollection &&
-                              props.onSetTargetCollection
-                            }
-                          >
-                            <InspectorCollectionsSection
-                              assetIds={[detail().asset.id]}
-                              singleCollections={detail().collections ?? []}
-                              allCollections={props.allCollections ?? []}
-                              targetCollectionId={props.targetCollectionId ?? 0}
-                              disabled={!props.open}
-                              onSelectCollection={props.onSelectCollection}
-                              onLoadSelectionCollections={(ids) => props.onGetSelectionCollections!(ids)}
-                              onAddAssets={props.onAddAssetsToCollection!}
-                              onRemoveAssets={props.onRemoveAssetsFromCollection!}
-                              onCreateCollection={props.onCreateCollection!}
-                              onSetTargetCollection={props.onSetTargetCollection!}
-                            />
+                          <Show when={collectionActions()}>
+                            {(actions) => (
+                              <InspectorCollectionsSection
+                                assetIds={[detail().asset.id]}
+                                singleCollections={detail().collections ?? []}
+                                allCollections={props.allCollections ?? []}
+                                targetCollectionId={props.targetCollectionId ?? 0}
+                                disabled={!props.open}
+                                onSelectCollection={props.onSelectCollection}
+                                onLoadSelectionCollections={(ids) => actions().getSelectionCollections(ids)}
+                                onAddAssets={(cid, ids) => actions().addAssets(cid, ids)}
+                                onRemoveAssets={(cid, ids) => actions().removeAssets(cid, ids)}
+                                onCreateCollection={(title, ids, setAsTarget) =>
+                                  actions().createCollection(title, ids, setAsTarget)
+                                }
+                                onSetTargetCollection={(cid) => actions().setTargetCollection(cid)}
+                              />
+                            )}
                           </Show>
 
                           <section class={sectionBlockClass} aria-label="Metadata">

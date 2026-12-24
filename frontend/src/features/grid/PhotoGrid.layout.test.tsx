@@ -9,6 +9,13 @@ import { installPhotoGridTestCleanup, makeAsset, parseTileXY, setupScrollMetrics
 
 installPhotoGridTestCleanup()
 
+function requireValue<T>(value: T | null | undefined, label: string): T {
+  if (value == null) {
+    throw new Error(`Expected ${label}`)
+  }
+  return value
+}
+
 describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () => {
   it('preserves tile DOM identity and enables reflow animation when sidebar toggles on desktop', () => {
     vi.useFakeTimers()
@@ -175,7 +182,7 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
 
     const assets = Array.from({ length: 30 }, (_, i) => makeAsset(i + 1, 3000, 2000))
     const [targetRowHeight, setTargetRowHeight] = createSignal(220)
-    let stepper: ((dir: -1 | 1) => void) | null = null
+    const stepperRef: { current: ((dir: -1 | 1) => void) | null } = { current: null }
 
     const view = render(() => (
       <div style={{ width: '1120px', height: '720px' }}>
@@ -190,7 +197,7 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
             viewKey="lib-1:0"
             onTargetRowHeightChange={setTargetRowHeight}
             onRegisterDensityStepper={(fn) => {
-              stepper = fn
+              stepperRef.current = fn
             }}
             onSelectAsset={vi.fn()}
           />
@@ -204,27 +211,28 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
     setupScrollMetrics(scrollEl, 900, 720)
     flush()
 
-    expect(stepper).not.toBeNull()
+    expect(stepperRef.current).not.toBeNull()
+    const runStepper = requireValue(stepperRef.current, 'stepper')
     const surface = scrollEl.querySelector("[data-grid-surface='true']") as HTMLDivElement
     const tile1 = view.getByLabelText('IMG_1.JPG')
     expect(tile1.getAttribute('data-reflow')).toBe('false')
     expect(surface.getAttribute('data-reflowing')).toBe('false')
 
-    stepper!(1)
+    runStepper(1)
     flush()
     expect(targetRowHeight()).toBe(290)
     expect(tile1.getAttribute('data-reflow')).toBe('true')
     expect(surface.getAttribute('data-reflowing')).toBe('true')
 
-    stepper!(1)
+    runStepper(1)
     flush()
     expect(targetRowHeight()).toBe(420)
 
-    stepper!(1)
+    runStepper(1)
     flush()
     expect(targetRowHeight()).toBe(420)
 
-    stepper!(-1)
+    runStepper(-1)
     flush()
     expect(targetRowHeight()).toBe(290)
 
@@ -242,7 +250,7 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
       thumbhash: '1QcSHQRnh493V4dIh4eHh1h4eA==',
     }))
     const [targetRowHeight, setTargetRowHeight] = createSignal(220)
-    let stepper: ((dir: -1 | 1) => void) | null = null
+    const stepperRef: { current: ((dir: -1 | 1) => void) | null } = { current: null }
 
     const view = render(() => (
       <div style={{ width: '1280px', height: '420px' }}>
@@ -257,7 +265,7 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
             viewKey="lib-1:0"
             onTargetRowHeightChange={setTargetRowHeight}
             onRegisterDensityStepper={(fn) => {
-              stepper = fn
+              stepperRef.current = fn
             }}
             onSelectAsset={vi.fn()}
           />
@@ -282,16 +290,19 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
 
     const midY = 2400 + 210
     const tiles = Array.from(surface.querySelectorAll('button[aria-label]')) as HTMLButtonElement[]
-    const anchorTile = tiles.find((el) => {
-      const { top } = parseTileXY(el)
-      const h = Number.parseFloat(el.style.height) || 0
-      return top <= midY && top + h >= midY
-    })!
-    expect(anchorTile).toBeDefined()
-    const anchorLabel = anchorTile.getAttribute('aria-label')!
+    const anchorTile = requireValue(
+      tiles.find((el) => {
+        const { top } = parseTileXY(el)
+        const h = Number.parseFloat(el.style.height) || 0
+        return top <= midY && top + h >= midY
+      }),
+      'anchorTile',
+    )
+    const anchorLabel = requireValue(anchorTile.getAttribute('aria-label'), 'anchorLabel')
     const oldOffset = parseTileXY(anchorTile).top - 2400
 
-    stepper!(-1)
+    const runStepper = requireValue(stepperRef.current, 'stepper')
+    runStepper(-1)
     flush()
 
     const afterOut = view.getByLabelText(anchorLabel)
@@ -310,16 +321,18 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
 
     const nextMidY = scrollEl.scrollTop + 210
     const nextTiles = Array.from(surface.querySelectorAll('button[aria-label]')) as HTMLButtonElement[]
-    const nextAnchorTile = nextTiles.find((el) => {
-      const { top } = parseTileXY(el)
-      const h = Number.parseFloat(el.style.height) || 0
-      return top <= nextMidY && top + h >= nextMidY
-    })!
-    expect(nextAnchorTile).toBeDefined()
-    const nextAnchorLabel = nextAnchorTile.getAttribute('aria-label')!
+    const nextAnchorTile = requireValue(
+      nextTiles.find((el) => {
+        const { top } = parseTileXY(el)
+        const h = Number.parseFloat(el.style.height) || 0
+        return top <= nextMidY && top + h >= nextMidY
+      }),
+      'nextAnchorTile',
+    )
+    const nextAnchorLabel = requireValue(nextAnchorTile.getAttribute('aria-label'), 'nextAnchorLabel')
     const prevInOffset = parseTileXY(nextAnchorTile).top - scrollEl.scrollTop
 
-    stepper!(1)
+    runStepper(1)
     flush()
     const afterIn = view.getByLabelText(nextAnchorLabel)
     expect(afterIn).toBe(nextAnchorTile)
@@ -333,7 +346,11 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
     const assets = Array.from({ length: 120 }, (_, i) => makeAsset(i + 1, 3000, 2000))
     const [targetRowHeight, setTargetRowHeight] = createSignal(220)
     const [selectedId, setSelectedId] = createSignal<number | null>(null)
-    let stepper: ((dir: -1 | 1) => void) | null = null
+    const selectedSet = () => {
+      const id = selectedId()
+      return id === null ? new Set<number>() : new Set([id])
+    }
+    const stepperRef: { current: ((dir: -1 | 1) => void) | null } = { current: null }
 
     const view = render(() => (
       <div style={{ width: '1280px', height: '420px' }}>
@@ -341,7 +358,7 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
           <PhotoGrid
             assets={assets}
             targetRowHeight={targetRowHeight()}
-            selectedAssetIds={selectedId() === null ? new Set() : new Set([selectedId()!])}
+            selectedAssetIds={selectedSet()}
             primarySelectedId={selectedId()}
             showBadges={true}
             thumbEpoch={0}
@@ -349,7 +366,7 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
             viewKey="lib-1:0"
             onTargetRowHeightChange={setTargetRowHeight}
             onRegisterDensityStepper={(fn) => {
-              stepper = fn
+              stepperRef.current = fn
             }}
             onSelectAsset={(id) => setSelectedId(id)}
           />
@@ -363,10 +380,11 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
     setupScrollMetrics(scrollEl, 1060, 420)
     flush()
 
-    stepper!(1)
+    const runStepper = requireValue(stepperRef.current, 'stepper')
+    runStepper(1)
     flush()
     expect(scrollEl.scrollTop).toBe(0)
-    stepper!(-1)
+    runStepper(-1)
     flush()
     expect(scrollEl.scrollTop).toBe(0)
 
@@ -378,18 +396,20 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
 
     const surface = scrollEl.querySelector("[data-grid-surface='true']") as HTMLDivElement
     const tiles = Array.from(surface.querySelectorAll('button[aria-label]')) as HTMLButtonElement[]
-    const topVisibleTile = tiles.find((el) => {
-      const { top } = parseTileXY(el)
-      return top >= 2380 && top <= 2460
-    })!
-    expect(topVisibleTile).toBeDefined()
-    const label = topVisibleTile.getAttribute('aria-label')!
+    const topVisibleTile = requireValue(
+      tiles.find((el) => {
+        const { top } = parseTileXY(el)
+        return top >= 2380 && top <= 2460
+      }),
+      'topVisibleTile',
+    )
+    const label = requireValue(topVisibleTile.getAttribute('aria-label'), 'label')
     const id = Number(label.match(/IMG_(\d+)/)?.[1])
     setSelectedId(id)
     flush()
 
     const oldSelectedOffset = parseTileXY(topVisibleTile).top - 2400
-    stepper!(-1)
+    runStepper(-1)
     flush()
 
     const afterSelected = view.getByLabelText(label)
@@ -405,7 +425,7 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
       pickStatus: i === 8 ? ('reject' as const) : ('none' as const),
     }))
     const [targetRowHeight, setTargetRowHeight] = createSignal(220)
-    let stepper: ((dir: -1 | 1) => void) | null = null
+    const stepperRef: { current: ((dir: -1 | 1) => void) | null } = { current: null }
 
     const animRecords: Array<{
       el: HTMLElement
@@ -449,7 +469,7 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
               viewKey="lib-1:0"
               onTargetRowHeightChange={setTargetRowHeight}
               onRegisterDensityStepper={(fn) => {
-                stepper = fn
+                stepperRef.current = fn
               }}
               onSelectAsset={vi.fn()}
             />
@@ -506,21 +526,24 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
       installTileRects()
       animRecords.length = 0
 
-      stepper!(1)
+      const runStepper = requireValue(stepperRef.current, 'stepper')
+      runStepper(1)
       flush()
 
       const tile2 = view.getByLabelText('IMG_2.JPG')
-      const tile2Anim1 = animRecords.find((r) => r.el === tile2)
-      expect(tile2Anim1).toBeDefined()
-      expect(tile2Anim1!.keyframes).toHaveLength(2)
-      expect(Object.keys(tile2Anim1!.keyframes[0])).toEqual(['transform'])
-      expect(String(tile2Anim1!.keyframes[0].transform)).toMatch(
+      const tile2Anim1 = requireValue(
+        animRecords.find((r) => r.el === tile2),
+        'tile2Anim1',
+      )
+      expect(tile2Anim1.keyframes).toHaveLength(2)
+      expect(Object.keys(tile2Anim1.keyframes[0])).toEqual(['transform'])
+      expect(String(tile2Anim1.keyframes[0].transform)).toMatch(
         /^translate3d\([-\d.]+px,\s*[-\d.]+px,\s*0\) scale\([-\d.]+,\s*[-\d.]+\)$/,
       )
-      expect(String(tile2Anim1!.keyframes[1].transform)).toMatch(
+      expect(String(tile2Anim1.keyframes[1].transform)).toMatch(
         /^translate3d\([-\d.]+px,\s*[-\d.]+px,\s*0\) scale\(1,\s*1\)$/,
       )
-      expect(tile2Anim1!.options).toEqual({
+      expect(tile2Anim1.options).toEqual({
         duration: 220,
         easing: 'cubic-bezier(0.32, 0.72, 0, 1)',
         fill: 'none',
@@ -539,13 +562,15 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
       } as DOMRect)
 
       const firstBatchCount = animRecords.length
-      stepper!(-1)
+      runStepper(-1)
       flush()
 
-      expect(tile2Anim1!.cancel).toHaveBeenCalledTimes(1)
-      const tile2Anim2 = animRecords.slice(firstBatchCount).find((r) => r.el === tile2)
-      expect(tile2Anim2).toBeDefined()
-      expect(String(tile2Anim2!.keyframes[0].transform)).toContain('translate3d(250px, 60px, 0)')
+      expect(tile2Anim1.cancel).toHaveBeenCalledTimes(1)
+      const tile2Anim2 = requireValue(
+        animRecords.slice(firstBatchCount).find((r) => r.el === tile2),
+        'tile2Anim2',
+      )
+      expect(String(tile2Anim2.keyframes[0].transform)).toContain('translate3d(250px, 60px, 0)')
       midFlightOverride.clear()
 
       const secondBatch = animRecords.slice(firstBatchCount)
@@ -562,7 +587,7 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
       vi.advanceTimersByTime(100)
       flush()
 
-      stepper!(1)
+      runStepper(1)
       flush()
       vi.advanceTimersByTime(260)
       flush()
@@ -570,13 +595,15 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
       animRecords.length = 0
       expect(view.queryByLabelText('IMG_9.JPG')).toBeNull()
 
-      stepper!(-1)
+      runStepper(-1)
       flush()
       const tile9 = view.getByLabelText('IMG_9.JPG')
-      const tile9Anim = animRecords.find((r) => r.el === tile9)
-      expect(tile9Anim).toBeDefined()
-      expect(tile9Anim!.keyframes).toEqual([{ opacity: 0 }, { opacity: 0.42 }])
-      expect(tile9Anim!.options).toEqual({
+      const tile9Anim = requireValue(
+        animRecords.find((r) => r.el === tile9),
+        'tile9Anim',
+      )
+      expect(tile9Anim.keyframes).toEqual([{ opacity: 0 }, { opacity: 0.42 }])
+      expect(tile9Anim.options).toEqual({
         duration: 160,
         easing: 'cubic-bezier(0.23, 1, 0.32, 1)',
         fill: 'none',
@@ -598,7 +625,7 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
       try {
         animRecords.length = 0
         const prevH = targetRowHeight()
-        stepper!(1)
+        runStepper(1)
         flush()
         expect(targetRowHeight()).toBeGreaterThan(prevH)
         expect(animRecords).toHaveLength(0)
@@ -614,7 +641,7 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
     vi.useFakeTimers()
 
     const [assets, setAssets] = createSignal([makeAsset(1)])
-    let hooks: ViewSwapHooks | null = null
+    const hooksRef: { current: ViewSwapHooks | null } = { current: null }
 
     const view = render(() => (
       <div style={{ width: '900px', height: '420px' }}>
@@ -627,22 +654,22 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
           sidebarOpenOnDesktop={false}
           viewKey="lib-1:0"
           onRegisterViewSwapHooks={(next) => {
-            hooks = next
+            hooksRef.current = next
           }}
           onSelectAsset={vi.fn()}
         />
       </div>
     ))
     flush()
-    expect(hooks).not.toBeNull()
+    const swapHooks = requireValue(hooksRef.current, 'hooks')
 
-    hooks!.prepare()
-    hooks!.cancel()
+    swapHooks.prepare()
+    swapHooks.cancel()
     setAssets([makeAsset(2)])
     flush()
     expect(view.getByLabelText('IMG_2.JPG').getAttribute('data-enter')).toBe('false')
 
-    hooks!.prepare()
+    swapHooks.prepare()
     setAssets([makeAsset(3)])
     flush()
     expect(view.getByLabelText('IMG_3.JPG').getAttribute('data-enter')).toBe('true')
@@ -654,7 +681,7 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
     const initialAssets = Array.from({ length: 120 }, (_, i) => makeAsset(i + 1, 3000, 2000))
     const [assets, setAssets] = createSignal<readonly AssetDTO[]>(initialAssets)
     const [mounted, setMounted] = createSignal(true)
-    let bridge: GridBridgeHooks | null = null
+    const bridgeRef: { current: GridBridgeHooks | null } = { current: null }
     let pendingMountRestore: GridScrollBookmark | null = null
 
     const view = render(() => (
@@ -670,7 +697,7 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
               sidebarOpenOnDesktop={true}
               viewKey="lib-1:all"
               onRegisterGridBridgeHooks={(hooks) => {
-                bridge = hooks
+                bridgeRef.current = hooks
               }}
               consumePendingMountScrollRestore={() => {
                 const next = pendingMountRestore
@@ -696,17 +723,18 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
     vi.advanceTimersByTime(100)
     flush()
 
-    const bookmark = bridge!.captureScrollBookmark()
+    const gridBridge = requireValue(bridgeRef.current, 'bridge')
+    const bookmark = gridBridge.captureScrollBookmark()
     expect(bookmark.scrollTop).toBe(2400)
-    expect(bookmark.anchorUuid).toBeTruthy()
+    const anchorUuid = requireValue(bookmark.anchorUuid, 'bookmark.anchorUuid')
 
     // 1. Filter down to a subset containing the bookmarked anchor tile -> keeps anchor tile at same viewport offset.
-    const anchorLabel = `IMG_${bookmark.anchorUuid!.replace('asset-', '')}.JPG`
+    const anchorLabel = `IMG_${anchorUuid.replace('asset-', '')}.JPG`
     const anchorEl = view.getByLabelText(anchorLabel) as HTMLButtonElement
     const beforeOffset = parseTileXY(anchorEl).top - 2400
 
-    bridge!.prepareFilterTransition({ mode: 'anchor', prevScrollTop: 0, visibleAnchors: [] })
-    const anchorIdx = initialAssets.findIndex((a) => a.uuid === bookmark.anchorUuid)
+    gridBridge.prepareFilterTransition({ mode: 'anchor', prevScrollTop: 0, visibleAnchors: [] })
+    const anchorIdx = initialAssets.findIndex((a) => a.uuid === anchorUuid)
     const survivingSubset = initialAssets.slice(Math.max(0, anchorIdx - 24), Math.min(120, anchorIdx + 24))
     setAssets(survivingSubset)
     flush()
@@ -721,7 +749,7 @@ describe('PhotoGrid layout, view swaps, scroll anchoring, and WAAPI FLIP', () =>
     flush()
     vi.advanceTimersByTime(100)
     flush()
-    bridge!.prepareFilterTransition({ mode: 'anchor', prevScrollTop: 0, visibleAnchors: [] })
+    gridBridge.prepareFilterTransition({ mode: 'anchor', prevScrollTop: 0, visibleAnchors: [] })
     setAssets(initialAssets.slice(60, 96))
     flush()
     expect(scrollEl.scrollTop).toBe(900)

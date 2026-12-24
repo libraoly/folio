@@ -57,20 +57,20 @@ export interface ResolvedExifField {
   isHidden: boolean
 }
 
-export const EXIF_FIELD_DESCRIPTORS: readonly ExifFieldDescriptor[] = [
-  { key: 'make', label: 'Make', kind: 'string', placeholder: 'e.g. Fujifilm' },
-  { key: 'model', label: 'Camera', kind: 'string', placeholder: 'e.g. X-T5' },
-  { key: 'lens_model', label: 'Lens', kind: 'string', placeholder: 'e.g. XF23mmF1.4 R LM WR' },
-  { key: 'focal_length_mm', label: 'Focal Length', kind: 'float', unit: 'mm', placeholder: 'e.g. 23' },
-  { key: 'focal_length_35mm', label: '35mm Equiv', kind: 'int', unit: 'mm', placeholder: 'e.g. 35' },
-  { key: 'aperture', label: 'Aperture', kind: 'float', placeholder: 'e.g. 2.8' },
-  { key: 'shutter_speed', label: 'Shutter', kind: 'string', placeholder: 'e.g. 1/250' },
-  { key: 'iso', label: 'ISO', kind: 'int', placeholder: 'e.g. 400' },
-  { key: 'exposure_bias', label: 'Exposure Bias', kind: 'float', unit: 'EV', placeholder: 'e.g. -0.3' },
-  { key: 'captured_at', label: 'Captured', kind: 'datetime', placeholder: 'YYYY-MM-DD HH:MM:SS' },
-]
+const DESCRIPTOR_BY_KEY: Record<ExifFieldKey, ExifFieldDescriptor> = {
+  make: { key: 'make', label: 'Make', kind: 'string', placeholder: 'e.g. Fujifilm' },
+  model: { key: 'model', label: 'Camera', kind: 'string', placeholder: 'e.g. X-T5' },
+  lens_model: { key: 'lens_model', label: 'Lens', kind: 'string', placeholder: 'e.g. XF23mmF1.4 R LM WR' },
+  focal_length_mm: { key: 'focal_length_mm', label: 'Focal Length', kind: 'float', unit: 'mm', placeholder: 'e.g. 23' },
+  focal_length_35mm: { key: 'focal_length_35mm', label: '35mm Equiv', kind: 'int', unit: 'mm', placeholder: 'e.g. 35' },
+  aperture: { key: 'aperture', label: 'Aperture', kind: 'float', placeholder: 'e.g. 2.8' },
+  shutter_speed: { key: 'shutter_speed', label: 'Shutter', kind: 'string', placeholder: 'e.g. 1/250' },
+  iso: { key: 'iso', label: 'ISO', kind: 'int', placeholder: 'e.g. 400' },
+  exposure_bias: { key: 'exposure_bias', label: 'Exposure Bias', kind: 'float', unit: 'EV', placeholder: 'e.g. -0.3' },
+  captured_at: { key: 'captured_at', label: 'Captured', kind: 'datetime', placeholder: 'YYYY-MM-DD HH:MM:SS' },
+}
 
-const DESCRIPTOR_BY_KEY = new Map<ExifFieldKey, ExifFieldDescriptor>(EXIF_FIELD_DESCRIPTORS.map((d) => [d.key, d]))
+export const EXIF_FIELD_DESCRIPTORS: readonly ExifFieldDescriptor[] = Object.values(DESCRIPTOR_BY_KEY)
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0')
@@ -298,7 +298,7 @@ export function resolveExifField(
   overrides: ExifValuesLike | null | undefined,
   clearedFields: readonly string[] | null | undefined,
 ): ResolvedExifField {
-  const desc = DESCRIPTOR_BY_KEY.get(fieldKey)!
+  const desc = DESCRIPTOR_BY_KEY[fieldKey]
   const clearedSet = new Set(clearedFields ?? [])
   const isHidden = clearedSet.has(fieldKey)
   const ovVal = readFieldValue(overrides, fieldKey)

@@ -605,7 +605,10 @@ describe('LightboxView', () => {
     const tagInput = await waitFor(() => {
       const el = document.body.querySelector("input[aria-label='Filter or create tag']") as HTMLInputElement | null
       expect(el).toBeTruthy()
-      return el!
+      if (!el) {
+        throw new Error('Expected tag input')
+      }
+      return el
     })
     const popoverDialog = document.body.querySelector("[role='dialog']:not([data-lightbox='true'])")
     expect(popoverDialog).toBeTruthy()
@@ -684,8 +687,8 @@ describe('LightboxView', () => {
     const previewImg = view.container.querySelector("[data-lightbox-preview='true']") as HTMLImageElement | null
     expect(fallbackImg, view.container.innerHTML).not.toBeNull()
     expect(previewImg, view.container.innerHTML).not.toBeNull()
-    expect(fallbackImg!.getAttribute('draggable')).toBe('false')
-    expect(previewImg!.getAttribute('draggable')).toBe('false')
+    expect(fallbackImg?.getAttribute('draggable')).toBe('false')
+    expect(previewImg?.getAttribute('draggable')).toBe('false')
 
     const stageEl = view.container.querySelector('[data-zoomed]') as HTMLDivElement
     const dragStart = new Event('dragstart', { bubbles: true, cancelable: true })
@@ -750,8 +753,11 @@ describe('LightboxView', () => {
     flush()
     const panMatch = /translate3d\(([-\d.]+)px,\s*([-\d.]+)px,\s*0(?:px)?\)/.exec(frameEl.style.transform)
     expect(panMatch).not.toBeNull()
-    expect(Number(panMatch![1])).toBeCloseTo(1360, 1)
-    expect(Number(panMatch![2])).toBeCloseTo(-1146.55, 1)
+    if (!panMatch) {
+      throw new Error('Expected translate3d transform')
+    }
+    expect(Number(panMatch[1])).toBeCloseTo(1360, 1)
+    expect(Number(panMatch[2])).toBeCloseTo(-1146.55, 1)
 
     fireEvent.pointerUp(stageEl, { pointerId: 7 })
     flush()
