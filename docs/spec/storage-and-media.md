@@ -111,12 +111,12 @@ Core application logic (scanning, SQLite, tags, collections, export orchestratio
 Export orchestration, resizing, filename templating, watermark compositing, and EXIF border frame rendering run in pure Go across all platforms. Originals are never modified.
 
 ### Multi-Format Export (S5)
-- **Targets**: Export a single asset, a multi-selection, or an entire collection to a user-chosen destination directory.
-- **Options**: Output format (from `ImageEncoder.SupportedFormats()`: `jpeg`, `png`, `heic` on macOS, `webp`), optional max long-edge dimension (never upscale above source dimensions), encoder quality (where applicable), and filename template.
+- **Targets**: Export a single asset, a multi-selection, or an entire collection to a user-chosen destination directory (defaulting to the user's `Downloads` folder when available).
+- **Options**: Output format (from `ImageEncoder.SupportedFormats()`: `jpeg`, `png`, `heic` on macOS, `webp`; the Export UI hides `png` when every target asset is JPEG), percentage scale (`10–100%`, never upscaling above source dimensions), encoder quality (where applicable), filename template, and collision handling (defaulting to `ask` with a preflight collision confirmation dialog before starting the background job).
 - **Metadata policy**: Exported files strip **all** file metadata (EXIF, XMP, GPS, device serials) by default across all four formats so output behavior and privacy guarantees are identical across JPEG, PNG, HEIC, and WebP.
 
 ### Watermarks & EXIF Photo Frames (S6)
-- **Text & PNG logo watermarks**: Sized as a percentage of the image short edge (keeping proportions consistent across portrait/landscape and varying export sizes), positioned on a 9-grid anchor with configurable margin and opacity.
+- **Text & PNG logo watermarks**: Sized as a percentage of the image short edge (keeping proportions consistent across portrait/landscape and varying export sizes), positioned on a 9-grid anchor with configurable margin and opacity. Text watermarks support built-in styles (`sans`, `mono`, `italic`) and OS-discovered system vector fonts scanned lazily via `sfnt`.
 - **EXIF shooting-parameter frames**: Built-in border frame layouts rendering effective shooting metadata resolved strictly through `asset_exif_overrides.cleared_fields` → `asset_exif_overrides` → `asset_exif` (camera make/model, lens, focal length, aperture, shutter speed, ISO, capture date). Frames must not read `assets.captured_at` directly (which falls back to file `mtime_ns`), so an un-annotated PNG does not print its file export timestamp. Any field that is missing or explicitly cleared in `cleared_fields` is omitted without leaving blank labels or broken separators.
 - **Preview parity**: The export dialog renders a live preview produced by the same Go compositor as the final output, at preview size, served through `AssetOptions.Middleware`. Layout is implemented once in Go; the frontend only displays the result.
 

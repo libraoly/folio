@@ -126,7 +126,7 @@ func TestSessionExportFormatsCollectionOrderCollisionsAndUntouchedOriginals(t *t
 			Options: export.Options{
 				Format:           fmtOut,
 				Quality:          88,
-				MaxEdge:          160,
+				ScalePercent:     50,
 				FilenameTemplate: "{seq}_{collection}_{name}",
 				CollisionPolicy:  export.CollisionSuffix,
 				DestinationDir:   destDir,
@@ -152,7 +152,7 @@ func TestSessionExportFormatsCollectionOrderCollisionsAndUntouchedOriginals(t *t
 				t.Fatalf("ReadMetadata(%s): %v", p, metaErr)
 			}
 			if max(meta.Width, meta.Height) != 160 {
-				t.Fatalf("expected max edge 160 for %s, got %dx%d", p, meta.Width, meta.Height)
+				t.Fatalf("expected max edge 160 (50%%) for %s, got %dx%d", p, meta.Width, meta.Height)
 			}
 		}
 	}
@@ -184,6 +184,25 @@ func TestSessionExportFormatsCollectionOrderCollisionsAndUntouchedOriginals(t *t
 	kept, err := os.ReadFile(existing) // #nosec G304 -- reading test fixture in t.TempDir().
 	if err != nil || string(kept) != "keep-me" {
 		t.Fatalf("skip policy overwrote existing file: %q err=%v", string(kept), err)
+	}
+
+	// Verify ExportCollectionPreview and CheckExportConflicts.
+	firstRow, allJPEG, err := sess.ExportCollectionPreview(ctx, col.ID)
+	if err != nil || firstRow == nil || firstRow.Filename != "beta.png" || allJPEG {
+		t.Fatalf("ExportCollectionPreview unexpected: row=%+v allJPEG=%v err=%v", firstRow, allJPEG, err)
+	}
+
+	conflicts, err := sess.CheckExportConflicts(ctx, library.ExportConflictCheckRequest{
+		AssetIDs:         []int64{byName["alpha.png"], byName["beta.png"]},
+		Format:           media.FormatJPEG,
+		FilenameTemplate: "{name}",
+		DestinationDir:   collDir,
+	})
+	if err != nil {
+		t.Fatalf("CheckExportConflicts: %v", err)
+	}
+	if conflicts.ConflictCount != 1 || len(conflicts.SampleNames) != 1 || conflicts.SampleNames[0] != "alpha.jpg" {
+		t.Fatalf("unexpected conflicts: %+v", conflicts)
 	}
 
 	// Verify originals were never touched.
@@ -743,7 +762,7 @@ func TestSessionExportWithWatermarkAndEXIFFrameOverridesAndNoMtimeLeak(t *testin
 		t.Fatalf("WaitIdle S6: %v", err)
 	}
 
-	wantW, wantH := export.ComputeOutputDimensions(640, 400, 0, frameOpts)
+	wantW, wantH := export.ComputeOutputDimensions(640, 400, 100, frameOpts)
 	for _, outName := range []string{"annotated.jpg", "unannotated.jpg"} {
 		outPath := filepath.Join(destDir, outName)
 		meta, metaErr := backend.ReadMetadata(ctx, outPath)

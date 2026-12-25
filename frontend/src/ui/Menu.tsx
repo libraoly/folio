@@ -54,7 +54,7 @@ export function DropdownMenuContent(props: { children: JSX.Element; class?: stri
   const scopeId = `menu-${createUniqueId()}`
   return (
     <KobalteDropdownMenu.Portal>
-      <KobalteDropdownMenu.Content class={cx(styles.content, props.class)}>
+      <KobalteDropdownMenu.Content class={cx(styles.content, props.class)} data-kb-top-layer="">
         <HotkeysProvider scope={scopeId} exclusive enabled={isOpen()}>
           {props.children}
         </HotkeysProvider>

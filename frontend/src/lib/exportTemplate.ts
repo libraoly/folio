@@ -1,6 +1,6 @@
 export type ExportFormatId = 'jpeg' | 'png' | 'heic' | 'webp'
-export type ExportCollisionPolicy = 'suffix' | 'skip' | 'overwrite'
-export type ExportResizeMode = 'original' | 'maxEdge'
+export type ExportCollisionPolicy = 'ask' | 'suffix' | 'skip' | 'overwrite'
+export type ConcreteCollisionPolicy = 'suffix' | 'skip' | 'overwrite'
 
 export type WatermarkMode = 'none' | 'text' | 'logo'
 export type WatermarkAnchor =
@@ -13,7 +13,7 @@ export type WatermarkAnchor =
   | 'bottom-left'
   | 'bottom-center'
   | 'bottom-right'
-export type WatermarkFont = 'sans' | 'mono' | 'italic'
+export type WatermarkFont = string
 export type WatermarkColor = 'white' | 'black' | 'warm' | 'silver'
 
 export interface WatermarkOptions {
@@ -104,13 +104,12 @@ const WINDOWS_RESERVED = new Set([
 const MAX_TEMPLATE_RUNES = 200
 const MAX_STEM_RUNES = 200
 const EMPTY_MARKER = '\u0000'
-const EXPORT_PREFS_PREFIX = 'folio.export.prefs.v1:'
+const EXPORT_PREFS_PREFIX = 'folio.export.prefs.v2:'
 
 export interface ExportPreferences {
   format: ExportFormatId
   qualityByFormat: Record<ExportFormatId, number>
-  resizeMode: ExportResizeMode
-  maxEdge: number
+  scalePercent: number
   filenameTemplate: string
   collectionFilenameTemplate: string
   collisionPolicy: ExportCollisionPolicy
@@ -193,17 +192,8 @@ export function formatExportFormatLabel(format: string): string {
   }
 }
 
-export function formatExportFormatDescription(format: ExportFormatId): string {
-  switch (format) {
-    case 'jpeg':
-      return 'Universal 8-bit sRGB JPEG. Transparent areas flatten onto white.'
-    case 'png':
-      return 'Lossless 8-bit sRGB PNG with full transparency support.'
-    case 'heic':
-      return 'Compact Apple HEIC in sRGB with transparency support.'
-    case 'webp':
-      return 'Compact cross-platform WebP in sRGB with transparency support.'
-  }
+export function areAllAssetsJpeg(assets: readonly { format: string }[]): boolean {
+  return assets.length > 0 && assets.every((a) => a.format.toLowerCase() === 'jpeg')
 }
 
 export function validateExportTemplate(template: string): string | null {
@@ -417,43 +407,37 @@ export interface ExportDimensionsResult {
   width: number
   height: number
   downscaled: boolean
-  noUpscaleLimited: boolean
 }
 
-export function computeExportDimensions(srcWidth: number, srcHeight: number, maxEdge: number): ExportDimensionsResult {
+export function computeExportDimensions(
+  srcWidth: number,
+  srcHeight: number,
+  scalePercent: number,
+): ExportDimensionsResult {
   if (srcWidth <= 0 || srcHeight <= 0) {
-    return { width: 0, height: 0, downscaled: false, noUpscaleLimited: false }
+    return { width: 0, height: 0, downscaled: false }
   }
-  const longEdge = Math.max(srcWidth, srcHeight)
-  if (maxEdge <= 0) {
-    return { width: srcWidth, height: srcHeight, downscaled: false, noUpscaleLimited: false }
+  if (!Number.isFinite(scalePercent) || scalePercent <= 0) {
+    return { width: srcWidth, height: srcHeight, downscaled: false }
   }
-  if (longEdge <= maxEdge) {
-    return { width: srcWidth, height: srcHeight, downscaled: false, noUpscaleLimited: true }
-  }
-  if (srcWidth >= srcHeight) {
-    return {
-      width: maxEdge,
-      height: Math.max(1, Math.round((srcHeight * maxEdge) / srcWidth)),
-      downscaled: true,
-      noUpscaleLimited: false,
-    }
+  const clamped = Math.min(100, Math.max(10, Math.round(scalePercent)))
+  if (clamped >= 100) {
+    return { width: srcWidth, height: srcHeight, downscaled: false }
   }
   return {
-    width: Math.max(1, Math.round((srcWidth * maxEdge) / srcHeight)),
-    height: maxEdge,
+    width: Math.max(1, Math.round((srcWidth * clamped) / 100)),
+    height: Math.max(1, Math.round((srcHeight * clamped) / 100)),
     downscaled: true,
-    noUpscaleLimited: false,
   }
 }
 
 export function computeCompositeExportDimensions(
   srcWidth: number,
   srcHeight: number,
-  maxEdge: number,
+  scalePercent: number,
   frame: FrameOptions,
 ): ExportDimensionsResult {
-  const base = computeExportDimensions(srcWidth, srcHeight, maxEdge)
+  const base = computeExportDimensions(srcWidth, srcHeight, scalePercent)
   if (base.width <= 0 || base.height <= 0 || frame.template === 'none') {
     return base
   }
@@ -495,7 +479,6 @@ export function computeCompositeExportDimensions(
     width: base.width + left + right,
     height: base.height + top + bottom,
     downscaled: base.downscaled,
-    noUpscaleLimited: base.noUpscaleLimited,
   }
 }
 
@@ -509,15 +492,15 @@ export function buildExportPreviewUrl(params: {
   libraryUuid: string
   assetUuid: string
   rev: number
-  maxEdge: number
+  scalePercent: number
   watermark: WatermarkOptions
   logoId?: string
   frame: FrameOptions
   exifFingerprint?: string
 }): string {
   const qs = new URLSearchParams()
-  if (params.maxEdge > 0) {
-    qs.set('maxEdge', String(params.maxEdge))
+  if (params.scalePercent > 0 && params.scalePercent < 100) {
+    qs.set('scale', String(Math.round(params.scalePercent)))
   }
   qs.set('wmMode', params.watermark.mode)
   if (params.watermark.mode === 'text') {
@@ -567,11 +550,10 @@ export function defaultExportPreferences(supportedFormats: readonly string[]): E
       heic: 85,
       webp: 85,
     },
-    resizeMode: 'original',
-    maxEdge: 2560,
+    scalePercent: 100,
     filenameTemplate: '',
     collectionFilenameTemplate: '{seq}_{name}',
-    collisionPolicy: 'suffix',
+    collisionPolicy: 'ask',
     destinationDir: '',
     watermark: defaultWatermarkOptions(),
     frame: defaultFrameOptions(),
@@ -596,14 +578,7 @@ export function readExportPreferences(libUUID: string, supportedFormats: readonl
       heic: clampQuality(parsed.qualityByFormat?.heic, 85),
       webp: clampQuality(parsed.qualityByFormat?.webp, 85),
     }
-    const resizeMode: ExportResizeMode = parsed.resizeMode === 'maxEdge' ? 'maxEdge' : 'original'
-    const maxEdge =
-      typeof parsed.maxEdge === 'number' &&
-      Number.isFinite(parsed.maxEdge) &&
-      parsed.maxEdge >= 16 &&
-      parsed.maxEdge <= 32768
-        ? Math.round(parsed.maxEdge)
-        : fallback.maxEdge
+    const scalePercent = clampNumber(parsed.scalePercent, 10, 100, fallback.scalePercent)
     const filenameTemplate =
       typeof parsed.filenameTemplate === 'string' && validateExportTemplate(parsed.filenameTemplate) === null
         ? parsed.filenameTemplate
@@ -615,15 +590,19 @@ export function readExportPreferences(libUUID: string, supportedFormats: readonl
         ? parsed.collectionFilenameTemplate
         : fallback.collectionFilenameTemplate
     const collisionPolicy: ExportCollisionPolicy =
-      parsed.collisionPolicy === 'skip' || parsed.collisionPolicy === 'overwrite' ? parsed.collisionPolicy : 'suffix'
+      parsed.collisionPolicy === 'suffix' ||
+      parsed.collisionPolicy === 'skip' ||
+      parsed.collisionPolicy === 'overwrite' ||
+      parsed.collisionPolicy === 'ask'
+        ? parsed.collisionPolicy
+        : 'ask'
     const destinationDir = typeof parsed.destinationDir === 'string' ? parsed.destinationDir : ''
     const watermark = normalizeWatermarkPreferences(parsed.watermark)
     const frame = normalizeFramePreferences(parsed.frame)
     return {
       format,
       qualityByFormat,
-      resizeMode,
-      maxEdge,
+      scalePercent,
       filenameTemplate,
       collectionFilenameTemplate,
       collisionPolicy,
@@ -643,7 +622,9 @@ function normalizeWatermarkPreferences(raw: unknown): WatermarkOptions {
   }
   const obj = raw as Partial<WatermarkOptions>
   const mode: WatermarkMode = obj.mode === 'text' || obj.mode === 'logo' ? obj.mode : 'none'
-  const font: WatermarkFont = obj.font === 'mono' || obj.font === 'italic' ? obj.font : 'sans'
+  const rawFont = typeof obj.font === 'string' ? obj.font.trim() : ''
+  const font: WatermarkFont =
+    rawFont === 'mono' || rawFont === 'italic' || rawFont.startsWith('sys:') ? rawFont : 'sans'
   const color: WatermarkColor =
     obj.color === 'black' || obj.color === 'warm' || obj.color === 'silver' ? obj.color : 'white'
   const validAnchors = new Set<WatermarkAnchor>([

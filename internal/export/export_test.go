@@ -147,18 +147,40 @@ func TestValidateOptionsCheckWritableAndExportItemAtomic(t *testing.T) {
 
 	opts, err := export.ValidateOptions(export.Options{
 		Format:          media.FormatWebP,
-		MaxEdge:         60,
+		ScalePercent:    50,
 		DestinationDir:  dstDir,
 		CollisionPolicy: export.CollisionSuffix,
 	}, backend.SupportedFormats())
 	if err != nil {
 		t.Fatalf("ValidateOptions: %v", err)
 	}
-	if opts.Quality != 85 || opts.FilenameTemplate != "{name}" {
+	if opts.Quality != 85 || opts.ScalePercent != 50 || opts.FilenameTemplate != "{name}" {
 		t.Fatalf("unexpected normalized defaults: %+v", opts)
 	}
 	if err := export.CheckDestinationWritable(opts.DestinationDir); err != nil {
 		t.Fatalf("CheckDestinationWritable: %v", err)
+	}
+
+	if _, err := export.ValidateOptions(export.Options{
+		Format:         media.FormatJPEG,
+		ScalePercent:   5,
+		DestinationDir: dstDir,
+	}, backend.SupportedFormats()); !errors.Is(err, export.ErrInvalidScale) {
+		t.Fatalf("expected ErrInvalidScale for scale 5, got %v", err)
+	}
+	if _, err := export.ValidateOptions(export.Options{
+		Format:         media.FormatJPEG,
+		ScalePercent:   150,
+		DestinationDir: dstDir,
+	}, backend.SupportedFormats()); !errors.Is(err, export.ErrInvalidScale) {
+		t.Fatalf("expected ErrInvalidScale for scale 150, got %v", err)
+	}
+
+	if defDir := export.DefaultDestinationDir(); defDir != "" {
+		info, statErr := os.Stat(defDir)
+		if statErr != nil || !info.IsDir() {
+			t.Fatalf("DefaultDestinationDir returned invalid dir %q: %v", defDir, statErr)
+		}
 	}
 
 	outPath := filepath.Join(dstDir, "source.webp")

@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	minMaxEdge = 16
-	maxMaxEdge = 32768
+	minScalePercent = 10
+	maxScalePercent = 100
 )
 
 // DefaultQuality returns the default lossy encoder quality for format (0 for lossless PNG).
@@ -51,8 +51,11 @@ func ValidateOptions(opts Options, supported []media.Format) (Options, error) {
 		}
 	}
 
-	if opts.MaxEdge < 0 || (opts.MaxEdge > 0 && (opts.MaxEdge < minMaxEdge || opts.MaxEdge > maxMaxEdge)) {
-		return Options{}, fmt.Errorf("%w: %d", ErrInvalidMaxEdge, opts.MaxEdge)
+	if opts.ScalePercent == 0 {
+		opts.ScalePercent = maxScalePercent
+	}
+	if opts.ScalePercent < minScalePercent || opts.ScalePercent > maxScalePercent {
+		return Options{}, fmt.Errorf("%w: %d", ErrInvalidScale, opts.ScalePercent)
 	}
 
 	if err := ValidateTemplate(opts.FilenameTemplate); err != nil {
@@ -135,13 +138,19 @@ func normalizeAndValidateWatermark(wm WatermarkOptions, verifyLogoPath bool) (Wa
 		return WatermarkOptions{}, fmt.Errorf("%w: unknown anchor %q", ErrInvalidWatermark, wm.Anchor)
 	}
 
-	switch strings.ToLower(strings.TrimSpace(string(wm.Font))) {
+	rawFont := strings.TrimSpace(string(wm.Font))
+	lowerFont := strings.ToLower(rawFont)
+	switch lowerFont {
 	case "":
 		wm.Font = WatermarkFontSans
 	case string(WatermarkFontSans), string(WatermarkFontMono), string(WatermarkFontItalic):
-		wm.Font = WatermarkFont(strings.ToLower(strings.TrimSpace(string(wm.Font))))
+		wm.Font = WatermarkFont(lowerFont)
 	default:
-		return WatermarkOptions{}, fmt.Errorf("%w: unknown font %q", ErrInvalidWatermark, wm.Font)
+		candidate := WatermarkFont(rawFont)
+		if !IsValidWatermarkFont(candidate) {
+			return WatermarkOptions{}, fmt.Errorf("%w: unknown font %q", ErrInvalidWatermark, wm.Font)
+		}
+		wm.Font = candidate
 	}
 
 	switch strings.ToLower(strings.TrimSpace(string(wm.Color))) {
@@ -307,7 +316,8 @@ func ExportItemWithLogo(
 		}
 	}
 
-	decoded, err := backend.Decode(ctx, item.SourcePath, media.DecodeOptions{MaxEdge: opts.MaxEdge})
+	decodeMaxEdge := ComputeDecodeMaxEdge(item.Width, item.Height, opts.ScalePercent)
+	decoded, err := backend.Decode(ctx, item.SourcePath, media.DecodeOptions{MaxEdge: decodeMaxEdge})
 	if err != nil {
 		return 0, err
 	}
@@ -316,6 +326,15 @@ func ExportItemWithLogo(
 	}
 	if decoded.Image == nil {
 		return 0, fmt.Errorf("decode %s returned nil image", item.Filename)
+	}
+	if opts.ScalePercent > 0 && opts.ScalePercent < 100 && decodeMaxEdge == 0 {
+		b := decoded.Image.Bounds()
+		tw, th := ComputeScaledDimensions(b.Dx(), b.Dy(), opts.ScalePercent)
+		if tw > 0 && th > 0 && (tw != b.Dx() || th != b.Dy()) {
+			if scaled := scaleNRGBA(decoded.Image, tw, th); scaled != nil {
+				decoded.Image = scaled
+			}
+		}
 	}
 
 	composited, err := Composite(ctx, CompositeInput{

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"image"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -30,6 +31,21 @@ type ExportRequest struct {
 	CollectionID int64
 	Label        string
 	Options      export.Options
+}
+
+// ExportConflictCheckRequest describes an export target and destination to preflight for collisions.
+type ExportConflictCheckRequest struct {
+	AssetIDs         []int64
+	CollectionID     int64
+	Format           media.Format
+	FilenameTemplate string
+	DestinationDir   string
+}
+
+// ExportConflictCheckResult reports how many destination files already exist and sample filenames.
+type ExportConflictCheckResult struct {
+	ConflictCount int
+	SampleNames   []string
 }
 
 type preparedExportJob struct {
@@ -175,34 +191,33 @@ func (q *exportQueue) startLoop() {
 	go q.loop()
 }
 
-func (q *exportQueue) prepareJob(ctx context.Context, req ExportRequest, opts export.Options) (*preparedExportJob, error) {
-	var collectionTitle string
-	if req.CollectionID > 0 {
-		col, err := q.sess.readQueries().GetCollectionByID(ctx, req.CollectionID)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil, ErrCollectionNotFound
+func (q *exportQueue) loadExportItems(ctx context.Context, assetIDs []int64, collectionID int64) (collectionTitle string, items []export.Item, missingSkipped int, err error) {
+	if collectionID > 0 {
+		col, colErr := q.sess.readQueries().GetCollectionByID(ctx, collectionID)
+		if colErr != nil {
+			if errors.Is(colErr, sql.ErrNoRows) {
+				return "", nil, 0, ErrCollectionNotFound
 			}
-			return nil, err
+			return "", nil, 0, colErr
 		}
 		collectionTitle = col.Title
 	}
 
 	var rawRows []store.ExportAssetRow
-	if len(req.AssetIDs) > 0 {
+	if len(assetIDs) > 0 {
 		readSt := q.sess.ReadStore
 		if readSt == nil {
 			readSt = q.sess.Store
 		}
-		rows, err := readSt.ListExportAssetsByIDs(ctx, req.AssetIDs)
-		if err != nil {
-			return nil, err
+		rows, rowsErr := readSt.ListExportAssetsByIDs(ctx, assetIDs)
+		if rowsErr != nil {
+			return "", nil, 0, rowsErr
 		}
 		rawRows = rows
-	} else if req.CollectionID > 0 {
-		colRows, err := q.sess.readQueries().ListCollectionExportAssets(ctx, req.CollectionID)
-		if err != nil {
-			return nil, err
+	} else if collectionID > 0 {
+		colRows, colRowsErr := q.sess.readQueries().ListCollectionExportAssets(ctx, collectionID)
+		if colRowsErr != nil {
+			return "", nil, 0, colRowsErr
 		}
 		rawRows = make([]store.ExportAssetRow, 0, len(colRows))
 		for _, r := range colRows {
@@ -244,8 +259,7 @@ func (q *exportQueue) prepareJob(ctx context.Context, req ExportRequest, opts ex
 		}
 	}
 
-	items := make([]export.Item, 0, len(rawRows))
-	missingSkipped := 0
+	items = make([]export.Item, 0, len(rawRows))
 	for _, r := range rawRows {
 		if r.Status != "online" || r.RootStatus != "online" {
 			missingSkipped++
@@ -275,7 +289,19 @@ func (q *exportQueue) prepareJob(ctx context.Context, req ExportRequest, opts ex
 			CollectionTitle: collectionTitle,
 		})
 	}
+	total := len(items)
+	for i := range items {
+		items[i].Index = i + 1
+		items[i].Total = total
+	}
+	return collectionTitle, items, missingSkipped, nil
+}
 
+func (q *exportQueue) prepareJob(ctx context.Context, req ExportRequest, opts export.Options) (*preparedExportJob, error) {
+	collectionTitle, items, missingSkipped, err := q.loadExportItems(ctx, req.AssetIDs, req.CollectionID)
+	if err != nil {
+		return nil, err
+	}
 	if len(items) == 0 {
 		return nil, export.ErrNoExportableAssets
 	}
@@ -290,11 +316,6 @@ func (q *exportQueue) prepareJob(ctx context.Context, req ExportRequest, opts ex
 	}
 
 	total := len(items)
-	for i := range items {
-		items[i].Index = i + 1
-		items[i].Total = total
-	}
-
 	label := strings.TrimSpace(req.Label)
 	if label == "" {
 		switch {
@@ -606,6 +627,87 @@ func (s *Session) SupportedExportFormats() []media.Format {
 		return nil
 	}
 	return slices.Clone(s.backend.SupportedFormats())
+}
+
+// CheckExportConflicts inspects destinationDir for existing files that match the resolved export filenames.
+func (s *Session) CheckExportConflicts(ctx context.Context, req ExportConflictCheckRequest) (ExportConflictCheckResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return ExportConflictCheckResult{}, err
+	}
+	if s.exports == nil {
+		return ExportConflictCheckResult{}, errors.New("export queue unavailable")
+	}
+
+	normFmt, ok := media.ParseFormat(string(req.Format))
+	if !ok || !slices.Contains(s.SupportedExportFormats(), normFmt) {
+		return ExportConflictCheckResult{}, export.ErrUnsupportedFormat
+	}
+	if err := export.ValidateTemplate(req.FilenameTemplate); err != nil {
+		return ExportConflictCheckResult{}, err
+	}
+
+	dest := strings.TrimSpace(req.DestinationDir)
+	if dest == "" {
+		return ExportConflictCheckResult{}, export.ErrInvalidDestination
+	}
+	absDest, err := filepath.Abs(dest)
+	if err != nil {
+		return ExportConflictCheckResult{}, export.ErrInvalidDestination
+	}
+	cleanDest := filepath.Clean(absDest)
+	if err := export.CheckDestinationWritable(cleanDest); err != nil {
+		return ExportConflictCheckResult{}, err
+	}
+
+	if err := s.AcquireJob(); err != nil {
+		return ExportConflictCheckResult{}, err
+	}
+	defer s.ReleaseJob()
+
+	_, items, _, err := s.exports.loadExportItems(ctx, req.AssetIDs, req.CollectionID)
+	if err != nil {
+		return ExportConflictCheckResult{}, err
+	}
+	if len(items) == 0 {
+		return ExportConflictCheckResult{}, export.ErrNoExportableAssets
+	}
+
+	const maxConflictSamples = 5
+	seen := make(map[string]struct{}, len(items))
+	var res ExportConflictCheckResult
+
+	for _, item := range items {
+		if err := ctx.Err(); err != nil {
+			return ExportConflictCheckResult{}, err
+		}
+		rendered, renderErr := export.RenderFilename(req.FilenameTemplate, item, normFmt)
+		if renderErr != nil {
+			return ExportConflictCheckResult{}, renderErr
+		}
+		lowerName := strings.ToLower(rendered)
+		if _, dup := seen[lowerName]; dup {
+			continue
+		}
+		seen[lowerName] = struct{}{}
+
+		dstPath := filepath.Join(cleanDest, rendered)
+		_, statErr := os.Lstat(dstPath)
+		if statErr == nil {
+			res.ConflictCount++
+			if len(res.SampleNames) < maxConflictSamples {
+				res.SampleNames = append(res.SampleNames, rendered)
+			}
+			continue
+		}
+		if !errors.Is(statErr, os.ErrNotExist) {
+			return ExportConflictCheckResult{}, statErr
+		}
+	}
+
+	return res, nil
 }
 
 // StartExport validates and enqueues a multi-format export job on this session.

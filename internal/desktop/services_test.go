@@ -943,6 +943,9 @@ func TestExportServiceLifecycleCancelAndValidation(t *testing.T) {
 	if len(state.SupportedExportFormats) < 3 {
 		t.Fatalf("expected supportedExportFormats in AppState, got %+v", state.SupportedExportFormats)
 	}
+	if state.DefaultExportDir == "" {
+		t.Log("DefaultExportDir is empty in test environment")
+	}
 
 	rootDir := filepath.Join(t.TempDir(), "ExportPhotos")
 	if err := os.MkdirAll(rootDir, 0o750); err != nil {
@@ -1001,11 +1004,32 @@ func TestExportServiceLifecycleCancelAndValidation(t *testing.T) {
 	}
 
 	// Valid WebP export of collection writes both files.
+	colPreview, err := exportSvc.GetExportCollectionPreview(ctx, col.ID)
+	if err != nil || colPreview == nil || colPreview.Asset == nil || colPreview.AllJPEG {
+		t.Fatalf("GetExportCollectionPreview: %+v err=%v", colPreview, err)
+	}
+
+	fonts, err := exportSvc.ListSystemFonts(ctx)
+	if err != nil || len(fonts) < 3 {
+		t.Fatalf("ListSystemFonts: len=%d err=%v", len(fonts), err)
+	}
+
+	// Preflight conflict check sees 0 conflicts initially.
+	checkEmpty, err := exportSvc.CheckExportConflicts(ctx, ExportConflictCheckRequestDTO{
+		CollectionID:     col.ID,
+		Format:           "webp",
+		FilenameTemplate: "{seq}_{collection}_{name}",
+		DestinationDir:   destDir,
+	})
+	if err != nil || checkEmpty.ConflictCount != 0 {
+		t.Fatalf("expected 0 initial conflicts, got %+v err=%v", checkEmpty, err)
+	}
+
 	prog, err := exportSvc.StartExport(ctx, StartExportRequestDTO{
 		CollectionID:     col.ID,
 		Format:           "webp",
 		Quality:          85,
-		MaxEdge:          80,
+		ScalePercent:     50,
 		FilenameTemplate: "{seq}_{collection}_{name}",
 		CollisionPolicy:  "suffix",
 		DestinationDir:   destDir,
@@ -1019,6 +1043,17 @@ func TestExportServiceLifecycleCancelAndValidation(t *testing.T) {
 	outEntries, err := os.ReadDir(destDir)
 	if err != nil || len(outEntries) != 2 {
 		t.Fatalf("expected 2 exported WebP files, got %+v err=%v", outEntries, err)
+	}
+
+	// Preflight conflict check now finds both exported files.
+	checkExisting, err := exportSvc.CheckExportConflicts(ctx, ExportConflictCheckRequestDTO{
+		CollectionID:     col.ID,
+		Format:           "webp",
+		FilenameTemplate: "{seq}_{collection}_{name}",
+		DestinationDir:   destDir,
+	})
+	if err != nil || checkExisting.ConflictCount != 2 || len(checkExisting.SampleNames) != 2 {
+		t.Fatalf("expected 2 conflicts after export, got %+v err=%v", checkExisting, err)
 	}
 
 	// CancelExport stops without error even when idle.

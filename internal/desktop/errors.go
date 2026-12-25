@@ -122,8 +122,8 @@ func formatDesktopError(op string, err error) (string, bool) {
 	if errors.Is(err, export.ErrInvalidQuality) {
 		return "Invalid export quality\nEnter a quality between 1 and 100.", false
 	}
-	if errors.Is(err, export.ErrInvalidMaxEdge) {
-		return "Invalid export size\nEnter a max long edge between 16 and 32,768 pixels.", false
+	if errors.Is(err, export.ErrInvalidScale) {
+		return "Invalid export scale\nEnter a percentage between 10 and 100.", false
 	}
 	if errors.Is(err, export.ErrInvalidTemplate) {
 		return "Invalid filename template\nCheck template braces and supported tokens, then try again.", false
@@ -260,6 +260,10 @@ func fallbackErrorTitle(op string) string {
 		return "Could not load PNG watermark logo"
 	case "load export preview":
 		return "Could not load export preview"
+	case "check export conflicts":
+		return "Could not check existing files"
+	case "list system fonts":
+		return "Could not load system fonts"
 	default:
 		return "Could not complete action"
 	}

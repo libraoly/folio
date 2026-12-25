@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vite-plus/test'
 import {
+  areAllAssetsJpeg,
   buildExportPreviewUrl,
   computeCompositeExportDimensions,
   computeExportDimensions,
+  defaultExportPreferences,
   defaultFrameOptions,
   defaultWatermarkOptions,
   isCompositeActive,
@@ -55,55 +57,58 @@ describe('exportTemplate', () => {
     ).toBe('_CON.png')
   })
 
-  it('computes resized export dimensions without upscaling', () => {
-    expect(computeExportDimensions(4000, 3000, 0)).toEqual({
+  it('computes percentage-scaled export dimensions without upscaling', () => {
+    expect(computeExportDimensions(4000, 3000, 100)).toEqual({
       width: 4000,
       height: 3000,
       downscaled: false,
-      noUpscaleLimited: false,
     })
-    expect(computeExportDimensions(4000, 3000, 2560)).toEqual({
-      width: 2560,
-      height: 1920,
+    expect(computeExportDimensions(4000, 3000, 50)).toEqual({
+      width: 2000,
+      height: 1500,
       downscaled: true,
-      noUpscaleLimited: false,
     })
-    expect(computeExportDimensions(1200, 800, 2560)).toEqual({
+    expect(computeExportDimensions(1200, 800, 200)).toEqual({
       width: 1200,
       height: 800,
       downscaled: false,
-      noUpscaleLimited: true,
     })
   })
 
-  it('computes composite frame dimensions, preview URLs, and preference round-trips', () => {
+  it('detects when all export targets are JPEG', () => {
+    expect(areAllAssetsJpeg([])).toBe(false)
+    expect(areAllAssetsJpeg([{ format: 'jpeg' }, { format: 'JPEG' }])).toBe(true)
+    expect(areAllAssetsJpeg([{ format: 'jpeg' }, { format: 'raw' }])).toBe(false)
+    expect(areAllAssetsJpeg([{ format: 'png' }])).toBe(false)
+  })
+
+  it('computes composite frame dimensions, preview URLs, and v2 preference round-trips', () => {
     const frame = {
       ...defaultFrameOptions(),
       template: 'classic' as const,
       tone: 'warm' as const,
     }
-    expect(computeCompositeExportDimensions(1200, 800, 0, frame)).toEqual({
+    expect(computeCompositeExportDimensions(1200, 800, 100, frame)).toEqual({
       width: 1200,
       height: 900,
       downscaled: false,
-      noUpscaleLimited: false,
     })
 
     const gallery = {
       ...defaultFrameOptions(),
       template: 'gallery' as const,
     }
-    expect(computeCompositeExportDimensions(2000, 1000, 0, gallery)).toEqual({
+    expect(computeCompositeExportDimensions(2000, 1000, 100, gallery)).toEqual({
       width: 2110,
       height: 1200,
       downscaled: false,
-      noUpscaleLimited: false,
     })
 
     const wm = {
       ...defaultWatermarkOptions(),
       mode: 'text' as const,
       text: '© Folio 京都',
+      font: 'sys:deadbeef01020304',
       anchor: 'bottom-left' as const,
     }
     expect(isCompositeActive(defaultWatermarkOptions(), defaultFrameOptions(), false)).toBe(false)
@@ -113,32 +118,38 @@ describe('exportTemplate', () => {
       libraryUuid: 'lib-1',
       assetUuid: 'asset-1',
       rev: 2,
-      maxEdge: 1600,
+      scalePercent: 50,
       watermark: wm,
       frame,
       exifFingerprint: 'fp-1',
     })
     expect(url).toContain('/export-preview/lib-1/asset-1/2?')
+    expect(url).toContain('scale=50')
     expect(url).toContain('wmMode=text')
+    expect(url).toContain('wmFont=sys%3Adeadbeef01020304')
     expect(url).toContain('wmAnchor=bottom-left')
     expect(url).toContain('frame=classic')
     expect(url).toContain('frameTone=warm')
+
+    expect(defaultExportPreferences(['jpeg', 'png', 'webp']).collisionPolicy).toBe('ask')
 
     window.localStorage.clear()
     writeExportPreferences('lib-test', {
       format: 'jpeg',
       qualityByFormat: { jpeg: 92, png: 0, heic: 85, webp: 85 },
-      resizeMode: 'maxEdge',
-      maxEdge: 2048,
+      scalePercent: 60,
       filenameTemplate: '{seq}_{name}',
       collectionFilenameTemplate: '{seq}_{name}',
-      collisionPolicy: 'suffix',
+      collisionPolicy: 'ask',
       destinationDir: '/tmp/out',
       watermark: { ...wm, marginPercent: 0 },
       frame,
     })
     const loaded = readExportPreferences('lib-test', ['jpeg', 'png', 'webp'])
+    expect(loaded.scalePercent).toBe(60)
+    expect(loaded.collisionPolicy).toBe('ask')
     expect(loaded.watermark.text).toBe('© Folio 京都')
+    expect(loaded.watermark.font).toBe('sys:deadbeef01020304')
     expect(loaded.watermark.marginPercent).toBe(0)
     expect(loaded.frame.template).toBe('classic')
     expect(loaded.frame.tone).toBe('warm')

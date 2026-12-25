@@ -21,6 +21,9 @@ import type {
   ExifOverridePatchDTO,
   ExifReadOnlyDTO,
   ExifValuesDTO,
+  ExportCollectionPreviewDTO,
+  ExportConflictCheckRequestDTO,
+  ExportConflictCheckResultDTO,
   ExportExifSummaryDTO,
   ExportFailureDTO,
   ExportProgressDTO,
@@ -44,6 +47,7 @@ import type {
   SelectionCollectionStateDTO,
   SelectionTagStateDTO,
   StartExportRequestDTO,
+  SystemFontDTO,
   TagDTO,
   TagDeltaDTO,
   TagRestoreOpDTO,
@@ -79,6 +83,9 @@ export type {
   ExifOverridePatchDTO,
   ExifReadOnlyDTO,
   ExifValuesDTO,
+  ExportCollectionPreviewDTO,
+  ExportConflictCheckRequestDTO,
+  ExportConflictCheckResultDTO,
   ExportExifSummaryDTO,
   ExportFailureDTO,
   ExportProgressDTO,
@@ -102,6 +109,7 @@ export type {
   SelectionCollectionStateDTO,
   SelectionTagStateDTO,
   StartExportRequestDTO,
+  SystemFontDTO,
   TagDTO,
   TagDeltaDTO,
   TagRestoreOpDTO,
@@ -290,8 +298,20 @@ export function inspectWatermarkLogo(path: string): CancellablePromise<Watermark
   return ExportService.InspectWatermarkLogo(path)
 }
 
-export function getExportPreviewAsset(collectionID: number): CancellablePromise<AssetDTO | null> {
-  return ExportService.GetExportPreviewAsset(collectionID)
+export function getExportCollectionPreview(
+  collectionID: number,
+): CancellablePromise<ExportCollectionPreviewDTO | null> {
+  return ExportService.GetExportCollectionPreview(collectionID)
+}
+
+export function checkExportConflicts(
+  req: ExportConflictCheckRequestDTO,
+): CancellablePromise<ExportConflictCheckResultDTO> {
+  return ExportService.CheckExportConflicts(req)
+}
+
+export function listSystemFonts(): CancellablePromise<SystemFontDTO[]> {
+  return ExportService.ListSystemFonts().then((rows) => rows ?? [])
 }
 
 export function getExportExifSummary(assetID: number): CancellablePromise<ExportExifSummaryDTO> {

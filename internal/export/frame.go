@@ -60,22 +60,37 @@ func ComputeFrameGeometry(photoW, photoH int, opts FrameOptions) FrameGeometry {
 	}
 }
 
-// ComputeOutputDimensions returns the final exported pixel dimensions given source
-// dimensions, maxEdge constraint (never upscaling), and EXIF frame border geometry.
-func ComputeOutputDimensions(srcW, srcH, maxEdge int, frame FrameOptions) (outW, outH int) {
+// ComputeScaledDimensions returns scaled image dimensions given scalePercent (10..100).
+// Values <= 0 or >= 100 keep the original dimensions without upscaling.
+func ComputeScaledDimensions(srcW, srcH, scalePercent int) (w, h int) {
 	if srcW <= 0 || srcH <= 0 {
 		return 0, 0
 	}
-	pw, ph := srcW, srcH
-	if maxEdge > 0 && max(srcW, srcH) > maxEdge {
-		if srcW >= srcH {
-			pw = maxEdge
-			ph = max(1, int(math.Round(float64(srcH)*float64(maxEdge)/float64(srcW))))
-		} else {
-			ph = maxEdge
-			pw = max(1, int(math.Round(float64(srcW)*float64(maxEdge)/float64(srcH))))
-		}
+	if scalePercent <= 0 || scalePercent >= 100 {
+		return srcW, srcH
 	}
+	w = max(1, int(math.Round(float64(srcW)*float64(scalePercent)/100.0)))
+	h = max(1, int(math.Round(float64(srcH)*float64(scalePercent)/100.0)))
+	return w, h
+}
+
+// ComputeDecodeMaxEdge returns the target max long edge for media.DecodeOptions
+// given source dimensions and scalePercent (0 means full resolution).
+func ComputeDecodeMaxEdge(srcW, srcH, scalePercent int) int {
+	if scalePercent <= 0 || scalePercent >= 100 || srcW <= 0 || srcH <= 0 {
+		return 0
+	}
+	w, h := ComputeScaledDimensions(srcW, srcH, scalePercent)
+	return max(w, h)
+}
+
+// ComputeOutputDimensions returns the final exported pixel dimensions given source
+// dimensions, scalePercent (10..100, never upscaling), and EXIF frame border geometry.
+func ComputeOutputDimensions(srcW, srcH, scalePercent int, frame FrameOptions) (outW, outH int) {
+	if srcW <= 0 || srcH <= 0 {
+		return 0, 0
+	}
+	pw, ph := ComputeScaledDimensions(srcW, srcH, scalePercent)
 	geom := ComputeFrameGeometry(pw, ph, frame)
 	return pw + geom.Left + geom.Right, ph + geom.Top + geom.Bottom
 }

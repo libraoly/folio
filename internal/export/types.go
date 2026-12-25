@@ -19,7 +19,7 @@ const (
 var (
 	ErrUnsupportedFormat      = errors.New("unsupported export format")
 	ErrInvalidQuality         = errors.New("invalid export quality")
-	ErrInvalidMaxEdge         = errors.New("invalid max long-edge dimension")
+	ErrInvalidScale           = errors.New("invalid export scale")
 	ErrInvalidTemplate        = errors.New("invalid filename template")
 	ErrInvalidDestination     = errors.New("invalid export destination")
 	ErrDestinationNotWritable = errors.New("export destination is not writable")
@@ -53,8 +53,19 @@ const (
 	AnchorBottomRight  WatermarkAnchor = "bottom-right"
 )
 
-// WatermarkFont selects an embedded typeface style for text watermarks.
+// WatermarkFont selects a builtin typeface style or discovered system font ID
+// ("sans", "mono", "italic", or "sys:<hex>") for text watermarks.
 type WatermarkFont string
+
+// SystemFont describes a builtin or OS-discovered typeface available for text watermarks.
+type SystemFont struct {
+	ID        string
+	Family    string
+	Style     string
+	Label     string
+	CSSFamily string
+	Builtin   bool
+}
 
 const (
 	WatermarkFontSans   WatermarkFont = "sans"
@@ -152,7 +163,7 @@ type ExifMetadata struct {
 type Options struct {
 	Format           media.Format
 	Quality          int
-	MaxEdge          int
+	ScalePercent     int
 	FilenameTemplate string
 	CollisionPolicy  CollisionPolicy
 	DestinationDir   string

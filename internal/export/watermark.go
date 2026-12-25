@@ -113,15 +113,10 @@ func watermarkColorRGBA(c WatermarkColor, opacity int) color.NRGBA {
 }
 
 func watermarkPrimaryFont(f WatermarkFont) *sfnt.Font {
-	fonts := loadEmbeddedFonts()
-	switch f {
-	case WatermarkFontMono:
-		return fonts.mono
-	case WatermarkFontItalic:
-		return fonts.italic
-	default:
-		return fonts.medium
+	if resolved, ok := ResolveWatermarkFont(f); ok && resolved != nil {
+		return resolved
 	}
+	return loadEmbeddedFonts().medium
 }
 
 func splitWatermarkLines(raw string) []string {

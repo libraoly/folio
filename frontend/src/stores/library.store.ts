@@ -25,6 +25,7 @@ import {
   batchUpdateTriage,
   cancelExport,
   cancelPrewarm,
+  checkExportConflicts,
   createCollection,
   createLibrary,
   createTag,
@@ -32,11 +33,12 @@ import {
   deleteTag,
   getAppState,
   getAssetDetail,
+  getExportCollectionPreview,
   getExportExifSummary,
-  getExportPreviewAsset,
   getSelectionCollections,
   getSelectionTags,
   inspectWatermarkLogo,
+  listSystemFonts,
   openExportFolder,
   openLibraryDialog,
   pickExportDirectory,
@@ -76,6 +78,9 @@ import {
   type CollectionDTO,
   type CreateCollectionRequestDTO,
   type ExifOverridePatchDTO,
+  type ExportCollectionPreviewDTO,
+  type ExportConflictCheckRequestDTO,
+  type ExportConflictCheckResultDTO,
   type ExportExifSummaryDTO,
   type ExportProgressDTO,
   type ExportSummaryDTO,
@@ -92,6 +97,7 @@ import {
   type SelectionCollectionStateDTO,
   type SelectionTagStateDTO,
   type StartExportRequestDTO,
+  type SystemFontDTO,
   type TagDTO,
   type TagDeltaDTO,
   type TagRestoreOpDTO,
@@ -184,7 +190,9 @@ export interface LibraryStoreApi {
   pickExportDirectory: () => Promise<string>
   pickWatermarkLogo: () => Promise<WatermarkLogoDTO | null>
   inspectWatermarkLogo: (path: string) => Promise<WatermarkLogoDTO | null>
-  getExportPreviewAsset: (collectionID: number) => Promise<AssetDTO | null>
+  getExportCollectionPreview: (collectionID: number) => Promise<ExportCollectionPreviewDTO | null>
+  checkExportConflicts: (req: ExportConflictCheckRequestDTO) => Promise<ExportConflictCheckResultDTO>
+  listSystemFonts: () => Promise<SystemFontDTO[]>
   getExportExifSummary: (assetID: number) => Promise<ExportExifSummaryDTO>
   startExport: (req: StartExportRequestDTO) => Promise<ExportProgressDTO>
   cancelExport: () => Promise<void>
@@ -232,7 +240,9 @@ const defaultApi: LibraryStoreApi = {
   pickExportDirectory,
   pickWatermarkLogo,
   inspectWatermarkLogo,
-  getExportPreviewAsset,
+  getExportCollectionPreview,
+  checkExportConflicts,
+  listSystemFonts,
   getExportExifSummary,
   startExport,
   cancelExport,
@@ -261,6 +271,7 @@ export interface LibraryStore {
   thumbhashProgress: Accessor<ThumbhashProgressDTO>
   exportProgress: Accessor<ExportProgressDTO>
   supportedExportFormats: Accessor<string[]>
+  defaultExportDir: Accessor<string>
   prewarmCancelSeq: Accessor<number>
   exportCancelSeq: Accessor<number>
   lastScanOutcome: Accessor<ScanOutcome>
@@ -336,7 +347,9 @@ export interface LibraryStore {
   pickExportDirectory: () => Promise<string | null>
   pickWatermarkLogo: () => Promise<WatermarkLogoDTO | null>
   inspectWatermarkLogo: (path: string) => Promise<WatermarkLogoDTO | null>
-  getExportPreviewAsset: (collectionID: number) => Promise<AssetDTO | null>
+  getExportCollectionPreview: (collectionID: number) => Promise<ExportCollectionPreviewDTO | null>
+  checkExportConflicts: (req: ExportConflictCheckRequestDTO) => Promise<ExportConflictCheckResultDTO | null>
+  listSystemFonts: () => Promise<SystemFontDTO[]>
   getExportExifSummary: (assetID: number) => Promise<ExportExifSummaryDTO | null>
   startExport: (req: StartExportRequestDTO) => Promise<ExportProgressDTO | null>
   cancelExport: () => void
@@ -491,6 +504,8 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
   const hasRoots = createMemo(() => activeRoots().length > 0)
   const registeredLibraries = createMemo(() => appState().libraries ?? EMPTY_LIBRARIES)
   const supportedExportFormats = createMemo(() => appState().supportedExportFormats ?? EMPTY_SUPPORTED_EXPORT_FORMATS)
+  const defaultExportDir = createMemo(() => appState().defaultExportDir ?? '')
+  let cachedSystemFonts: SystemFontDTO[] | null = null
   const activeWarnings = createMemo(() =>
     warningsDismissed() ? EMPTY_WARNINGS : (appState().warnings ?? EMPTY_WARNINGS),
   )
@@ -818,6 +833,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     thumbhashProgress,
     exportProgress,
     supportedExportFormats,
+    defaultExportDir,
     prewarmCancelSeq,
     exportCancelSeq,
     lastScanOutcome,
@@ -1010,11 +1026,47 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         return null
       }
     },
-    getExportPreviewAsset: async (collectionID: number) => {
+    getExportCollectionPreview: async (collectionID: number) => {
       try {
-        return await api.getExportPreviewAsset(collectionID)
+        return await api.getExportCollectionPreview(collectionID)
       } catch {
         return null
+      }
+    },
+    checkExportConflicts: async (req: ExportConflictCheckRequestDTO) => {
+      setErrorNotice(null)
+      try {
+        return await api.checkExportConflicts(req)
+      } catch (err) {
+        reportError(err)
+        return null
+      }
+    },
+    listSystemFonts: async () => {
+      if (cachedSystemFonts) {
+        return cachedSystemFonts
+      }
+      const fallback: SystemFontDTO[] = [
+        { id: 'sans', family: 'Default Sans', style: 'Medium', label: 'Default Sans', cssFamily: '', builtin: true },
+        { id: 'mono', family: 'Default Mono', style: 'Regular', label: 'Default Mono', cssFamily: '', builtin: true },
+        {
+          id: 'italic',
+          family: 'Default Italic',
+          style: 'Italic',
+          label: 'Default Italic',
+          cssFamily: '',
+          builtin: true,
+        },
+      ]
+      if (!api.isWailsRuntime()) {
+        return fallback
+      }
+      try {
+        const list = await api.listSystemFonts()
+        cachedSystemFonts = list.length > 0 ? list : fallback
+        return cachedSystemFonts
+      } catch {
+        return fallback
       }
     },
     getExportExifSummary: async (assetID: number) => {

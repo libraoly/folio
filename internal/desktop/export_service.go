@@ -64,8 +64,8 @@ func (s *ExportService) InspectWatermarkLogo(ctx context.Context, path string) (
 	return dto, nil
 }
 
-// GetExportPreviewAsset returns the first online asset in collectionID for live export preview.
-func (s *ExportService) GetExportPreviewAsset(ctx context.Context, collectionID int64) (*AssetDTO, error) {
+// GetExportCollectionPreview returns the first online asset in collectionID and whether all online items are JPEG.
+func (s *ExportService) GetExportCollectionPreview(ctx context.Context, collectionID int64) (*ExportCollectionPreviewDTO, error) {
 	ctx, cancel := s.rt.CallContext(ctx)
 	defer cancel()
 
@@ -73,15 +73,67 @@ func (s *ExportService) GetExportPreviewAsset(ctx context.Context, collectionID 
 	if err != nil {
 		return nil, s.rt.userError("load export preview", err)
 	}
-	row, err := sess.FirstOnlineCollectionAsset(ctx, collectionID)
+	row, allJPEG, err := sess.ExportCollectionPreview(ctx, collectionID)
 	if err != nil {
 		return nil, s.rt.userError("load export preview", err)
 	}
-	if row == nil {
-		return nil, nil
+	var assetPtr *AssetDTO
+	if row != nil {
+		dto := gridAssetToDTO(sess.Meta.UUID, *row)
+		assetPtr = &dto
 	}
-	dto := gridAssetToDTO(sess.Meta.UUID, *row)
-	return &dto, nil
+	return &ExportCollectionPreviewDTO{
+		Asset:   assetPtr,
+		AllJPEG: allJPEG,
+	}, nil
+}
+
+// CheckExportConflicts checks whether any destination file already exists for req.
+func (s *ExportService) CheckExportConflicts(ctx context.Context, req ExportConflictCheckRequestDTO) (ExportConflictCheckResultDTO, error) {
+	ctx, cancel := s.rt.CallContext(ctx)
+	defer cancel()
+
+	sess, err := s.rt.ActiveSession()
+	if err != nil {
+		return ExportConflictCheckResultDTO{}, s.rt.userError("check export conflicts", err)
+	}
+	res, err := sess.CheckExportConflicts(ctx, library.ExportConflictCheckRequest{
+		AssetIDs:         req.AssetIDs,
+		CollectionID:     req.CollectionID,
+		Format:           media.Format(req.Format),
+		FilenameTemplate: req.FilenameTemplate,
+		DestinationDir:   req.DestinationDir,
+	})
+	if err != nil {
+		return ExportConflictCheckResultDTO{}, s.rt.userError("check export conflicts", err)
+	}
+	return ExportConflictCheckResultDTO{
+		ConflictCount: res.ConflictCount,
+		SampleNames:   res.SampleNames,
+	}, nil
+}
+
+// ListSystemFonts returns builtin and discovered OS system fonts for text watermarks.
+func (s *ExportService) ListSystemFonts(ctx context.Context) ([]SystemFontDTO, error) {
+	ctx, cancel := s.rt.CallContext(ctx)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	fonts := export.ListSystemFonts()
+	out := make([]SystemFontDTO, 0, len(fonts))
+	for _, f := range fonts {
+		out = append(out, SystemFontDTO{
+			ID:        f.ID,
+			Family:    f.Family,
+			Style:     f.Style,
+			Label:     f.Label,
+			CSSFamily: f.CSSFamily,
+			Builtin:   f.Builtin,
+		})
+	}
+	return out, nil
 }
 
 // GetExportExifSummary returns strictly resolved effective EXIF metadata for assetID.
@@ -135,7 +187,7 @@ func (s *ExportService) StartExport(ctx context.Context, req StartExportRequestD
 		Options: export.Options{
 			Format:           media.Format(req.Format),
 			Quality:          req.Quality,
-			MaxEdge:          req.MaxEdge,
+			ScalePercent:     req.ScalePercent,
 			FilenameTemplate: req.FilenameTemplate,
 			CollisionPolicy:  export.CollisionPolicy(req.CollisionPolicy),
 			DestinationDir:   req.DestinationDir,

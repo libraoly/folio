@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, Eye, FolderX, Layers } from '@lucide/solid'
-import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
 import { buildThumbUrl } from '@/features/grid/thumbCache'
 import { decodeThumbHashDataURL } from '@/features/grid/thumbhash'
@@ -31,7 +31,7 @@ export interface ExportPreviewPaneProps {
   thumbEpoch: number
   thumbhashes: Readonly<Record<number, string>>
   format: ExportFormatId
-  maxEdge: number
+  scalePercent: number
   filenameTemplate: string
   collectionTitle?: string
   collectionPreview?: ExportCollectionPreview | null
@@ -316,13 +316,13 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
       libraryUuid: props.libraryUuid,
       assetUuid: asset.uuid,
       rev: asset.rev,
-      maxEdge: props.maxEdge,
+      scalePercent: props.scalePercent,
       watermark: props.watermark,
       logoId: props.logoId,
       frame: props.frame,
       exifFingerprint: props.exifFingerprint,
     })
-    const slowKey = `${props.watermark.text}\0${props.watermark.sizePercent}\0${props.watermark.marginPercent}\0${props.watermark.opacity}\0${props.maxEdge}`
+    const slowKey = `${props.watermark.text}\0${props.watermark.font}\0${props.watermark.sizePercent}\0${props.watermark.marginPercent}\0${props.watermark.opacity}\0${props.scalePercent}`
     return { url, slowKey }
   })
 
@@ -355,8 +355,8 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
 
   createEffect(compositeActive, (active) => {
     if (!active) {
-      const prevActive = activeBlobUrl()
-      const prevPending = pendingBlobUrl()
+      const prevActive = untrack(activeBlobUrl)
+      const prevPending = untrack(pendingBlobUrl)
       setActiveBlobUrl('')
       setPendingBlobUrl('')
       setHeaderDims(null)
@@ -372,8 +372,8 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
       setImageLoaded(false)
       setUseFallbackThumb(false)
       setHeaderDims(null)
-      const prevActive = activeBlobUrl()
-      const prevPending = pendingBlobUrl()
+      const prevActive = untrack(activeBlobUrl)
+      const prevPending = untrack(pendingBlobUrl)
       setActiveBlobUrl('')
       setPendingBlobUrl('')
       revokeUrl(prevActive)
@@ -437,7 +437,7 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
               revokeUrl(objUrl)
               return
             }
-            const oldPending = pendingBlobUrl()
+            const oldPending = untrack(pendingBlobUrl)
             setPendingBlobUrl(objUrl)
             if (oldPending && oldPending !== objUrl) {
               revokeUrl(oldPending)
@@ -449,7 +449,7 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
               clearTimeout(slowTimer)
               slowTimer = undefined
             }
-            if (seq === requestSeq && !pendingBlobUrl()) {
+            if (seq === requestSeq && !untrack(pendingBlobUrl)) {
               setRenderingSlow(false)
             }
           }
@@ -513,9 +513,9 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
   const outDimensions = createMemo(() => {
     const asset = currentAsset()
     if (!asset) {
-      return { width: 0, height: 0, downscaled: false, noUpscaleLimited: false }
+      return { width: 0, height: 0, downscaled: false }
     }
-    const computed = computeCompositeExportDimensions(asset.width, asset.height, props.maxEdge, props.frame)
+    const computed = computeCompositeExportDimensions(asset.width, asset.height, props.scalePercent, props.frame)
     const hdr = livePreviewActive() ? headerDims() : null
     if (hdr && hdr.width > 0 && hdr.height > 0) {
       return { ...computed, width: hdr.width, height: hdr.height }
@@ -782,9 +782,6 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
               <span class={dimReadoutClass}>
                 <Show when={asset().width > 0 && asset().height > 0} fallback="Dimensions pending">
                   {asset().width} × {asset().height} → {outDimensions().width} × {outDimensions().height}
-                  <Show when={outDimensions().noUpscaleLimited}>
-                    <span class={css({ color: 'fg.muted' })}> (no upscale)</span>
-                  </Show>
                 </Show>
               </span>
               <span class={specTagClass}>{specSummary()}</span>

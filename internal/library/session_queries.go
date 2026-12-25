@@ -183,25 +183,34 @@ func (s *Session) ResolveExportPreviewSource(ctx context.Context, assetUUID stri
 	}, nil
 }
 
-// FirstOnlineCollectionAsset returns the first online asset in collectionID in manual order.
-func (s *Session) FirstOnlineCollectionAsset(ctx context.Context, collectionID int64) (*sqlcgen.ListGridAssetsRow, error) {
+// ExportCollectionPreview returns the first online asset in collectionID (in manual
+// order) and whether all online assets in the collection are JPEG.
+func (s *Session) ExportCollectionPreview(ctx context.Context, collectionID int64) (first *sqlcgen.ListGridAssetsRow, allJPEG bool, err error) {
 	if collectionID <= 0 {
-		return nil, ErrCollectionNotFound
+		return nil, false, ErrCollectionNotFound
 	}
 	if err := s.AcquireJob(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer s.ReleaseJob()
 
 	rows, err := s.readQueries().ListOnlineCollectionAssets(ctx, collectionID)
 	if err != nil {
-		return nil, fmt.Errorf("list online collection asset: %w", err)
+		return nil, false, fmt.Errorf("list online collection asset: %w", err)
 	}
 	if len(rows) == 0 {
-		return nil, nil
+		return nil, false, nil
+	}
+	readSt := s.ReadStore
+	if readSt == nil {
+		readSt = s.Store
+	}
+	hasNonJPEG, err := readSt.CollectionHasNonJPEGOnlineAsset(ctx, collectionID)
+	if err != nil {
+		return nil, false, err
 	}
 	r := sqlcgen.ListGridAssetsRow(rows[0])
-	return &r, nil
+	return &r, !hasNonJPEG, nil
 }
 
 // ResolveAssetExportExif returns the title and strictly resolved EXIF metadata

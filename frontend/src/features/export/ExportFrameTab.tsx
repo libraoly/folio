@@ -2,7 +2,8 @@ import { For, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import type { FrameFields, FrameOptions, FrameTemplate, FrameTone } from '@/lib/exportTemplate'
 import type { ExportExifSummaryDTO } from '@/platform/bindings'
-import { SegmentedControl } from '@/ui'
+import { Select, type SelectOption } from '@/ui'
+import { ExportFieldRow } from './exportForm'
 
 export interface ExportFrameTabProps {
   frame: FrameOptions
@@ -19,7 +20,7 @@ const TEMPLATES: ReadonlyArray<{ id: FrameTemplate; label: string; caption: stri
   { id: 'instant', label: 'Instant', caption: 'Polaroid' },
 ]
 
-const TONE_OPTIONS: ReadonlyArray<{ value: FrameTone; label: string }> = [
+const TONE_OPTIONS: readonly SelectOption<FrameTone>[] = [
   { value: 'paper', label: 'Paper' },
   { value: 'warm', label: 'Warm' },
   { value: 'darkroom', label: 'Darkroom' },
@@ -36,7 +37,7 @@ const FIELD_TOGGLES: ReadonlyArray<{ key: keyof FrameFields; label: string }> = 
 const rootClass = css({
   display: 'flex',
   flexDirection: 'column',
-  gap: '4',
+  gap: '3',
 })
 
 const fieldGroupClass = css({
@@ -235,24 +236,6 @@ const fieldChipClass = css({
   },
 })
 
-const summaryBoxClass = css({
-  p: '2.5',
-  borderRadius: 'control',
-  border: 'hairline',
-  bg: 'bg.fill',
-  display: 'flex',
-  flexDirection: 'column',
-  gap: '1',
-})
-
-const summaryRowClass = css({
-  display: 'flex',
-  alignItems: 'baseline',
-  justifyContent: 'space-between',
-  gap: '2',
-  minW: '0',
-})
-
 function TemplateSchematic(props: { template: FrameTemplate }) {
   const isDark = () => props.template === 'darkroom'
   const isSplit = () => props.template === 'classic' || props.template === 'darkroom'
@@ -329,25 +312,11 @@ export function ExportFrameTab(props: ExportFrameTabProps) {
     }
   }
 
-  const activeFieldList = () => {
-    const summary = props.exifSummary
-    if (!summary) {
-      return []
-    }
-    const items: Array<{ label: string; value: string }> = []
-    if (props.frame.fields.camera && summary.camera) items.push({ label: 'Camera', value: summary.camera })
-    if (props.frame.fields.lens && summary.lens) items.push({ label: 'Lens', value: summary.lens })
-    if (props.frame.fields.settings && summary.settings) items.push({ label: 'Settings', value: summary.settings })
-    if (props.frame.fields.date && summary.date) items.push({ label: 'Date', value: summary.date })
-    if (props.frame.fields.title && summary.title) items.push({ label: 'Title', value: summary.title })
-    return items
-  }
-
   return (
     <div class={rootClass}>
       <div class={fieldGroupClass}>
         <div class={labelRowClass}>
-          <span class={labelClass}>Frame Template</span>
+          <span class={labelClass}>Template</span>
           <span class={hintClass}>Border expands output dimensions</span>
         </div>
         <div role="radiogroup" aria-label="EXIF frame template" class={templateGridClass}>
@@ -382,21 +351,16 @@ export function ExportFrameTab(props: ExportFrameTabProps) {
       </div>
 
       <Show when={props.frame.template !== 'none'}>
-        <div class={fieldGroupClass}>
-          <span class={labelClass}>Frame Tone</span>
-          <SegmentedControl
+        <ExportFieldRow label="Tone">
+          <Select<FrameTone>
             aria-label="Frame tone"
             value={props.frame.tone}
-            onChange={(tone) => props.onChange({ ...props.frame, tone })}
             options={TONE_OPTIONS}
+            onChange={(tone) => props.onChange({ ...props.frame, tone })}
           />
-        </div>
+        </ExportFieldRow>
 
-        <div class={fieldGroupClass}>
-          <div class={labelRowClass}>
-            <span class={labelClass}>Shooting Fields</span>
-            <span class={hintClass}>Missing or hidden fields omit cleanly</span>
-          </div>
+        <ExportFieldRow label="Fields" align="start">
           <div class={chipRowClass}>
             <For each={FIELD_TOGGLES}>
               {(item) => (
@@ -411,41 +375,12 @@ export function ExportFrameTab(props: ExportFrameTabProps) {
               )}
             </For>
           </div>
-        </div>
+        </ExportFieldRow>
 
-        <Show when={props.hasPreviewPhoto}>
-          <div class={summaryBoxClass}>
-            <span class={labelClass}>Preview Photo EXIF</span>
-            <Show
-              when={activeFieldList().length > 0}
-              fallback={
-                <span class={hintClass}>
-                  {props.exifSummary && !props.exifSummary.hasAny
-                    ? 'No EXIF shooting metadata on this photo. Add overrides in the Inspector to print them.'
-                    : 'Selected fields are empty or hidden for this photo.'}
-                </span>
-              }
-            >
-              <For each={activeFieldList()}>
-                {(entry) => (
-                  <div class={summaryRowClass}>
-                    <span class={css({ textStyle: 'meta', color: 'fg.muted', flexShrink: 0 })}>{entry.label}</span>
-                    <span
-                      class={css({
-                        textStyle: 'mono',
-                        color: 'fg.default',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      })}
-                    >
-                      {entry.value}
-                    </span>
-                  </div>
-                )}
-              </For>
-            </Show>
-          </div>
+        <Show when={props.hasPreviewPhoto && props.exifSummary && !props.exifSummary.hasAny}>
+          <span class={hintClass}>
+            No EXIF shooting metadata on this photo. Add overrides in the Inspector to print them.
+          </span>
         </Show>
       </Show>
     </div>

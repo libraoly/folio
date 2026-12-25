@@ -692,3 +692,24 @@ WHERE a.id IN (` + placeholders(len(chunk)) + `)`
 	}
 	return out, nil
 }
+
+// CollectionHasNonJPEGOnlineAsset reports whether collectionID contains at least one
+// online asset whose format is not JPEG.
+func (s *Store) CollectionHasNonJPEGOnlineAsset(ctx context.Context, collectionID int64) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	var exists int
+	err := s.db.QueryRowContext(ctx, `
+SELECT EXISTS(
+    SELECT 1
+    FROM collection_items ci
+    JOIN assets a ON a.id = ci.asset_id
+    JOIN roots r ON r.id = a.root_id
+    WHERE ci.collection_id = ? AND a.status = 'online' AND r.status = 'online' AND LOWER(a.format) <> 'jpeg'
+)`, collectionID).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("check non-jpeg collection assets: %w", err)
+	}
+	return exists != 0, nil
+}

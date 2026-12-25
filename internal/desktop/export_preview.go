@@ -37,10 +37,10 @@ const (
 )
 
 type exportBaseKey struct {
-	libUUID   string
-	assetUUID string
-	rev       int64
-	maxEdge   int
+	libUUID    string
+	assetUUID  string
+	rev        int64
+	decodeEdge int
 }
 
 type exportRenderKey struct {
@@ -336,14 +336,16 @@ func newExportPreviewHandler(mgr *library.Manager, svc *exportPreviewService, lo
 			entry = cached
 		} else {
 			decodeEdge := exportPreviewMaxEdge
-			if reqParams.maxEdge > 0 && reqParams.maxEdge < decodeEdge {
-				decodeEdge = reqParams.maxEdge
+			if reqParams.scalePercent < 100 && src.Width > 0 && src.Height > 0 {
+				if scaledMax := export.ComputeDecodeMaxEdge(src.Width, src.Height, reqParams.scalePercent); scaledMax > 0 && scaledMax < decodeEdge {
+					decodeEdge = scaledMax
+				}
 			}
 			baseKey := exportBaseKey{
-				libUUID:   libUUID,
-				assetUUID: assetUUID,
-				rev:       rev,
-				maxEdge:   decodeEdge,
+				libUUID:    libUUID,
+				assetUUID:  assetUUID,
+				rev:        rev,
+				decodeEdge: decodeEdge,
 			}
 			baseDecoded, baseHit := svc.getBase(baseKey)
 			if !baseHit {
@@ -370,9 +372,9 @@ func newExportPreviewHandler(mgr *library.Manager, svc *exportPreviewService, lo
 					Exif:    src.Exif,
 				},
 				Options: export.Options{
-					MaxEdge:   reqParams.maxEdge,
-					Watermark: reqParams.wm,
-					Frame:     reqParams.frame,
+					ScalePercent: reqParams.scalePercent,
+					Watermark:    reqParams.wm,
+					Frame:        reqParams.frame,
 				},
 				Logo:    logoImg,
 				InPlace: false,
@@ -396,7 +398,7 @@ func newExportPreviewHandler(mgr *library.Manager, svc *exportPreviewService, lo
 				return
 			}
 
-			outW, outH := export.ComputeOutputDimensions(src.Width, src.Height, reqParams.maxEdge, reqParams.frame)
+			outW, outH := export.ComputeOutputDimensions(src.Width, src.Height, reqParams.scalePercent, reqParams.frame)
 			if outW <= 0 || outH <= 0 {
 				b := composited.Image.Bounds()
 				outW, outH = b.Dx(), b.Dy()
@@ -498,20 +500,20 @@ func parseExportPreviewRoute(rawPath string) (libUUID, assetUUID string, rev int
 }
 
 type parsedExportPreviewQuery struct {
-	maxEdge int
-	logoID  string
-	wm      export.WatermarkOptions
-	frame   export.FrameOptions
+	scalePercent int
+	logoID       string
+	wm           export.WatermarkOptions
+	frame        export.FrameOptions
 }
 
 func parseExportPreviewQuery(q url.Values) (parsedExportPreviewQuery, error) {
-	var out parsedExportPreviewQuery
-	if rawEdge := strings.TrimSpace(q.Get("maxEdge")); rawEdge != "" {
-		v, err := strconv.Atoi(rawEdge)
-		if err != nil || v < 0 || (v > 0 && (v < 16 || v > 32768)) {
-			return out, errors.New("invalid maxEdge")
+	out := parsedExportPreviewQuery{scalePercent: 100}
+	if rawScale := strings.TrimSpace(q.Get("scale")); rawScale != "" {
+		v, err := strconv.Atoi(rawScale)
+		if err != nil || v < 10 || v > 100 {
+			return out, errors.New("invalid scale")
 		}
-		out.maxEdge = v
+		out.scalePercent = v
 	}
 
 	wm := export.WatermarkOptions{

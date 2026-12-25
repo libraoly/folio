@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -131,6 +133,35 @@ func TestExportPreviewEndpointHeadersContentTypesLogoAndCacheInvalidation(t *tes
 	summary, err := svc.GetExportExifSummary(ctx, byName["opaque.png"])
 	if err != nil || !summary.HasAny || summary.Camera != "LEICA Q3" {
 		t.Fatalf("unexpected GetExportExifSummary: %+v err=%v", summary, err)
+	}
+
+	// 5b. Scale=50 scales output dimensions in headers, and system font renders cleanly.
+	scaleURL := "/export-preview/" + sess.Meta.UUID + "/" + uuidByName["opaque.png"] + "/1?scale=50&wmMode=text&wmText=Scale&frame=none"
+	recScale := httptest.NewRecorder()
+	mux.ServeHTTP(recScale, httptest.NewRequest(http.MethodGet, scaleURL, nil))
+	if recScale.Code != http.StatusOK {
+		t.Fatalf("expected 200 for scale=50 preview, got %d", recScale.Code)
+	}
+	if recScale.Header().Get("X-Folio-Export-Width") != "60" || recScale.Header().Get("X-Folio-Export-Height") != "40" {
+		t.Fatalf("unexpected scaled dims: %s x %s",
+			recScale.Header().Get("X-Folio-Export-Width"), recScale.Header().Get("X-Folio-Export-Height"))
+	}
+
+	if runtime.GOOS == "darwin" {
+		fonts, fontErr := svc.ListSystemFonts(ctx)
+		if fontErr == nil {
+			for _, f := range fonts {
+				if !f.Builtin && strings.HasPrefix(f.ID, "sys:") {
+					fontURL := "/export-preview/" + sess.Meta.UUID + "/" + uuidByName["opaque.png"] + "/1?wmMode=text&wmText=SysFont&wmFont=" + f.ID + "&frame=none"
+					recFont := httptest.NewRecorder()
+					mux.ServeHTTP(recFont, httptest.NewRequest(http.MethodGet, fontURL, nil))
+					if recFont.Code != http.StatusOK {
+						t.Fatalf("expected 200 for system font preview (%s), got %d", f.ID, recFont.Code)
+					}
+					break
+				}
+			}
+		}
 	}
 
 	// 6. Retiring session returns 404 without decoding.

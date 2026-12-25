@@ -1,20 +1,25 @@
-import { Image, Type, X } from '@lucide/solid'
-import { createEffect, createSignal, For, Show, untrack } from 'solid-js'
+import { Image, X } from '@lucide/solid'
+import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
-import type {
-  WatermarkAnchor,
-  WatermarkColor,
-  WatermarkFont,
-  WatermarkMode,
-  WatermarkOptions,
-} from '@/lib/exportTemplate'
+import type { WatermarkAnchor, WatermarkColor, WatermarkMode, WatermarkOptions } from '@/lib/exportTemplate'
 import { middleTruncate } from '@/lib/text'
-import type { WatermarkLogoDTO } from '@/platform/bindings'
-import { Button, SegmentedControl, Slider, Switch, TextField, TextFieldTextArea } from '@/ui'
+import type { SystemFontDTO, WatermarkLogoDTO } from '@/platform/bindings'
+import {
+  Button,
+  Combobox,
+  Select,
+  Switch,
+  TextField,
+  TextFieldTextArea,
+  type ComboboxOption,
+  type SelectOption,
+} from '@/ui'
+import { ExportFieldRow, ExportSliderRow } from './exportForm'
 
 export interface ExportWatermarkTabProps {
   watermark: WatermarkOptions
   onChange: (next: WatermarkOptions) => void
+  systemFonts: readonly SystemFontDTO[]
   logoMeta: WatermarkLogoDTO | null
   logoError: string | null
   pickingLogo: boolean
@@ -22,16 +27,10 @@ export interface ExportWatermarkTabProps {
   onClearLogo: () => void
 }
 
-const MODE_OPTIONS: ReadonlyArray<{ value: WatermarkMode; label: string }> = [
+const MODE_OPTIONS: readonly SelectOption<WatermarkMode>[] = [
   { value: 'none', label: 'Off' },
   { value: 'text', label: 'Text' },
   { value: 'logo', label: 'Logo' },
-]
-
-const FONT_OPTIONS: ReadonlyArray<{ value: WatermarkFont; label: string }> = [
-  { value: 'sans', label: 'Sans' },
-  { value: 'mono', label: 'Mono' },
-  { value: 'italic', label: 'Italic' },
 ]
 
 const COLOR_SWATCHES: ReadonlyArray<{ id: WatermarkColor; label: string }> = [
@@ -53,29 +52,14 @@ const ANCHORS: ReadonlyArray<{ id: WatermarkAnchor; label: string }> = [
   { id: 'bottom-right', label: 'Bottom right' },
 ]
 
+interface FontComboboxOption extends ComboboxOption<string> {
+  cssFamily: string
+}
+
 const rootClass = css({
   display: 'flex',
   flexDirection: 'column',
-  gap: '4',
-})
-
-const fieldGroupClass = css({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: '1.5',
-})
-
-const labelRowClass = css({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: '2',
-})
-
-const labelClass = css({
-  textStyle: 'meta',
-  fontWeight: 'medium',
-  color: 'fg.secondary',
+  gap: '3',
 })
 
 const hintClass = css({
@@ -83,28 +67,8 @@ const hintClass = css({
   color: 'fg.muted',
 })
 
-const emptyCardClass = css({
-  p: '4',
-  borderRadius: 'control',
-  border: 'dashedHairline',
-  bg: 'bg.fill',
-  display: 'flex',
-  flexDirection: 'column',
-  alignItems: 'center',
-  textAlign: 'center',
-  gap: '2.5',
-})
-
-const quickActionsClass = css({
-  display: 'flex',
-  alignItems: 'center',
-  gap: '2',
-  flexWrap: 'wrap',
-  justifyContent: 'center',
-})
-
 const textAreaClass = css({
-  minH: 'exportQualityRowH',
+  minH: 'textareaMinH',
 })
 
 const colorAndShadowRowClass = css({
@@ -168,19 +132,49 @@ const swatchFillClass = css({
   },
 })
 
-const logoCardClass = css({
-  p: '2.5',
+const logoRowClass = css({
+  display: 'flex',
+  alignItems: 'center',
+  gap: '2',
+  minW: '0',
+})
+
+const logoTriggerClass = css({
+  flex: '1',
+  minW: '0',
+  h: 'control',
+  px: '2',
   borderRadius: 'control',
   border: 'hairline',
   bg: 'bg.fill',
   display: 'flex',
   alignItems: 'center',
-  gap: '3',
+  gap: '2',
+  textAlign: 'left',
+  cursor: 'pointer',
+  transitionProperty: 'background-color, border-color, transform',
+  transitionDuration: 'press',
+  transitionTimingFunction: 'out',
+  _hover: {
+    bg: 'bg.raised',
+  },
+  _active: {
+    transform: 'scale(0.99)',
+  },
+  _focusVisible: {
+    outlineStyle: 'solid',
+    outlineWidth: 'selection',
+    outlineColor: 'accent.default',
+  },
+  _disabled: {
+    opacity: 0.42,
+    cursor: 'not-allowed',
+  },
 })
 
 const logoThumbBoxClass = css({
-  w: 'logoThumb',
-  h: 'logoThumb',
+  w: 'swatch',
+  h: 'swatch',
   borderRadius: 'photo',
   border: 'hairline',
   bg: 'bg.raised',
@@ -197,11 +191,9 @@ const logoThumbImgClass = css({
   objectFit: 'contain',
 })
 
-const positionGridRowClass = css({
-  display: 'grid',
-  gridTemplateColumns: 'auto minmax(0, 1fr)',
-  gap: '4',
-  alignItems: 'start',
+const dividerClass = css({
+  borderTop: 'hairline',
+  my: '0.5',
 })
 
 const anchorGridClass = css({
@@ -261,13 +253,6 @@ const anchorDotClass = css({
   },
 })
 
-const slidersColumnClass = css({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: '3',
-  minW: '0',
-})
-
 const errorTextClass = css({
   textStyle: 'meta',
   color: 'status.reject',
@@ -286,6 +271,21 @@ export function ExportWatermarkTab(props: ExportWatermarkTabProps) {
       }
     },
   )
+
+  const fontOptions = createMemo<readonly FontComboboxOption[]>(() => {
+    if (props.systemFonts.length > 0) {
+      return props.systemFonts.map((f) => ({
+        value: f.id,
+        label: f.label || f.family,
+        cssFamily: f.cssFamily,
+      }))
+    }
+    return [
+      { value: 'sans', label: 'Default Sans', cssFamily: '' },
+      { value: 'mono', label: 'Default Mono', cssFamily: '' },
+      { value: 'italic', label: 'Default Italic', cssFamily: '' },
+    ]
+  })
 
   const handleModeChange = (nextMode: WatermarkMode) => {
     const cur = props.watermark
@@ -366,42 +366,21 @@ export function ExportWatermarkTab(props: ExportWatermarkTabProps) {
 
   return (
     <div class={rootClass}>
-      <div class={fieldGroupClass}>
-        <span class={labelClass}>Watermark Mode</span>
-        <SegmentedControl
+      <ExportFieldRow label="Mode">
+        <Select<WatermarkMode>
           aria-label="Watermark mode"
           value={props.watermark.mode}
-          onChange={handleModeChange}
           options={MODE_OPTIONS}
+          onChange={handleModeChange}
         />
-      </div>
+      </ExportFieldRow>
 
       <Show when={props.watermark.mode === 'none'}>
-        <div class={emptyCardClass}>
-          <span class={css({ textStyle: 'control', color: 'fg.default' })}>No watermark applied</span>
-          <span class={hintClass}>
-            Scale and position stay proportional to the photo short edge across portrait, landscape, and resized
-            exports.
-          </span>
-          <div class={quickActionsClass}>
-            <Button variant="secondary" size="sm" onClick={() => handleModeChange('text')}>
-              <Type size={13} />
-              Add Text Watermark
-            </Button>
-            <Button variant="secondary" size="sm" onClick={() => handleModeChange('logo')}>
-              <Image size={13} />
-              Add PNG Logo
-            </Button>
-          </div>
-        </div>
+        <span class={hintClass}>No watermark applied.</span>
       </Show>
 
       <Show when={props.watermark.mode === 'text'}>
-        <div class={fieldGroupClass}>
-          <div class={labelRowClass}>
-            <span class={labelClass}>Watermark Text</span>
-            <span class={hintClass}>Up to 3 lines</span>
-          </div>
+        <ExportFieldRow label="Text" align="start">
           <TextField size="sm" value={textDraft()}>
             <TextFieldTextArea
               aria-label="Watermark text"
@@ -416,24 +395,27 @@ export function ExportWatermarkTab(props: ExportWatermarkTabProps) {
               }}
             />
           </TextField>
-          <Show when={textDraft().trim().length === 0}>
-            <span class={hintClass}>Enter text to render a live watermark preview.</span>
-          </Show>
-        </div>
+        </ExportFieldRow>
 
-        <div class={fieldGroupClass}>
-          <span class={labelClass}>Typeface</span>
-          <SegmentedControl
-            aria-label="Watermark typeface"
+        <ExportFieldRow label="Font">
+          <Combobox<string>
+            aria-label="Watermark font"
             value={props.watermark.font}
+            options={fontOptions()}
+            placeholder="Search fonts…"
+            emptyText="No matching font"
             onChange={(font) => props.onChange({ ...props.watermark, font })}
-            options={FONT_OPTIONS}
+            renderOption={(opt) => {
+              const cssFamily = (opt as FontComboboxOption).cssFamily
+              return (
+                <span style={cssFamily ? { 'font-family': `"${cssFamily}", sans-serif` } : undefined}>{opt.label}</span>
+              )
+            }}
           />
-        </div>
+        </ExportFieldRow>
 
-        <div class={colorAndShadowRowClass}>
-          <div class={fieldGroupClass}>
-            <span class={labelClass}>Ink Swatch</span>
+        <ExportFieldRow label="Color">
+          <div class={colorAndShadowRowClass}>
             <div role="radiogroup" aria-label="Watermark color" class={swatchGroupClass}>
               <For each={COLOR_SWATCHES}>
                 {(swatch, index) => {
@@ -459,58 +441,62 @@ export function ExportWatermarkTab(props: ExportWatermarkTabProps) {
                 }}
               </For>
             </div>
+            <Switch
+              label="Shadow"
+              checked={props.watermark.shadow}
+              onChange={(shadow) => props.onChange({ ...props.watermark, shadow })}
+            />
           </div>
-
-          <Switch
-            label="Drop Shadow"
-            checked={props.watermark.shadow}
-            onChange={(shadow) => props.onChange({ ...props.watermark, shadow })}
-          />
-        </div>
+        </ExportFieldRow>
       </Show>
 
       <Show when={props.watermark.mode === 'logo'}>
-        <div class={fieldGroupClass}>
-          <div class={labelRowClass}>
-            <span class={labelClass}>PNG Logo</span>
-            <span class={hintClass}>Supports transparent sRGB/P3 PNG</span>
-          </div>
-          <div class={logoCardClass}>
-            <div class={logoThumbBoxClass}>
-              <Show
-                when={props.logoMeta?.previewDataUrl}
-                fallback={<Image size={18} class={css({ color: 'fg.muted' })} />}
+        <ExportFieldRow label="Logo" align={props.logoError ? 'start' : 'center'}>
+          <div class={css({ display: 'flex', flexDirection: 'column', gap: '1', minW: '0' })}>
+            <div class={logoRowClass}>
+              <button
+                type="button"
+                class={logoTriggerClass}
+                aria-label={props.logoMeta ? 'Replace PNG logo' : 'Choose PNG logo'}
+                disabled={props.pickingLogo}
+                onClick={() => props.onPickLogo()}
               >
-                {(url) => <img src={url()} alt={props.logoMeta?.filename ?? 'Logo'} class={logoThumbImgClass} />}
-              </Show>
-            </div>
-            <div class={css({ flex: '1', minW: '0', display: 'flex', flexDirection: 'column', gap: '0.5' })}>
-              <span
-                class={css({
-                  textStyle: 'control',
-                  color: 'fg.default',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                })}
-                title={props.logoMeta?.path ?? props.watermark.logoPath}
-              >
-                {props.logoMeta
-                  ? middleTruncate(props.logoMeta.filename, 26)
-                  : props.watermark.logoPath
-                    ? middleTruncate(props.watermark.logoPath, 26)
-                    : 'No PNG logo chosen'}
-              </span>
-              <span class={css({ textStyle: 'mono', color: 'fg.muted' })}>
-                <Show when={props.logoMeta} fallback="Transparent PNG up to 20 MiB">
-                  {(meta) => `${meta().width} × ${meta().height} px`}
+                <div class={logoThumbBoxClass}>
+                  <Show
+                    when={props.logoMeta?.previewDataUrl}
+                    fallback={<Image size={14} class={css({ color: 'fg.muted' })} />}
+                  >
+                    {(url) => <img src={url()} alt={props.logoMeta?.filename ?? 'Logo'} class={logoThumbImgClass} />}
+                  </Show>
+                </div>
+                <span
+                  class={css({
+                    textStyle: 'meta',
+                    color: props.logoMeta || props.watermark.logoPath ? 'fg.default' : 'fg.muted',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    minW: '0',
+                    flex: '1',
+                  })}
+                  title={props.logoMeta?.path ?? props.watermark.logoPath}
+                >
+                  {props.pickingLogo
+                    ? 'Choosing…'
+                    : props.logoMeta
+                      ? middleTruncate(props.logoMeta.filename, 24)
+                      : props.watermark.logoPath
+                        ? middleTruncate(props.watermark.logoPath, 24)
+                        : 'Choose PNG logo…'}
+                </span>
+                <Show when={props.logoMeta}>
+                  {(meta) => (
+                    <span class={css({ textStyle: 'mono', color: 'fg.muted', flexShrink: 0 })}>
+                      {meta().width}×{meta().height}
+                    </span>
+                  )}
                 </Show>
-              </span>
-            </div>
-            <div class={css({ display: 'flex', alignItems: 'center', gap: '1', flexShrink: 0 })}>
-              <Button variant="secondary" size="sm" disabled={props.pickingLogo} onClick={() => props.onPickLogo()}>
-                {props.pickingLogo ? 'Choosing…' : props.logoMeta ? 'Replace…' : 'Choose PNG…'}
-              </Button>
+              </button>
               <Show when={props.logoMeta || props.watermark.logoPath}>
                 <Button
                   variant="ghost"
@@ -522,72 +508,74 @@ export function ExportWatermarkTab(props: ExportWatermarkTabProps) {
                 </Button>
               </Show>
             </div>
+            <Show when={props.logoError}>{(err) => <span class={errorTextClass}>{err()}</span>}</Show>
           </div>
-          <Show when={props.logoError}>{(err) => <span class={errorTextClass}>{err()}</span>}</Show>
-        </div>
+        </ExportFieldRow>
       </Show>
 
       <Show when={props.watermark.mode !== 'none'}>
-        <div class={fieldGroupClass}>
-          <span class={labelClass}>Position & Scale</span>
-          <div class={positionGridRowClass}>
-            <div role="radiogroup" aria-label="Watermark position" class={anchorGridClass}>
-              <For each={ANCHORS}>
-                {(anchor, index) => {
-                  const checked = () => props.watermark.anchor === anchor.id
-                  return (
-                    <button
-                      ref={(el) => {
-                        anchorRefs[index()] = el
-                      }}
-                      type="button"
-                      role="radio"
-                      aria-label={anchor.label}
-                      aria-checked={checked() ? 'true' : 'false'}
-                      tabindex={checked() ? 0 : -1}
-                      title={anchor.label}
-                      class={anchorCellClass}
-                      onClick={() => props.onChange({ ...props.watermark, anchor: anchor.id })}
-                      onKeyDown={(e) => handleAnchorKeyDown(index(), e)}
-                    >
-                      <span class={anchorDotClass} data-active={checked() ? 'true' : 'false'} />
-                    </button>
-                  )
-                }}
-              </For>
-            </div>
+        <div class={dividerClass} />
 
-            <div class={slidersColumnClass}>
-              <Slider
-                label="Size"
-                value={props.watermark.sizePercent}
-                minValue={props.watermark.mode === 'logo' ? 2 : 1}
-                maxValue={props.watermark.mode === 'logo' ? 40 : 15}
-                step={props.watermark.mode === 'logo' ? 1 : 0.5}
-                valueText={`${props.watermark.sizePercent}%`}
-                onChange={(sizePercent) => props.onChange({ ...props.watermark, sizePercent })}
-              />
-              <Slider
-                label="Margin"
-                value={props.watermark.marginPercent}
-                minValue={0}
-                maxValue={15}
-                step={0.5}
-                valueText={`${props.watermark.marginPercent}%`}
-                onChange={(marginPercent) => props.onChange({ ...props.watermark, marginPercent })}
-              />
-              <Slider
-                label="Opacity"
-                value={props.watermark.opacity}
-                minValue={10}
-                maxValue={100}
-                step={1}
-                valueText={`${props.watermark.opacity}%`}
-                onChange={(opacity) => props.onChange({ ...props.watermark, opacity })}
-              />
-            </div>
+        <ExportFieldRow label="Position" align="start">
+          <div role="radiogroup" aria-label="Watermark position" class={anchorGridClass}>
+            <For each={ANCHORS}>
+              {(anchor, index) => {
+                const checked = () => props.watermark.anchor === anchor.id
+                return (
+                  <button
+                    ref={(el) => {
+                      anchorRefs[index()] = el
+                    }}
+                    type="button"
+                    role="radio"
+                    aria-label={anchor.label}
+                    aria-checked={checked() ? 'true' : 'false'}
+                    tabindex={checked() ? 0 : -1}
+                    title={anchor.label}
+                    class={anchorCellClass}
+                    onClick={() => props.onChange({ ...props.watermark, anchor: anchor.id })}
+                    onKeyDown={(e) => handleAnchorKeyDown(index(), e)}
+                  >
+                    <span class={anchorDotClass} data-active={checked() ? 'true' : 'false'} />
+                  </button>
+                )
+              }}
+            </For>
           </div>
-        </div>
+        </ExportFieldRow>
+
+        <ExportSliderRow
+          label="Size"
+          value={props.watermark.sizePercent}
+          minValue={props.watermark.mode === 'logo' ? 2 : 1}
+          maxValue={props.watermark.mode === 'logo' ? 40 : 15}
+          step={props.watermark.mode === 'logo' ? 1 : 0.5}
+          suffix="%"
+          aria-label="Watermark size"
+          onChange={(sizePercent) => props.onChange({ ...props.watermark, sizePercent })}
+        />
+
+        <ExportSliderRow
+          label="Margin"
+          value={props.watermark.marginPercent}
+          minValue={0}
+          maxValue={15}
+          step={0.5}
+          suffix="%"
+          aria-label="Watermark margin"
+          onChange={(marginPercent) => props.onChange({ ...props.watermark, marginPercent })}
+        />
+
+        <ExportSliderRow
+          label="Opacity"
+          value={props.watermark.opacity}
+          minValue={10}
+          maxValue={100}
+          step={1}
+          suffix="%"
+          aria-label="Watermark opacity"
+          onChange={(opacity) => props.onChange({ ...props.watermark, opacity })}
+        />
       </Show>
     </div>
   )

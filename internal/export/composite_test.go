@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -330,7 +331,7 @@ func TestAllEXIFFrameTemplatesTonesAspectRatiosAndPreviewParity(t *testing.T) {
 				if res.HasAlpha {
 					t.Fatalf("frame %s/%s should flatten alpha onto matte paper", tpl, tone)
 				}
-				wantW, wantH := export.ComputeOutputDimensions(sz[0], sz[1], 0, frameOpts)
+				wantW, wantH := export.ComputeOutputDimensions(sz[0], sz[1], 100, frameOpts)
 				if res.Image.Bounds().Dx() != wantW || res.Image.Bounds().Dy() != wantH {
 					t.Fatalf("frame %s dims mismatch: got %dx%d want %dx%d",
 						tpl, res.Image.Bounds().Dx(), res.Image.Bounds().Dy(), wantW, wantH)
@@ -438,9 +439,63 @@ func TestValidateCompositeOptionsValidationAndLogoExportRoundTrip(t *testing.T) 
 		if metaErr != nil {
 			t.Fatalf("ReadMetadata out: %v", metaErr)
 		}
-		wantW, wantH := export.ComputeOutputDimensions(640, 480, 0, opts.Frame)
+		wantW, wantH := export.ComputeOutputDimensions(640, 480, 100, opts.Frame)
 		if meta.Width != wantW || meta.Height != wantH {
 			t.Fatalf("exported dims %dx%d != want %dx%d", meta.Width, meta.Height, wantW, wantH)
+		}
+	}
+
+	// Verify scaled dimensions helper and system font discovery/compositing.
+	sw, sh := export.ComputeOutputDimensions(2000, 1000, 50, export.FrameOptions{Template: export.FrameNone})
+	if sw != 1000 || sh != 500 {
+		t.Fatalf("expected 50%% scaled dims 1000x500, got %dx%d", sw, sh)
+	}
+
+	fonts := export.ListSystemFonts()
+	if len(fonts) < 3 {
+		t.Fatalf("expected at least 3 builtin fonts, got %d", len(fonts))
+	}
+	if fonts[0].ID != "sans" || !fonts[0].Builtin {
+		t.Fatalf("expected sans builtin first, got %+v", fonts[0])
+	}
+	if runtime.GOOS == "darwin" {
+		var sysFontID string
+		for _, f := range fonts {
+			if !f.Builtin && strings.HasPrefix(f.ID, "sys:") {
+				sysFontID = f.ID
+				break
+			}
+		}
+		if sysFontID == "" {
+			t.Fatal("expected discovered macOS system fonts")
+		}
+		bg := color.NRGBA{R: 25, G: 25, B: 25, A: 255}
+		canvas := image.NewNRGBA(image.Rect(0, 0, 640, 400))
+		for y := range 400 {
+			for x := range 640 {
+				canvas.SetNRGBA(x, y, bg)
+			}
+		}
+		resSys, sysErr := export.Composite(context.Background(), export.CompositeInput{
+			Decoded: media.DecodedImage{Image: canvas},
+			Options: export.Options{
+				Watermark: export.WatermarkOptions{
+					Mode:          export.WatermarkText,
+					Text:          "System Font Test",
+					Font:          export.WatermarkFont(sysFontID),
+					Color:         export.WatermarkColorWhite,
+					SizePercent:   6.0,
+					Anchor:        export.AnchorCenter,
+					MarginPercent: 4.0,
+					Opacity:       90,
+				},
+			},
+		})
+		if sysErr != nil {
+			t.Fatalf("Composite system font: %v", sysErr)
+		}
+		if countNonBackgroundPixels(resSys.Image, resSys.Image.Bounds(), bg) == 0 {
+			t.Fatal("expected system font watermark to draw pixels")
 		}
 	}
 }

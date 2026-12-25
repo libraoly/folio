@@ -322,6 +322,37 @@ type ExportExifSummaryDTO struct {
 	HasAny   bool   `json:"hasAny"`
 }
 
+// ExportCollectionPreviewDTO describes the preview asset and JPEG-only status for a collection.
+type ExportCollectionPreviewDTO struct {
+	Asset   *AssetDTO `json:"asset"`
+	AllJPEG bool      `json:"allJpeg"`
+}
+
+// ExportConflictCheckRequestDTO checks whether export outputs collide with existing files.
+type ExportConflictCheckRequestDTO struct {
+	AssetIDs         []int64 `json:"assetIds"`
+	CollectionID     int64   `json:"collectionId"`
+	Format           string  `json:"format"`
+	FilenameTemplate string  `json:"filenameTemplate"`
+	DestinationDir   string  `json:"destinationDir"`
+}
+
+// ExportConflictCheckResultDTO summarizes destination filename collisions.
+type ExportConflictCheckResultDTO struct {
+	ConflictCount int      `json:"conflictCount"`
+	SampleNames   []string `json:"sampleNames"`
+}
+
+// SystemFontDTO describes a builtin or system font available for text watermarks.
+type SystemFontDTO struct {
+	ID        string `json:"id"`
+	Family    string `json:"family"`
+	Style     string `json:"style"`
+	Label     string `json:"label"`
+	CSSFamily string `json:"cssFamily"`
+	Builtin   bool   `json:"builtin"`
+}
+
 // StartExportRequestDTO configures an export job from the desktop UI.
 type StartExportRequestDTO struct {
 	AssetIDs         []int64             `json:"assetIds"`
@@ -329,7 +360,7 @@ type StartExportRequestDTO struct {
 	Label            string              `json:"label"`
 	Format           string              `json:"format"`
 	Quality          int                 `json:"quality"`
-	MaxEdge          int                 `json:"maxEdge"`
+	ScalePercent     int                 `json:"scalePercent"`
 	FilenameTemplate string              `json:"filenameTemplate"`
 	CollisionPolicy  string              `json:"collisionPolicy"`
 	DestinationDir   string              `json:"destinationDir"`
@@ -355,6 +386,7 @@ type AppStateDTO struct {
 	Thumbhash              ThumbhashProgressDTO `json:"thumbhash"`
 	Export                 ExportProgressDTO    `json:"export"`
 	SupportedExportFormats []string             `json:"supportedExportFormats"`
+	DefaultExportDir       string               `json:"defaultExportDir"`
 }
 
 // RootCountDTO carries updated counts for a folder after a streaming scan commit.

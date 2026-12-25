@@ -1,5 +1,5 @@
 import * as KobalteSlider from '@kobalte/core/slider'
-import { omit, Show } from 'solid-js'
+import { omit, Show, untrack } from 'solid-js'
 import { cx } from 'styled-system/css'
 import { slider } from 'styled-system/recipes'
 
@@ -25,7 +25,7 @@ export function Slider(props: SliderProps) {
     <KobalteSlider.Root
       value={[props.value]}
       onChange={(vals) => {
-        if (vals.length > 0) {
+        if (vals.length > 0 && vals[0] !== untrack(() => props.value)) {
           props.onChange?.(vals[0])
         }
       }}

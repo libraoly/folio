@@ -375,6 +375,7 @@ func (rt *Runtime) AppState(ctx context.Context) (AppStateDTO, error) {
 		},
 		Export:                 toExportProgressDTO(exportState),
 		SupportedExportFormats: supportedFormats,
+		DefaultExportDir:       export.DefaultDestinationDir(),
 	}, nil
 }
 

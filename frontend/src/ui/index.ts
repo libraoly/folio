@@ -2,6 +2,7 @@ export { AlertDialog, type AlertDialogProps } from './AlertDialog'
 export { Badge, type BadgePad, type BadgeProps, type BadgeTone } from './Badge'
 export { Banner, type BannerProps } from './Banner'
 export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from './Button'
+export { Combobox, type ComboboxOption, type ComboboxProps } from './Combobox'
 export { CommandDialog, type CommandDialogProps } from './CommandDialog'
 export { Dialog, DialogFooter, type DialogProps } from './Dialog'
 export { FolioMark, type FolioMarkProps } from './FolioMark'
@@ -19,6 +20,7 @@ export {
   MenuSeparator,
   type MenuItemProps,
 } from './Menu'
+export { NumberField, type NumberFieldProps } from './NumberField'
 export {
   Popover,
   PopoverAnchor,
@@ -38,6 +40,7 @@ export {
   type RadioGroupProps,
 } from './RadioGroup'
 export { SegmentedControl, type SegmentedControlProps, type SegmentedOption } from './SegmentedControl'
+export { Select, type SelectOption, type SelectProps } from './Select'
 export { Slider, type SliderProps } from './Slider'
 export { StarRating, type StarRatingProps } from './StarRating'
 export { Switch, type SwitchProps } from './Switch'

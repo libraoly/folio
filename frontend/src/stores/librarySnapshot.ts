@@ -69,6 +69,7 @@ export const EMPTY_APP_STATE: AppStateDTO = {
   thumbhash: EMPTY_THUMBHASH,
   export: EMPTY_EXPORT_PROGRESS,
   supportedExportFormats: EMPTY_SUPPORTED_EXPORT_FORMATS,
+  defaultExportDir: '',
 }
 
 export type QueryAssetsPromise = Promise<AssetDTO[]> & { cancel?: (cause?: unknown) => void }

@@ -1,24 +1,31 @@
 import { Folder } from '@lucide/solid'
 import { createHotkey } from '@tanstack/solid-hotkeys'
-import { createEffect, createMemo, createSignal, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
 import {
+  areAllAssetsJpeg,
   defaultFrameOptions,
   defaultQualityForFormat,
   defaultWatermarkOptions,
   readExportPreferences,
   validateExportTemplate,
   writeExportPreferences,
+  type ConcreteCollisionPolicy,
   type ExportCollisionPolicy,
   type ExportFormatId,
-  type ExportResizeMode,
   type FrameOptions,
   type WatermarkOptions,
 } from '@/lib/exportTemplate'
 import { middleTruncate } from '@/lib/text'
-import type { AssetDTO, ExportExifSummaryDTO, WatermarkLogoDTO } from '@/platform/bindings'
+import type {
+  ExportCollectionPreviewDTO,
+  ExportConflictCheckResultDTO,
+  ExportExifSummaryDTO,
+  SystemFontDTO,
+  WatermarkLogoDTO,
+} from '@/platform/bindings'
 import { useLibraryStore, useWorkspaceStore } from '@/stores'
-import { Button, Dialog } from '@/ui'
+import { AlertDialog, Button, Dialog } from '@/ui'
 import { ExportPreviewPane } from './ExportPreviewPane'
 import { ExportSettingsPane, type ExportSettingsTab } from './ExportSettingsPane'
 
@@ -65,12 +72,11 @@ const footerClass = css({
 const destinationClusterClass = css({
   display: 'flex',
   alignItems: 'center',
-  gap: '2',
   minW: '0',
   flex: '1',
 })
 
-const destinationReadoutClass = css({
+const destinationBtnClass = css({
   h: 'controlSm',
   px: '2.5',
   maxW: 'full',
@@ -82,7 +88,25 @@ const destinationReadoutClass = css({
   display: 'inline-flex',
   alignItems: 'center',
   gap: '2',
-  userSelect: 'text',
+  cursor: 'pointer',
+  transitionProperty: 'background-color, border-color, transform',
+  transitionDuration: 'press',
+  transitionTimingFunction: 'out',
+  _hover: {
+    bg: 'bg.raised',
+  },
+  _active: {
+    transform: 'scale(0.99)',
+  },
+  _focusVisible: {
+    outlineStyle: 'solid',
+    outlineWidth: 'selection',
+    outlineColor: 'accent.default',
+  },
+  _disabled: {
+    opacity: 0.42,
+    cursor: 'not-allowed',
+  },
 })
 
 const destinationPathClass = css({
@@ -102,6 +126,26 @@ const footerActionsClass = css({
   alignItems: 'center',
   gap: '2',
   flexShrink: 0,
+})
+
+const conflictListClass = css({
+  maxH: 'conflictListMaxH',
+  overflowY: 'auto',
+  p: '2.5',
+  borderRadius: 'control',
+  border: 'hairline',
+  bg: 'bg.surface',
+  display: 'flex',
+  flexDirection: 'column',
+  gap: '1',
+})
+
+const conflictItemClass = css({
+  textStyle: 'mono',
+  color: 'fg.default',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
 })
 
 function ExportDialogHotkeys(props: { canSubmit: boolean; onSubmit: () => void }) {
@@ -131,27 +175,29 @@ export function ExportDialog() {
     heic: 85,
     webp: 85,
   })
-  const [resizeMode, setResizeMode] = createSignal<ExportResizeMode>('original')
-  const [maxEdge, setMaxEdge] = createSignal(2560)
+  const [scalePercent, setScalePercent] = createSignal(100)
   const [filenameTemplate, setFilenameTemplate] = createSignal('')
-  const [collisionPolicy, setCollisionPolicy] = createSignal<ExportCollisionPolicy>('suffix')
+  const [collisionPolicy, setCollisionPolicy] = createSignal<ExportCollisionPolicy>('ask')
   const [destinationDir, setDestinationDir] = createSignal('')
   const [watermark, setWatermark] = createSignal<WatermarkOptions>(defaultWatermarkOptions())
+  const [systemFonts, setSystemFonts] = createSignal<SystemFontDTO[]>([])
   const [logoMeta, setLogoMeta] = createSignal<WatermarkLogoDTO | null>(null)
   const [logoError, setLogoError] = createSignal<string | null>(null)
   const [pickingLogo, setPickingLogo] = createSignal(false)
   const [frame, setFrame] = createSignal<FrameOptions>(defaultFrameOptions())
   const [compareOriginal, setCompareOriginal] = createSignal(false)
-  const [collectionCoverAsset, setCollectionCoverAsset] = createSignal<AssetDTO | null>(null)
+  const [collectionPreviewInfo, setCollectionPreviewInfo] = createSignal<ExportCollectionPreviewDTO | null>(null)
   const [exifSummary, setExifSummary] = createSignal<ExportExifSummaryDTO | null>(null)
   const [scopeMode, setScopeMode] = createSignal<'selection' | 'collection'>('collection')
   const [previewIndex, setPreviewIndex] = createSignal(0)
   const [submitting, setSubmitting] = createSignal(false)
   const [pickingDir, setPickingDir] = createSignal(false)
+  const [conflictState, setConflictState] = createSignal<ExportConflictCheckResultDTO | null>(null)
 
   let logoInspectSeq = 0
   let coverAssetSeq = 0
   let exifSummarySeq = 0
+  let fontListSeq = 0
 
   const target = () => workspace.exportDialogTarget()
   const open = () => workspace.exportDialogOpen()
@@ -159,25 +205,27 @@ export function ExportDialog() {
   createEffect(open, (isOpen) => {
     if (!isOpen) {
       setSubmitting(false)
-      setCollectionCoverAsset(null)
+      setConflictState(null)
+      setCollectionPreviewInfo(null)
       setExifSummary(null)
       return
     }
     const libUUID = untrack(() => library.activeLibraryUUID())
     const supported = untrack(() => library.supportedExportFormats())
+    const defaultDir = untrack(() => library.defaultExportDir())
     const prefs = readExportPreferences(libUUID, supported)
     const curTarget = untrack(() => workspace.exportDialogTarget())
 
     setActiveTab('output')
     setFormat(prefs.format)
     setQualityByFormat(prefs.qualityByFormat)
-    setResizeMode(prefs.resizeMode)
-    setMaxEdge(prefs.maxEdge)
+    setScalePercent(prefs.scalePercent)
     setCollisionPolicy(prefs.collisionPolicy)
-    setDestinationDir(prefs.destinationDir)
+    setDestinationDir(prefs.destinationDir || defaultDir)
     setWatermark(prefs.watermark)
     setFrame(prefs.frame)
     setCompareOriginal(false)
+    setConflictState(null)
     setLogoMeta(null)
     setLogoError(null)
     setPreviewIndex(0)
@@ -192,6 +240,18 @@ export function ExportDialog() {
       setScopeMode('selection')
       setFilenameTemplate(prefs.filenameTemplate)
     }
+
+    const fSeq = ++fontListSeq
+    void library.listSystemFonts().then((fonts) => {
+      if (fSeq !== fontListSeq || !untrack(open)) {
+        return
+      }
+      setSystemFonts(fonts)
+      const curFont = untrack(watermark).font
+      if (curFont.startsWith('sys:') && !fonts.some((f) => f.id === curFont)) {
+        setWatermark((prev) => ({ ...prev, font: 'sans' }))
+      }
+    })
 
     if (prefs.watermark.mode === 'logo' && prefs.watermark.logoPath && untrack(() => library.wailsConnected())) {
       const seq = ++logoInspectSeq
@@ -248,12 +308,14 @@ export function ExportDialog() {
     return allAssets.filter((a) => set.has(a.id))
   })
 
+  const onlineCandidateAssets = createMemo(() => candidateAssets().filter((a) => a.status === 'online'))
+
   const onlinePreviewAssets = createMemo(() => {
-    const list = candidateAssets().filter((a) => a.status === 'online')
+    const list = onlineCandidateAssets()
     if (list.length > 0) {
       return list
     }
-    const fallback = collectionCoverAsset()
+    const fallback = collectionPreviewInfo()?.asset ?? null
     if (fallback && fallback.status === 'online') {
       return [fallback]
     }
@@ -281,15 +343,47 @@ export function ExportDialog() {
     },
     (colId) => {
       if (colId <= 0) {
-        setCollectionCoverAsset(null)
+        setCollectionPreviewInfo(null)
         return
       }
       const seq = ++coverAssetSeq
-      void library.getExportPreviewAsset(colId).then((asset) => {
+      void library.getExportCollectionPreview(colId).then((info) => {
         if (seq === coverAssetSeq && untrack(open)) {
-          setCollectionCoverAsset(asset)
+          setCollectionPreviewInfo(info)
         }
       })
+    },
+  )
+
+  const allTargetsAreJpeg = createMemo(() => {
+    const online = onlineCandidateAssets()
+    if (online.length > 0) {
+      return areAllAssetsJpeg(online)
+    }
+    const t = target()
+    if (t?.kind === 'collection' && scopeMode() === 'collection') {
+      return collectionPreviewInfo()?.allJpeg ?? false
+    }
+    return false
+  })
+
+  const availableFormats = createMemo<ExportFormatId[]>(() => {
+    const allowed: ExportFormatId[] = ['jpeg', 'png', 'heic', 'webp']
+    const supported = new Set(library.supportedExportFormats().map((f) => f.toLowerCase()))
+    const hidePng = allTargetsAreJpeg()
+    const filtered = allowed.filter((f) => supported.has(f) && !(hidePng && f === 'png'))
+    if (filtered.length > 0) {
+      return filtered
+    }
+    return hidePng ? ['jpeg', 'webp'] : ['jpeg', 'png', 'webp']
+  })
+
+  createEffect(
+    () => (open() ? { available: availableFormats(), cur: format() } : null),
+    (state) => {
+      if (state && !state.available.includes(state.cur)) {
+        setFormat(state.available[0] ?? 'jpeg')
+      }
     },
   )
 
@@ -326,7 +420,7 @@ export function ExportDialog() {
     if (t.kind === 'collection' && scopeMode() === 'collection' && library.selectedCollectionId() !== t.collectionId) {
       return 0
     }
-    return Math.max(0, candidateAssets().length - candidateAssets().filter((a) => a.status === 'online').length)
+    return Math.max(0, candidateAssets().length - onlineCandidateAssets().length)
   })
 
   const totalOnlineToExport = createMemo(() => {
@@ -373,17 +467,6 @@ export function ExportDialog() {
     return f === 'png' ? 0 : (qualityByFormat()[f] ?? defaultQualityForFormat(f))
   })
 
-  const maxEdgeError = createMemo(() => {
-    if (resizeMode() !== 'maxEdge') {
-      return null
-    }
-    const edge = maxEdge()
-    if (!Number.isFinite(edge) || edge < 16 || edge > 32768) {
-      return 'Enter a dimension between 16 and 32,768 px.'
-    }
-    return null
-  })
-
   const templateError = createMemo(() => validateExportTemplate(filenameTemplate()))
 
   const logoReady = createMemo(() => watermark().mode !== 'logo' || logoMeta() !== null)
@@ -395,7 +478,8 @@ export function ExportDialog() {
       library.wailsConnected() &&
       destinationDir().trim().length > 0 &&
       totalOnlineToExport() > 0 &&
-      maxEdgeError() === null &&
+      scalePercent() >= 10 &&
+      scalePercent() <= 100 &&
       templateError() === null &&
       logoReady(),
   )
@@ -481,10 +565,7 @@ export function ExportDialog() {
     setWatermark(next)
   }
 
-  const handleSubmit = async () => {
-    if (!canSubmit()) {
-      return
-    }
+  const executeExport = async (resolvedPolicy: ConcreteCollisionPolicy) => {
     const t = target()
     if (!t) {
       return
@@ -492,10 +573,9 @@ export function ExportDialog() {
 
     const curFormat = format()
     const curQuality = activeQuality()
-    const curResize = resizeMode()
-    const curEdge = curResize === 'maxEdge' ? maxEdge() : 0
+    const curScale = Math.min(100, Math.max(10, Math.round(scalePercent())))
     const curTemplate = filenameTemplate().trim()
-    const curPolicy = collisionPolicy()
+    const savedPolicy = collisionPolicy()
     const curDest = destinationDir().trim()
     const curWatermark = watermark()
     const curFrame = frame()
@@ -505,13 +585,12 @@ export function ExportDialog() {
     writeExportPreferences(library.activeLibraryUUID(), {
       format: curFormat,
       qualityByFormat: qualityByFormat(),
-      resizeMode: curResize,
-      maxEdge: maxEdge(),
+      scalePercent: curScale,
       filenameTemplate: isCollectionTemplate ? prevPrefs.filenameTemplate : curTemplate,
       collectionFilenameTemplate: isCollectionTemplate
         ? curTemplate || '{seq}_{name}'
         : prevPrefs.collectionFilenameTemplate,
-      collisionPolicy: curPolicy,
+      collisionPolicy: savedPolicy,
       destinationDir: curDest,
       watermark: curWatermark,
       frame: curFrame,
@@ -529,16 +608,57 @@ export function ExportDialog() {
         label: dialogTitle(),
         format: curFormat,
         quality: curQuality,
-        maxEdge: curEdge,
+        scalePercent: curScale,
         filenameTemplate: curTemplate,
-        collisionPolicy: curPolicy,
+        collisionPolicy: resolvedPolicy,
         destinationDir: curDest,
         watermark: curWatermark,
         frame: curFrame,
       })
       if (progress) {
+        setConflictState(null)
         workspace.closeExportDialog()
       }
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleSubmit = async () => {
+    if (!canSubmit()) {
+      return
+    }
+    const t = target()
+    if (!t) {
+      return
+    }
+    const policy = collisionPolicy()
+    if (policy !== 'ask') {
+      await executeExport(policy)
+      return
+    }
+
+    const isCollectionFull = t.kind === 'collection' && scopeMode() === 'collection'
+    const assetIds = isCollectionFull ? [] : onlinePreviewAssets().map((a) => a.id)
+    const collectionId = t.kind === 'collection' ? t.collectionId : 0
+
+    setSubmitting(true)
+    try {
+      const check = await library.checkExportConflicts({
+        assetIds,
+        collectionId,
+        format: format(),
+        filenameTemplate: filenameTemplate().trim(),
+        destinationDir: destinationDir().trim(),
+      })
+      if (!check) {
+        return
+      }
+      if (check.conflictCount === 0) {
+        await executeExport('suffix')
+        return
+      }
+      setConflictState(check)
     } finally {
       setSubmitting(false)
     }
@@ -549,6 +669,7 @@ export function ExportDialog() {
       open={open()}
       onOpenChange={(isOpen) => {
         if (!isOpen) {
+          setConflictState(null)
           workspace.closeExportDialog()
         }
       }}
@@ -558,7 +679,7 @@ export function ExportDialog() {
       hotkeyScope="export-dialog"
     >
       <ExportDialogHotkeys
-        canSubmit={canSubmit()}
+        canSubmit={canSubmit() && conflictState() === null}
         onSubmit={() => {
           void handleSubmit()
         }}
@@ -572,7 +693,7 @@ export function ExportDialog() {
           thumbEpoch={library.thumbEpoch()}
           thumbhashes={library.thumbhashById}
           format={format()}
-          maxEdge={resizeMode() === 'maxEdge' ? maxEdge() : 0}
+          scalePercent={scalePercent()}
           filenameTemplate={filenameTemplate()}
           collectionTitle={targetCollection()?.title}
           collectionPreview={collectionPreview()}
@@ -588,7 +709,7 @@ export function ExportDialog() {
         <ExportSettingsPane
           activeTab={activeTab()}
           onTabChange={setActiveTab}
-          supportedFormats={library.supportedExportFormats()}
+          availableFormats={availableFormats()}
           format={format()}
           onFormatChange={setFormat}
           quality={activeQuality()}
@@ -598,11 +719,8 @@ export function ExportDialog() {
               setQualityByFormat((prev) => ({ ...prev, [f]: q }))
             }
           }}
-          resizeMode={resizeMode()}
-          onResizeModeChange={setResizeMode}
-          maxEdge={maxEdge()}
-          onMaxEdgeChange={setMaxEdge}
-          maxEdgeError={maxEdgeError()}
+          scalePercent={scalePercent()}
+          onScalePercentChange={setScalePercent}
           filenameTemplate={filenameTemplate()}
           onFilenameTemplateChange={setFilenameTemplate}
           templateError={templateError()}
@@ -624,6 +742,7 @@ export function ExportDialog() {
           onCancelActiveExport={() => library.cancelExport()}
           watermark={watermark()}
           onWatermarkChange={handleWatermarkChange}
+          systemFonts={systemFonts()}
           logoMeta={logoMeta()}
           logoError={logoError()}
           pickingLogo={pickingLogo()}
@@ -638,21 +757,23 @@ export function ExportDialog() {
 
       <footer class={footerClass}>
         <div class={destinationClusterClass}>
-          <div class={destinationReadoutClass} title={destinationDir() || 'No destination folder selected'}>
-            <Folder size={14} class={css({ flexShrink: 0, color: 'fg.secondary' })} />
-            <span class={destinationPathClass} data-empty={destinationDir() ? 'false' : 'true'}>
-              {destinationDir() ? middleTruncate(destinationDir(), 40) : 'No destination folder selected'}
-            </span>
-          </div>
-          <Button
-            variant="secondary"
-            size="sm"
+          <button
+            type="button"
+            class={destinationBtnClass}
             aria-label="Choose export folder"
+            title={destinationDir() || 'Choose destination folder'}
             disabled={pickingDir() || !library.wailsConnected()}
             onClick={() => void handlePickDestination()}
           >
-            {pickingDir() ? 'Choosing…' : 'Choose…'}
-          </Button>
+            <Folder size={14} class={css({ flexShrink: 0, color: 'fg.secondary' })} />
+            <span class={destinationPathClass} data-empty={destinationDir() ? 'false' : 'true'}>
+              {pickingDir()
+                ? 'Choosing…'
+                : destinationDir()
+                  ? middleTruncate(destinationDir(), 44)
+                  : 'Choose destination folder'}
+            </span>
+          </button>
         </div>
 
         <div class={footerActionsClass}>
@@ -664,6 +785,54 @@ export function ExportDialog() {
           </Button>
         </div>
       </footer>
+
+      <AlertDialog
+        open={conflictState() !== null}
+        title={
+          (conflictState()?.conflictCount ?? 0) === 1
+            ? '1 file already exists'
+            : `${conflictState()?.conflictCount ?? 0} files already exist`
+        }
+        description="Some destination files already exist in the selected folder. Choose how to proceed."
+        cancelLabel="Cancel"
+        cancelDisabled={submitting()}
+        hotkeyScope="export-conflict-dialog"
+        onOpenChange={(isOpen) => {
+          if (!isOpen && !submitting()) {
+            setConflictState(null)
+          }
+        }}
+        action={
+          <>
+            <Button variant="secondary" size="md" disabled={submitting()} onClick={() => void executeExport('skip')}>
+              Skip
+            </Button>
+            <Button variant="danger" size="md" disabled={submitting()} onClick={() => void executeExport('overwrite')}>
+              Overwrite
+            </Button>
+            <Button variant="primary" size="md" disabled={submitting()} onClick={() => void executeExport('suffix')}>
+              Auto-rename
+            </Button>
+          </>
+        }
+      >
+        <Show when={(conflictState()?.sampleNames?.length ?? 0) > 0}>
+          <div class={conflictListClass}>
+            <For each={conflictState()?.sampleNames ?? []}>
+              {(name) => (
+                <span class={conflictItemClass} title={name}>
+                  {name}
+                </span>
+              )}
+            </For>
+            <Show when={(conflictState()?.conflictCount ?? 0) > (conflictState()?.sampleNames?.length ?? 0)}>
+              <span class={css({ textStyle: 'meta', color: 'fg.muted' })}>
+                …and {(conflictState()?.conflictCount ?? 0) - (conflictState()?.sampleNames?.length ?? 0)} more
+              </span>
+            </Show>
+          </div>
+        </Show>
+      </AlertDialog>
     </Dialog>
   )
 }

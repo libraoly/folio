@@ -4,16 +4,23 @@ import { createSignal, flush, type Accessor } from 'solid-js'
 import { rgbaToThumbHash } from 'thumbhash'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import { folioAppHotkeys } from '@/features/commands/appHotkeys'
+import { writeExportPreferences } from '@/lib/exportTemplate'
 import { createFilterForScope } from '@/lib/filter'
-import type { ExportExifSummaryDTO, WatermarkLogoDTO } from '@/platform/bindings'
+import type {
+  ExportCollectionPreviewDTO,
+  ExportConflictCheckResultDTO,
+  ExportExifSummaryDTO,
+  SystemFontDTO,
+  WatermarkLogoDTO,
+} from '@/platform/bindings'
 import {
   EMPTY_APP_STATE,
   LibraryContext,
   WorkspaceContext,
   type AssetDTO,
   type CollectionDTO,
-  type ExportProgressDTO,
   type ExportDialogTarget,
+  type ExportProgressDTO,
   type LibraryStore,
   type WorkspaceStore,
 } from '@/stores'
@@ -56,17 +63,34 @@ function makeCollection(id: number, title: string, itemCount: number): Collectio
   }
 }
 
+const DEFAULT_TEST_FONTS: SystemFontDTO[] = [
+  { id: 'sans', family: 'Default Sans', style: 'Medium', label: 'Default Sans', cssFamily: '', builtin: true },
+  { id: 'mono', family: 'Default Mono', style: 'Regular', label: 'Default Mono', cssFamily: '', builtin: true },
+  { id: 'italic', family: 'Default Italic', style: 'Italic', label: 'Default Italic', cssFamily: '', builtin: true },
+  {
+    id: 'sys:aabbccdd11223344',
+    family: 'Helvetica Neue',
+    style: 'Regular',
+    label: 'Helvetica Neue',
+    cssFamily: 'Helvetica Neue',
+    builtin: false,
+  },
+]
+
 function mountExportDialog(opts?: {
   target?: ExportDialogTarget | null
   assets?: AssetDTO[]
   collections?: CollectionDTO[]
   selectedCollectionId?: number
   supportedFormats?: string[]
+  defaultExportDir?: string
+  systemFonts?: SystemFontDTO[]
   exportProgress?: Accessor<ExportProgressDTO>
   pickExportDirectory?: () => Promise<string | null>
   pickWatermarkLogo?: () => Promise<WatermarkLogoDTO | null>
   inspectWatermarkLogo?: (path: string) => Promise<WatermarkLogoDTO | null>
-  getExportPreviewAsset?: (collectionID: number) => Promise<AssetDTO | null>
+  getExportCollectionPreview?: (collectionID: number) => Promise<ExportCollectionPreviewDTO | null>
+  checkExportConflicts?: LibraryStore['checkExportConflicts']
   getExportExifSummary?: (assetID: number) => Promise<ExportExifSummaryDTO | null>
   startExport?: LibraryStore['startExport']
   cancelExport?: () => void
@@ -80,7 +104,12 @@ function mountExportDialog(opts?: {
   const pickExportDirectory = vi.fn(opts?.pickExportDirectory ?? (async () => '/tmp/folio-exports'))
   const pickWatermarkLogo = vi.fn(opts?.pickWatermarkLogo ?? (async () => null))
   const inspectWatermarkLogo = vi.fn(opts?.inspectWatermarkLogo ?? (async () => null))
-  const getExportPreviewAsset = vi.fn(opts?.getExportPreviewAsset ?? (async () => null))
+  const getExportCollectionPreview = vi.fn(opts?.getExportCollectionPreview ?? (async () => null))
+  const checkExportConflicts = vi.fn(
+    opts?.checkExportConflicts ??
+      (async (): Promise<ExportConflictCheckResultDTO> => ({ conflictCount: 0, sampleNames: [] })),
+  )
+  const listSystemFonts = vi.fn(async () => opts?.systemFonts ?? DEFAULT_TEST_FONTS)
   const getExportExifSummary = vi.fn(
     opts?.getExportExifSummary ??
       (async () => ({
@@ -178,12 +207,15 @@ function mountExportDialog(opts?: {
     currentViewScanning: () => false,
     exportProgress: opts?.exportProgress ?? (() => emptyExportProgress),
     supportedExportFormats: () => opts?.supportedFormats ?? ['jpeg', 'png', 'heic', 'webp'],
+    defaultExportDir: () => opts?.defaultExportDir ?? '/Users/test/Downloads',
     exportCancelSeq: () => 0,
     lastExportOutcome: () => ({ seq: 0, libraryUuid: '', ok: true }),
     pickExportDirectory,
     pickWatermarkLogo,
     inspectWatermarkLogo,
-    getExportPreviewAsset,
+    getExportCollectionPreview,
+    checkExportConflicts,
+    listSystemFonts,
     getExportExifSummary,
     startExport,
     cancelExport,
@@ -213,7 +245,9 @@ function mountExportDialog(opts?: {
     pickExportDirectory,
     pickWatermarkLogo,
     inspectWatermarkLogo,
-    getExportPreviewAsset,
+    getExportCollectionPreview,
+    checkExportConflicts,
+    listSystemFonts,
     getExportExifSummary,
     startExport,
     cancelExport,
@@ -222,164 +256,80 @@ function mountExportDialog(opts?: {
   }
 }
 
+function openPopup(trigger: HTMLElement) {
+  fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' })
+  fireEvent.pointerUp(trigger, { button: 0, pointerType: 'mouse' })
+  if (trigger.getAttribute('aria-expanded') !== 'true') {
+    fireEvent.click(trigger)
+  }
+  flush()
+}
+
+function pickOption(el: HTMLElement) {
+  fireEvent.pointerDown(el, { button: 0, pointerType: 'mouse' })
+  fireEvent.pointerUp(el, { button: 0, pointerType: 'mouse' })
+  fireEvent.click(el)
+  flush()
+}
+
+async function selectDropdownOption(trigger: HTMLElement, optionLabel: string) {
+  openPopup(trigger)
+  const listbox = await screen.findByRole('listbox')
+  const option = within(listbox).getByRole('option', { name: optionLabel })
+  pickOption(option)
+}
+
 describe('ExportDialog', () => {
   afterEach(() => {
     cleanup()
     window.localStorage.clear()
   })
 
-  it('renders platform-supported formats, lossless PNG state, keyboard segment nav, and per-format quality presets', () => {
+  it('uses compact Select for Format, hides PNG on JPEG-only sources, and shows single-row Slider+NumberInput for Quality and Dimensions', async () => {
+    // 1. Non-JPEG selection shows PNG and switches Quality to Lossless.
     mountExportDialog({
       supportedFormats: ['jpeg', 'png', 'webp'],
+      assets: [makeAsset(1, { format: 'raw', width: 1200, height: 800, filename: 'L1040891.DNG' })],
     })
 
     const settingsPane = screen.getByLabelText('Export settings')
-    const jpegBtn = within(settingsPane).getByRole('radio', { name: 'JPEG' })
-    const pngBtn = within(settingsPane).getByRole('radio', { name: 'PNG' })
-    const webpBtn = within(settingsPane).getByRole('radio', { name: 'WebP' })
-    expect(jpegBtn).toBeTruthy()
-    expect(pngBtn).toBeTruthy()
-    expect(webpBtn).toBeTruthy()
-    expect(within(settingsPane).queryByRole('radio', { name: 'HEIC' })).toBeNull()
-
-    fireEvent.click(within(settingsPane).getByRole('button', { name: '95' }))
-    flush()
-    expect(within(settingsPane).getByText('95%')).toBeTruthy()
-    expect(within(settingsPane).getByText('Lossless (PNG)').closest('[hidden]')).not.toBeNull()
-
-    fireEvent.click(pngBtn)
-    flush()
-    const losslessText = within(settingsPane).getByText('Lossless (PNG)')
-    expect(losslessText.closest('[hidden]')).toBeNull()
-    expect(within(settingsPane).getAllByRole('slider', { hidden: true })[0]?.closest('[hidden]')).not.toBeNull()
-
-    fireEvent.click(webpBtn)
-    flush()
-    expect(within(settingsPane).getByText('Lossless (PNG)').closest('[hidden]')).not.toBeNull()
-    expect(within(settingsPane).getAllByRole('slider')[0]?.closest('[hidden]')).toBeNull()
-    expect(within(settingsPane).getByText('85%').closest('[hidden]')).toBeNull()
-
-    fireEvent.keyDown(webpBtn, { key: 'ArrowRight' })
-    flush()
-    expect(jpegBtn.getAttribute('aria-checked')).toBe('true')
-    expect(within(settingsPane).getByText('95%').closest('[hidden]')).toBeNull()
-  })
-
-  it('validates max long edge bounds, shows no-upscale readout, and checks filename patterns', () => {
-    mountExportDialog({
-      assets: [makeAsset(1, { width: 1200, height: 800, filename: 'L1040891.DNG' })],
-      target: { kind: 'selection', assetIds: [1] },
-    })
-
     const previewPane = screen.getByLabelText('Export preview')
-    const settingsPane = screen.getByLabelText('Export settings')
+    const formatTrigger = within(settingsPane).getByRole('button', { name: /Export format/i })
 
-    expect(within(previewPane).getByText(/1200 × 800 → 1200 × 800/)).toBeTruthy()
-    expect(within(previewPane).getByText('L1040891.jpg')).toBeTruthy()
+    openPopup(formatTrigger)
+    const fmtListbox = await screen.findByRole('listbox')
+    expect(within(fmtListbox).getByRole('option', { name: 'JPEG' })).toBeTruthy()
+    expect(within(fmtListbox).getByRole('option', { name: 'PNG' })).toBeTruthy()
+    expect(within(fmtListbox).getByRole('option', { name: 'WebP' })).toBeTruthy()
+    expect(within(fmtListbox).queryByRole('option', { name: 'HEIC' })).toBeNull()
 
-    fireEvent.click(within(settingsPane).getByRole('radio', { name: 'Max Long Edge' }))
+    pickOption(within(fmtListbox).getByRole('option', { name: 'PNG' }))
+    expect(within(settingsPane).getByText('Lossless')).toBeTruthy()
+
+    await selectDropdownOption(formatTrigger, 'WebP')
+    const qualityInput = within(settingsPane).getByLabelText('Export quality value') as HTMLInputElement
+    expect(qualityInput.value).toBe('85')
+    fireEvent.input(qualityInput, { target: { value: '92' } })
     flush()
+    expect(qualityInput.value).toBe('92')
 
-    expect(within(settingsPane).getByRole('button', { name: '1600px' })).toBeTruthy()
-    expect(within(settingsPane).getByRole('button', { name: '2560px' })).toBeTruthy()
-    expect(within(previewPane).getByText('(no upscale)')).toBeTruthy()
-
-    const edgeInput = within(settingsPane).getByLabelText('Max long edge pixels') as HTMLInputElement
-    fireEvent.input(edgeInput, { target: { value: '10' } })
+    const scaleInput = within(settingsPane).getByLabelText('Export dimensions scale value') as HTMLInputElement
+    expect(scaleInput.value).toBe('100')
+    fireEvent.input(scaleInput, { target: { value: '50' } })
     flush()
-    expect(within(settingsPane).getByText('Enter a dimension between 16 and 32,768 px.')).toBeTruthy()
+    expect(within(previewPane).getByText(/1200 × 800 → 600 × 400/)).toBeTruthy()
 
-    fireEvent.input(edgeInput, { target: { value: '2560' } })
-    flush()
+    cleanup()
 
-    const patternInput = within(settingsPane).getByLabelText('Filename pattern') as HTMLInputElement
-    fireEvent.input(patternInput, { target: { value: '{bad}' } })
-    flush()
-    expect(within(settingsPane).getByText('Unknown token {bad}.')).toBeTruthy()
-
-    fireEvent.input(patternInput, { target: { value: '{date}' } })
-    flush()
-    patternInput.setSelectionRange(patternInput.value.length, patternInput.value.length)
-    fireEvent.click(within(settingsPane).getByRole('button', { name: '{name}' }))
-    flush()
-    expect(within(previewPane).getByText('20261015L1040891.jpg')).toBeTruthy()
-  })
-
-  it('renders collection cover and sample filename when exporting an unloaded collection', () => {
-    mountExportDialog({
-      assets: [],
-      selectedCollectionId: 0,
-      collections: [makeCollection(9, 'Autumn Kyoto', 12)],
-      target: { kind: 'collection', collectionId: 9, selectedAssetIds: [] },
-    })
-
-    const previewPane = screen.getByLabelText('Export preview')
-    expect(within(previewPane).queryByText('No online photos available to export.')).toBeNull()
-    expect(within(previewPane).getByText('12 photos · Collection order')).toBeTruthy()
-    expect(within(previewPane).getByText('Example: 001_IMG_0001.jpg')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Export 12 Photos' })).toBeTruthy()
-  })
-
-  it('picks destination folder, submits normalized request, saves prefs, and cancels active export', async () => {
-    const [activeProgress, setActiveProgress] = createSignal<ExportProgressDTO>({
-      libraryUuid: 'lib-export-1',
-      jobId: 'job-running',
-      active: true,
-      label: 'Exporting 1 Photo',
-      destinationDir: '/tmp/out',
-      completed: 1,
-      succeeded: 1,
-      skipped: 0,
-      failed: 0,
-      total: 4,
-      queuedJobs: 0,
-      currentFilename: 'L1040891.DNG',
-    })
-
-    const { pickExportDirectory, startExport, cancelExport, closeExportDialog } = mountExportDialog({
-      assets: [makeAsset(1)],
-      target: { kind: 'selection', assetIds: [1] },
-      exportProgress: activeProgress,
-    })
-
-    const settingsPane = screen.getByLabelText('Export settings')
-    expect(within(settingsPane).getByText('1 / 4')).toBeTruthy()
-    fireEvent.click(within(settingsPane).getByRole('button', { name: 'Cancel' }))
-    flush()
-    expect(cancelExport).toHaveBeenCalledTimes(1)
-
-    setActiveProgress((cur) => ({ ...cur, active: false }))
-    flush()
-
-    const submitBtn = screen.getByRole('button', { name: 'Export 1 Photo' }) as HTMLButtonElement
-    expect(submitBtn.disabled).toBe(true)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Choose export folder' }))
-    await vi.waitFor(() => {
-      expect(pickExportDirectory).toHaveBeenCalledTimes(1)
-      expect(submitBtn.disabled).toBe(false)
-    })
-
-    fireEvent.click(within(settingsPane).getByRole('radio', { name: 'WebP' }))
-    fireEvent.click(within(settingsPane).getByRole('radio', { name: 'Skip' }))
-    flush()
-
-    fireEvent.click(submitBtn)
-    await vi.waitFor(() => {
-      expect(startExport).toHaveBeenCalledTimes(1)
-      expect(closeExportDialog).toHaveBeenCalledTimes(1)
-    })
-
-    expect(startExport).toHaveBeenCalledWith({
-      assetIds: [1],
-      collectionId: 0,
-      label: 'Export 1 Photo',
-      format: 'webp',
-      quality: 85,
-      maxEdge: 0,
+    // 2. Pure-JPEG selection hides PNG and falls back from saved PNG preference to JPEG.
+    writeExportPreferences('lib-export-1', {
+      format: 'png',
+      qualityByFormat: { jpeg: 90, png: 0, heic: 85, webp: 85 },
+      scalePercent: 100,
       filenameTemplate: '',
-      collisionPolicy: 'skip',
-      destinationDir: '/tmp/folio-exports',
+      collectionFilenameTemplate: '{seq}_{name}',
+      collisionPolicy: 'ask',
+      destinationDir: '/Users/test/Downloads',
       watermark: {
         mode: 'none',
         text: '',
@@ -395,23 +345,205 @@ describe('ExportDialog', () => {
       frame: {
         template: 'none',
         tone: 'paper',
-        fields: {
-          camera: true,
-          lens: true,
-          settings: true,
-          date: true,
-          title: false,
-        },
+        fields: { camera: true, lens: true, settings: true, date: true, title: false },
       },
     })
 
-    const savedRaw = window.localStorage.getItem('folio.export.prefs.v1:lib-export-1')
+    mountExportDialog({
+      supportedFormats: ['jpeg', 'png', 'webp'],
+      assets: [
+        makeAsset(1, { format: 'jpeg', filename: 'A.JPG' }),
+        makeAsset(2, { format: 'jpeg', filename: 'B.JPG' }),
+      ],
+      target: { kind: 'selection', assetIds: [1, 2] },
+    })
+
+    const jpegSettings = screen.getByLabelText('Export settings')
+    const jpegFormatTrigger = within(jpegSettings).getByRole('button', { name: /Export format/i })
+    expect(jpegFormatTrigger.textContent).toContain('JPEG')
+
+    openPopup(jpegFormatTrigger)
+    const jpegListbox = await screen.findByRole('listbox')
+    expect(within(jpegListbox).queryByRole('option', { name: 'PNG' })).toBeNull()
+    expect(within(jpegListbox).getByRole('option', { name: 'JPEG' })).toBeTruthy()
+
+    cleanup()
+
+    // 3. Mixed RAW + JPEG selection keeps PNG available.
+    mountExportDialog({
+      supportedFormats: ['jpeg', 'png', 'webp'],
+      assets: [makeAsset(1, { format: 'jpeg', filename: 'A.JPG' }), makeAsset(2, { format: 'raw', filename: 'B.DNG' })],
+      target: { kind: 'selection', assetIds: [1, 2] },
+    })
+
+    const mixedTrigger = within(screen.getByLabelText('Export settings')).getByRole('button', {
+      name: /Export format/i,
+    })
+    openPopup(mixedTrigger)
+    const mixedListbox = await screen.findByRole('listbox')
+    expect(within(mixedListbox).getByRole('option', { name: 'PNG' })).toBeTruthy()
+  })
+
+  it('inserts filename tokens from the + menu and validates template errors', async () => {
+    mountExportDialog({
+      assets: [makeAsset(1, { width: 1200, height: 800, filename: 'L1040891.DNG' })],
+      target: { kind: 'selection', assetIds: [1] },
+    })
+
+    const previewPane = screen.getByLabelText('Export preview')
+    const settingsPane = screen.getByLabelText('Export settings')
+
+    const patternInput = within(settingsPane).getByLabelText('Filename pattern') as HTMLInputElement
+    fireEvent.input(patternInput, { target: { value: '{bad}' } })
+    flush()
+    expect(within(settingsPane).getByText('Unknown token {bad}.')).toBeTruthy()
+
+    fireEvent.input(patternInput, { target: { value: '{date}_' } })
+    flush()
+    patternInput.setSelectionRange(patternInput.value.length, patternInput.value.length)
+
+    openPopup(within(settingsPane).getByRole('button', { name: 'Insert filename token' }))
+    const nameMenuItem = await screen.findByRole('menuitem', { name: /\{name\}/ })
+    pickOption(nameMenuItem)
+
+    expect(within(previewPane).getByText('20261015_L1040891.jpg')).toBeTruthy()
+  })
+
+  it('renders collection cover and hides PNG for unloaded JPEG-only collections', async () => {
+    mountExportDialog({
+      assets: [],
+      selectedCollectionId: 0,
+      collections: [makeCollection(9, 'Autumn Kyoto', 12)],
+      target: { kind: 'collection', collectionId: 9, selectedAssetIds: [] },
+      getExportCollectionPreview: async () => ({
+        asset: null,
+        allJpeg: true,
+      }),
+    })
+
+    const previewPane = screen.getByLabelText('Export preview')
+    expect(within(previewPane).queryByText('No online photos available to export.')).toBeNull()
+    expect(within(previewPane).getByText('12 photos · Collection order')).toBeTruthy()
+    expect(within(previewPane).getByText('Example: 001_IMG_0001.jpg')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Export 12 Photos' })).toBeTruthy()
+
+    const settingsPane = screen.getByLabelText('Export settings')
+    const formatTrigger = within(settingsPane).getByRole('button', { name: /Export format/i })
+    await vi.waitFor(() => {
+      expect(screen.queryByRole('listbox')).toBeNull()
+      openPopup(formatTrigger)
+      const lb = screen.getByRole('listbox')
+      expect(within(lb).queryByRole('option', { name: 'PNG' })).toBeNull()
+    })
+  })
+
+  it('defaults destination to Downloads, picks directory by clicking path area, and prompts once when Ask detects conflicts', async () => {
+    const [activeProgress, setActiveProgress] = createSignal<ExportProgressDTO>({
+      libraryUuid: 'lib-export-1',
+      jobId: 'job-running',
+      active: true,
+      label: 'Exporting 1 Photo',
+      destinationDir: '/tmp/out',
+      completed: 1,
+      succeeded: 1,
+      skipped: 0,
+      failed: 0,
+      total: 4,
+      queuedJobs: 0,
+      currentFilename: 'L1040891.DNG',
+    })
+
+    const { pickExportDirectory, checkExportConflicts, startExport, cancelExport, closeExportDialog } =
+      mountExportDialog({
+        assets: [makeAsset(1)],
+        target: { kind: 'selection', assetIds: [1] },
+        defaultExportDir: '/Users/test/Downloads',
+        exportProgress: activeProgress,
+        checkExportConflicts: async () => ({
+          conflictCount: 2,
+          sampleNames: ['L1040891.jpg', 'L1040892.jpg'],
+        }),
+      })
+
+    const settingsPane = screen.getByLabelText('Export settings')
+    expect(within(settingsPane).getByText('1 / 4')).toBeTruthy()
+    fireEvent.click(within(settingsPane).getByRole('button', { name: 'Cancel' }))
+    flush()
+    expect(cancelExport).toHaveBeenCalledTimes(1)
+
+    setActiveProgress((cur) => ({ ...cur, active: false }))
+    flush()
+
+    // No separate "Choose…" button; clicking the destination readout button opens picker.
+    expect(screen.queryByRole('button', { name: 'Choose…' })).toBeNull()
+    const destBtn = screen.getByRole('button', { name: 'Choose export folder' })
+    expect(destBtn.textContent).toContain('/Users/test/Downloads')
+
+    fireEvent.click(destBtn)
+    await vi.waitFor(() => {
+      expect(pickExportDirectory).toHaveBeenCalledTimes(1)
+      expect(destBtn.textContent).toContain('/tmp/folio-exports')
+    })
+
+    // Existing Files defaults to Ask; submitting triggers preflight check and conflict dialog.
+    const policyTrigger = within(settingsPane).getByRole('button', { name: /Existing files policy/i })
+    expect(policyTrigger.textContent).toContain('Ask')
+
+    const submitBtn = screen.getByRole('button', { name: 'Export 1 Photo' })
+    fireEvent.click(submitBtn)
+
+    await vi.waitFor(() => {
+      expect(checkExportConflicts).toHaveBeenCalledTimes(1)
+      const alert = screen.getByRole('alertdialog')
+      expect(within(alert).getByText('2 files already exist')).toBeTruthy()
+      expect(within(alert).getByText('L1040891.jpg')).toBeTruthy()
+    })
+    expect(startExport).not.toHaveBeenCalled()
+
+    // Choosing Overwrite executes export with collisionPolicy='overwrite' while keeping saved pref='ask'.
+    fireEvent.click(screen.getByRole('button', { name: 'Overwrite' }))
+    await vi.waitFor(() => {
+      expect(startExport).toHaveBeenCalledTimes(1)
+      expect(closeExportDialog).toHaveBeenCalledTimes(1)
+    })
+
+    expect(startExport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        format: 'jpeg',
+        quality: 90,
+        scalePercent: 100,
+        collisionPolicy: 'overwrite',
+        destinationDir: '/tmp/folio-exports',
+      }),
+    )
+
+    const savedRaw = window.localStorage.getItem('folio.export.prefs.v2:lib-export-1')
     expect(savedRaw).toBeTruthy()
     expect(JSON.parse(savedRaw ?? '')).toMatchObject({
-      format: 'webp',
-      collisionPolicy: 'skip',
+      collisionPolicy: 'ask',
       destinationDir: '/tmp/folio-exports',
+      scalePercent: 100,
     })
+  })
+
+  it('skips conflict dialog when Ask finds zero conflicts', async () => {
+    const { checkExportConflicts, startExport, closeExportDialog } = mountExportDialog({
+      assets: [makeAsset(1)],
+      target: { kind: 'selection', assetIds: [1] },
+      checkExportConflicts: async () => ({ conflictCount: 0, sampleNames: [] }),
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export 1 Photo' }))
+    await vi.waitFor(() => {
+      expect(checkExportConflicts).toHaveBeenCalledTimes(1)
+      expect(startExport).toHaveBeenCalledTimes(1)
+      expect(closeExportDialog).toHaveBeenCalledTimes(1)
+    })
+    expect(startExport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        collisionPolicy: 'suffix',
+      }),
+    )
   })
 
   it('stacks the preview photo above ThumbHash and unmounts the ThumbHash once loaded', () => {
@@ -446,19 +578,19 @@ describe('ExportDialog', () => {
     expect(previewPane.querySelector('img[aria-hidden="true"]')).toBeNull()
   })
 
-  it('supports Watermark & EXIF Frame tabs, 9-grid anchor keyboard nav, logo guard, live fetch preview, and Compare toggle', async () => {
+  it('supports Watermark system font Combobox, EXIF Frame Tone Select without summary card, and live Compare preview', async () => {
     const origFetch = globalThis.fetch
     const createSpy = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:preview-${fetchCalls}`)
     const revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
     let fetchCalls = 0
-    let abortedCalls = 0
+    let lastRequestedUrl = ''
 
-    globalThis.fetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       fetchCalls += 1
+      lastRequestedUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
       const callIdx = fetchCalls
       return new Promise<Response>((resolve, reject) => {
         init?.signal?.addEventListener('abort', () => {
-          abortedCalls += 1
           reject(new DOMException('Aborted', 'AbortError'))
         })
         queueMicrotask(() => {
@@ -482,6 +614,7 @@ describe('ExportDialog', () => {
       const { pickWatermarkLogo, startExport } = mountExportDialog({
         assets: [makeAsset(1, { width: 1200, height: 800 })],
         target: { kind: 'selection', assetIds: [1] },
+        checkExportConflicts: async () => ({ conflictCount: 0, sampleNames: [] }),
         pickWatermarkLogo: async () => ({
           logoId: 'logo-123',
           path: '/tmp/brand.png',
@@ -495,16 +628,30 @@ describe('ExportDialog', () => {
       const settingsPane = screen.getByLabelText('Export settings')
       const previewPane = screen.getByLabelText('Export preview')
 
-      // Switch to Watermark tab and configure text + 9-grid keyboard navigation.
+      // Switch to Watermark tab -> quiet Off message without dashed CTA buttons.
       fireEvent.click(within(settingsPane).getByRole('radio', { name: 'Watermark' }))
       flush()
-      fireEvent.click(within(settingsPane).getByRole('radio', { name: 'Text' }))
-      flush()
+      expect(within(settingsPane).getByText('No watermark applied.')).toBeTruthy()
+      expect(within(settingsPane).queryByRole('button', { name: 'Add Text Watermark' })).toBeNull()
+
+      const modeTrigger = within(settingsPane).getByRole('button', { name: /Watermark mode/i })
+      await selectDropdownOption(modeTrigger, 'Text')
 
       const textInput = within(settingsPane).getByLabelText('Watermark text') as HTMLTextAreaElement
       fireEvent.input(textInput, { target: { value: '© Folio Studio' } })
       flush()
 
+      // Choose system font via searchable Combobox.
+      const fontTrigger = within(settingsPane).getByRole('button', { name: /Watermark font options/i })
+      openPopup(fontTrigger)
+      const fontListbox = await screen.findByRole('listbox')
+      pickOption(within(fontListbox).getByRole('option', { name: 'Helvetica Neue' }))
+
+      await vi.waitFor(() => {
+        expect(lastRequestedUrl).toContain('wmFont=sys%3Aaabbccdd11223344')
+      })
+
+      // 9-grid anchor keyboard navigation.
       const bottomRightAnchor = within(settingsPane).getByRole('radio', { name: 'Bottom right' })
       fireEvent.keyDown(bottomRightAnchor, { key: 'ArrowUp' })
       flush()
@@ -513,31 +660,25 @@ describe('ExportDialog', () => {
       )
 
       // Switch to Logo mode without picking a file -> Export stays disabled until logo chosen.
-      fireEvent.click(screen.getByRole('button', { name: 'Choose export folder' }))
-      await vi.waitFor(() => {
-        expect((screen.getByRole('button', { name: 'Export 1 Photo' }) as HTMLButtonElement).disabled).toBe(false)
-      })
-
-      fireEvent.click(within(settingsPane).getByRole('radio', { name: 'Logo' }))
-      flush()
+      await selectDropdownOption(modeTrigger, 'Logo')
       expect((screen.getByRole('button', { name: 'Export 1 Photo' }) as HTMLButtonElement).disabled).toBe(true)
 
-      fireEvent.click(within(settingsPane).getByRole('button', { name: 'Choose PNG…' }))
+      fireEvent.click(within(settingsPane).getByRole('button', { name: 'Choose PNG logo' }))
       await vi.waitFor(() => {
         expect(pickWatermarkLogo).toHaveBeenCalledTimes(1)
         expect(within(settingsPane).getByText('brand.png')).toBeTruthy()
         expect((screen.getByRole('button', { name: 'Export 1 Photo' }) as HTMLButtonElement).disabled).toBe(false)
       })
 
-      // Switch to EXIF Frame tab, verify EXIF summary, pick Classic frame, and toggle Title chip.
+      // Switch to EXIF Frame tab: no Preview Photo EXIF card; pick Classic frame & Warm tone.
       fireEvent.click(within(settingsPane).getByRole('radio', { name: 'EXIF Frame' }))
       flush()
       fireEvent.click(within(settingsPane).getByRole('radio', { name: /Classic/ }))
       flush()
 
-      await vi.waitFor(() => {
-        expect(within(settingsPane).getByText('FUJIFILM X-T5')).toBeTruthy()
-      })
+      expect(within(settingsPane).queryByText('Preview Photo EXIF')).toBeNull()
+      const toneTrigger = within(settingsPane).getByRole('button', { name: /Frame tone/i })
+      await selectDropdownOption(toneTrigger, 'Warm')
       fireEvent.click(within(settingsPane).getByRole('button', { name: 'Title' }))
       flush()
 
@@ -546,7 +687,7 @@ describe('ExportDialog', () => {
         expect(within(previewPane).getByText(/1200 × 800 → 1200 × 900/)).toBeTruthy()
       })
 
-      // Compare toggle switches preview back to Original and disables live overlay.
+      // Compare toggle switches preview back to Original.
       const compareBtn = within(previewPane).getByRole('button', { name: 'Compare' })
       fireEvent.click(compareBtn)
       flush()
@@ -565,12 +706,11 @@ describe('ExportDialog', () => {
           }),
           frame: expect.objectContaining({
             template: 'classic',
-            tone: 'paper',
+            tone: 'warm',
             fields: expect.objectContaining({ title: true }),
           }),
         }),
       )
-      expect(abortedCalls).toBeGreaterThanOrEqual(0)
     } finally {
       globalThis.fetch = origFetch
       createSpy.mockRestore()
