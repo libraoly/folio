@@ -42,7 +42,7 @@ export function AboutSettingsSection() {
     const d = appData()
     const lib = settings?.librarySettings()
     const lines = [
-      `Folio ${a?.version ?? '0.6.0'} (${a?.commit ?? 'dev'})`,
+      `Folio ${a?.version ?? '0.6.1'} (${a?.commit ?? 'dev'})`,
       `Runtime: ${a?.goVersion ?? 'unknown'} · ${a?.os ?? 'unknown'}/${a?.arch ?? 'unknown'}`,
       `Media Backend: ${a?.mediaBackend ?? 'unknown'}`,
       `Export Formats: ${formatsLabel()}`,
@@ -65,7 +65,7 @@ export function AboutSettingsSection() {
         <div class={css({ display: 'flex', flexDirection: 'column', gap: '0.5', minW: '0' })}>
           <span class={css({ textStyle: 'title', color: 'fg.default' })}>Folio</span>
           <span class={css({ textStyle: 'mono', color: 'fg.secondary' })}>
-            v{about()?.version ?? '0.6.0'} ({about()?.commit ?? 'dev'}) · {about()?.os ?? 'macOS'}/
+            v{about()?.version ?? '0.6.1'} ({about()?.commit ?? 'dev'}) · {about()?.os ?? 'macOS'}/
             {about()?.arch ?? 'arm64'}
           </span>
         </div>

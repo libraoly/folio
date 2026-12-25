@@ -8,7 +8,7 @@ import (
 
 // Build-time variables optionally overridden via -ldflags -X.
 var (
-	AppVersion = "0.6.0"
+	AppVersion = "0.6.1"
 	GitCommit  = "dev"
 )
 
@@ -45,7 +45,7 @@ func CurrentBuildMetadata() BuildMetadata {
 
 	version := strings.TrimSpace(AppVersion)
 	if version == "" {
-		version = "0.6.0"
+		version = "0.6.1"
 	}
 
 	backend := "Pure Go"

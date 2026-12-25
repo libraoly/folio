@@ -94,7 +94,7 @@ function makeSnapshot(overrides: Partial<SettingsSnapshotDTO> = {}): SettingsSna
       logDir: '/Users/test/.folio/logs',
     },
     about: {
-      version: '0.6.0',
+      version: '0.6.1',
       commit: 'abc1234',
       goVersion: 'go1.25.0',
       os: 'darwin',
@@ -349,7 +349,7 @@ describe('SettingsDialog', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'About' }))
     flush()
     await waitFor(() => {
-      expect(screen.getByText(/v0\.6\.0 \(abc1234\)/)).toBeTruthy()
+      expect(screen.getByText(/v0\.6\.1 \(abc1234\)/)).toBeTruthy()
       expect(screen.getByText('macOS ImageIO / CoreGraphics (purego)')).toBeTruthy()
     })
     fireEvent.click(screen.getByRole('button', { name: 'Open Log Folder' }))
