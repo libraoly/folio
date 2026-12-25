@@ -31,6 +31,93 @@ func (s *ExportService) PickExportDirectory(ctx context.Context) (string, error)
 	return chosen, nil
 }
 
+// PickWatermarkLogo prompts the user to pick a PNG logo file and registers it
+// for live watermark preview and export. Returns nil without error when canceled.
+func (s *ExportService) PickWatermarkLogo(ctx context.Context) (*WatermarkLogoDTO, error) {
+	ctx, cancel := s.rt.CallContext(ctx)
+	defer cancel()
+
+	chosen, err := s.rt.PickFile(ctx, "Choose PNG Watermark Logo")
+	if err != nil {
+		return nil, s.rt.userError("pick watermark logo", err)
+	}
+	if chosen == "" {
+		return nil, nil
+	}
+	return s.InspectWatermarkLogo(ctx, chosen)
+}
+
+// InspectWatermarkLogo validates path as a PNG watermark logo, caches it for
+// live preview rendering, and returns its metadata and preview thumbnail.
+func (s *ExportService) InspectWatermarkLogo(ctx context.Context, path string) (*WatermarkLogoDTO, error) {
+	ctx, cancel := s.rt.CallContext(ctx)
+	defer cancel()
+
+	var backend media.Backend
+	if sess, err := s.rt.ActiveSession(); err == nil {
+		backend = sess.Backend()
+	}
+	dto, err := s.rt.ExportPreview().RegisterLogo(ctx, backend, path)
+	if err != nil {
+		return nil, s.rt.userError("inspect watermark logo", err)
+	}
+	return dto, nil
+}
+
+// GetExportPreviewAsset returns the first online asset in collectionID for live export preview.
+func (s *ExportService) GetExportPreviewAsset(ctx context.Context, collectionID int64) (*AssetDTO, error) {
+	ctx, cancel := s.rt.CallContext(ctx)
+	defer cancel()
+
+	sess, err := s.rt.ActiveSession()
+	if err != nil {
+		return nil, s.rt.userError("load export preview", err)
+	}
+	row, err := sess.FirstOnlineCollectionAsset(ctx, collectionID)
+	if err != nil {
+		return nil, s.rt.userError("load export preview", err)
+	}
+	if row == nil {
+		return nil, nil
+	}
+	dto := gridAssetToDTO(sess.Meta.UUID, *row)
+	return &dto, nil
+}
+
+// GetExportExifSummary returns strictly resolved effective EXIF metadata for assetID.
+func (s *ExportService) GetExportExifSummary(ctx context.Context, assetID int64) (ExportExifSummaryDTO, error) {
+	ctx, cancel := s.rt.CallContext(ctx)
+	defer cancel()
+
+	sess, err := s.rt.ActiveSession()
+	if err != nil {
+		return ExportExifSummaryDTO{}, s.rt.userError("load export preview", err)
+	}
+	title, exifMeta, err := sess.ResolveAssetExportExif(ctx, assetID)
+	if err != nil {
+		return ExportExifSummaryDTO{}, s.rt.userError("load export preview", err)
+	}
+	formatted := export.FormatExifForFrame(exifMeta, title, export.FrameFields{
+		Camera:   true,
+		Lens:     true,
+		Settings: true,
+		Date:     true,
+		Title:    true,
+	})
+	return ExportExifSummaryDTO{
+		Camera:   formatted.Camera,
+		Lens:     formatted.Lens,
+		Settings: formatted.Settings,
+		Date:     formatted.Date,
+		Title:    formatted.Title,
+		HasAny: formatted.Camera != "" ||
+			formatted.Lens != "" ||
+			formatted.Settings != "" ||
+			formatted.Date != "" ||
+			formatted.Title != "",
+	}, nil
+}
+
 // StartExport validates options and schedules a background export job on the active library.
 func (s *ExportService) StartExport(ctx context.Context, req StartExportRequestDTO) (ExportProgressDTO, error) {
 	ctx, cancel := s.rt.CallContext(ctx)
@@ -52,6 +139,29 @@ func (s *ExportService) StartExport(ctx context.Context, req StartExportRequestD
 			FilenameTemplate: req.FilenameTemplate,
 			CollisionPolicy:  export.CollisionPolicy(req.CollisionPolicy),
 			DestinationDir:   req.DestinationDir,
+			Watermark: export.WatermarkOptions{
+				Mode:          export.WatermarkMode(req.Watermark.Mode),
+				Text:          req.Watermark.Text,
+				Font:          export.WatermarkFont(req.Watermark.Font),
+				Color:         export.WatermarkColor(req.Watermark.Color),
+				Shadow:        req.Watermark.Shadow,
+				LogoPath:      req.Watermark.LogoPath,
+				SizePercent:   req.Watermark.SizePercent,
+				Anchor:        export.WatermarkAnchor(req.Watermark.Anchor),
+				MarginPercent: req.Watermark.MarginPercent,
+				Opacity:       req.Watermark.Opacity,
+			},
+			Frame: export.FrameOptions{
+				Template: export.FrameTemplate(req.Frame.Template),
+				Tone:     export.FrameTone(req.Frame.Tone),
+				Fields: export.FrameFields{
+					Camera:   req.Frame.Fields.Camera,
+					Lens:     req.Frame.Fields.Lens,
+					Settings: req.Frame.Fields.Settings,
+					Date:     req.Frame.Fields.Date,
+					Title:    req.Frame.Fields.Title,
+				},
+			},
 		},
 	})
 	if err != nil {

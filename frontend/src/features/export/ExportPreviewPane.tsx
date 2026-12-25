@@ -1,12 +1,20 @@
-import { ChevronLeft, ChevronRight, FolderX, Layers } from '@lucide/solid'
-import { createEffect, createMemo, createSignal, Show } from 'solid-js'
+import { ChevronLeft, ChevronRight, Eye, FolderX, Layers } from '@lucide/solid'
+import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { buildThumbUrl } from '@/features/grid/thumbCache'
 import { decodeThumbHashDataURL } from '@/features/grid/thumbhash'
-import { computeExportDimensions, renderExportFilename, type ExportFormatId } from '@/lib/exportTemplate'
+import {
+  buildExportPreviewUrl,
+  computeCompositeExportDimensions,
+  isCompositeActive,
+  renderExportFilename,
+  type ExportFormatId,
+  type FrameOptions,
+  type WatermarkOptions,
+} from '@/lib/exportTemplate'
 import { middleTruncate } from '@/lib/text'
 import type { AssetDTO } from '@/platform/bindings'
-import { Badge, Button } from '@/ui'
+import { Badge, Button, ProgressRing } from '@/ui'
 
 export interface ExportCollectionPreview {
   title: string
@@ -16,6 +24,7 @@ export interface ExportCollectionPreview {
 }
 
 export interface ExportPreviewPaneProps {
+  libraryUuid: string
   assets: readonly AssetDTO[]
   activeIndex: number
   onChangeIndex: (index: number) => void
@@ -27,6 +36,20 @@ export interface ExportPreviewPaneProps {
   collectionTitle?: string
   collectionPreview?: ExportCollectionPreview | null
   missingSkippedCount: number
+  watermark: WatermarkOptions
+  logoId?: string
+  frame: FrameOptions
+  compareOriginal: boolean
+  onToggleCompare: () => void
+  exifFingerprint?: string
+}
+
+const FRAME_LABELS: Record<FrameOptions['template'], string> = {
+  none: '',
+  classic: 'Classic Frame',
+  gallery: 'Gallery Frame',
+  darkroom: 'Darkroom Frame',
+  instant: 'Instant Frame',
 }
 
 const paneClass = css({
@@ -80,6 +103,20 @@ const previewImgClass = css({
   "&[data-loaded='true']": {
     opacity: 1,
   },
+  "&[data-framed='true']": {
+    borderRadius: 'none',
+    border: 'hairline',
+    boxShadow: 'float',
+  },
+})
+
+const pendingOverlayImgClass = css({
+  position: 'absolute',
+  maxW: 'full',
+  maxH: 'full',
+  objectFit: 'contain',
+  opacity: 0,
+  pointerEvents: 'none',
 })
 
 const thumbhashImgClass = css({
@@ -101,6 +138,61 @@ const topOverlayClass = css({
   justifyContent: 'space-between',
   gap: '2',
   pointerEvents: 'none',
+})
+
+const topRightClusterClass = css({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '1.5',
+  marginLeft: 'auto',
+  pointerEvents: 'auto',
+})
+
+const overlayPillClass = css({
+  h: 'chip',
+  px: '2.5',
+  bg: 'bg.float',
+  border: 'floatTop',
+  borderRadius: 'full',
+  boxShadow: 'float',
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '1.5',
+  textStyle: 'meta',
+  color: 'fg.default',
+  cursor: 'pointer',
+  userSelect: 'none',
+  transitionProperty: 'background-color, border-color, transform',
+  transitionDuration: 'press',
+  transitionTimingFunction: 'out',
+  _hover: {
+    bg: 'bg.raised',
+  },
+  _active: {
+    transform: 'scale(0.97)',
+  },
+  _focusVisible: {
+    outlineStyle: 'solid',
+    outlineWidth: 'selection',
+    outlineColor: 'accent.default',
+  },
+  "&[aria-pressed='true']": {
+    borderColor: 'accent.default',
+  },
+})
+
+const renderingPillClass = css({
+  h: 'chip',
+  px: '2',
+  bg: 'bg.float',
+  border: 'floatTop',
+  borderRadius: 'full',
+  boxShadow: 'float',
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '1.5',
+  textStyle: 'meta',
+  color: 'fg.secondary',
 })
 
 const navOverlayWrapClass = css({
@@ -162,6 +254,8 @@ const specTagClass = css({
   textStyle: 'mono',
   color: 'fg.muted',
   whiteSpace: 'nowrap',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
 })
 
 const filenameLineClass = css({
@@ -176,8 +270,17 @@ const filenameLineClass = css({
 export function ExportPreviewPane(props: ExportPreviewPaneProps) {
   const [imageLoaded, setImageLoaded] = createSignal(false)
   const [useFallbackThumb, setUseFallbackThumb] = createSignal(false)
+  const [activeBlobUrl, setActiveBlobUrl] = createSignal('')
+  const [pendingBlobUrl, setPendingBlobUrl] = createSignal('')
+  const [renderingSlow, setRenderingSlow] = createSignal(false)
+  const [headerDims, setHeaderDims] = createSignal<{ width: number; height: number } | null>(null)
   let previewImgEl: HTMLImageElement | undefined
   let coverImgEl: HTMLImageElement | undefined
+  let debounceTimer: ReturnType<typeof setTimeout> | undefined
+  let slowTimer: ReturnType<typeof setTimeout> | undefined
+  let abortCtrl: AbortController | undefined
+  let requestSeq = 0
+  let lastSlowKey = ''
 
   const currentAsset = createMemo<AssetDTO | null>(() => {
     const list = props.assets
@@ -188,7 +291,11 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
     return list[idx] ?? null
   })
 
-  const imageUrl = createMemo(() => {
+  const compositeActive = createMemo(() => isCompositeActive(props.watermark, props.frame, Boolean(props.logoId)))
+
+  const livePreviewActive = createMemo(() => compositeActive() && !props.compareOriginal && currentAsset() !== null)
+
+  const staticImageUrl = createMemo(() => {
     const asset = currentAsset()
     if (!asset || asset.status !== 'online') {
       return ''
@@ -197,11 +304,80 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
     return buildThumbUrl(raw, props.thumbEpoch)
   })
 
+  const livePreviewSpec = createMemo(() => {
+    if (!livePreviewActive()) {
+      return null
+    }
+    const asset = currentAsset()
+    if (!asset || !props.libraryUuid) {
+      return null
+    }
+    const url = buildExportPreviewUrl({
+      libraryUuid: props.libraryUuid,
+      assetUuid: asset.uuid,
+      rev: asset.rev,
+      maxEdge: props.maxEdge,
+      watermark: props.watermark,
+      logoId: props.logoId,
+      frame: props.frame,
+      exifFingerprint: props.exifFingerprint,
+    })
+    const slowKey = `${props.watermark.text}\0${props.watermark.sizePercent}\0${props.watermark.marginPercent}\0${props.watermark.opacity}\0${props.maxEdge}`
+    return { url, slowKey }
+  })
+
+  const revokeUrl = (url: string) => {
+    if (url && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(url)
+    }
+  }
+
+  const clearTimersAndAbort = () => {
+    if (debounceTimer !== undefined) {
+      clearTimeout(debounceTimer)
+      debounceTimer = undefined
+    }
+    if (slowTimer !== undefined) {
+      clearTimeout(slowTimer)
+      slowTimer = undefined
+    }
+    if (abortCtrl) {
+      abortCtrl.abort()
+      abortCtrl = undefined
+    }
+  }
+
+  onCleanup(() => {
+    clearTimersAndAbort()
+    revokeUrl(activeBlobUrl())
+    revokeUrl(pendingBlobUrl())
+  })
+
+  createEffect(compositeActive, (active) => {
+    if (!active) {
+      const prevActive = activeBlobUrl()
+      const prevPending = pendingBlobUrl()
+      setActiveBlobUrl('')
+      setPendingBlobUrl('')
+      setHeaderDims(null)
+      setRenderingSlow(false)
+      revokeUrl(prevActive)
+      revokeUrl(prevPending)
+    }
+  })
+
   createEffect(
     () => `${currentAsset()?.id ?? 0}:${props.collectionPreview?.coverThumbUrl ?? ''}:${props.thumbEpoch}`,
     () => {
       setImageLoaded(false)
       setUseFallbackThumb(false)
+      setHeaderDims(null)
+      const prevActive = activeBlobUrl()
+      const prevPending = pendingBlobUrl()
+      setActiveBlobUrl('')
+      setPendingBlobUrl('')
+      revokeUrl(prevActive)
+      revokeUrl(prevPending)
       queueMicrotask(() => {
         const el = previewImgEl?.isConnected ? previewImgEl : coverImgEl?.isConnected ? coverImgEl : undefined
         if (el && el.complete && el.naturalWidth > 0) {
@@ -210,6 +386,90 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
       })
     },
   )
+
+  createEffect(
+    () => livePreviewSpec(),
+    (spec) => {
+      clearTimersAndAbort()
+      if (!spec) {
+        setRenderingSlow(false)
+        setHeaderDims(null)
+        return
+      }
+
+      const seq = ++requestSeq
+      const isContinuousEdit = lastSlowKey !== '' && lastSlowKey !== spec.slowKey
+      lastSlowKey = spec.slowKey
+
+      const startFetch = () => {
+        if (seq !== requestSeq) {
+          return
+        }
+        const ctrl = new AbortController()
+        abortCtrl = ctrl
+        slowTimer = setTimeout(() => {
+          if (seq === requestSeq) {
+            setRenderingSlow(true)
+          }
+        }, 160)
+
+        void (async () => {
+          try {
+            const resp = await fetch(spec.url, { signal: ctrl.signal })
+            if (seq !== requestSeq) {
+              return
+            }
+            if (!resp.ok) {
+              setRenderingSlow(false)
+              return
+            }
+            const hdrW = Number(resp.headers.get('X-Folio-Export-Width'))
+            const hdrH = Number(resp.headers.get('X-Folio-Export-Height'))
+            const blob = await resp.blob()
+            if (seq !== requestSeq) {
+              return
+            }
+            if (Number.isFinite(hdrW) && hdrW > 0 && Number.isFinite(hdrH) && hdrH > 0) {
+              setHeaderDims({ width: hdrW, height: hdrH })
+            }
+            const objUrl = URL.createObjectURL(blob)
+            if (seq !== requestSeq) {
+              revokeUrl(objUrl)
+              return
+            }
+            const oldPending = pendingBlobUrl()
+            setPendingBlobUrl(objUrl)
+            if (oldPending && oldPending !== objUrl) {
+              revokeUrl(oldPending)
+            }
+          } catch {
+            // Ignore aborts and transient preview failures; prior preview stays visible.
+          } finally {
+            if (seq === requestSeq && slowTimer !== undefined) {
+              clearTimeout(slowTimer)
+              slowTimer = undefined
+            }
+            if (seq === requestSeq && !pendingBlobUrl()) {
+              setRenderingSlow(false)
+            }
+          }
+        })()
+      }
+
+      if (isContinuousEdit) {
+        debounceTimer = setTimeout(startFetch, 50)
+      } else {
+        startFetch()
+      }
+    },
+  )
+
+  const displayedImageUrl = createMemo(() => {
+    if (livePreviewActive() && activeBlobUrl()) {
+      return activeBlobUrl()
+    }
+    return staticImageUrl()
+  })
 
   const collectionCoverUrl = createMemo(() => {
     const cp = props.collectionPreview
@@ -255,7 +515,27 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
     if (!asset) {
       return { width: 0, height: 0, downscaled: false, noUpscaleLimited: false }
     }
-    return computeExportDimensions(asset.width, asset.height, props.maxEdge)
+    const computed = computeCompositeExportDimensions(asset.width, asset.height, props.maxEdge, props.frame)
+    const hdr = livePreviewActive() ? headerDims() : null
+    if (hdr && hdr.width > 0 && hdr.height > 0) {
+      return { ...computed, width: hdr.width, height: hdr.height }
+    }
+    return computed
+  })
+
+  const specSummary = createMemo(() => {
+    const parts = ['sRGB']
+    const wmOn =
+      (props.watermark.mode === 'text' && props.watermark.text.trim().length > 0) ||
+      (props.watermark.mode === 'logo' && Boolean(props.logoId))
+    if (wmOn) {
+      parts.push('Watermark')
+    }
+    if (props.frame.template !== 'none') {
+      parts.push(FRAME_LABELS[props.frame.template])
+    }
+    parts.push('Metadata stripped')
+    return parts.join(' · ')
   })
 
   const resolvedFilename = createMemo(() => {
@@ -272,6 +552,8 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
       format: props.format,
     })
   })
+
+  const showFramedBorder = createMemo(() => livePreviewActive() && props.frame.template !== 'none')
 
   return (
     <section aria-label="Export preview" class={paneClass}>
@@ -341,7 +623,7 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
         >
           {(asset) => (
             <div class={imageWrapClass}>
-              <Show when={!imageLoaded() ? placeholderUrl() : null}>
+              <Show when={!imageLoaded() && !activeBlobUrl() ? placeholderUrl() : null}>
                 {(url) => (
                   <img
                     src={url()}
@@ -360,7 +642,7 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
                   />
                 )}
               </Show>
-              <Show when={imageUrl()}>
+              <Show when={displayedImageUrl()}>
                 {(url) => (
                   <img
                     ref={(el) => {
@@ -368,11 +650,12 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
                     }}
                     src={url()}
                     alt={asset().filename}
-                    data-loaded={imageLoaded() ? 'true' : 'false'}
+                    data-loaded={imageLoaded() || activeBlobUrl() ? 'true' : 'false'}
+                    data-framed={showFramedBorder() ? 'true' : 'false'}
                     class={previewImgClass}
                     onLoad={() => setImageLoaded(true)}
                     onError={() => {
-                      if (!useFallbackThumb() && asset().thumbUrl) {
+                      if (!livePreviewActive() && !useFallbackThumb() && asset().thumbUrl) {
                         setUseFallbackThumb(true)
                         return
                       }
@@ -381,15 +664,64 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
                   />
                 )}
               </Show>
+              <Show when={pendingBlobUrl()}>
+                {(pendingUrl) => (
+                  <img
+                    src={pendingUrl()}
+                    alt=""
+                    aria-hidden="true"
+                    class={pendingOverlayImgClass}
+                    onLoad={() => {
+                      const nextUrl = pendingUrl()
+                      const prevActive = activeBlobUrl()
+                      setActiveBlobUrl(nextUrl)
+                      setPendingBlobUrl('')
+                      setImageLoaded(true)
+                      setRenderingSlow(false)
+                      if (prevActive && prevActive !== nextUrl) {
+                        revokeUrl(prevActive)
+                      }
+                    }}
+                    onError={() => {
+                      const failedUrl = pendingUrl()
+                      setPendingBlobUrl('')
+                      setRenderingSlow(false)
+                      revokeUrl(failedUrl)
+                    }}
+                  />
+                )}
+              </Show>
             </div>
           )}
         </Show>
 
-        <Show when={props.missingSkippedCount > 0}>
+        <Show when={props.missingSkippedCount > 0 || compositeActive()}>
           <div class={topOverlayClass}>
-            <Badge tone="warn">
-              {props.missingSkippedCount} missing/offline {props.missingSkippedCount === 1 ? 'photo' : 'photos'} skipped
-            </Badge>
+            <Show when={props.missingSkippedCount > 0}>
+              <Badge tone="warn">
+                {props.missingSkippedCount} missing/offline {props.missingSkippedCount === 1 ? 'photo' : 'photos'}{' '}
+                skipped
+              </Badge>
+            </Show>
+            <Show when={compositeActive()}>
+              <div class={topRightClusterClass}>
+                <Show when={renderingSlow()}>
+                  <div class={renderingPillClass} aria-live="polite">
+                    <ProgressRing size={12} indeterminate aria-label="Rendering export preview" />
+                    <span>Rendering</span>
+                  </div>
+                </Show>
+                <button
+                  type="button"
+                  aria-pressed={props.compareOriginal ? 'true' : 'false'}
+                  class={overlayPillClass}
+                  onClick={() => props.onToggleCompare()}
+                >
+                  <Eye size={13} />
+                  <span>{props.compareOriginal ? 'Original' : 'Compare'}</span>
+                </button>
+              </div>
+            </Show>
           </div>
         </Show>
 
@@ -434,7 +766,7 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
                   <span class={dimReadoutClass}>
                     {cp().itemCount} {cp().itemCount === 1 ? 'photo' : 'photos'} · Collection order
                   </span>
-                  <span class={specTagClass}>sRGB · Metadata stripped</span>
+                  <span class={specTagClass}>{specSummary()}</span>
                 </div>
                 <div class={filenameLineClass} title={collectionSampleFilename()}>
                   Example: {middleTruncate(collectionSampleFilename(), 44)}
@@ -455,7 +787,7 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
                   </Show>
                 </Show>
               </span>
-              <span class={specTagClass}>sRGB · Metadata stripped</span>
+              <span class={specTagClass}>{specSummary()}</span>
             </div>
             <div class={filenameLineClass} title={resolvedFilename()}>
               {middleTruncate(resolvedFilename(), 52)}

@@ -45,6 +45,11 @@ type Session struct {
 	onClosed       func()
 }
 
+// Backend returns the media backend bound to this library session.
+func (s *Session) Backend() media.Backend {
+	return s.backend
+}
+
 func (s *Session) readQueries() *sqlcgen.Queries {
 	if s.ReadStore != nil {
 		return s.ReadStore.Queries()

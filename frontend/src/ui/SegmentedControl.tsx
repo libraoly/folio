@@ -6,6 +6,7 @@ export interface SegmentedOption<T extends string = string> {
   value: T
   label: string
   disabled?: boolean
+  indicator?: boolean
 }
 
 export interface SegmentedControlProps<T extends string = string> {
@@ -137,7 +138,12 @@ export function SegmentedControl<T extends string = string>(props: SegmentedCont
                 onClick={() => selectOption(option)}
                 onKeyDown={(e) => handleKeyDown(index(), e)}
               >
-                <span class={styles.itemLabel}>{option.label}</span>
+                <span class={styles.itemLabel}>
+                  {option.label}
+                  <Show when={option.indicator}>
+                    <span aria-hidden="true" class={styles.itemDot} />
+                  </Show>
+                </span>
               </button>
             )
           }}

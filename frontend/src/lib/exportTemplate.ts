@@ -2,6 +2,50 @@ export type ExportFormatId = 'jpeg' | 'png' | 'heic' | 'webp'
 export type ExportCollisionPolicy = 'suffix' | 'skip' | 'overwrite'
 export type ExportResizeMode = 'original' | 'maxEdge'
 
+export type WatermarkMode = 'none' | 'text' | 'logo'
+export type WatermarkAnchor =
+  | 'top-left'
+  | 'top-center'
+  | 'top-right'
+  | 'middle-left'
+  | 'center'
+  | 'middle-right'
+  | 'bottom-left'
+  | 'bottom-center'
+  | 'bottom-right'
+export type WatermarkFont = 'sans' | 'mono' | 'italic'
+export type WatermarkColor = 'white' | 'black' | 'warm' | 'silver'
+
+export interface WatermarkOptions {
+  mode: WatermarkMode
+  text: string
+  font: WatermarkFont
+  color: WatermarkColor
+  shadow: boolean
+  logoPath: string
+  sizePercent: number
+  anchor: WatermarkAnchor
+  marginPercent: number
+  opacity: number
+}
+
+export type FrameTemplate = 'none' | 'classic' | 'gallery' | 'darkroom' | 'instant'
+export type FrameTone = 'paper' | 'warm' | 'darkroom'
+
+export interface FrameFields {
+  camera: boolean
+  lens: boolean
+  settings: boolean
+  date: boolean
+  title: boolean
+}
+
+export interface FrameOptions {
+  template: FrameTemplate
+  tone: FrameTone
+  fields: FrameFields
+}
+
 export interface ExportTokenOption {
   token: string
   label: string
@@ -71,6 +115,41 @@ export interface ExportPreferences {
   collectionFilenameTemplate: string
   collisionPolicy: ExportCollisionPolicy
   destinationDir: string
+  watermark: WatermarkOptions
+  frame: FrameOptions
+}
+
+export function defaultWatermarkOptions(): WatermarkOptions {
+  return {
+    mode: 'none',
+    text: '',
+    font: 'sans',
+    color: 'white',
+    shadow: true,
+    logoPath: '',
+    sizePercent: 3.5,
+    anchor: 'bottom-right',
+    marginPercent: 4,
+    opacity: 75,
+  }
+}
+
+export function defaultFrameFields(): FrameFields {
+  return {
+    camera: true,
+    lens: true,
+    settings: true,
+    date: true,
+    title: false,
+  }
+}
+
+export function defaultFrameOptions(): FrameOptions {
+  return {
+    template: 'none',
+    tone: 'paper',
+    fields: defaultFrameFields(),
+  }
 }
 
 export function defaultQualityForFormat(format: ExportFormatId): number {
@@ -368,6 +447,114 @@ export function computeExportDimensions(srcWidth: number, srcHeight: number, max
   }
 }
 
+export function computeCompositeExportDimensions(
+  srcWidth: number,
+  srcHeight: number,
+  maxEdge: number,
+  frame: FrameOptions,
+): ExportDimensionsResult {
+  const base = computeExportDimensions(srcWidth, srcHeight, maxEdge)
+  if (base.width <= 0 || base.height <= 0 || frame.template === 'none') {
+    return base
+  }
+  const shortEdge = Math.min(base.width, base.height)
+  let top = 0
+  let right = 0
+  let bottom = 0
+  let left = 0
+  switch (frame.template) {
+    case 'classic':
+      bottom = Math.max(12, Math.round(shortEdge * 0.125))
+      break
+    case 'gallery': {
+      const side = Math.max(8, Math.round(shortEdge * 0.055))
+      top = side
+      right = side
+      left = side
+      bottom = Math.max(16, Math.round(shortEdge * 0.145))
+      break
+    }
+    case 'darkroom': {
+      const side = Math.max(6, Math.round(shortEdge * 0.032))
+      top = side
+      right = side
+      left = side
+      bottom = Math.max(14, Math.round(shortEdge * 0.115))
+      break
+    }
+    case 'instant': {
+      const side = Math.max(8, Math.round(shortEdge * 0.048))
+      top = side
+      right = side
+      left = side
+      bottom = Math.max(20, Math.round(shortEdge * 0.185))
+      break
+    }
+  }
+  return {
+    width: base.width + left + right,
+    height: base.height + top + bottom,
+    downscaled: base.downscaled,
+    noUpscaleLimited: base.noUpscaleLimited,
+  }
+}
+
+export function isCompositeActive(watermark: WatermarkOptions, frame: FrameOptions, hasValidLogo: boolean): boolean {
+  const wmActive =
+    (watermark.mode === 'text' && watermark.text.trim().length > 0) || (watermark.mode === 'logo' && hasValidLogo)
+  return wmActive || frame.template !== 'none'
+}
+
+export function buildExportPreviewUrl(params: {
+  libraryUuid: string
+  assetUuid: string
+  rev: number
+  maxEdge: number
+  watermark: WatermarkOptions
+  logoId?: string
+  frame: FrameOptions
+  exifFingerprint?: string
+}): string {
+  const qs = new URLSearchParams()
+  if (params.maxEdge > 0) {
+    qs.set('maxEdge', String(params.maxEdge))
+  }
+  qs.set('wmMode', params.watermark.mode)
+  if (params.watermark.mode === 'text') {
+    qs.set('wmText', params.watermark.text)
+    qs.set('wmFont', params.watermark.font)
+    qs.set('wmColor', params.watermark.color)
+    qs.set('wmShadow', params.watermark.shadow ? '1' : '0')
+    qs.set('wmSize', String(params.watermark.sizePercent))
+    qs.set('wmAnchor', params.watermark.anchor)
+    qs.set('wmMargin', String(params.watermark.marginPercent))
+    qs.set('wmOpacity', String(params.watermark.opacity))
+  } else if (params.watermark.mode === 'logo' && params.logoId) {
+    qs.set('wmLogoId', params.logoId)
+    qs.set('wmSize', String(params.watermark.sizePercent))
+    qs.set('wmAnchor', params.watermark.anchor)
+    qs.set('wmMargin', String(params.watermark.marginPercent))
+    qs.set('wmOpacity', String(params.watermark.opacity))
+  }
+
+  qs.set('frame', params.frame.template)
+  if (params.frame.template !== 'none') {
+    qs.set('frameTone', params.frame.tone)
+    const activeFields: string[] = []
+    if (params.frame.fields.camera) activeFields.push('camera')
+    if (params.frame.fields.lens) activeFields.push('lens')
+    if (params.frame.fields.settings) activeFields.push('settings')
+    if (params.frame.fields.date) activeFields.push('date')
+    if (params.frame.fields.title) activeFields.push('title')
+    qs.set('frameFields', activeFields.join(','))
+  }
+  if (params.exifFingerprint) {
+    qs.set('v', params.exifFingerprint)
+  }
+
+  return `/export-preview/${encodeURIComponent(params.libraryUuid)}/${encodeURIComponent(params.assetUuid)}/${params.rev}?${qs.toString()}`
+}
+
 export function defaultExportPreferences(supportedFormats: readonly string[]): ExportPreferences {
   const firstSupported = (supportedFormats.find(
     (f): f is ExportFormatId => f === 'jpeg' || f === 'png' || f === 'heic' || f === 'webp',
@@ -386,6 +573,8 @@ export function defaultExportPreferences(supportedFormats: readonly string[]): E
     collectionFilenameTemplate: '{seq}_{name}',
     collisionPolicy: 'suffix',
     destinationDir: '',
+    watermark: defaultWatermarkOptions(),
+    frame: defaultFrameOptions(),
   }
 }
 
@@ -428,6 +617,8 @@ export function readExportPreferences(libUUID: string, supportedFormats: readonl
     const collisionPolicy: ExportCollisionPolicy =
       parsed.collisionPolicy === 'skip' || parsed.collisionPolicy === 'overwrite' ? parsed.collisionPolicy : 'suffix'
     const destinationDir = typeof parsed.destinationDir === 'string' ? parsed.destinationDir : ''
+    const watermark = normalizeWatermarkPreferences(parsed.watermark)
+    const frame = normalizeFramePreferences(parsed.frame)
     return {
       format,
       qualityByFormat,
@@ -437,9 +628,93 @@ export function readExportPreferences(libUUID: string, supportedFormats: readonl
       collectionFilenameTemplate,
       collisionPolicy,
       destinationDir,
+      watermark,
+      frame,
     }
   } catch {
     return fallback
+  }
+}
+
+function normalizeWatermarkPreferences(raw: unknown): WatermarkOptions {
+  const def = defaultWatermarkOptions()
+  if (!raw || typeof raw !== 'object') {
+    return def
+  }
+  const obj = raw as Partial<WatermarkOptions>
+  const mode: WatermarkMode = obj.mode === 'text' || obj.mode === 'logo' ? obj.mode : 'none'
+  const font: WatermarkFont = obj.font === 'mono' || obj.font === 'italic' ? obj.font : 'sans'
+  const color: WatermarkColor =
+    obj.color === 'black' || obj.color === 'warm' || obj.color === 'silver' ? obj.color : 'white'
+  const validAnchors = new Set<WatermarkAnchor>([
+    'top-left',
+    'top-center',
+    'top-right',
+    'middle-left',
+    'center',
+    'middle-right',
+    'bottom-left',
+    'bottom-center',
+    'bottom-right',
+  ])
+  const anchor: WatermarkAnchor = obj.anchor && validAnchors.has(obj.anchor) ? obj.anchor : def.anchor
+  const sizeDefault = mode === 'logo' ? 8 : 3.5
+  const sizeMin = mode === 'logo' ? 2 : 1
+  const sizeMax = mode === 'logo' ? 40 : 15
+  const sizePercent = clampFloat(obj.sizePercent, sizeMin, sizeMax, sizeDefault)
+  const marginPercent = clampFloat(obj.marginPercent, 0, 15, def.marginPercent)
+  const opacity = clampNumber(obj.opacity, 0, 100, mode === 'logo' ? 80 : 75)
+  const text = typeof obj.text === 'string' ? Array.from(obj.text).slice(0, 200).join('') : ''
+  const logoPath = typeof obj.logoPath === 'string' ? obj.logoPath : ''
+  return {
+    mode,
+    text,
+    font,
+    color,
+    shadow: typeof obj.shadow === 'boolean' ? obj.shadow : def.shadow,
+    logoPath,
+    sizePercent,
+    anchor,
+    marginPercent,
+    opacity,
+  }
+}
+
+function normalizeFramePreferences(raw: unknown): FrameOptions {
+  const def = defaultFrameOptions()
+  if (!raw || typeof raw !== 'object') {
+    return def
+  }
+  const obj = raw as Partial<FrameOptions>
+  const template: FrameTemplate =
+    obj.template === 'classic' ||
+    obj.template === 'gallery' ||
+    obj.template === 'darkroom' ||
+    obj.template === 'instant'
+      ? obj.template
+      : 'none'
+  const tone: FrameTone =
+    obj.tone === 'warm' || obj.tone === 'darkroom' || obj.tone === 'paper'
+      ? obj.tone
+      : template === 'darkroom'
+        ? 'darkroom'
+        : 'paper'
+  const rawFields = obj.fields
+  const defFields = defaultFrameFields()
+  const fields: FrameFields =
+    rawFields && typeof rawFields === 'object'
+      ? {
+          camera: typeof rawFields.camera === 'boolean' ? rawFields.camera : defFields.camera,
+          lens: typeof rawFields.lens === 'boolean' ? rawFields.lens : defFields.lens,
+          settings: typeof rawFields.settings === 'boolean' ? rawFields.settings : defFields.settings,
+          date: typeof rawFields.date === 'boolean' ? rawFields.date : defFields.date,
+          title: typeof rawFields.title === 'boolean' ? rawFields.title : defFields.title,
+        }
+      : defFields
+  return {
+    template,
+    tone,
+    fields,
   }
 }
 
@@ -455,8 +730,19 @@ export function writeExportPreferences(libUUID: string, prefs: ExportPreferences
 }
 
 function clampQuality(val: unknown, fallback: number): number {
+  return clampNumber(val, 1, 100, fallback)
+}
+
+function clampNumber(val: unknown, minVal: number, maxVal: number, fallback: number): number {
   if (typeof val !== 'number' || !Number.isFinite(val)) {
     return fallback
   }
-  return Math.min(100, Math.max(1, Math.round(val)))
+  return Math.min(maxVal, Math.max(minVal, Math.round(val)))
+}
+
+function clampFloat(val: unknown, minVal: number, maxVal: number, fallback: number): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) {
+    return fallback
+  }
+  return Math.min(maxVal, Math.max(minVal, Number(val.toFixed(1))))
 }

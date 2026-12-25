@@ -32,11 +32,15 @@ import {
   deleteTag,
   getAppState,
   getAssetDetail,
+  getExportExifSummary,
+  getExportPreviewAsset,
   getSelectionCollections,
   getSelectionTags,
+  inspectWatermarkLogo,
   openExportFolder,
   openLibraryDialog,
   pickExportDirectory,
+  pickWatermarkLogo,
   prewarmRootThumbs,
   purgeMissingAssets,
   purgeThumbCache,
@@ -72,6 +76,7 @@ import {
   type CollectionDTO,
   type CreateCollectionRequestDTO,
   type ExifOverridePatchDTO,
+  type ExportExifSummaryDTO,
   type ExportProgressDTO,
   type ExportSummaryDTO,
   type FolioEventHandlers,
@@ -92,6 +97,7 @@ import {
   type TagRestoreOpDTO,
   type ThumbhashProgressDTO,
   type UpdateCollectionRequestDTO,
+  type WatermarkLogoDTO,
   type YearFacetDTO,
 } from '@/platform/bindings'
 import { detectIsMacDesktop, isWailsRuntime } from '@/platform/runtime'
@@ -176,6 +182,10 @@ export interface LibraryStoreApi {
   cancelPrewarm: () => Promise<void>
   purgeThumbCache: () => Promise<void>
   pickExportDirectory: () => Promise<string>
+  pickWatermarkLogo: () => Promise<WatermarkLogoDTO | null>
+  inspectWatermarkLogo: (path: string) => Promise<WatermarkLogoDTO | null>
+  getExportPreviewAsset: (collectionID: number) => Promise<AssetDTO | null>
+  getExportExifSummary: (assetID: number) => Promise<ExportExifSummaryDTO>
   startExport: (req: StartExportRequestDTO) => Promise<ExportProgressDTO>
   cancelExport: () => Promise<void>
   openExportFolder: (dir: string) => Promise<void>
@@ -220,6 +230,10 @@ const defaultApi: LibraryStoreApi = {
   cancelPrewarm,
   purgeThumbCache,
   pickExportDirectory,
+  pickWatermarkLogo,
+  inspectWatermarkLogo,
+  getExportPreviewAsset,
+  getExportExifSummary,
   startExport,
   cancelExport,
   openExportFolder,
@@ -320,6 +334,10 @@ export interface LibraryStore {
   cancelPrewarm: () => void
   purgeCache: () => void
   pickExportDirectory: () => Promise<string | null>
+  pickWatermarkLogo: () => Promise<WatermarkLogoDTO | null>
+  inspectWatermarkLogo: (path: string) => Promise<WatermarkLogoDTO | null>
+  getExportPreviewAsset: (collectionID: number) => Promise<AssetDTO | null>
+  getExportExifSummary: (assetID: number) => Promise<ExportExifSummaryDTO | null>
   startExport: (req: StartExportRequestDTO) => Promise<ExportProgressDTO | null>
   cancelExport: () => void
   openExportFolder: (dir: string) => void
@@ -973,6 +991,36 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         return chosen || null
       } catch (err) {
         reportError(err)
+        return null
+      }
+    },
+    pickWatermarkLogo: async () => {
+      setErrorNotice(null)
+      try {
+        return await api.pickWatermarkLogo()
+      } catch (err) {
+        reportError(err)
+        return null
+      }
+    },
+    inspectWatermarkLogo: async (path: string) => {
+      try {
+        return await api.inspectWatermarkLogo(path)
+      } catch {
+        return null
+      }
+    },
+    getExportPreviewAsset: async (collectionID: number) => {
+      try {
+        return await api.getExportPreviewAsset(collectionID)
+      } catch {
+        return null
+      }
+    },
+    getExportExifSummary: async (assetID: number) => {
+      try {
+        return await api.getExportExifSummary(assetID)
+      } catch {
         return null
       }
     },

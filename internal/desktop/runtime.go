@@ -25,8 +25,9 @@ var errNoActiveSession = errors.New("no active library session")
 // Runtime coordinates shared library manager state, Wails event emission,
 // native directory picking, and idempotent shutdown across desktop services.
 type Runtime struct {
-	mgr    *library.Manager
-	logger *slog.Logger
+	mgr           *library.Manager
+	logger        *slog.Logger
+	exportPreview *exportPreviewService
 
 	mu        sync.RWMutex
 	app       *application.App
@@ -41,8 +42,9 @@ func NewRuntime(mgr *library.Manager, logger *slog.Logger) *Runtime {
 		logger = slog.Default()
 	}
 	rt := &Runtime{
-		mgr:    mgr,
-		logger: logger,
+		mgr:           mgr,
+		logger:        logger,
+		exportPreview: newExportPreviewService(),
 	}
 	if mgr != nil {
 		mgr.SetSessionHooks(library.SessionHooks{
@@ -130,6 +132,14 @@ func (rt *Runtime) Shutdown() {
 // Manager returns the underlying multi-library manager.
 func (rt *Runtime) Manager() *library.Manager {
 	return rt.mgr
+}
+
+// ExportPreview returns the runtime's shared export preview cache and logo registry.
+func (rt *Runtime) ExportPreview() *exportPreviewService {
+	if rt == nil {
+		return nil
+	}
+	return rt.exportPreview
 }
 
 // ActiveSession returns the current active library session or an error if none is open.

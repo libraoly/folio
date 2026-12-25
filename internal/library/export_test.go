@@ -605,3 +605,163 @@ func TestLibrarySwitchDuringExportKeepsRetiringSessionAliveAndShutdownClean(t *t
 	}
 	_ = mgr2.Close(ctx)
 }
+
+func TestSessionExportWithWatermarkAndEXIFFrameOverridesAndNoMtimeLeak(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	backend := media.NewBackend()
+	mgr, err := library.NewManager(
+		ctx,
+		filepath.Join(t.TempDir(), "app"),
+		library.WithMediaBackend(backend),
+		library.WithAutoPrewarmBudget(0),
+	)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() {
+		if closeErr := mgr.Close(ctx); closeErr != nil {
+			t.Errorf("Manager.Close: %v", closeErr)
+		}
+	}()
+
+	sess := mgr.ActiveSession()
+	rootDir := filepath.Join(t.TempDir(), "PNGs")
+	rawA := writeRealPNG(t, filepath.Join(rootDir, "annotated.png"), 640, 400, color.NRGBA{R: 120, G: 90, B: 60, A: 255})
+	rawB := writeRealPNG(t, filepath.Join(rootDir, "unannotated.png"), 640, 400, color.NRGBA{R: 60, G: 110, B: 160, A: 255})
+
+	root, err := sess.AddRoot(ctx, rootDir, "PNGs")
+	if err != nil {
+		t.Fatalf("AddRoot: %v", err)
+	}
+	if _, err := sess.Scan(ctx, library.NewMediaProber(backend), library.ScanOptions{RootIDs: []int64{root.ID}}); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+
+	assets, err := sess.Store.Queries().ListAssetsByRoot(ctx, root.ID)
+	if err != nil {
+		t.Fatalf("ListAssetsByRoot: %v", err)
+	}
+	byName := make(map[string]int64, len(assets))
+	for _, a := range assets {
+		byName[a.Filename] = a.ID
+	}
+
+	// Fill missing EXIF on annotated.png via S2 overrides, and explicitly hide lens_model.
+	camMake := "FUJIFILM"
+	camModel := "X-T5"
+	lens := "XF35mmF1.4 R"
+	shutter := "1/250"
+	iso := int64(400)
+	capturedMS := time.Date(2026, 11, 2, 15, 0, 0, 0, time.Local).UnixNano()
+	if _, err := sess.UpdateAssetExifOverride(ctx, byName["annotated.png"], library.ExifOverridePatch{
+		Field:       library.ExifFieldMake,
+		StringValue: &camMake,
+	}); err != nil {
+		t.Fatalf("override make: %v", err)
+	}
+	if _, err := sess.UpdateAssetExifOverride(ctx, byName["annotated.png"], library.ExifOverridePatch{
+		Field:       library.ExifFieldModel,
+		StringValue: &camModel,
+	}); err != nil {
+		t.Fatalf("override model: %v", err)
+	}
+	if _, err := sess.UpdateAssetExifOverride(ctx, byName["annotated.png"], library.ExifOverridePatch{
+		Field:       library.ExifFieldLensModel,
+		StringValue: &lens,
+		Hidden:      true,
+	}); err != nil {
+		t.Fatalf("override lens hidden: %v", err)
+	}
+	if _, err := sess.UpdateAssetExifOverride(ctx, byName["annotated.png"], library.ExifOverridePatch{
+		Field:       library.ExifFieldShutterSpeed,
+		StringValue: &shutter,
+	}); err != nil {
+		t.Fatalf("override shutter: %v", err)
+	}
+	if _, err := sess.UpdateAssetExifOverride(ctx, byName["annotated.png"], library.ExifOverridePatch{
+		Field:    library.ExifFieldISO,
+		IntValue: &iso,
+	}); err != nil {
+		t.Fatalf("override iso: %v", err)
+	}
+	if _, err := sess.UpdateAssetExifOverride(ctx, byName["annotated.png"], library.ExifOverridePatch{
+		Field:        library.ExifFieldCapturedAt,
+		CapturedAtNS: &capturedMS,
+	}); err != nil {
+		t.Fatalf("override captured_at: %v", err)
+	}
+
+	// Verify unannotated.png keeps nil CapturedAt in export EXIF (never leaking file mtime_ns).
+	_, unannotatedExif, err := sess.ResolveAssetExportExif(ctx, byName["unannotated.png"])
+	if err != nil {
+		t.Fatalf("ResolveAssetExportExif unannotated: %v", err)
+	}
+	if unannotatedExif.CapturedAt != nil || unannotatedExif.Make != "" || unannotatedExif.Model != "" {
+		t.Fatalf("expected empty EXIF for unannotated PNG (no mtime_ns leak), got %+v", unannotatedExif)
+	}
+
+	_, annotatedExif, err := sess.ResolveAssetExportExif(ctx, byName["annotated.png"])
+	if err != nil {
+		t.Fatalf("ResolveAssetExportExif annotated: %v", err)
+	}
+	if annotatedExif.Make != "FUJIFILM" || annotatedExif.Model != "X-T5" || annotatedExif.LensModel != "" || annotatedExif.CapturedAt == nil {
+		t.Fatalf("unexpected resolved annotated EXIF: %+v", annotatedExif)
+	}
+
+	destDir := t.TempDir()
+	frameOpts := export.FrameOptions{
+		Template: export.FrameClassic,
+		Tone:     export.FrameTonePaper,
+		Fields:   export.DefaultFrameFields(),
+	}
+	if _, err := sess.StartExport(ctx, library.ExportRequest{
+		AssetIDs: []int64{byName["annotated.png"], byName["unannotated.png"]},
+		Options: export.Options{
+			Format:          media.FormatJPEG,
+			Quality:         90,
+			CollisionPolicy: export.CollisionSuffix,
+			DestinationDir:  destDir,
+			Watermark: export.WatermarkOptions{
+				Mode:          export.WatermarkText,
+				Text:          "© Folio S6",
+				Font:          export.WatermarkFontSans,
+				Color:         export.WatermarkColorWhite,
+				Shadow:        true,
+				SizePercent:   4.0,
+				Anchor:        export.AnchorBottomRight,
+				MarginPercent: 4.0,
+				Opacity:       80,
+			},
+			Frame: frameOpts,
+		},
+	}); err != nil {
+		t.Fatalf("StartExport S6: %v", err)
+	}
+	if err := sess.WaitIdle(ctx); err != nil {
+		t.Fatalf("WaitIdle S6: %v", err)
+	}
+
+	wantW, wantH := export.ComputeOutputDimensions(640, 400, 0, frameOpts)
+	for _, outName := range []string{"annotated.jpg", "unannotated.jpg"} {
+		outPath := filepath.Join(destDir, outName)
+		meta, metaErr := backend.ReadMetadata(ctx, outPath)
+		if metaErr != nil {
+			t.Fatalf("ReadMetadata(%s): %v", outName, metaErr)
+		}
+		if meta.Width != wantW || meta.Height != wantH {
+			t.Fatalf("%s dims %dx%d != want %dx%d", outName, meta.Width, meta.Height, wantW, wantH)
+		}
+		if meta.Make.Valid || meta.Model.Valid || meta.GPSLat.Valid || meta.CameraSerial.Valid {
+			t.Fatalf("%s leaked metadata on export: %+v", outName, meta)
+		}
+	}
+
+	// Verify originals remain byte-identical.
+	afterA, errA := os.ReadFile(filepath.Join(rootDir, "annotated.png"))   // #nosec G304 -- reading test fixture in t.TempDir().
+	afterB, errB := os.ReadFile(filepath.Join(rootDir, "unannotated.png")) // #nosec G304 -- reading test fixture in t.TempDir().
+	if errA != nil || errB != nil || !bytes.Equal(afterA, rawA) || !bytes.Equal(afterB, rawB) {
+		t.Fatalf("originals were modified: errA=%v errB=%v", errA, errB)
+	}
+}

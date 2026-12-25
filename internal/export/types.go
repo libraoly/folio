@@ -24,7 +24,129 @@ var (
 	ErrInvalidDestination     = errors.New("invalid export destination")
 	ErrDestinationNotWritable = errors.New("export destination is not writable")
 	ErrNoExportableAssets     = errors.New("no online photos available to export")
+	ErrInvalidWatermark       = errors.New("invalid watermark options")
+	ErrInvalidWatermarkLogo   = errors.New("invalid watermark logo file")
+	ErrInvalidFrame           = errors.New("invalid EXIF frame options")
 )
+
+// WatermarkMode controls whether and how a watermark is composited onto exported photos.
+type WatermarkMode string
+
+const (
+	WatermarkNone WatermarkMode = "none"
+	WatermarkText WatermarkMode = "text"
+	WatermarkLogo WatermarkMode = "logo"
+)
+
+// WatermarkAnchor positions a watermark on a 9-grid layout over the photo.
+type WatermarkAnchor string
+
+const (
+	AnchorTopLeft      WatermarkAnchor = "top-left"
+	AnchorTopCenter    WatermarkAnchor = "top-center"
+	AnchorTopRight     WatermarkAnchor = "top-right"
+	AnchorMiddleLeft   WatermarkAnchor = "middle-left"
+	AnchorCenter       WatermarkAnchor = "center"
+	AnchorMiddleRight  WatermarkAnchor = "middle-right"
+	AnchorBottomLeft   WatermarkAnchor = "bottom-left"
+	AnchorBottomCenter WatermarkAnchor = "bottom-center"
+	AnchorBottomRight  WatermarkAnchor = "bottom-right"
+)
+
+// WatermarkFont selects an embedded typeface style for text watermarks.
+type WatermarkFont string
+
+const (
+	WatermarkFontSans   WatermarkFont = "sans"
+	WatermarkFontMono   WatermarkFont = "mono"
+	WatermarkFontItalic WatermarkFont = "italic"
+)
+
+// WatermarkColor selects the text watermark ink swatch.
+type WatermarkColor string
+
+const (
+	WatermarkColorWhite  WatermarkColor = "white"
+	WatermarkColorBlack  WatermarkColor = "black"
+	WatermarkColorWarm   WatermarkColor = "warm"
+	WatermarkColorSilver WatermarkColor = "silver"
+)
+
+// WatermarkOptions configures text or PNG logo watermark compositing.
+type WatermarkOptions struct {
+	Mode          WatermarkMode
+	Text          string
+	Font          WatermarkFont
+	Color         WatermarkColor
+	Shadow        bool
+	LogoPath      string
+	SizePercent   float64
+	Anchor        WatermarkAnchor
+	MarginPercent float64
+	Opacity       int
+}
+
+// FrameTemplate selects a built-in EXIF border frame style.
+type FrameTemplate string
+
+const (
+	FrameNone     FrameTemplate = "none"
+	FrameClassic  FrameTemplate = "classic"
+	FrameGallery  FrameTemplate = "gallery"
+	FrameDarkroom FrameTemplate = "darkroom"
+	FrameInstant  FrameTemplate = "instant"
+)
+
+// FrameTone selects the matte paper or darkroom backdrop palette for a frame.
+type FrameTone string
+
+const (
+	FrameTonePaper    FrameTone = "paper"
+	FrameToneWarm     FrameTone = "warm"
+	FrameToneDarkroom FrameTone = "darkroom"
+)
+
+// FrameFields toggles which resolved shooting metadata items appear in EXIF frames.
+type FrameFields struct {
+	Camera   bool
+	Lens     bool
+	Settings bool
+	Date     bool
+	Title    bool
+}
+
+// DefaultFrameFields returns the default field visibility for EXIF photo frames.
+func DefaultFrameFields() FrameFields {
+	return FrameFields{
+		Camera:   true,
+		Lens:     true,
+		Settings: true,
+		Date:     true,
+		Title:    false,
+	}
+}
+
+// FrameOptions configures EXIF border frame compositing.
+type FrameOptions struct {
+	Template FrameTemplate
+	Tone     FrameTone
+	Fields   FrameFields
+}
+
+// ExifMetadata holds effective shooting metadata resolved strictly from
+// asset_exif_overrides -> asset_exif (never falling back to file mtime_ns).
+type ExifMetadata struct {
+	Make            string
+	Model           string
+	LensModel       string
+	FocalLengthMM   *float64
+	FocalLength35MM *int64
+	Aperture        *float64
+	ShutterSpeed    string
+	ISO             *int64
+	ExposureBias    *float64
+	CapturedAt      *time.Time
+}
 
 // Options configures a batch or single-asset export run.
 type Options struct {
@@ -34,6 +156,8 @@ type Options struct {
 	FilenameTemplate string
 	CollisionPolicy  CollisionPolicy
 	DestinationDir   string
+	Watermark        WatermarkOptions
+	Frame            FrameOptions
 }
 
 // Item describes one resolved source photo inside an export batch.
@@ -47,6 +171,7 @@ type Item struct {
 	Width           int
 	Height          int
 	CapturedAt      *time.Time
+	Exif            ExifMetadata
 	CollectionTitle string
 	Index           int
 	Total           int

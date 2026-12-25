@@ -1,5 +1,5 @@
 import { ShieldCheck } from '@lucide/solid'
-import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Match, Show, Switch as SolidSwitch, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
 import {
   EXPORT_TEMPLATE_TOKENS,
@@ -8,9 +8,15 @@ import {
   type ExportCollisionPolicy,
   type ExportFormatId,
   type ExportResizeMode,
+  type FrameOptions,
+  type WatermarkOptions,
 } from '@/lib/exportTemplate'
-import type { ExportProgressDTO } from '@/platform/bindings'
+import type { ExportExifSummaryDTO, ExportProgressDTO, WatermarkLogoDTO } from '@/platform/bindings'
 import { Button, ProgressBar, SegmentedControl, Slider, TextField, TextFieldInput } from '@/ui'
+import { ExportFrameTab } from './ExportFrameTab'
+import { ExportWatermarkTab } from './ExportWatermarkTab'
+
+export type ExportSettingsTab = 'output' | 'watermark' | 'frame'
 
 const QUALITY_PRESETS = [80, 90, 95] as const
 const EDGE_PRESETS = [1600, 2048, 2560, 4096] as const
@@ -25,6 +31,8 @@ const COLLISION_POLICY_OPTIONS = [
 ] as const
 
 export interface ExportSettingsPaneProps {
+  activeTab: ExportSettingsTab
+  onTabChange: (tab: ExportSettingsTab) => void
   supportedFormats: readonly string[]
   format: ExportFormatId
   onFormatChange: (format: ExportFormatId) => void
@@ -47,17 +55,42 @@ export interface ExportSettingsPaneProps {
   onScopeModeChange: (mode: 'selection' | 'collection') => void
   activeExport: ExportProgressDTO
   onCancelActiveExport: () => void
+  watermark: WatermarkOptions
+  onWatermarkChange: (next: WatermarkOptions) => void
+  logoMeta: WatermarkLogoDTO | null
+  logoError: string | null
+  pickingLogo: boolean
+  onPickLogo: () => void
+  onClearLogo: () => void
+  frame: FrameOptions
+  onFrameChange: (next: FrameOptions) => void
+  exifSummary: ExportExifSummaryDTO | null
+  hasPreviewPhoto: boolean
 }
 
 const paneClass = css({
   minW: '0',
+  minH: '0',
+  display: 'flex',
+  flexDirection: 'column',
+  bg: 'bg.surface',
+})
+
+const tabHeaderClass = css({
+  px: '4',
+  py: '2.5',
+  borderBottom: 'hairline',
+  flexShrink: 0,
+})
+
+const scrollBodyClass = css({
+  flex: '1',
   minH: '0',
   overflowY: 'auto',
   p: '4',
   display: 'flex',
   flexDirection: 'column',
   gap: '4',
-  bg: 'bg.surface',
 })
 
 const activeJobBannerClass = css({
@@ -221,6 +254,20 @@ export function ExportSettingsPane(props: ExportSettingsPaneProps) {
     return finalList.map((f) => ({ value: f, label: formatExportFormatLabel(f) }))
   })
 
+  const watermarkActive = createMemo(
+    () =>
+      (props.watermark.mode === 'text' && props.watermark.text.trim().length > 0) ||
+      (props.watermark.mode === 'logo' && Boolean(props.logoMeta)),
+  )
+
+  const frameActive = createMemo(() => props.frame.template !== 'none')
+
+  const tabOptions = createMemo(() => [
+    { value: 'output' as const, label: 'Output' },
+    { value: 'watermark' as const, label: 'Watermark', indicator: watermarkActive() },
+    { value: 'frame' as const, label: 'EXIF Frame', indicator: frameActive() },
+  ])
+
   const insertToken = (token: string) => {
     const el = templateInputEl
     const current = templateDraft()
@@ -244,208 +291,244 @@ export function ExportSettingsPane(props: ExportSettingsPaneProps) {
 
   return (
     <section aria-label="Export settings" class={paneClass}>
-      <Show when={props.activeExport.active}>
-        <div class={activeJobBannerClass}>
-          <div class={activeJobHeaderClass}>
-            <span
-              class={css({
-                textStyle: 'control',
-                color: 'fg.default',
-                minW: '0',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              })}
-            >
-              {props.activeExport.label || 'Exporting photos'}
-            </span>
-            <div class={css({ display: 'inline-flex', alignItems: 'center', gap: '2', flexShrink: 0 })}>
-              <span class={css({ textStyle: 'mono', color: 'fg.secondary' })}>
-                {props.activeExport.completed} / {props.activeExport.total}
-              </span>
-              <Button variant="ghost" size="sm" onClick={() => props.onCancelActiveExport()}>
-                Cancel
-              </Button>
-            </div>
-          </div>
-          <ProgressBar
-            tone="accent"
-            size="sm"
-            value={props.activeExport.completed}
-            maxValue={props.activeExport.total}
-            indeterminate={props.activeExport.total <= 0}
-            aria-label="Active export progress"
-          />
-        </div>
-      </Show>
-
-      <Show when={props.showScopeToggle}>
-        <div class={fieldGroupClass}>
-          <span class={labelClass}>Export Target</span>
-          <SegmentedControl
-            aria-label="Export target"
-            value={props.scopeMode}
-            onChange={(val) => props.onScopeModeChange(val)}
-            options={[
-              { value: 'selection', label: `Selected (${props.selectionCount})` },
-              { value: 'collection', label: `Entire Collection (${props.collectionCount})` },
-            ]}
-          />
-        </div>
-      </Show>
-
-      <div class={fieldGroupClass}>
-        <span class={labelClass}>Format</span>
+      <div class={tabHeaderClass}>
         <SegmentedControl
-          aria-label="Export format"
-          value={props.format}
-          onChange={(val) => props.onFormatChange(val)}
-          options={formatOptions()}
+          aria-label="Export settings sections"
+          value={props.activeTab}
+          onChange={(tab) => props.onTabChange(tab)}
+          options={tabOptions()}
         />
-        <span class={hintClass}>{formatExportFormatDescription(props.format)}</span>
       </div>
 
-      <div class={fieldGroupClass}>
-        <div class={qualityBoxClass} hidden={props.format === 'png'}>
-          <Slider
-            label="Quality"
-            value={props.format === 'png' ? 85 : props.quality}
-            minValue={1}
-            maxValue={100}
-            step={1}
-            disabled={props.format === 'png'}
-            valueText={`${props.format === 'png' ? 85 : props.quality}%`}
-            onChange={(val) => props.onQualityChange(val)}
-          />
-          <div class={presetRowClass}>
-            <For each={QUALITY_PRESETS}>
-              {(preset) => (
-                <button
-                  type="button"
-                  data-active={props.quality === preset ? 'true' : 'false'}
-                  class={presetChipClass}
-                  onClick={() => props.onQualityChange(preset)}
-                >
-                  {preset}
-                </button>
-              )}
-            </For>
-          </div>
-        </div>
-        <div class={losslessNoteClass} hidden={props.format !== 'png'}>
-          <span class={labelClass}>Quality</span>
-          <span class={css({ textStyle: 'mono', color: 'fg.muted' })}>Lossless (PNG)</span>
-        </div>
-      </div>
-
-      <div class={fieldGroupClass}>
-        <div class={labelRowClass}>
-          <span class={labelClass}>Dimensions</span>
-          <span class={hintClass}>Never upscales</span>
-        </div>
-        <SegmentedControl
-          aria-label="Dimensions mode"
-          value={props.resizeMode}
-          onChange={(val) => props.onResizeModeChange(val)}
-          options={RESIZE_MODE_OPTIONS}
-        />
-        <Show when={props.resizeMode === 'maxEdge'}>
-          <div class={edgeInputRowClass}>
-            <TextField size="sm" value={maxEdgeDraft()} class={css({ flex: '1', minW: '0' })}>
-              <TextFieldInput
-                type="number"
-                min={16}
-                max={32768}
-                step={1}
-                aria-label="Max long edge pixels"
-                class={noSpinInputClass}
-                value={maxEdgeDraft()}
-                onInput={(e) => {
-                  const raw = e.currentTarget.value
-                  setMaxEdgeDraft(raw)
-                  const parsed = Number(raw)
-                  if (raw.trim() !== '' && Number.isFinite(parsed)) {
-                    props.onMaxEdgeChange(Math.round(parsed))
-                  } else {
-                    props.onMaxEdgeChange(0)
-                  }
-                }}
-              />
-            </TextField>
-            <span class={css({ textStyle: 'mono', color: 'fg.muted', flexShrink: 0 })}>px</span>
-          </div>
-          <div class={presetRowClass}>
-            <For each={EDGE_PRESETS}>
-              {(edge) => (
-                <button
-                  type="button"
-                  data-active={props.maxEdge === edge ? 'true' : 'false'}
-                  class={presetChipClass}
-                  onClick={() => {
-                    setMaxEdgeDraft(String(edge))
-                    props.onMaxEdgeChange(edge)
-                  }}
-                >
-                  {edge}px
-                </button>
-              )}
-            </For>
-          </div>
-          <Show when={props.maxEdgeError}>{(err) => <span class={errorTextClass}>{err()}</span>}</Show>
-        </Show>
-      </div>
-
-      <div class={fieldGroupClass}>
-        <div class={labelRowClass}>
-          <span class={labelClass}>Filename Pattern</span>
-          <span class={hintClass}>Default: {'{name}'}</span>
-        </div>
-        <TextField size="sm" value={templateDraft()}>
-          <TextFieldInput
-            ref={(el: HTMLInputElement) => {
-              templateInputEl = el
-            }}
-            type="text"
-            aria-label="Filename pattern"
-            placeholder="{name}"
-            value={templateDraft()}
-            onInput={(e) => {
-              const next = e.currentTarget.value
-              setTemplateDraft(next)
-              props.onFilenameTemplateChange(next)
-            }}
-          />
-        </TextField>
-        <div class={presetRowClass}>
-          <For each={EXPORT_TEMPLATE_TOKENS}>
-            {(item) => (
-              <button
-                type="button"
-                title={item.description}
-                class={presetChipClass}
-                onClick={() => insertToken(item.token)}
+      <div class={scrollBodyClass}>
+        <Show when={props.activeExport.active}>
+          <div class={activeJobBannerClass}>
+            <div class={activeJobHeaderClass}>
+              <span
+                class={css({
+                  textStyle: 'control',
+                  color: 'fg.default',
+                  minW: '0',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                })}
               >
-                {item.label}
-              </button>
-            )}
-          </For>
-        </div>
-        <Show when={props.templateError}>{(err) => <span class={errorTextClass}>{err()}</span>}</Show>
-      </div>
+                {props.activeExport.label || 'Exporting photos'}
+              </span>
+              <div class={css({ display: 'inline-flex', alignItems: 'center', gap: '2', flexShrink: 0 })}>
+                <span class={css({ textStyle: 'mono', color: 'fg.secondary' })}>
+                  {props.activeExport.completed} / {props.activeExport.total}
+                </span>
+                <Button variant="ghost" size="sm" onClick={() => props.onCancelActiveExport()}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
+            <ProgressBar
+              tone="accent"
+              size="sm"
+              value={props.activeExport.completed}
+              maxValue={props.activeExport.total}
+              indeterminate={props.activeExport.total <= 0}
+              aria-label="Active export progress"
+            />
+          </div>
+        </Show>
 
-      <div class={fieldGroupClass}>
-        <span class={labelClass}>Existing Files</span>
-        <SegmentedControl
-          aria-label="Existing files policy"
-          value={props.collisionPolicy}
-          onChange={(val) => props.onCollisionPolicyChange(val)}
-          options={COLLISION_POLICY_OPTIONS}
-        />
-      </div>
+        <SolidSwitch>
+          <Match when={props.activeTab === 'output'}>
+            <Show when={props.showScopeToggle}>
+              <div class={fieldGroupClass}>
+                <span class={labelClass}>Export Target</span>
+                <SegmentedControl
+                  aria-label="Export target"
+                  value={props.scopeMode}
+                  onChange={(val) => props.onScopeModeChange(val)}
+                  options={[
+                    { value: 'selection', label: `Selected (${props.selectionCount})` },
+                    { value: 'collection', label: `Entire Collection (${props.collectionCount})` },
+                  ]}
+                />
+              </div>
+            </Show>
 
-      <div class={privacyRowClass}>
-        <ShieldCheck size={14} class={css({ flexShrink: 0 })} />
-        <span>All EXIF, XMP, GPS, and device serials are stripped on export.</span>
+            <div class={fieldGroupClass}>
+              <span class={labelClass}>Format</span>
+              <SegmentedControl
+                aria-label="Export format"
+                value={props.format}
+                onChange={(val) => props.onFormatChange(val)}
+                options={formatOptions()}
+              />
+              <span class={hintClass}>{formatExportFormatDescription(props.format)}</span>
+            </div>
+
+            <div class={fieldGroupClass}>
+              <div class={qualityBoxClass} hidden={props.format === 'png'}>
+                <Slider
+                  label="Quality"
+                  value={props.format === 'png' ? 85 : props.quality}
+                  minValue={1}
+                  maxValue={100}
+                  step={1}
+                  disabled={props.format === 'png'}
+                  valueText={`${props.format === 'png' ? 85 : props.quality}%`}
+                  onChange={(val) => props.onQualityChange(val)}
+                />
+                <div class={presetRowClass}>
+                  <For each={QUALITY_PRESETS}>
+                    {(preset) => (
+                      <button
+                        type="button"
+                        data-active={props.quality === preset ? 'true' : 'false'}
+                        class={presetChipClass}
+                        onClick={() => props.onQualityChange(preset)}
+                      >
+                        {preset}
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </div>
+              <div class={losslessNoteClass} hidden={props.format !== 'png'}>
+                <span class={labelClass}>Quality</span>
+                <span class={css({ textStyle: 'mono', color: 'fg.muted' })}>Lossless (PNG)</span>
+              </div>
+            </div>
+
+            <div class={fieldGroupClass}>
+              <div class={labelRowClass}>
+                <span class={labelClass}>Dimensions</span>
+                <span class={hintClass}>Never upscales</span>
+              </div>
+              <SegmentedControl
+                aria-label="Dimensions mode"
+                value={props.resizeMode}
+                onChange={(val) => props.onResizeModeChange(val)}
+                options={RESIZE_MODE_OPTIONS}
+              />
+              <Show when={props.resizeMode === 'maxEdge'}>
+                <div class={edgeInputRowClass}>
+                  <TextField size="sm" value={maxEdgeDraft()} class={css({ flex: '1', minW: '0' })}>
+                    <TextFieldInput
+                      type="number"
+                      min={16}
+                      max={32768}
+                      step={1}
+                      aria-label="Max long edge pixels"
+                      class={noSpinInputClass}
+                      value={maxEdgeDraft()}
+                      onInput={(e) => {
+                        const raw = e.currentTarget.value
+                        setMaxEdgeDraft(raw)
+                        const parsed = Number(raw)
+                        if (raw.trim() !== '' && Number.isFinite(parsed)) {
+                          props.onMaxEdgeChange(Math.round(parsed))
+                        } else {
+                          props.onMaxEdgeChange(0)
+                        }
+                      }}
+                    />
+                  </TextField>
+                  <span class={css({ textStyle: 'mono', color: 'fg.muted', flexShrink: 0 })}>px</span>
+                </div>
+                <div class={presetRowClass}>
+                  <For each={EDGE_PRESETS}>
+                    {(edge) => (
+                      <button
+                        type="button"
+                        data-active={props.maxEdge === edge ? 'true' : 'false'}
+                        class={presetChipClass}
+                        onClick={() => {
+                          setMaxEdgeDraft(String(edge))
+                          props.onMaxEdgeChange(edge)
+                        }}
+                      >
+                        {edge}px
+                      </button>
+                    )}
+                  </For>
+                </div>
+                <Show when={props.maxEdgeError}>{(err) => <span class={errorTextClass}>{err()}</span>}</Show>
+              </Show>
+            </div>
+
+            <div class={fieldGroupClass}>
+              <div class={labelRowClass}>
+                <span class={labelClass}>Filename Pattern</span>
+                <span class={hintClass}>Default: {'{name}'}</span>
+              </div>
+              <TextField size="sm" value={templateDraft()}>
+                <TextFieldInput
+                  ref={(el: HTMLInputElement) => {
+                    templateInputEl = el
+                  }}
+                  type="text"
+                  aria-label="Filename pattern"
+                  placeholder="{name}"
+                  value={templateDraft()}
+                  onInput={(e) => {
+                    const next = e.currentTarget.value
+                    setTemplateDraft(next)
+                    props.onFilenameTemplateChange(next)
+                  }}
+                />
+              </TextField>
+              <div class={presetRowClass}>
+                <For each={EXPORT_TEMPLATE_TOKENS}>
+                  {(item) => (
+                    <button
+                      type="button"
+                      title={item.description}
+                      class={presetChipClass}
+                      onClick={() => insertToken(item.token)}
+                    >
+                      {item.label}
+                    </button>
+                  )}
+                </For>
+              </div>
+              <Show when={props.templateError}>{(err) => <span class={errorTextClass}>{err()}</span>}</Show>
+            </div>
+
+            <div class={fieldGroupClass}>
+              <span class={labelClass}>Existing Files</span>
+              <SegmentedControl
+                aria-label="Existing files policy"
+                value={props.collisionPolicy}
+                onChange={(val) => props.onCollisionPolicyChange(val)}
+                options={COLLISION_POLICY_OPTIONS}
+              />
+            </div>
+
+            <div class={privacyRowClass}>
+              <ShieldCheck size={14} class={css({ flexShrink: 0 })} />
+              <span>All EXIF, XMP, GPS, and device serials are stripped on export.</span>
+            </div>
+          </Match>
+
+          <Match when={props.activeTab === 'watermark'}>
+            <ExportWatermarkTab
+              watermark={props.watermark}
+              onChange={props.onWatermarkChange}
+              logoMeta={props.logoMeta}
+              logoError={props.logoError}
+              pickingLogo={props.pickingLogo}
+              onPickLogo={props.onPickLogo}
+              onClearLogo={props.onClearLogo}
+            />
+          </Match>
+
+          <Match when={props.activeTab === 'frame'}>
+            <ExportFrameTab
+              frame={props.frame}
+              onChange={props.onFrameChange}
+              exifSummary={props.exifSummary}
+              hasPreviewPhoto={props.hasPreviewPhoto}
+            />
+          </Match>
+        </SolidSwitch>
       </div>
     </section>
   )

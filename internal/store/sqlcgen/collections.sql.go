@@ -115,27 +115,71 @@ SELECT
     a.height,
     a.captured_at,
     r.abs_path AS root_abs_path,
-    r.status AS root_status
+    r.status AS root_status,
+    e.make AS exif_make,
+    e.model AS exif_model,
+    e.lens_model AS exif_lens_model,
+    e.focal_length_mm AS exif_focal_length_mm,
+    e.focal_length_35mm AS exif_focal_length_35mm,
+    e.aperture AS exif_aperture,
+    e.shutter_speed AS exif_shutter_speed,
+    e.iso AS exif_iso,
+    e.exposure_bias AS exif_exposure_bias,
+    e.captured_at AS exif_captured_at,
+    o.make AS ov_make,
+    o.model AS ov_model,
+    o.lens_model AS ov_lens_model,
+    o.focal_length_mm AS ov_focal_length_mm,
+    o.focal_length_35mm AS ov_focal_length_35mm,
+    o.aperture AS ov_aperture,
+    o.shutter_speed AS ov_shutter_speed,
+    o.iso AS ov_iso,
+    o.exposure_bias AS ov_exposure_bias,
+    o.captured_at AS ov_captured_at,
+    o.cleared_fields AS ov_cleared_fields
 FROM collection_items ci
 JOIN assets a ON a.id = ci.asset_id
 JOIN roots r ON r.id = a.root_id
+LEFT JOIN asset_exif e ON e.asset_id = a.id
+LEFT JOIN asset_exif_overrides o ON o.asset_id = a.id
 WHERE ci.collection_id = ?
 ORDER BY ci.position ASC, ci.added_at ASC, a.id ASC
 `
 
 type ListCollectionExportAssetsRow struct {
-	ID          int64         `json:"id"`
-	Uuid        string        `json:"uuid"`
-	RootID      int64         `json:"root_id"`
-	RelPath     string        `json:"rel_path"`
-	Filename    string        `json:"filename"`
-	Status      string        `json:"status"`
-	Title       string        `json:"title"`
-	Width       int64         `json:"width"`
-	Height      int64         `json:"height"`
-	CapturedAt  sql.NullInt64 `json:"captured_at"`
-	RootAbsPath string        `json:"root_abs_path"`
-	RootStatus  string        `json:"root_status"`
+	ID                  int64           `json:"id"`
+	Uuid                string          `json:"uuid"`
+	RootID              int64           `json:"root_id"`
+	RelPath             string          `json:"rel_path"`
+	Filename            string          `json:"filename"`
+	Status              string          `json:"status"`
+	Title               string          `json:"title"`
+	Width               int64           `json:"width"`
+	Height              int64           `json:"height"`
+	CapturedAt          sql.NullInt64   `json:"captured_at"`
+	RootAbsPath         string          `json:"root_abs_path"`
+	RootStatus          string          `json:"root_status"`
+	ExifMake            sql.NullString  `json:"exif_make"`
+	ExifModel           sql.NullString  `json:"exif_model"`
+	ExifLensModel       sql.NullString  `json:"exif_lens_model"`
+	ExifFocalLengthMm   sql.NullFloat64 `json:"exif_focal_length_mm"`
+	ExifFocalLength35mm sql.NullInt64   `json:"exif_focal_length_35mm"`
+	ExifAperture        sql.NullFloat64 `json:"exif_aperture"`
+	ExifShutterSpeed    sql.NullString  `json:"exif_shutter_speed"`
+	ExifIso             sql.NullInt64   `json:"exif_iso"`
+	ExifExposureBias    sql.NullFloat64 `json:"exif_exposure_bias"`
+	ExifCapturedAt      sql.NullInt64   `json:"exif_captured_at"`
+	OvMake              sql.NullString  `json:"ov_make"`
+	OvModel             sql.NullString  `json:"ov_model"`
+	OvLensModel         sql.NullString  `json:"ov_lens_model"`
+	OvFocalLengthMm     sql.NullFloat64 `json:"ov_focal_length_mm"`
+	OvFocalLength35mm   sql.NullInt64   `json:"ov_focal_length_35mm"`
+	OvAperture          sql.NullFloat64 `json:"ov_aperture"`
+	OvShutterSpeed      sql.NullString  `json:"ov_shutter_speed"`
+	OvIso               sql.NullInt64   `json:"ov_iso"`
+	OvExposureBias      sql.NullFloat64 `json:"ov_exposure_bias"`
+	OvCapturedAt        sql.NullInt64   `json:"ov_captured_at"`
+	OvClearedFields     sql.NullString  `json:"ov_cleared_fields"`
 }
 
 func (q *Queries) ListCollectionExportAssets(ctx context.Context, collectionID int64) ([]ListCollectionExportAssetsRow, error) {
@@ -160,6 +204,27 @@ func (q *Queries) ListCollectionExportAssets(ctx context.Context, collectionID i
 			&i.CapturedAt,
 			&i.RootAbsPath,
 			&i.RootStatus,
+			&i.ExifMake,
+			&i.ExifModel,
+			&i.ExifLensModel,
+			&i.ExifFocalLengthMm,
+			&i.ExifFocalLength35mm,
+			&i.ExifAperture,
+			&i.ExifShutterSpeed,
+			&i.ExifIso,
+			&i.ExifExposureBias,
+			&i.ExifCapturedAt,
+			&i.OvMake,
+			&i.OvModel,
+			&i.OvLensModel,
+			&i.OvFocalLengthMm,
+			&i.OvFocalLength35mm,
+			&i.OvAperture,
+			&i.OvShutterSpeed,
+			&i.OvIso,
+			&i.OvExposureBias,
+			&i.OvCapturedAt,
+			&i.OvClearedFields,
 		); err != nil {
 			return nil, err
 		}
@@ -308,6 +373,85 @@ func (q *Queries) ListCollectionsWithMeta(ctx context.Context) ([]ListCollection
 			&i.CoverUuid,
 			&i.CoverRev,
 			&i.CoverThumbhash,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOnlineCollectionAssets = `-- name: ListOnlineCollectionAssets :many
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.filename,
+    a.status,
+    a.format,
+    a.width,
+    a.height,
+    a.thumbhash,
+    a.rating,
+    a.pick_status,
+    a.captured_at
+FROM collection_items ci
+JOIN assets a ON a.id = ci.asset_id
+JOIN roots r ON r.id = a.root_id
+WHERE ci.collection_id = ? AND a.status = 'online' AND r.status = 'online'
+ORDER BY ci.position ASC, ci.added_at ASC, a.id ASC
+LIMIT 1
+`
+
+type ListOnlineCollectionAssetsRow struct {
+	ID         int64         `json:"id"`
+	Uuid       string        `json:"uuid"`
+	Rev        int64         `json:"rev"`
+	RootID     int64         `json:"root_id"`
+	RelPath    string        `json:"rel_path"`
+	Filename   string        `json:"filename"`
+	Status     string        `json:"status"`
+	Format     string        `json:"format"`
+	Width      int64         `json:"width"`
+	Height     int64         `json:"height"`
+	Thumbhash  string        `json:"thumbhash"`
+	Rating     int64         `json:"rating"`
+	PickStatus string        `json:"pick_status"`
+	CapturedAt sql.NullInt64 `json:"captured_at"`
+}
+
+func (q *Queries) ListOnlineCollectionAssets(ctx context.Context, collectionID int64) ([]ListOnlineCollectionAssetsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOnlineCollectionAssets, collectionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOnlineCollectionAssetsRow{}
+	for rows.Next() {
+		var i ListOnlineCollectionAssetsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Uuid,
+			&i.Rev,
+			&i.RootID,
+			&i.RelPath,
+			&i.Filename,
+			&i.Status,
+			&i.Format,
+			&i.Width,
+			&i.Height,
+			&i.Thumbhash,
+			&i.Rating,
+			&i.PickStatus,
+			&i.CapturedAt,
 		); err != nil {
 			return nil, err
 		}

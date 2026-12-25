@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"folio/internal/export"
 	"folio/internal/store"
 	"folio/internal/store/sqlcgen"
 )
@@ -373,4 +374,117 @@ func removeField(fields []string, target string) []string {
 		}
 	}
 	return out
+}
+
+// ResolveEffectiveExportExif resolves shooting metadata strictly from
+// cleared_fields -> asset_exif_overrides -> asset_exif (never reading assets.captured_at or mtime_ns).
+func ResolveEffectiveExportExif(exif *sqlcgen.AssetExif, ov *sqlcgen.AssetExifOverride) export.ExifMetadata {
+	var row store.ExportAssetRow
+	if exif != nil {
+		row.ExifMake = exif.Make
+		row.ExifModel = exif.Model
+		row.ExifLensModel = exif.LensModel
+		row.ExifFocalLengthMM = exif.FocalLengthMm
+		row.ExifFocalLength35MM = exif.FocalLength35mm
+		row.ExifAperture = exif.Aperture
+		row.ExifShutterSpeed = exif.ShutterSpeed
+		row.ExifISO = exif.Iso
+		row.ExifExposureBias = exif.ExposureBias
+		row.ExifCapturedAt = exif.CapturedAt
+	}
+	if ov != nil {
+		row.OvMake = ov.Make
+		row.OvModel = ov.Model
+		row.OvLensModel = ov.LensModel
+		row.OvFocalLengthMM = ov.FocalLengthMm
+		row.OvFocalLength35MM = ov.FocalLength35mm
+		row.OvAperture = ov.Aperture
+		row.OvShutterSpeed = ov.ShutterSpeed
+		row.OvISO = ov.Iso
+		row.OvExposureBias = ov.ExposureBias
+		row.OvCapturedAt = ov.CapturedAt
+		row.OvClearedFields = sql.NullString{String: ov.ClearedFields, Valid: ov.ClearedFields != ""}
+	}
+	return resolveEffectiveExportExifFromRow(row)
+}
+
+func resolveEffectiveExportExifFromRow(row store.ExportAssetRow) export.ExifMetadata {
+	clearedSet := make(map[string]struct{})
+	if row.OvClearedFields.Valid && row.OvClearedFields.String != "" {
+		for _, f := range ParseClearedFields(row.OvClearedFields.String) {
+			clearedSet[f] = struct{}{}
+		}
+	}
+	isCleared := func(field string) bool {
+		_, ok := clearedSet[field]
+		return ok
+	}
+
+	resolveString := func(field string, ovVal, exVal sql.NullString) string {
+		if isCleared(field) {
+			return ""
+		}
+		if ovVal.Valid {
+			return strings.TrimSpace(ovVal.String)
+		}
+		if exVal.Valid {
+			return strings.TrimSpace(exVal.String)
+		}
+		return ""
+	}
+	resolveFloat := func(field string, ovVal, exVal sql.NullFloat64) *float64 {
+		if isCleared(field) {
+			return nil
+		}
+		if ovVal.Valid {
+			v := ovVal.Float64
+			return &v
+		}
+		if exVal.Valid {
+			v := exVal.Float64
+			return &v
+		}
+		return nil
+	}
+	resolveInt := func(field string, ovVal, exVal sql.NullInt64) *int64 {
+		if isCleared(field) {
+			return nil
+		}
+		if ovVal.Valid {
+			v := ovVal.Int64
+			return &v
+		}
+		if exVal.Valid {
+			v := exVal.Int64
+			return &v
+		}
+		return nil
+	}
+
+	var captured *time.Time
+	if !isCleared(ExifFieldCapturedAt) {
+		var ns sql.NullInt64
+		if row.OvCapturedAt.Valid {
+			ns = row.OvCapturedAt
+		} else if row.ExifCapturedAt.Valid {
+			ns = row.ExifCapturedAt
+		}
+		if ns.Valid {
+			t := time.Unix(0, ns.Int64).In(time.Local)
+			captured = &t
+		}
+	}
+
+	return export.ExifMetadata{
+		Make:            resolveString(ExifFieldMake, row.OvMake, row.ExifMake),
+		Model:           resolveString(ExifFieldModel, row.OvModel, row.ExifModel),
+		LensModel:       resolveString(ExifFieldLensModel, row.OvLensModel, row.ExifLensModel),
+		FocalLengthMM:   resolveFloat(ExifFieldFocalLengthMM, row.OvFocalLengthMM, row.ExifFocalLengthMM),
+		FocalLength35MM: resolveInt(ExifFieldFocalLength35MM, row.OvFocalLength35MM, row.ExifFocalLength35MM),
+		Aperture:        resolveFloat(ExifFieldAperture, row.OvAperture, row.ExifAperture),
+		ShutterSpeed:    resolveString(ExifFieldShutterSpeed, row.OvShutterSpeed, row.ExifShutterSpeed),
+		ISO:             resolveInt(ExifFieldISO, row.OvISO, row.ExifISO),
+		ExposureBias:    resolveFloat(ExifFieldExposureBias, row.OvExposureBias, row.ExifExposureBias),
+		CapturedAt:      captured,
+	}
 }

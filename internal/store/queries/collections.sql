@@ -97,9 +97,55 @@ SELECT
     a.height,
     a.captured_at,
     r.abs_path AS root_abs_path,
-    r.status AS root_status
+    r.status AS root_status,
+    e.make AS exif_make,
+    e.model AS exif_model,
+    e.lens_model AS exif_lens_model,
+    e.focal_length_mm AS exif_focal_length_mm,
+    e.focal_length_35mm AS exif_focal_length_35mm,
+    e.aperture AS exif_aperture,
+    e.shutter_speed AS exif_shutter_speed,
+    e.iso AS exif_iso,
+    e.exposure_bias AS exif_exposure_bias,
+    e.captured_at AS exif_captured_at,
+    o.make AS ov_make,
+    o.model AS ov_model,
+    o.lens_model AS ov_lens_model,
+    o.focal_length_mm AS ov_focal_length_mm,
+    o.focal_length_35mm AS ov_focal_length_35mm,
+    o.aperture AS ov_aperture,
+    o.shutter_speed AS ov_shutter_speed,
+    o.iso AS ov_iso,
+    o.exposure_bias AS ov_exposure_bias,
+    o.captured_at AS ov_captured_at,
+    o.cleared_fields AS ov_cleared_fields
 FROM collection_items ci
 JOIN assets a ON a.id = ci.asset_id
 JOIN roots r ON r.id = a.root_id
+LEFT JOIN asset_exif e ON e.asset_id = a.id
+LEFT JOIN asset_exif_overrides o ON o.asset_id = a.id
 WHERE ci.collection_id = ?
 ORDER BY ci.position ASC, ci.added_at ASC, a.id ASC;
+
+-- name: ListOnlineCollectionAssets :many
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.filename,
+    a.status,
+    a.format,
+    a.width,
+    a.height,
+    a.thumbhash,
+    a.rating,
+    a.pick_status,
+    a.captured_at
+FROM collection_items ci
+JOIN assets a ON a.id = ci.asset_id
+JOIN roots r ON r.id = a.root_id
+WHERE ci.collection_id = ? AND a.status = 'online' AND r.status = 'online'
+ORDER BY ci.position ASC, ci.added_at ASC, a.id ASC
+LIMIT 1;

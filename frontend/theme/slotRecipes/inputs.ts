@@ -221,7 +221,7 @@ export const radioGroup = defineSlotRecipe({
 export const segmentedControl = defineSlotRecipe({
   className: 'folio-segmented',
   description: 'Single-select pill track with sliding GPU indicator and full-hit-area radio buttons',
-  slots: ['root', 'track', 'indicator', 'item', 'itemLabel'],
+  slots: ['root', 'track', 'indicator', 'item', 'itemLabel', 'itemDot'],
   base: {
     root: {
       border: 'hairline',
@@ -312,6 +312,16 @@ export const segmentedControl = defineSlotRecipe({
       overflow: 'hidden',
       textOverflow: 'ellipsis',
       pointerEvents: 'none',
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: '1.5',
+    },
+    itemDot: {
+      w: 'dot',
+      h: 'dot',
+      borderRadius: 'full',
+      bg: 'accent.default',
+      flexShrink: 0,
     },
   },
 })

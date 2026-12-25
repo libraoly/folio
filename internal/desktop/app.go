@@ -62,7 +62,7 @@ func Run(cfg Config) error {
 		},
 		Assets: application.AssetOptions{
 			Handler:    application.AssetFileServerFS(frontend.FS()),
-			Middleware: newThumbMiddleware(mgr, logger),
+			Middleware: newAssetMiddleware(mgr, rt.ExportPreview(), logger),
 		},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,

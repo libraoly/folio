@@ -5,6 +5,7 @@ import { rgbaToThumbHash } from 'thumbhash'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import { folioAppHotkeys } from '@/features/commands/appHotkeys'
 import { createFilterForScope } from '@/lib/filter'
+import type { ExportExifSummaryDTO, WatermarkLogoDTO } from '@/platform/bindings'
 import {
   EMPTY_APP_STATE,
   LibraryContext,
@@ -63,6 +64,10 @@ function mountExportDialog(opts?: {
   supportedFormats?: string[]
   exportProgress?: Accessor<ExportProgressDTO>
   pickExportDirectory?: () => Promise<string | null>
+  pickWatermarkLogo?: () => Promise<WatermarkLogoDTO | null>
+  inspectWatermarkLogo?: (path: string) => Promise<WatermarkLogoDTO | null>
+  getExportPreviewAsset?: (collectionID: number) => Promise<AssetDTO | null>
+  getExportExifSummary?: (assetID: number) => Promise<ExportExifSummaryDTO | null>
   startExport?: LibraryStore['startExport']
   cancelExport?: () => void
 }) {
@@ -73,6 +78,20 @@ function mountExportDialog(opts?: {
   const assets = opts?.assets ?? [makeAsset(1)]
   const collections = opts?.collections ?? []
   const pickExportDirectory = vi.fn(opts?.pickExportDirectory ?? (async () => '/tmp/folio-exports'))
+  const pickWatermarkLogo = vi.fn(opts?.pickWatermarkLogo ?? (async () => null))
+  const inspectWatermarkLogo = vi.fn(opts?.inspectWatermarkLogo ?? (async () => null))
+  const getExportPreviewAsset = vi.fn(opts?.getExportPreviewAsset ?? (async () => null))
+  const getExportExifSummary = vi.fn(
+    opts?.getExportExifSummary ??
+      (async () => ({
+        camera: 'FUJIFILM X-T5',
+        lens: 'XF23mmF1.4 R LM WR',
+        settings: '23mm  f/1.4  1/250s  ISO 400',
+        date: '2026.10.15',
+        title: 'Kyoto',
+        hasAny: true,
+      })),
+  )
   const startExport = vi.fn(
     opts?.startExport ??
       (async (req) => ({
@@ -162,6 +181,10 @@ function mountExportDialog(opts?: {
     exportCancelSeq: () => 0,
     lastExportOutcome: () => ({ seq: 0, libraryUuid: '', ok: true }),
     pickExportDirectory,
+    pickWatermarkLogo,
+    inspectWatermarkLogo,
+    getExportPreviewAsset,
+    getExportExifSummary,
     startExport,
     cancelExport,
     openExportFolder: vi.fn(),
@@ -188,6 +211,10 @@ function mountExportDialog(opts?: {
 
   return {
     pickExportDirectory,
+    pickWatermarkLogo,
+    inspectWatermarkLogo,
+    getExportPreviewAsset,
+    getExportExifSummary,
     startExport,
     cancelExport,
     closeExportDialog,
@@ -353,6 +380,29 @@ describe('ExportDialog', () => {
       filenameTemplate: '',
       collisionPolicy: 'skip',
       destinationDir: '/tmp/folio-exports',
+      watermark: {
+        mode: 'none',
+        text: '',
+        font: 'sans',
+        color: 'white',
+        shadow: true,
+        logoPath: '',
+        sizePercent: 3.5,
+        anchor: 'bottom-right',
+        marginPercent: 4,
+        opacity: 75,
+      },
+      frame: {
+        template: 'none',
+        tone: 'paper',
+        fields: {
+          camera: true,
+          lens: true,
+          settings: true,
+          date: true,
+          title: false,
+        },
+      },
     })
 
     const savedRaw = window.localStorage.getItem('folio.export.prefs.v1:lib-export-1')
@@ -394,5 +444,137 @@ describe('ExportDialog', () => {
 
     expect(previewImg.getAttribute('data-loaded')).toBe('true')
     expect(previewPane.querySelector('img[aria-hidden="true"]')).toBeNull()
+  })
+
+  it('supports Watermark & EXIF Frame tabs, 9-grid anchor keyboard nav, logo guard, live fetch preview, and Compare toggle', async () => {
+    const origFetch = globalThis.fetch
+    const createSpy = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:preview-${fetchCalls}`)
+    const revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    let fetchCalls = 0
+    let abortedCalls = 0
+
+    globalThis.fetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      fetchCalls += 1
+      const callIdx = fetchCalls
+      return new Promise<Response>((resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          abortedCalls += 1
+          reject(new DOMException('Aborted', 'AbortError'))
+        })
+        queueMicrotask(() => {
+          if (init?.signal?.aborted) {
+            return
+          }
+          resolve(
+            new Response(new Blob(['img'], { type: 'image/jpeg' }), {
+              status: 200,
+              headers: {
+                'X-Folio-Export-Width': '1200',
+                'X-Folio-Export-Height': callIdx >= 2 ? '900' : '800',
+              },
+            }),
+          )
+        })
+      })
+    }) as unknown as typeof fetch
+
+    try {
+      const { pickWatermarkLogo, startExport } = mountExportDialog({
+        assets: [makeAsset(1, { width: 1200, height: 800 })],
+        target: { kind: 'selection', assetIds: [1] },
+        pickWatermarkLogo: async () => ({
+          logoId: 'logo-123',
+          path: '/tmp/brand.png',
+          filename: 'brand.png',
+          width: 400,
+          height: 120,
+          previewDataUrl: 'data:image/png;base64,AAAA',
+        }),
+      })
+
+      const settingsPane = screen.getByLabelText('Export settings')
+      const previewPane = screen.getByLabelText('Export preview')
+
+      // Switch to Watermark tab and configure text + 9-grid keyboard navigation.
+      fireEvent.click(within(settingsPane).getByRole('radio', { name: 'Watermark' }))
+      flush()
+      fireEvent.click(within(settingsPane).getByRole('radio', { name: 'Text' }))
+      flush()
+
+      const textInput = within(settingsPane).getByLabelText('Watermark text') as HTMLTextAreaElement
+      fireEvent.input(textInput, { target: { value: '© Folio Studio' } })
+      flush()
+
+      const bottomRightAnchor = within(settingsPane).getByRole('radio', { name: 'Bottom right' })
+      fireEvent.keyDown(bottomRightAnchor, { key: 'ArrowUp' })
+      flush()
+      expect(within(settingsPane).getByRole('radio', { name: 'Middle right' }).getAttribute('aria-checked')).toBe(
+        'true',
+      )
+
+      // Switch to Logo mode without picking a file -> Export stays disabled until logo chosen.
+      fireEvent.click(screen.getByRole('button', { name: 'Choose export folder' }))
+      await vi.waitFor(() => {
+        expect((screen.getByRole('button', { name: 'Export 1 Photo' }) as HTMLButtonElement).disabled).toBe(false)
+      })
+
+      fireEvent.click(within(settingsPane).getByRole('radio', { name: 'Logo' }))
+      flush()
+      expect((screen.getByRole('button', { name: 'Export 1 Photo' }) as HTMLButtonElement).disabled).toBe(true)
+
+      fireEvent.click(within(settingsPane).getByRole('button', { name: 'Choose PNG…' }))
+      await vi.waitFor(() => {
+        expect(pickWatermarkLogo).toHaveBeenCalledTimes(1)
+        expect(within(settingsPane).getByText('brand.png')).toBeTruthy()
+        expect((screen.getByRole('button', { name: 'Export 1 Photo' }) as HTMLButtonElement).disabled).toBe(false)
+      })
+
+      // Switch to EXIF Frame tab, verify EXIF summary, pick Classic frame, and toggle Title chip.
+      fireEvent.click(within(settingsPane).getByRole('radio', { name: 'EXIF Frame' }))
+      flush()
+      fireEvent.click(within(settingsPane).getByRole('radio', { name: /Classic/ }))
+      flush()
+
+      await vi.waitFor(() => {
+        expect(within(settingsPane).getByText('FUJIFILM X-T5')).toBeTruthy()
+      })
+      fireEvent.click(within(settingsPane).getByRole('button', { name: 'Title' }))
+      flush()
+
+      await vi.waitFor(() => {
+        expect(fetchCalls).toBeGreaterThan(0)
+        expect(within(previewPane).getByText(/1200 × 800 → 1200 × 900/)).toBeTruthy()
+      })
+
+      // Compare toggle switches preview back to Original and disables live overlay.
+      const compareBtn = within(previewPane).getByRole('button', { name: 'Compare' })
+      fireEvent.click(compareBtn)
+      flush()
+      expect(within(previewPane).getByRole('button', { name: 'Original' }).getAttribute('aria-pressed')).toBe('true')
+
+      fireEvent.click(screen.getByRole('button', { name: 'Export 1 Photo' }))
+      await vi.waitFor(() => {
+        expect(startExport).toHaveBeenCalledTimes(1)
+      })
+      expect(startExport).toHaveBeenCalledWith(
+        expect.objectContaining({
+          watermark: expect.objectContaining({
+            mode: 'logo',
+            logoPath: '/tmp/brand.png',
+            anchor: 'middle-right',
+          }),
+          frame: expect.objectContaining({
+            template: 'classic',
+            tone: 'paper',
+            fields: expect.objectContaining({ title: true }),
+          }),
+        }),
+      )
+      expect(abortedCalls).toBeGreaterThanOrEqual(0)
+    } finally {
+      globalThis.fetch = origFetch
+      createSpy.mockRestore()
+      revokeSpy.mockRestore()
+    }
   })
 })

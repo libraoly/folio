@@ -3,19 +3,24 @@ import { createHotkey } from '@tanstack/solid-hotkeys'
 import { createEffect, createMemo, createSignal, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
 import {
+  defaultFrameOptions,
   defaultQualityForFormat,
+  defaultWatermarkOptions,
   readExportPreferences,
   validateExportTemplate,
   writeExportPreferences,
   type ExportCollisionPolicy,
   type ExportFormatId,
   type ExportResizeMode,
+  type FrameOptions,
+  type WatermarkOptions,
 } from '@/lib/exportTemplate'
 import { middleTruncate } from '@/lib/text'
+import type { AssetDTO, ExportExifSummaryDTO, WatermarkLogoDTO } from '@/platform/bindings'
 import { useLibraryStore, useWorkspaceStore } from '@/stores'
 import { Button, Dialog } from '@/ui'
 import { ExportPreviewPane } from './ExportPreviewPane'
-import { ExportSettingsPane } from './ExportSettingsPane'
+import { ExportSettingsPane, type ExportSettingsTab } from './ExportSettingsPane'
 
 const dialogContentClass = css({
   maxW: 'exportModalW',
@@ -118,6 +123,7 @@ export function ExportDialog() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
 
+  const [activeTab, setActiveTab] = createSignal<ExportSettingsTab>('output')
   const [format, setFormat] = createSignal<ExportFormatId>('jpeg')
   const [qualityByFormat, setQualityByFormat] = createSignal<Record<ExportFormatId, number>>({
     jpeg: 90,
@@ -130,10 +136,22 @@ export function ExportDialog() {
   const [filenameTemplate, setFilenameTemplate] = createSignal('')
   const [collisionPolicy, setCollisionPolicy] = createSignal<ExportCollisionPolicy>('suffix')
   const [destinationDir, setDestinationDir] = createSignal('')
+  const [watermark, setWatermark] = createSignal<WatermarkOptions>(defaultWatermarkOptions())
+  const [logoMeta, setLogoMeta] = createSignal<WatermarkLogoDTO | null>(null)
+  const [logoError, setLogoError] = createSignal<string | null>(null)
+  const [pickingLogo, setPickingLogo] = createSignal(false)
+  const [frame, setFrame] = createSignal<FrameOptions>(defaultFrameOptions())
+  const [compareOriginal, setCompareOriginal] = createSignal(false)
+  const [collectionCoverAsset, setCollectionCoverAsset] = createSignal<AssetDTO | null>(null)
+  const [exifSummary, setExifSummary] = createSignal<ExportExifSummaryDTO | null>(null)
   const [scopeMode, setScopeMode] = createSignal<'selection' | 'collection'>('collection')
   const [previewIndex, setPreviewIndex] = createSignal(0)
   const [submitting, setSubmitting] = createSignal(false)
   const [pickingDir, setPickingDir] = createSignal(false)
+
+  let logoInspectSeq = 0
+  let coverAssetSeq = 0
+  let exifSummarySeq = 0
 
   const target = () => workspace.exportDialogTarget()
   const open = () => workspace.exportDialogOpen()
@@ -141,6 +159,8 @@ export function ExportDialog() {
   createEffect(open, (isOpen) => {
     if (!isOpen) {
       setSubmitting(false)
+      setCollectionCoverAsset(null)
+      setExifSummary(null)
       return
     }
     const libUUID = untrack(() => library.activeLibraryUUID())
@@ -148,12 +168,18 @@ export function ExportDialog() {
     const prefs = readExportPreferences(libUUID, supported)
     const curTarget = untrack(() => workspace.exportDialogTarget())
 
+    setActiveTab('output')
     setFormat(prefs.format)
     setQualityByFormat(prefs.qualityByFormat)
     setResizeMode(prefs.resizeMode)
     setMaxEdge(prefs.maxEdge)
     setCollisionPolicy(prefs.collisionPolicy)
     setDestinationDir(prefs.destinationDir)
+    setWatermark(prefs.watermark)
+    setFrame(prefs.frame)
+    setCompareOriginal(false)
+    setLogoMeta(null)
+    setLogoError(null)
     setPreviewIndex(0)
 
     if (curTarget?.kind === 'collection') {
@@ -165,6 +191,23 @@ export function ExportDialog() {
     } else {
       setScopeMode('selection')
       setFilenameTemplate(prefs.filenameTemplate)
+    }
+
+    if (prefs.watermark.mode === 'logo' && prefs.watermark.logoPath && untrack(() => library.wailsConnected())) {
+      const seq = ++logoInspectSeq
+      const savedPath = prefs.watermark.logoPath
+      void library.inspectWatermarkLogo(savedPath).then((dto) => {
+        if (seq !== logoInspectSeq || !untrack(open)) {
+          return
+        }
+        if (dto) {
+          setLogoMeta(dto)
+          setLogoError(null)
+        } else {
+          setLogoMeta(null)
+          setLogoError('Saved PNG watermark logo could not be loaded. Choose a PNG file again.')
+        }
+      })
     }
   })
 
@@ -205,7 +248,75 @@ export function ExportDialog() {
     return allAssets.filter((a) => set.has(a.id))
   })
 
-  const onlinePreviewAssets = createMemo(() => candidateAssets().filter((a) => a.status === 'online'))
+  const onlinePreviewAssets = createMemo(() => {
+    const list = candidateAssets().filter((a) => a.status === 'online')
+    if (list.length > 0) {
+      return list
+    }
+    const fallback = collectionCoverAsset()
+    if (fallback && fallback.status === 'online') {
+      return [fallback]
+    }
+    return []
+  })
+
+  createEffect(
+    () => {
+      if (!open()) {
+        return 0
+      }
+      const t = target()
+      const col = targetCollection()
+      if (
+        t?.kind === 'collection' &&
+        scopeMode() === 'collection' &&
+        col &&
+        col.itemCount > 0 &&
+        library.selectedCollectionId() !== t.collectionId &&
+        library.wailsConnected()
+      ) {
+        return t.collectionId
+      }
+      return 0
+    },
+    (colId) => {
+      if (colId <= 0) {
+        setCollectionCoverAsset(null)
+        return
+      }
+      const seq = ++coverAssetSeq
+      void library.getExportPreviewAsset(colId).then((asset) => {
+        if (seq === coverAssetSeq && untrack(open)) {
+          setCollectionCoverAsset(asset)
+        }
+      })
+    },
+  )
+
+  const currentPreviewAsset = createMemo(() => {
+    const list = onlinePreviewAssets()
+    if (list.length === 0) {
+      return null
+    }
+    const idx = Math.min(list.length - 1, Math.max(0, previewIndex()))
+    return list[idx] ?? null
+  })
+
+  createEffect(
+    () => (open() && library.wailsConnected() ? (currentPreviewAsset()?.id ?? 0) : 0),
+    (assetId) => {
+      if (assetId <= 0) {
+        setExifSummary(null)
+        return
+      }
+      const seq = ++exifSummarySeq
+      void library.getExportExifSummary(assetId).then((summary) => {
+        if (seq === exifSummarySeq && untrack(open)) {
+          setExifSummary(summary)
+        }
+      })
+    },
+  )
 
   const missingSkippedCount = createMemo(() => {
     const t = target()
@@ -215,7 +326,7 @@ export function ExportDialog() {
     if (t.kind === 'collection' && scopeMode() === 'collection' && library.selectedCollectionId() !== t.collectionId) {
       return 0
     }
-    return Math.max(0, candidateAssets().length - onlinePreviewAssets().length)
+    return Math.max(0, candidateAssets().length - candidateAssets().filter((a) => a.status === 'online').length)
   })
 
   const totalOnlineToExport = createMemo(() => {
@@ -275,6 +386,8 @@ export function ExportDialog() {
 
   const templateError = createMemo(() => validateExportTemplate(filenameTemplate()))
 
+  const logoReady = createMemo(() => watermark().mode !== 'logo' || logoMeta() !== null)
+
   const canSubmit = createMemo(
     () =>
       open() &&
@@ -283,7 +396,8 @@ export function ExportDialog() {
       destinationDir().trim().length > 0 &&
       totalOnlineToExport() > 0 &&
       maxEdgeError() === null &&
-      templateError() === null,
+      templateError() === null &&
+      logoReady(),
   )
 
   const dialogTitle = createMemo(() => {
@@ -307,6 +421,14 @@ export function ExportDialog() {
     return count === 1 ? 'Export 1 Photo' : `Export ${count} Photos`
   })
 
+  const exifFingerprint = createMemo(() => {
+    const s = exifSummary()
+    if (!s) {
+      return ''
+    }
+    return `${s.camera}|${s.lens}|${s.settings}|${s.date}|${s.title}`
+  })
+
   const handlePickDestination = async () => {
     if (pickingDir()) {
       return
@@ -320,6 +442,43 @@ export function ExportDialog() {
     } finally {
       setPickingDir(false)
     }
+  }
+
+  const handlePickLogo = async () => {
+    if (pickingLogo()) {
+      return
+    }
+    setPickingLogo(true)
+    try {
+      const dto = await library.pickWatermarkLogo()
+      if (dto) {
+        setLogoMeta(dto)
+        setLogoError(null)
+        setWatermark((prev) => ({
+          ...prev,
+          mode: 'logo',
+          logoPath: dto.path,
+        }))
+      }
+    } finally {
+      setPickingLogo(false)
+    }
+  }
+
+  const handleClearLogo = () => {
+    logoInspectSeq++
+    setLogoMeta(null)
+    setLogoError(null)
+    setWatermark((prev) => ({ ...prev, logoPath: '' }))
+  }
+
+  const handleWatermarkChange = (next: WatermarkOptions) => {
+    if (next.mode !== 'logo') {
+      setLogoError(null)
+    } else if (!logoMeta() && !next.logoPath) {
+      setLogoError('Choose a PNG file to enable logo watermarking.')
+    }
+    setWatermark(next)
   }
 
   const handleSubmit = async () => {
@@ -338,6 +497,8 @@ export function ExportDialog() {
     const curTemplate = filenameTemplate().trim()
     const curPolicy = collisionPolicy()
     const curDest = destinationDir().trim()
+    const curWatermark = watermark()
+    const curFrame = frame()
 
     const prevPrefs = readExportPreferences(library.activeLibraryUUID(), library.supportedExportFormats())
     const isCollectionTemplate = t.kind === 'collection' && scopeMode() === 'collection'
@@ -352,6 +513,8 @@ export function ExportDialog() {
         : prevPrefs.collectionFilenameTemplate,
       collisionPolicy: curPolicy,
       destinationDir: curDest,
+      watermark: curWatermark,
+      frame: curFrame,
     })
 
     const isCollectionFull = t.kind === 'collection' && scopeMode() === 'collection'
@@ -370,6 +533,8 @@ export function ExportDialog() {
         filenameTemplate: curTemplate,
         collisionPolicy: curPolicy,
         destinationDir: curDest,
+        watermark: curWatermark,
+        frame: curFrame,
       })
       if (progress) {
         workspace.closeExportDialog()
@@ -400,6 +565,7 @@ export function ExportDialog() {
       />
       <div class={splitBodyClass}>
         <ExportPreviewPane
+          libraryUuid={library.activeLibraryUUID()}
           assets={onlinePreviewAssets()}
           activeIndex={previewIndex()}
           onChangeIndex={setPreviewIndex}
@@ -411,9 +577,17 @@ export function ExportDialog() {
           collectionTitle={targetCollection()?.title}
           collectionPreview={collectionPreview()}
           missingSkippedCount={missingSkippedCount()}
+          watermark={watermark()}
+          logoId={logoMeta()?.logoId}
+          frame={frame()}
+          compareOriginal={compareOriginal()}
+          onToggleCompare={() => setCompareOriginal((v) => !v)}
+          exifFingerprint={exifFingerprint()}
         />
 
         <ExportSettingsPane
+          activeTab={activeTab()}
+          onTabChange={setActiveTab}
           supportedFormats={library.supportedExportFormats()}
           format={format()}
           onFormatChange={setFormat}
@@ -448,6 +622,17 @@ export function ExportDialog() {
           onScopeModeChange={setScopeMode}
           activeExport={library.exportProgress()}
           onCancelActiveExport={() => library.cancelExport()}
+          watermark={watermark()}
+          onWatermarkChange={handleWatermarkChange}
+          logoMeta={logoMeta()}
+          logoError={logoError()}
+          pickingLogo={pickingLogo()}
+          onPickLogo={() => void handlePickLogo()}
+          onClearLogo={handleClearLogo}
+          frame={frame()}
+          onFrameChange={setFrame}
+          exifSummary={exifSummary()}
+          hasPreviewPhoto={currentPreviewAsset() !== null}
         />
       </div>
 

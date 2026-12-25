@@ -137,6 +137,27 @@ func formatDesktopError(op string, err error) (string, bool) {
 	if errors.Is(err, export.ErrNoExportableAssets) {
 		return "No online photos to export\nOnly online photos on connected drives can be exported.", false
 	}
+	if errors.Is(err, export.ErrInvalidWatermark) {
+		detail := strings.TrimSpace(strings.TrimPrefix(err.Error(), export.ErrInvalidWatermark.Error()+":"))
+		if detail == "" {
+			return "Invalid watermark settings\nCheck watermark size, margin, and opacity values.", false
+		}
+		return "Invalid watermark settings\n" + ensureSentence(detail), false
+	}
+	if errors.Is(err, export.ErrInvalidWatermarkLogo) {
+		detail := strings.TrimSpace(strings.TrimPrefix(err.Error(), export.ErrInvalidWatermarkLogo.Error()+":"))
+		if detail == "" {
+			return "Invalid watermark logo\nChoose an existing PNG logo file under 20 MiB.", false
+		}
+		return "Invalid watermark logo\n" + ensureSentence(detail), false
+	}
+	if errors.Is(err, export.ErrInvalidFrame) {
+		detail := strings.TrimSpace(strings.TrimPrefix(err.Error(), export.ErrInvalidFrame.Error()+":"))
+		if detail == "" {
+			return "Invalid EXIF frame settings\nChoose a built-in frame template and tone.", false
+		}
+		return "Invalid EXIF frame settings\n" + ensureSentence(detail), false
+	}
 	if errors.Is(err, errNoActiveSession) {
 		return "Library unavailable\nReopen the library and try again.", false
 	}
@@ -233,6 +254,12 @@ func fallbackErrorTitle(op string) string {
 		return "Could not choose export folder"
 	case "open export folder":
 		return "Could not open export folder"
+	case "pick watermark logo":
+		return "Could not choose PNG watermark logo"
+	case "inspect watermark logo":
+		return "Could not load PNG watermark logo"
+	case "load export preview":
+		return "Could not load export preview"
 	default:
 		return "Could not complete action"
 	}

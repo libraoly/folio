@@ -8,8 +8,8 @@ Each slice's Deliverables define its scope; every deliverable must be implemente
 
 | Field | State |
 | :--- | :--- |
-| **Active Stage** | **S5 Complete → Ready for S6 (Watermarks & EXIF Photo Frames)** |
-| **Next Immediate Work** | S6 pure-Go font/drawing library evaluation, watermark & EXIF frame compositor, and live export preview |
+| **Active Stage** | **S6 Complete (Desktop S1–S6 Complete → S7+ Public Publishing Deferred)** |
+| **Next Immediate Work** | Desktop curation & export slices S1–S6 complete; S7+ (`folio-server`) or S8+ (WebGL/Canvas high-speed grid) ready when prioritized |
 | **Last Updated** | 2026-12-25 |
 
 ---
@@ -133,11 +133,11 @@ Each slice's Deliverables define its scope; every deliverable must be implemente
 
 ### Deliverables
 - **Pure-Go Compositing Engine (`internal/export`)**
-  - [ ] Evaluate and add a `CGO_ENABLED=0` pure-Go OpenType/TrueType font and drawing library (ask before adding dependency; record choice in [docs/technology.md](technology.md)).
-  - [ ] Text watermark and PNG logo watermark: percentage-of-short-edge sizing, 9-grid anchor positioning, margin, and opacity.
-  - [ ] Built-in EXIF border frame templates rendering effective shooting metadata (`asset_exif_overrides` → `asset_exif`), cleanly omitting missing or user-cleared fields.
+  - [x] Evaluate and add a `CGO_ENABLED=0` pure-Go OpenType/TrueType font and drawing library (ask before adding dependency; record choice in [docs/technology.md](technology.md)).
+  - [x] Text watermark and PNG logo watermark: percentage-of-short-edge sizing, 9-grid anchor positioning, margin, and opacity.
+  - [x] Built-in EXIF border frame templates rendering effective shooting metadata (`asset_exif_overrides` → `asset_exif`), cleanly omitting missing or user-cleared fields.
 - **Live Preview (`frontend/`)**
-  - [ ] Live watermark and EXIF frame preview inside the export dialog rendered by the same Go compositor at preview size and streamed through `AssetOptions.Middleware`, so preview and full-resolution output share one layout implementation (no separate frontend Canvas layout).
+  - [x] Live watermark and EXIF frame preview inside the export dialog rendered by the same Go compositor at preview size and streamed through `AssetOptions.Middleware`, so preview and full-resolution output share one layout implementation (no separate frontend Canvas layout).
 
 **Done when**: You can preview and batch-export photos with text watermarks, PNG logos, or shooting-parameter frames (including PNGs whose missing EXIF was manually filled in S2) with consistent layout across portrait, landscape, and resized exports. Rapid option changes update the preview without stale frames or UI stalls.
 

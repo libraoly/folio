@@ -25,9 +25,17 @@ const (
 	thumbTouchInterval = time.Hour
 )
 
-func newThumbMiddleware(mgr *library.Manager, logger *slog.Logger) application.Middleware {
+func newAssetMiddleware(mgr *library.Manager, exportPreview *exportPreviewService, logger *slog.Logger) application.Middleware {
 	return func(next http.Handler) http.Handler {
-		return newThumbHandler(mgr, logger, next)
+		thumbH := newThumbHandler(mgr, logger, next)
+		previewH := newExportPreviewHandler(mgr, exportPreview, logger)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, exportPreviewURLPrefix) {
+				previewH.ServeHTTP(w, r)
+				return
+			}
+			thumbH.ServeHTTP(w, r)
+		})
 	}
 }
 

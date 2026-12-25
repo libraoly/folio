@@ -272,17 +272,69 @@ type ExportSummaryDTO struct {
 	Failures       []ExportFailureDTO `json:"failures"`
 }
 
+// WatermarkOptionsDTO configures text or PNG logo watermarking on export.
+type WatermarkOptionsDTO struct {
+	Mode          string  `json:"mode"`
+	Text          string  `json:"text"`
+	Font          string  `json:"font"`
+	Color         string  `json:"color"`
+	Shadow        bool    `json:"shadow"`
+	LogoPath      string  `json:"logoPath"`
+	SizePercent   float64 `json:"sizePercent"`
+	Anchor        string  `json:"anchor"`
+	MarginPercent float64 `json:"marginPercent"`
+	Opacity       int     `json:"opacity"`
+}
+
+// FrameFieldsDTO toggles which effective EXIF items are shown in photo frames.
+type FrameFieldsDTO struct {
+	Camera   bool `json:"camera"`
+	Lens     bool `json:"lens"`
+	Settings bool `json:"settings"`
+	Date     bool `json:"date"`
+	Title    bool `json:"title"`
+}
+
+// FrameOptionsDTO configures built-in EXIF border frame rendering on export.
+type FrameOptionsDTO struct {
+	Template string         `json:"template"`
+	Tone     string         `json:"tone"`
+	Fields   FrameFieldsDTO `json:"fields"`
+}
+
+// WatermarkLogoDTO describes a validated PNG watermark logo registered for preview & export.
+type WatermarkLogoDTO struct {
+	LogoID         string `json:"logoId"`
+	Path           string `json:"path"`
+	Filename       string `json:"filename"`
+	Width          int    `json:"width"`
+	Height         int    `json:"height"`
+	PreviewDataURL string `json:"previewDataUrl"`
+}
+
+// ExportExifSummaryDTO describes formatted effective shooting metadata for the preview photo.
+type ExportExifSummaryDTO struct {
+	Camera   string `json:"camera"`
+	Lens     string `json:"lens"`
+	Settings string `json:"settings"`
+	Date     string `json:"date"`
+	Title    string `json:"title"`
+	HasAny   bool   `json:"hasAny"`
+}
+
 // StartExportRequestDTO configures an export job from the desktop UI.
 type StartExportRequestDTO struct {
-	AssetIDs         []int64 `json:"assetIds"`
-	CollectionID     int64   `json:"collectionId"`
-	Label            string  `json:"label"`
-	Format           string  `json:"format"`
-	Quality          int     `json:"quality"`
-	MaxEdge          int     `json:"maxEdge"`
-	FilenameTemplate string  `json:"filenameTemplate"`
-	CollisionPolicy  string  `json:"collisionPolicy"`
-	DestinationDir   string  `json:"destinationDir"`
+	AssetIDs         []int64             `json:"assetIds"`
+	CollectionID     int64               `json:"collectionId"`
+	Label            string              `json:"label"`
+	Format           string              `json:"format"`
+	Quality          int                 `json:"quality"`
+	MaxEdge          int                 `json:"maxEdge"`
+	FilenameTemplate string              `json:"filenameTemplate"`
+	CollisionPolicy  string              `json:"collisionPolicy"`
+	DestinationDir   string              `json:"destinationDir"`
+	Watermark        WatermarkOptionsDTO `json:"watermark"`
+	Frame            FrameOptionsDTO     `json:"frame"`
 }
 
 // AppStateDTO captures active library state, registered folders, tags, collections, facets, and warnings.

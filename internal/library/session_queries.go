@@ -2,11 +2,15 @@ package library
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"time"
 
+	"folio/internal/export"
 	"folio/internal/store"
 	"folio/internal/store/sqlcgen"
 )
@@ -139,4 +143,154 @@ func (s *Session) ResolveThumbSource(ctx context.Context, assetUUID string, rev 
 		Thumbhash:   row.Thumbhash,
 		SourcePath:  filepath.Join(row.RootAbsPath, relNative),
 	}, nil
+}
+
+// ExportPreviewSource carries everything needed to render an export preview
+// (watermark + EXIF frame) matching the full-resolution export pipeline.
+type ExportPreviewSource struct {
+	ThumbSource
+	Title           string
+	Exif            export.ExifMetadata
+	ExifFingerprint string
+}
+
+// ResolveExportPreviewSource resolves the source file, title, and strictly resolved
+// EXIF metadata for assetUUID at rev. Callers must already hold AcquireThumbServeJob.
+func (s *Session) ResolveExportPreviewSource(ctx context.Context, assetUUID string, rev int64) (ExportPreviewSource, error) {
+	src, err := s.ResolveThumbSource(ctx, assetUUID, rev)
+	if err != nil {
+		return ExportPreviewSource{}, err
+	}
+
+	assetRow, err := s.readQueries().GetAssetByID(ctx, src.AssetID)
+	if err != nil {
+		if store.IsNotFound(err) {
+			return ExportPreviewSource{}, ErrAssetNotFound
+		}
+		return ExportPreviewSource{}, fmt.Errorf("get asset %d: %w", src.AssetID, err)
+	}
+
+	exifMeta, fp, err := s.loadEffectiveExifAndFingerprint(ctx, src.AssetID, assetRow.Title)
+	if err != nil {
+		return ExportPreviewSource{}, err
+	}
+
+	return ExportPreviewSource{
+		ThumbSource:     src,
+		Title:           assetRow.Title,
+		Exif:            exifMeta,
+		ExifFingerprint: fp,
+	}, nil
+}
+
+// FirstOnlineCollectionAsset returns the first online asset in collectionID in manual order.
+func (s *Session) FirstOnlineCollectionAsset(ctx context.Context, collectionID int64) (*sqlcgen.ListGridAssetsRow, error) {
+	if collectionID <= 0 {
+		return nil, ErrCollectionNotFound
+	}
+	if err := s.AcquireJob(); err != nil {
+		return nil, err
+	}
+	defer s.ReleaseJob()
+
+	rows, err := s.readQueries().ListOnlineCollectionAssets(ctx, collectionID)
+	if err != nil {
+		return nil, fmt.Errorf("list online collection asset: %w", err)
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	r := sqlcgen.ListGridAssetsRow(rows[0])
+	return &r, nil
+}
+
+// ResolveAssetExportExif returns the title and strictly resolved EXIF metadata
+// for assetID (used to show effective frame metadata in the Export dialog).
+func (s *Session) ResolveAssetExportExif(ctx context.Context, assetID int64) (title string, exif export.ExifMetadata, err error) {
+	if assetID <= 0 {
+		return "", export.ExifMetadata{}, ErrAssetNotFound
+	}
+	if err := s.AcquireJob(); err != nil {
+		return "", export.ExifMetadata{}, err
+	}
+	defer s.ReleaseJob()
+
+	assetRow, err := s.readQueries().GetAssetByID(ctx, assetID)
+	if err != nil {
+		if store.IsNotFound(err) {
+			return "", export.ExifMetadata{}, ErrAssetNotFound
+		}
+		return "", export.ExifMetadata{}, fmt.Errorf("get asset %d: %w", assetID, err)
+	}
+	exifMeta, _, err := s.loadEffectiveExifAndFingerprint(ctx, assetID, assetRow.Title)
+	if err != nil {
+		return "", export.ExifMetadata{}, err
+	}
+	return assetRow.Title, exifMeta, nil
+}
+
+func (s *Session) loadEffectiveExifAndFingerprint(ctx context.Context, assetID int64, title string) (export.ExifMetadata, string, error) {
+	q := s.readQueries()
+	var exifPtr *sqlcgen.AssetExif
+	exifRow, err := q.GetAssetExif(ctx, assetID)
+	if err == nil {
+		exifPtr = &exifRow
+	} else if !store.IsNotFound(err) {
+		return export.ExifMetadata{}, "", fmt.Errorf("get asset exif %d: %w", assetID, err)
+	}
+
+	var ovPtr *sqlcgen.AssetExifOverride
+	ovRow, err := q.GetAssetExifOverride(ctx, assetID)
+	if err == nil {
+		ovPtr = &ovRow
+	} else if !store.IsNotFound(err) {
+		return export.ExifMetadata{}, "", fmt.Errorf("get asset exif override %d: %w", assetID, err)
+	}
+
+	meta := ResolveEffectiveExportExif(exifPtr, ovPtr)
+	return meta, fingerprintExportExif(title, meta), nil
+}
+
+func fingerprintExportExif(title string, m export.ExifMetadata) string {
+	h := sha256.New()
+	writePart := func(s string) {
+		_, _ = h.Write([]byte(s))
+		_, _ = h.Write([]byte{0})
+	}
+	writePart(title)
+	writePart(m.Make)
+	writePart(m.Model)
+	writePart(m.LensModel)
+	if m.FocalLengthMM != nil {
+		writePart(strconv.FormatFloat(*m.FocalLengthMM, 'g', -1, 64))
+	} else {
+		writePart("")
+	}
+	if m.FocalLength35MM != nil {
+		writePart(strconv.FormatInt(*m.FocalLength35MM, 10))
+	} else {
+		writePart("")
+	}
+	if m.Aperture != nil {
+		writePart(strconv.FormatFloat(*m.Aperture, 'g', -1, 64))
+	} else {
+		writePart("")
+	}
+	writePart(m.ShutterSpeed)
+	if m.ISO != nil {
+		writePart(strconv.FormatInt(*m.ISO, 10))
+	} else {
+		writePart("")
+	}
+	if m.ExposureBias != nil {
+		writePart(strconv.FormatFloat(*m.ExposureBias, 'g', -1, 64))
+	} else {
+		writePart("")
+	}
+	if m.CapturedAt != nil {
+		writePart(strconv.FormatInt(m.CapturedAt.UnixNano(), 10))
+	} else {
+		writePart("")
+	}
+	return hex.EncodeToString(h.Sum(nil)[:8])
 }

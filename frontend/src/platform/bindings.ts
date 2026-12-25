@@ -21,10 +21,13 @@ import type {
   ExifOverridePatchDTO,
   ExifReadOnlyDTO,
   ExifValuesDTO,
+  ExportExifSummaryDTO,
   ExportFailureDTO,
   ExportProgressDTO,
   ExportSummaryDTO,
   FormatFacetDTO,
+  FrameFieldsDTO,
+  FrameOptionsDTO,
   LibraryDTO,
   PrewarmProgressDTO,
   PrewarmStateDTO,
@@ -50,6 +53,8 @@ import type {
   ThumbhashStateDTO,
   ThumbhashUpdateDTO,
   UpdateCollectionRequestDTO,
+  WatermarkLogoDTO,
+  WatermarkOptionsDTO,
   YearFacetDTO,
 } from '@bindings/folio/internal/desktop/models'
 import * as RootService from '@bindings/folio/internal/desktop/rootservice'
@@ -74,10 +79,13 @@ export type {
   ExifOverridePatchDTO,
   ExifReadOnlyDTO,
   ExifValuesDTO,
+  ExportExifSummaryDTO,
   ExportFailureDTO,
   ExportProgressDTO,
   ExportSummaryDTO,
   FormatFacetDTO,
+  FrameFieldsDTO,
+  FrameOptionsDTO,
   LibraryDTO,
   PrewarmProgressDTO,
   PrewarmStateDTO,
@@ -103,6 +111,8 @@ export type {
   ThumbhashStateDTO,
   ThumbhashUpdateDTO,
   UpdateCollectionRequestDTO,
+  WatermarkLogoDTO,
+  WatermarkOptionsDTO,
   YearFacetDTO,
 }
 
@@ -270,6 +280,22 @@ export function purgeThumbCache(): CancellablePromise<void> {
 
 export function pickExportDirectory(): CancellablePromise<string> {
   return ExportService.PickExportDirectory()
+}
+
+export function pickWatermarkLogo(): CancellablePromise<WatermarkLogoDTO | null> {
+  return ExportService.PickWatermarkLogo()
+}
+
+export function inspectWatermarkLogo(path: string): CancellablePromise<WatermarkLogoDTO | null> {
+  return ExportService.InspectWatermarkLogo(path)
+}
+
+export function getExportPreviewAsset(collectionID: number): CancellablePromise<AssetDTO | null> {
+  return ExportService.GetExportPreviewAsset(collectionID)
+}
+
+export function getExportExifSummary(assetID: number): CancellablePromise<ExportExifSummaryDTO> {
+  return ExportService.GetExportExifSummary(assetID)
 }
 
 export function startExport(req: StartExportRequestDTO): CancellablePromise<ExportProgressDTO> {

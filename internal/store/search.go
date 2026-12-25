@@ -529,18 +529,39 @@ func placeholders(n int) string {
 
 // ExportAssetRow holds the read-only metadata needed to plan and run an export item.
 type ExportAssetRow struct {
-	ID          int64
-	UUID        string
-	RootID      int64
-	RelPath     string
-	Filename    string
-	Status      string
-	Title       string
-	Width       int64
-	Height      int64
-	CapturedAt  sql.NullInt64
-	RootAbsPath string
-	RootStatus  string
+	ID                  int64
+	UUID                string
+	RootID              int64
+	RelPath             string
+	Filename            string
+	Status              string
+	Title               string
+	Width               int64
+	Height              int64
+	CapturedAt          sql.NullInt64
+	RootAbsPath         string
+	RootStatus          string
+	ExifMake            sql.NullString
+	ExifModel           sql.NullString
+	ExifLensModel       sql.NullString
+	ExifFocalLengthMM   sql.NullFloat64
+	ExifFocalLength35MM sql.NullInt64
+	ExifAperture        sql.NullFloat64
+	ExifShutterSpeed    sql.NullString
+	ExifISO             sql.NullInt64
+	ExifExposureBias    sql.NullFloat64
+	ExifCapturedAt      sql.NullInt64
+	OvMake              sql.NullString
+	OvModel             sql.NullString
+	OvLensModel         sql.NullString
+	OvFocalLengthMM     sql.NullFloat64
+	OvFocalLength35MM   sql.NullInt64
+	OvAperture          sql.NullFloat64
+	OvShutterSpeed      sql.NullString
+	OvISO               sql.NullInt64
+	OvExposureBias      sql.NullFloat64
+	OvCapturedAt        sql.NullInt64
+	OvClearedFields     sql.NullString
 }
 
 // ListExportAssetsByIDs returns export asset rows matching ids in the caller's
@@ -580,9 +601,32 @@ func (s *Store) ListExportAssetsByIDs(ctx context.Context, ids []int64) ([]Expor
     a.height,
     a.captured_at,
     r.abs_path,
-    r.status
+    r.status,
+    e.make,
+    e.model,
+    e.lens_model,
+    e.focal_length_mm,
+    e.focal_length_35mm,
+    e.aperture,
+    e.shutter_speed,
+    e.iso,
+    e.exposure_bias,
+    e.captured_at,
+    o.make,
+    o.model,
+    o.lens_model,
+    o.focal_length_mm,
+    o.focal_length_35mm,
+    o.aperture,
+    o.shutter_speed,
+    o.iso,
+    o.exposure_bias,
+    o.captured_at,
+    o.cleared_fields
 FROM assets a
 JOIN roots r ON r.id = a.root_id
+LEFT JOIN asset_exif e ON e.asset_id = a.id
+LEFT JOIN asset_exif_overrides o ON o.asset_id = a.id
 WHERE a.id IN (` + placeholders(len(chunk)) + `)`
 
 		rows, err := s.db.QueryContext(ctx, q, args...)
@@ -604,6 +648,27 @@ WHERE a.id IN (` + placeholders(len(chunk)) + `)`
 				&r.CapturedAt,
 				&r.RootAbsPath,
 				&r.RootStatus,
+				&r.ExifMake,
+				&r.ExifModel,
+				&r.ExifLensModel,
+				&r.ExifFocalLengthMM,
+				&r.ExifFocalLength35MM,
+				&r.ExifAperture,
+				&r.ExifShutterSpeed,
+				&r.ExifISO,
+				&r.ExifExposureBias,
+				&r.ExifCapturedAt,
+				&r.OvMake,
+				&r.OvModel,
+				&r.OvLensModel,
+				&r.OvFocalLengthMM,
+				&r.OvFocalLength35MM,
+				&r.OvAperture,
+				&r.OvShutterSpeed,
+				&r.OvISO,
+				&r.OvExposureBias,
+				&r.OvCapturedAt,
+				&r.OvClearedFields,
 			); scanErr != nil {
 				_ = rows.Close()
 				return nil, fmt.Errorf("scan export asset: %w", scanErr)

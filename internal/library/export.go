@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"image"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -36,6 +37,7 @@ type preparedExportJob struct {
 	label          string
 	opts           export.Options
 	items          []export.Item
+	logo           *image.NRGBA
 	missingSkipped int
 }
 
@@ -205,18 +207,39 @@ func (q *exportQueue) prepareJob(ctx context.Context, req ExportRequest, opts ex
 		rawRows = make([]store.ExportAssetRow, 0, len(colRows))
 		for _, r := range colRows {
 			rawRows = append(rawRows, store.ExportAssetRow{
-				ID:          r.ID,
-				UUID:        r.Uuid,
-				RootID:      r.RootID,
-				RelPath:     r.RelPath,
-				Filename:    r.Filename,
-				Status:      r.Status,
-				Title:       r.Title,
-				Width:       r.Width,
-				Height:      r.Height,
-				CapturedAt:  r.CapturedAt,
-				RootAbsPath: r.RootAbsPath,
-				RootStatus:  r.RootStatus,
+				ID:                  r.ID,
+				UUID:                r.Uuid,
+				RootID:              r.RootID,
+				RelPath:             r.RelPath,
+				Filename:            r.Filename,
+				Status:              r.Status,
+				Title:               r.Title,
+				Width:               r.Width,
+				Height:              r.Height,
+				CapturedAt:          r.CapturedAt,
+				RootAbsPath:         r.RootAbsPath,
+				RootStatus:          r.RootStatus,
+				ExifMake:            r.ExifMake,
+				ExifModel:           r.ExifModel,
+				ExifLensModel:       r.ExifLensModel,
+				ExifFocalLengthMM:   r.ExifFocalLengthMm,
+				ExifFocalLength35MM: r.ExifFocalLength35mm,
+				ExifAperture:        r.ExifAperture,
+				ExifShutterSpeed:    r.ExifShutterSpeed,
+				ExifISO:             r.ExifIso,
+				ExifExposureBias:    r.ExifExposureBias,
+				ExifCapturedAt:      r.ExifCapturedAt,
+				OvMake:              r.OvMake,
+				OvModel:             r.OvModel,
+				OvLensModel:         r.OvLensModel,
+				OvFocalLengthMM:     r.OvFocalLengthMm,
+				OvFocalLength35MM:   r.OvFocalLength35mm,
+				OvAperture:          r.OvAperture,
+				OvShutterSpeed:      r.OvShutterSpeed,
+				OvISO:               r.OvIso,
+				OvExposureBias:      r.OvExposureBias,
+				OvCapturedAt:        r.OvCapturedAt,
+				OvClearedFields:     r.OvClearedFields,
 			})
 		}
 	}
@@ -248,12 +271,22 @@ func (q *exportQueue) prepareJob(ctx context.Context, req ExportRequest, opts ex
 			Width:           int(r.Width),
 			Height:          int(r.Height),
 			CapturedAt:      captured,
+			Exif:            resolveEffectiveExportExifFromRow(r),
 			CollectionTitle: collectionTitle,
 		})
 	}
 
 	if len(items) == 0 {
 		return nil, export.ErrNoExportableAssets
+	}
+
+	var preloadedLogo *image.NRGBA
+	if opts.Watermark.Mode == export.WatermarkLogo {
+		var logoErr error
+		preloadedLogo, logoErr = export.DecodeWatermarkLogo(ctx, q.backend, opts.Watermark.LogoPath, 4096)
+		if logoErr != nil {
+			return nil, logoErr
+		}
 	}
 
 	total := len(items)
@@ -279,6 +312,7 @@ func (q *exportQueue) prepareJob(ctx context.Context, req ExportRequest, opts ex
 		label:          label,
 		opts:           opts,
 		items:          items,
+		logo:           preloadedLogo,
 		missingSkipped: missingSkipped,
 	}, nil
 }
@@ -385,7 +419,7 @@ func (q *exportQueue) runJob(job *preparedExportJob, act *activeExportJob) expor
 				jobID: job.jobID,
 				ctx:   act.ctx,
 				run: func(taskCtx context.Context) error {
-					_, err := export.ExportItem(taskCtx, q.backend, item, dstPath, job.opts)
+					_, err := export.ExportItemWithLogo(taskCtx, q.backend, item, dstPath, job.opts, job.logo)
 					return err
 				},
 				done: func(err error) {
