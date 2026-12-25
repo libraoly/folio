@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"folio/internal/library"
@@ -21,9 +23,18 @@ import (
 )
 
 const (
-	thumbURLPrefix     = "/thumbs/"
-	thumbTouchInterval = time.Hour
+	thumbURLPrefix        = "/thumbs/"
+	thumbTouchInterval    = time.Hour
+	thumbPooledBufMaxSize = 512 << 10
+	thumbSingleWriteLimit = 16 << 20
 )
+
+var thumbRespBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, thumbPooledBufMaxSize)
+		return &b
+	},
+}
 
 func newAssetMiddleware(mgr *library.Manager, exportPreview *exportPreviewService, logger *slog.Logger) application.Middleware {
 	return func(next http.Handler) http.Handler {
@@ -106,11 +117,16 @@ func newThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handle
 				return
 			}
 		}
-		defer func() {
+		closeThumbFile := func() {
+			if f == nil {
+				return
+			}
 			if closeErr := f.Close(); closeErr != nil {
 				logger.Warn("close thumbnail file", "rel", relPath, "err", closeErr)
 			}
-		}()
+			f = nil
+		}
+		defer closeThumbFile()
 
 		modTime := stat.ModTime()
 		now := time.Now()
@@ -122,17 +138,113 @@ func newThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handle
 			}
 		}
 
-		// Release the session job before writing to w because Wails asset responses
-		// hop synchronously to the main thread, which may be blocked in Shutdown.
+		etag := `"` + assetUUID + "-" + revStr + "-" + variant + `"`
+		size := stat.Size()
+		lastModified := modTime.UTC().Format(http.TimeFormat)
+
+		if r.Header.Get("Range") == "" && size >= 0 && size <= thumbSingleWriteLimit {
+			if etagMatchesIfNoneMatch(r.Header.Get("If-None-Match"), etag) {
+				closeThumbFile()
+				// Release session job before writing to w (Wails WKURLSchemeTask hops synchronously to main thread).
+				releaseJob()
+				w.Header().Set("ETag", etag)
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				w.Header().Set("X-Content-Type-Options", "nosniff")
+				w.Header().Set("Last-Modified", lastModified)
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+
+			if r.Method == http.MethodHead {
+				closeThumbFile()
+				releaseJob()
+				w.Header().Set("Content-Type", contentType)
+				w.Header().Set("ETag", etag)
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				w.Header().Set("X-Content-Type-Options", "nosniff")
+				w.Header().Set("Last-Modified", lastModified)
+				w.Header().Set("Accept-Ranges", "bytes")
+				w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+
+			var bufPtr *[]byte
+			var data []byte
+			if size <= thumbPooledBufMaxSize {
+				bufPtr = thumbRespBufPool.Get().(*[]byte)
+				data = (*bufPtr)[:int(size)]
+			} else {
+				data = make([]byte, int(size))
+			}
+
+			n, readErr := io.ReadFull(f, data)
+			closeThumbFile()
+			if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+				if bufPtr != nil {
+					thumbRespBufPool.Put(bufPtr)
+				}
+				releaseJob()
+				logger.Error("read thumbnail file", "rel", relPath, "err", readErr)
+				http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+				return
+			}
+			data = data[:n]
+
+			// Release the session job before writing to w because Wails asset responses
+			// hop synchronously to the main thread per w.Write() call.
+			releaseJob()
+
+			w.Header().Set("Content-Type", contentType)
+			w.Header().Set("ETag", etag)
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("Last-Modified", lastModified)
+			w.Header().Set("Accept-Ranges", "bytes")
+			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+			w.WriteHeader(http.StatusOK)
+			if len(data) > 0 {
+				_, _ = w.Write(data)
+			}
+			if bufPtr != nil {
+				thumbRespBufPool.Put(bufPtr)
+			}
+			return
+		}
+
+		// Range requests or >16 MiB files use stdlib http.ServeContent.
 		releaseJob()
 
 		w.Header().Set("Content-Type", contentType)
-		w.Header().Set("ETag", `"`+assetUUID+"-"+revStr+"-"+variant+`"`)
+		w.Header().Set("ETag", etag)
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 
 		http.ServeContent(w, r, path.Base(relPath), modTime, f)
 	})
+}
+
+func etagMatchesIfNoneMatch(headerVal, etag string) bool {
+	if headerVal == "" {
+		return false
+	}
+	trimmed := strings.TrimSpace(headerVal)
+	if trimmed == "*" {
+		return true
+	}
+	if trimmed == etag {
+		return true
+	}
+	for trimmed != "" {
+		var part string
+		part, trimmed, _ = strings.Cut(trimmed, ",")
+		cand := strings.TrimSpace(part)
+		cand = strings.TrimPrefix(cand, "W/")
+		if cand == etag || cand == "*" {
+			return true
+		}
+	}
+	return false
 }
 
 func parseThumbRoute(rawPath string) (libUUID, assetUUID string, rev int64, variant string, ok bool) {

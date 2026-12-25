@@ -12,11 +12,8 @@ import (
 
 const countThumbhashProgress = `-- name: CountThumbhashProgress :one
 SELECT
-    COUNT(*) AS total,
-    CAST(COALESCE(SUM(CASE WHEN a.thumbhash = '' AND a.thumbhash_failed_rev <> a.rev THEN 1 ELSE 0 END), 0) AS INTEGER) AS remaining
-FROM assets a
-JOIN roots r ON r.id = a.root_id
-WHERE a.status = 'online' AND r.status = 'online'
+    CAST((SELECT COUNT(*) FROM assets a JOIN roots r ON r.id = a.root_id WHERE a.status = 'online' AND r.status = 'online') AS INTEGER) AS total,
+    CAST((SELECT COUNT(*) FROM assets a JOIN roots r ON r.id = a.root_id WHERE a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.thumbhash_failed_rev <> a.rev) AS INTEGER) AS remaining
 `
 
 type CountThumbhashProgressRow struct {
@@ -28,6 +25,137 @@ func (q *Queries) CountThumbhashProgress(ctx context.Context) (CountThumbhashPro
 	row := q.db.QueryRowContext(ctx, countThumbhashProgress)
 	var i CountThumbhashProgressRow
 	err := row.Scan(&i.Total, &i.Remaining)
+	return i, err
+}
+
+const getExportPreviewSourceByUUID = `-- name: GetExportPreviewSourceByUUID :one
+SELECT
+    a.id,
+    a.uuid,
+    a.rev,
+    a.root_id,
+    a.rel_path,
+    a.status,
+    a.format,
+    a.size_bytes,
+    a.width,
+    a.height,
+    a.orientation,
+    a.thumbhash,
+    a.title,
+    r.abs_path AS root_abs_path,
+    r.status AS root_status,
+    e.make AS exif_make,
+    e.model AS exif_model,
+    e.lens_model AS exif_lens_model,
+    e.focal_length_mm AS exif_focal_length_mm,
+    e.focal_length_35mm AS exif_focal_length_35mm,
+    e.aperture AS exif_aperture,
+    e.shutter_speed AS exif_shutter_speed,
+    e.iso AS exif_iso,
+    e.exposure_bias AS exif_exposure_bias,
+    e.captured_at AS exif_captured_at,
+    e.color_space,
+    o.make AS ov_make,
+    o.model AS ov_model,
+    o.lens_model AS ov_lens_model,
+    o.focal_length_mm AS ov_focal_length_mm,
+    o.focal_length_35mm AS ov_focal_length_35mm,
+    o.aperture AS ov_aperture,
+    o.shutter_speed AS ov_shutter_speed,
+    o.iso AS ov_iso,
+    o.exposure_bias AS ov_exposure_bias,
+    o.captured_at AS ov_captured_at,
+    o.cleared_fields AS ov_cleared_fields
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+LEFT JOIN asset_exif e ON e.asset_id = a.id
+LEFT JOIN asset_exif_overrides o ON o.asset_id = a.id
+WHERE a.uuid = ?
+`
+
+type GetExportPreviewSourceByUUIDRow struct {
+	ID                  int64           `json:"id"`
+	Uuid                string          `json:"uuid"`
+	Rev                 int64           `json:"rev"`
+	RootID              int64           `json:"root_id"`
+	RelPath             string          `json:"rel_path"`
+	Status              string          `json:"status"`
+	Format              string          `json:"format"`
+	SizeBytes           int64           `json:"size_bytes"`
+	Width               int64           `json:"width"`
+	Height              int64           `json:"height"`
+	Orientation         int64           `json:"orientation"`
+	Thumbhash           string          `json:"thumbhash"`
+	Title               string          `json:"title"`
+	RootAbsPath         string          `json:"root_abs_path"`
+	RootStatus          string          `json:"root_status"`
+	ExifMake            sql.NullString  `json:"exif_make"`
+	ExifModel           sql.NullString  `json:"exif_model"`
+	ExifLensModel       sql.NullString  `json:"exif_lens_model"`
+	ExifFocalLengthMm   sql.NullFloat64 `json:"exif_focal_length_mm"`
+	ExifFocalLength35mm sql.NullInt64   `json:"exif_focal_length_35mm"`
+	ExifAperture        sql.NullFloat64 `json:"exif_aperture"`
+	ExifShutterSpeed    sql.NullString  `json:"exif_shutter_speed"`
+	ExifIso             sql.NullInt64   `json:"exif_iso"`
+	ExifExposureBias    sql.NullFloat64 `json:"exif_exposure_bias"`
+	ExifCapturedAt      sql.NullInt64   `json:"exif_captured_at"`
+	ColorSpace          sql.NullString  `json:"color_space"`
+	OvMake              sql.NullString  `json:"ov_make"`
+	OvModel             sql.NullString  `json:"ov_model"`
+	OvLensModel         sql.NullString  `json:"ov_lens_model"`
+	OvFocalLengthMm     sql.NullFloat64 `json:"ov_focal_length_mm"`
+	OvFocalLength35mm   sql.NullInt64   `json:"ov_focal_length_35mm"`
+	OvAperture          sql.NullFloat64 `json:"ov_aperture"`
+	OvShutterSpeed      sql.NullString  `json:"ov_shutter_speed"`
+	OvIso               sql.NullInt64   `json:"ov_iso"`
+	OvExposureBias      sql.NullFloat64 `json:"ov_exposure_bias"`
+	OvCapturedAt        sql.NullInt64   `json:"ov_captured_at"`
+	OvClearedFields     sql.NullString  `json:"ov_cleared_fields"`
+}
+
+func (q *Queries) GetExportPreviewSourceByUUID(ctx context.Context, uuid string) (GetExportPreviewSourceByUUIDRow, error) {
+	row := q.db.QueryRowContext(ctx, getExportPreviewSourceByUUID, uuid)
+	var i GetExportPreviewSourceByUUIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.Uuid,
+		&i.Rev,
+		&i.RootID,
+		&i.RelPath,
+		&i.Status,
+		&i.Format,
+		&i.SizeBytes,
+		&i.Width,
+		&i.Height,
+		&i.Orientation,
+		&i.Thumbhash,
+		&i.Title,
+		&i.RootAbsPath,
+		&i.RootStatus,
+		&i.ExifMake,
+		&i.ExifModel,
+		&i.ExifLensModel,
+		&i.ExifFocalLengthMm,
+		&i.ExifFocalLength35mm,
+		&i.ExifAperture,
+		&i.ExifShutterSpeed,
+		&i.ExifIso,
+		&i.ExifExposureBias,
+		&i.ExifCapturedAt,
+		&i.ColorSpace,
+		&i.OvMake,
+		&i.OvModel,
+		&i.OvLensModel,
+		&i.OvFocalLengthMm,
+		&i.OvFocalLength35mm,
+		&i.OvAperture,
+		&i.OvShutterSpeed,
+		&i.OvIso,
+		&i.OvExposureBias,
+		&i.OvCapturedAt,
+		&i.OvClearedFields,
+	)
 	return i, err
 }
 
@@ -107,7 +235,7 @@ SELECT
 FROM assets a
 JOIN roots r ON r.id = a.root_id
 WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.thumbhash = '' AND a.thumbhash_failed_rev <> a.rev AND a.captured_at IS NOT NULL
-    AND (a.captured_at < ? OR (a.captured_at = ? AND a.id < ?))
+    AND (a.captured_at, a.id) < (?, ?)
 ORDER BY a.captured_at DESC, a.id DESC
 LIMIT ?
 `
@@ -116,7 +244,6 @@ type ListOnlineAssetsMissingThumbhashByRootPageAfterCapturedParams struct {
 	RootID       int64         `json:"root_id"`
 	CapturedAt   sql.NullInt64 `json:"captured_at"`
 	CapturedAt_2 sql.NullInt64 `json:"captured_at_2"`
-	ID           int64         `json:"id"`
 	Limit        int64         `json:"limit"`
 }
 
@@ -135,7 +262,6 @@ func (q *Queries) ListOnlineAssetsMissingThumbhashByRootPageAfterCaptured(ctx co
 		arg.RootID,
 		arg.CapturedAt,
 		arg.CapturedAt_2,
-		arg.ID,
 		arg.Limit,
 	)
 	if err != nil {
@@ -367,7 +493,7 @@ SELECT
 FROM assets a
 JOIN roots r ON r.id = a.root_id
 WHERE a.root_id = ? AND a.status = 'online' AND r.status = 'online' AND a.captured_at IS NOT NULL
-    AND (a.captured_at < ? OR (a.captured_at = ? AND a.id < ?))
+    AND (a.captured_at, a.id) < (?, ?)
 ORDER BY a.captured_at DESC, a.id DESC
 LIMIT ?
 `
@@ -376,7 +502,6 @@ type ListOnlineAssetsWithRootPathByRootPageAfterCapturedParams struct {
 	RootID       int64         `json:"root_id"`
 	CapturedAt   sql.NullInt64 `json:"captured_at"`
 	CapturedAt_2 sql.NullInt64 `json:"captured_at_2"`
-	ID           int64         `json:"id"`
 	Limit        int64         `json:"limit"`
 }
 
@@ -396,7 +521,6 @@ func (q *Queries) ListOnlineAssetsWithRootPathByRootPageAfterCaptured(ctx contex
 		arg.RootID,
 		arg.CapturedAt,
 		arg.CapturedAt_2,
-		arg.ID,
 		arg.Limit,
 	)
 	if err != nil {

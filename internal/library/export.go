@@ -54,6 +54,7 @@ type preparedExportJob struct {
 	opts           export.Options
 	items          []export.Item
 	logo           *image.NRGBA
+	logoCache      *export.ScaledLogoCache
 	missingSkipped int
 }
 
@@ -334,6 +335,7 @@ func (q *exportQueue) prepareJob(ctx context.Context, req ExportRequest, opts ex
 		opts:           opts,
 		items:          items,
 		logo:           preloadedLogo,
+		logoCache:      export.NewScaledLogoCache(preloadedLogo),
 		missingSkipped: missingSkipped,
 	}, nil
 }
@@ -404,6 +406,7 @@ func (q *exportQueue) runJob(job *preparedExportJob, act *activeExportJob) expor
 	}
 
 	claimed := make(map[string]struct{}, len(job.items))
+	existingNames := export.ReadDirExistingLowerNames(job.opts.DestinationDir)
 	planned := make([]plannedItem, 0, len(job.items))
 
 	for _, item := range job.items {
@@ -415,7 +418,7 @@ func (q *exportQueue) runJob(job *preparedExportJob, act *activeExportJob) expor
 			act.recordFailure(item, err)
 			continue
 		}
-		dstPath, skip, err := export.ResolveOutputPath(job.opts.DestinationDir, rendered, claimed, job.opts.CollisionPolicy)
+		dstPath, skip, err := export.ResolveOutputPathWithExisting(job.opts.DestinationDir, rendered, claimed, existingNames, job.opts.CollisionPolicy)
 		if err != nil {
 			act.recordFailure(item, err)
 			continue
@@ -428,6 +431,13 @@ func (q *exportQueue) runJob(job *preparedExportJob, act *activeExportJob) expor
 	}
 
 	if len(planned) > 0 && act.ctx.Err() == nil && q.sess.media != nil {
+		// Limit concurrent heavy/WebP exports to avoid memory spikes on 50MP batches.
+		heavyCap := 2
+		if job.opts.Format == media.FormatWebP {
+			heavyCap = 1
+		}
+		heavySem := make(chan struct{}, heavyCap)
+
 		var wg sync.WaitGroup
 		for _, p := range planned {
 			if act.ctx.Err() != nil {
@@ -436,11 +446,21 @@ func (q *exportQueue) runJob(job *preparedExportJob, act *activeExportJob) expor
 			wg.Add(1)
 			item := p.item
 			dstPath := p.dstPath
+			pw, ph := export.ComputeScaledDimensions(item.Width, item.Height, job.opts.ScalePercent)
+			isHeavy := job.opts.Format == media.FormatWebP || int64(pw)*int64(ph) > 16_000_000
 			task := &exportTask{
 				jobID: job.jobID,
 				ctx:   act.ctx,
 				run: func(taskCtx context.Context) error {
-					_, err := export.ExportItemWithLogo(taskCtx, q.backend, item, dstPath, job.opts, job.logo)
+					if isHeavy {
+						select {
+						case heavySem <- struct{}{}:
+							defer func() { <-heavySem }()
+						case <-taskCtx.Done():
+							return taskCtx.Err()
+						}
+					}
+					_, err := export.ExportItemWithLogoCache(taskCtx, q.backend, item, dstPath, job.opts, job.logo, job.logoCache)
 					return err
 				},
 				done: func(err error) {
@@ -677,6 +697,7 @@ func (s *Session) CheckExportConflicts(ctx context.Context, req ExportConflictCh
 
 	const maxConflictSamples = 5
 	seen := make(map[string]struct{}, len(items))
+	existingNames := export.ReadDirExistingLowerNames(cleanDest)
 	var res ExportConflictCheckResult
 
 	for _, item := range items {
@@ -693,6 +714,11 @@ func (s *Session) CheckExportConflicts(ctx context.Context, req ExportConflictCh
 		}
 		seen[lowerName] = struct{}{}
 
+		if existingNames != nil {
+			if _, hit := existingNames[lowerName]; !hit {
+				continue
+			}
+		}
 		dstPath := filepath.Join(cleanDest, rendered)
 		_, statErr := os.Lstat(dstPath)
 		if statErr == nil {

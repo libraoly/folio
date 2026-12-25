@@ -1,5 +1,5 @@
 import { Plus, X } from '@lucide/solid'
-import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
 import { TagPickerContent } from '@/features/tags'
 import type { BatchAssetTagsResultDTO, SelectionTagStateDTO, TagDTO, TagSummaryDTO } from '@/platform/bindings'
@@ -115,20 +115,24 @@ export function InspectorTagsSection(props: InspectorTagsSectionProps) {
     },
   )
 
+  const multiLoadKey = createMemo(() => {
+    if (props.disabled || props.assetIds.length <= 1) {
+      return ''
+    }
+    const libTagKey = props.allTags.map((t) => `${t.id}:${t.name}`).join(',')
+    return `${props.assetIds.join(',')}|${libTagKey}`
+  })
+
   createEffect(
-    () => ({
-      ids: props.assetIds,
-      disabled: Boolean(props.disabled),
-      libTagKey: props.allTags.map((t) => `${t.id}:${t.name}`).join(','),
-    }),
-    (next) => {
-      if (next.disabled || next.ids.length <= 1) {
-        if (next.ids.length <= 1) {
+    () => multiLoadKey(),
+    (key) => {
+      if (!key) {
+        if (untrack(() => props.assetIds.length) <= 1) {
           setMultiTags([])
         }
         return
       }
-      const targetIds = [...next.ids]
+      const targetIds = [...untrack(() => props.assetIds)]
       const seq = ++multiReqSeq
       const timer = window.setTimeout(() => {
         void props.onLoadSelectionTags(targetIds).then((rows) => {

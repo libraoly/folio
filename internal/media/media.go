@@ -152,22 +152,8 @@ func ParseExifDateTime(raw, offset string) (int64, bool) {
 	}
 	off := strings.TrimSpace(offset)
 
-	// Fast-path standard EXIF timestamps ("2006:01:02 15:04:05[.999999999]")
-	// before trying ISO-8601 RFC3339 formats.
-	if len(s) >= 19 && s[4] == ':' && s[7] == ':' {
-		loc := time.UTC
-		if off != "" {
-			if parsedLoc, ok := parseOffsetLocation(off); ok {
-				loc = parsedLoc
-			}
-		}
-		layout := "2006:01:02 15:04:05.999999999"
-		if len(s) == 19 {
-			layout = "2006:01:02 15:04:05"
-		}
-		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
-			return t.UnixNano(), true
-		}
+	if ts, ok := parseDateTimeASCIIFast(s, off); ok {
+		return ts, true
 	}
 
 	// Try ISO-8601 forms that already embed a zone first.
@@ -203,6 +189,119 @@ func ParseExifDateTime(raw, offset string) (int64, bool) {
 	return 0, false
 }
 
+func parseTwoDigits(s string) (int, bool) {
+	d0 := s[0] - '0'
+	d1 := s[1] - '0'
+	if d0 > 9 || d1 > 9 {
+		return 0, false
+	}
+	return int(d0)*10 + int(d1), true
+}
+
+func parseFourDigits(s string) (int, bool) {
+	hi, ok1 := parseTwoDigits(s[:2])
+	lo, ok2 := parseTwoDigits(s[2:4])
+	if !ok1 || !ok2 {
+		return 0, false
+	}
+	return hi*100 + lo, true
+}
+
+func parseASCIIOffsetSeconds(off string) (int, bool) {
+	if off == "" || off == "Z" || off == "z" {
+		return 0, off != ""
+	}
+	sign := 1
+	switch off[0] {
+	case '+':
+	case '-':
+		sign = -1
+	default:
+		return 0, false
+	}
+	rest := off[1:]
+	var hh, mm int
+	var ok1, ok2 bool
+	switch len(rest) {
+	case 5:
+		if rest[2] != ':' {
+			return 0, false
+		}
+		hh, ok1 = parseTwoDigits(rest[:2])
+		mm, ok2 = parseTwoDigits(rest[3:5])
+	case 4:
+		hh, ok1 = parseTwoDigits(rest[:2])
+		mm, ok2 = parseTwoDigits(rest[2:4])
+	default:
+		return 0, false
+	}
+	if !ok1 || !ok2 || hh > 23 || mm > 59 {
+		return 0, false
+	}
+	return sign * (hh*3600 + mm*60), true
+}
+
+func parseDateTimeASCIIFast(s, off string) (int64, bool) {
+	if len(s) < 19 {
+		return 0, false
+	}
+	sep := s[4]
+	if (sep != ':' && sep != '-') || s[7] != sep || (s[10] != ' ' && s[10] != 'T') || s[13] != ':' || s[16] != ':' {
+		return 0, false
+	}
+	year, okY := parseFourDigits(s[0:4])
+	month, okM := parseTwoDigits(s[5:7])
+	day, okD := parseTwoDigits(s[8:10])
+	hour, okH := parseTwoDigits(s[11:13])
+	minVal, okMin := parseTwoDigits(s[14:16])
+	sec, okSec := parseTwoDigits(s[17:19])
+	if !okY || !okM || !okD || !okH || !okMin || !okSec {
+		return 0, false
+	}
+	if month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minVal > 59 || sec > 59 {
+		return 0, false
+	}
+
+	tail := s[19:]
+	var nsec int
+	if len(tail) > 0 && tail[0] == '.' {
+		tail = tail[1:]
+		digits := 0
+		mult := 100_000_000
+		for digits < len(tail) && tail[digits] >= '0' && tail[digits] <= '9' {
+			if digits >= 9 {
+				return 0, false
+			}
+			nsec += int(tail[digits]-'0') * mult
+			mult /= 10
+			digits++
+		}
+		if digits == 0 {
+			return 0, false
+		}
+		tail = tail[digits:]
+	}
+
+	var offsetSec int
+	if len(tail) > 0 {
+		parsedOff, ok := parseASCIIOffsetSeconds(tail)
+		if !ok {
+			return 0, false
+		}
+		offsetSec = parsedOff
+	} else if off != "" {
+		if parsedOff, ok := parseASCIIOffsetSeconds(off); ok {
+			offsetSec = parsedOff
+		}
+	}
+
+	t := time.Date(year, time.Month(month), day, hour, minVal, sec, nsec, time.UTC)
+	if t.Year() != year || int(t.Month()) != month || t.Day() != day {
+		return 0, false
+	}
+	return t.UnixNano() - int64(offsetSec)*int64(time.Second), true
+}
+
 func parseOffsetLocation(off string) (*time.Location, bool) {
 	if off == "Z" || off == "z" {
 		return time.UTC, true
@@ -223,10 +322,21 @@ func HasTransparentPixel(img *image.NRGBA) bool {
 	b := img.Bounds()
 	w := b.Dx()
 	h := b.Dy()
+	if w <= 0 || h <= 0 {
+		return false
+	}
+	rowBytes := w * 4
 	for y := 0; y < h; y++ {
-		row := img.Pix[y*img.Stride : y*img.Stride+w*4]
-		for x := 0; x < w; x++ {
-			if row[x*4+3] < 255 {
+		row := img.Pix[y*img.Stride : y*img.Stride+rowBytes]
+		_ = row[rowBytes-1]
+		i := 0
+		for ; i+15 < rowBytes; i += 16 {
+			if row[i+3]&row[i+7]&row[i+11]&row[i+15] != 255 {
+				return true
+			}
+		}
+		for ; i < rowBytes; i += 4 {
+			if row[i+3] < 255 {
 				return true
 			}
 		}
@@ -267,11 +377,16 @@ func FlattenAlphaOnWhite(src *image.NRGBA) *image.NRGBA {
 	w := b.Dx()
 	h := b.Dy()
 	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
+	if w <= 0 || h <= 0 {
+		return dst
+	}
+	rowBytes := w * 4
 	for y := range h {
-		srcRow := src.Pix[y*src.Stride : y*src.Stride+w*4]
-		dstRow := dst.Pix[y*dst.Stride : y*dst.Stride+w*4]
-		for x := range w {
-			off := x * 4
+		srcRow := src.Pix[y*src.Stride : y*src.Stride+rowBytes]
+		dstRow := dst.Pix[y*dst.Stride : y*dst.Stride+rowBytes]
+		_ = srcRow[rowBytes-1]
+		_ = dstRow[rowBytes-1]
+		for off := 0; off < rowBytes; off += 4 {
 			a := int(srcRow[off+3])
 			if a == 255 {
 				dstRow[off] = srcRow[off]
@@ -287,10 +402,13 @@ func FlattenAlphaOnWhite(src *image.NRGBA) *image.NRGBA {
 				dstRow[off+3] = 255
 				continue
 			}
-			inv := 255 - a
-			dstRow[off] = uint8((int(srcRow[off])*a + 255*inv + 127) / 255)     // #nosec G115 -- bounded in [0, 255].
-			dstRow[off+1] = uint8((int(srcRow[off+1])*a + 255*inv + 127) / 255) // #nosec G115 -- bounded in [0, 255].
-			dstRow[off+2] = uint8((int(srcRow[off+2])*a + 255*inv + 127) / 255) // #nosec G115 -- bounded in [0, 255].
+			whiteTerm := 255*(255-a) + 127
+			xr := int(srcRow[off])*a + whiteTerm
+			xg := int(srcRow[off+1])*a + whiteTerm
+			xb := int(srcRow[off+2])*a + whiteTerm
+			dstRow[off] = uint8((xr + 1 + (xr >> 8)) >> 8)   // #nosec G115 -- bounded in [0, 255].
+			dstRow[off+1] = uint8((xg + 1 + (xg >> 8)) >> 8) // #nosec G115 -- bounded in [0, 255].
+			dstRow[off+2] = uint8((xb + 1 + (xb >> 8)) >> 8) // #nosec G115 -- bounded in [0, 255].
 			dstRow[off+3] = 255
 		}
 	}
@@ -308,13 +426,14 @@ func EncodeDecoded(backend Backend, decoded DecodedImage, opts EncodeOptions) ([
 
 // stripJPEGMetadataSegments removes APP1 (EXIF/XMP), APP12, APP13 (IPTC/Photoshop),
 // and COM marker segments before Start Of Scan while preserving JFIF/SOF/DQT/DHT/SOS.
+// Compacts in place inside data to avoid a second allocation.
 func stripJPEGMetadataSegments(data []byte) []byte {
 	if len(data) < 4 || data[0] != 0xFF || data[1] != 0xD8 {
 		return data
 	}
 
-	var out []byte
 	pos := 2
+	wPos := -1
 	lastCopied := 0
 
 	for pos < len(data) {
@@ -335,11 +454,11 @@ func stripJPEGMetadataSegments(data []byte) []byte {
 			continue
 		}
 		if marker == 0xDA {
-			if out == nil {
+			if wPos < 0 {
 				return data
 			}
-			out = append(out, data[lastCopied:]...)
-			return out
+			n := copy(data[wPos:], data[lastCopied:])
+			return data[:wPos+n]
 		}
 		if pos+2 > len(data) {
 			return data
@@ -351,32 +470,36 @@ func stripJPEGMetadataSegments(data []byte) []byte {
 		segEnd := pos + segLen
 
 		if marker == 0xE1 || marker == 0xEC || marker == 0xED || marker == 0xFE {
-			if out == nil {
-				out = make([]byte, 0, len(data))
+			if wPos < 0 {
+				wPos = markerPos
+			} else if lastCopied < markerPos {
+				wPos += copy(data[wPos:], data[lastCopied:markerPos])
 			}
-			out = append(out, data[lastCopied:markerPos]...)
 			lastCopied = segEnd
 		}
 		pos = segEnd
 	}
 
-	if out == nil {
+	if wPos < 0 {
 		return data
 	}
-	out = append(out, data[lastCopied:]...)
-	return out
+	if lastCopied < len(data) {
+		wPos += copy(data[wPos:], data[lastCopied:])
+	}
+	return data[:wPos]
 }
 
 // stripPNGMetadataChunks removes eXIf, tEXt, iTXt, and zTXt chunks while
 // preserving IHDR, sRGB/gAMA/cHRM/pHYs, IDAT, and IEND intact.
+// Compacts in place inside data to avoid a second allocation.
 func stripPNGMetadataChunks(data []byte) []byte {
 	const pngSig = "\x89PNG\r\n\x1a\n"
 	if len(data) < len(pngSig) || string(data[:len(pngSig)]) != pngSig {
 		return data
 	}
 
-	var out []byte
 	pos := len(pngSig)
+	wPos := -1
 	lastCopied := 0
 
 	for pos+12 <= len(data) {
@@ -389,24 +512,27 @@ func stripPNGMetadataChunks(data []byte) []byte {
 
 		switch chunkType {
 		case "eXIf", "tEXt", "iTXt", "zTXt":
-			if out == nil {
-				out = make([]byte, 0, len(data))
+			if wPos < 0 {
+				wPos = pos
+			} else if lastCopied < pos {
+				wPos += copy(data[wPos:], data[lastCopied:pos])
 			}
-			out = append(out, data[lastCopied:pos]...)
 			lastCopied = chunkEnd
 		case "IEND":
-			if out == nil {
+			if wPos < 0 {
 				return data
 			}
-			out = append(out, data[lastCopied:chunkEnd]...)
-			return out
+			n := copy(data[wPos:], data[lastCopied:chunkEnd])
+			return data[:wPos+n]
 		}
 		pos = chunkEnd
 	}
 
-	if out == nil {
+	if wPos < 0 {
 		return data
 	}
-	out = append(out, data[lastCopied:]...)
-	return out
+	if lastCopied < len(data) {
+		wPos += copy(data[wPos:], data[lastCopied:])
+	}
+	return data[:wPos]
 }

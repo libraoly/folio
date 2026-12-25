@@ -8,6 +8,9 @@ export function TagEditorDialog() {
   const workspace = useWorkspaceStore()
 
   const targetIds = createMemo(() => {
+    if (!workspace.tagEditorOpen()) {
+      return []
+    }
     const lbId = workspace.lightboxAssetId()
     if (lbId !== null) {
       return [lbId]

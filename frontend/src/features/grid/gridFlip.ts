@@ -203,19 +203,16 @@ export function createGridFlipController(deps: GridFlipControllerDeps) {
     const selectedId = untrack(deps.getSelectedAssetId)
 
     if (selectedId !== null) {
-      for (const row of curLayout.rows) {
-        const hit = row.items.find((item) => item.id === selectedId)
-        if (hit) {
-          if (row.top + row.height >= curScrollTop + topInset && row.top <= curScrollTop + vpH) {
-            const asset = curAssets[hit.itemIndex]
-            if (asset) {
-              return {
-                wasAtTop: false,
-                anchor: { uuid: asset.uuid, viewportOffsetY: row.top - curScrollTop },
-              }
-            }
+      const rowIdx = curLayout.rowIndexById.get(selectedId)
+      const row = rowIdx !== undefined ? curLayout.rows[rowIdx] : undefined
+      const hit = row?.items.find((item) => item.id === selectedId)
+      if (row && hit && row.top + row.height >= curScrollTop + topInset && row.top <= curScrollTop + vpH) {
+        const asset = curAssets[hit.itemIndex]
+        if (asset) {
+          return {
+            wasAtTop: false,
+            anchor: { uuid: asset.uuid, viewportOffsetY: row.top - curScrollTop },
           }
-          break
         }
       }
     }
@@ -225,13 +222,8 @@ export function createGridFlipController(deps: GridFlipControllerDeps) {
     }
 
     const midY = curScrollTop + topInset + Math.max(0, vpH - topInset) / 2
-    let targetRow = curLayout.rows[0]
-    for (const row of curLayout.rows) {
-      if (row.top + row.height >= midY) {
-        targetRow = row
-        break
-      }
-    }
+    const midRange = getVisibleRowRange(curLayout.rows, midY, 1, 0, 0)
+    const targetRow = midRange.start < midRange.end ? curLayout.rows[midRange.start] : curLayout.rows[0]
     const firstTile = targetRow?.items[0]
     const asset = firstTile ? curAssets[firstTile.itemIndex] : undefined
     if (targetRow && asset) {
@@ -277,28 +269,21 @@ export function createGridFlipController(deps: GridFlipControllerDeps) {
     const visibleBottom = curScrollTop + vpH
 
     if (selectedId !== null) {
-      for (const row of curLayout.rows) {
-        const hit = row.items.find((item) => item.id === selectedId)
-        if (hit) {
-          if (row.top + row.height >= visibleTop && row.top <= visibleBottom) {
-            const asset = curAssets[hit.itemIndex]
-            if (asset) {
-              seen.add(asset.uuid)
-              anchors.push({ uuid: asset.uuid, viewportOffsetY: row.top - curScrollTop })
-            }
-          }
-          break
+      const rowIdx = curLayout.rowIndexById.get(selectedId)
+      const row = rowIdx !== undefined ? curLayout.rows[rowIdx] : undefined
+      const hit = row?.items.find((item) => item.id === selectedId)
+      if (row && hit && row.top + row.height >= visibleTop && row.top <= visibleBottom) {
+        const asset = curAssets[hit.itemIndex]
+        if (asset) {
+          seen.add(asset.uuid)
+          anchors.push({ uuid: asset.uuid, viewportOffsetY: row.top - curScrollTop })
         }
       }
     }
 
-    for (const row of curLayout.rows) {
-      if (row.top + row.height < visibleTop) {
-        continue
-      }
-      if (row.top > visibleBottom) {
-        break
-      }
+    const visibleRange = getVisibleRowRange(curLayout.rows, visibleTop, Math.max(0, visibleBottom - visibleTop), 0, 0)
+    for (let r = visibleRange.start; r < visibleRange.end; r += 1) {
+      const row = curLayout.rows[r]
       for (const item of row.items) {
         const asset = curAssets[item.itemIndex]
         if (!asset || seen.has(asset.uuid)) {

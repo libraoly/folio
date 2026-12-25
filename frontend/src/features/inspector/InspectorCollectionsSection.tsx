@@ -1,5 +1,5 @@
 import { Plus, X } from '@lucide/solid'
-import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
 import { CollectionPickerContent } from '@/features/collections'
 import type { CollectionDTO, CollectionSummaryDTO, SelectionCollectionStateDTO } from '@/platform/bindings'
@@ -145,20 +145,24 @@ export function InspectorCollectionsSection(props: InspectorCollectionsSectionPr
     })
   }
 
+  const multiLoadKey = createMemo(() => {
+    if (props.disabled || props.assetIds.length <= 1) {
+      return ''
+    }
+    const colKey = props.allCollections.map((c) => `${c.id}:${c.title}:${c.itemCount}`).join(',')
+    return `${props.assetIds.join(',')}|${colKey}`
+  })
+
   createEffect(
-    () => ({
-      ids: props.assetIds,
-      disabled: Boolean(props.disabled),
-      colKey: props.allCollections.map((c) => `${c.id}:${c.title}:${c.itemCount}`).join(','),
-    }),
-    (next) => {
-      if (next.disabled || next.ids.length <= 1) {
-        if (next.ids.length <= 1) {
+    () => multiLoadKey(),
+    (key) => {
+      if (!key) {
+        if (untrack(() => props.assetIds.length) <= 1) {
           setMultiMemberships([])
         }
         return
       }
-      const targetIds = [...next.ids]
+      const targetIds = [...untrack(() => props.assetIds)]
       const timer = window.setTimeout(() => refreshMulti(targetIds), 50)
       return () => window.clearTimeout(timer)
     },

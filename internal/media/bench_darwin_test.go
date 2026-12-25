@@ -167,3 +167,104 @@ func BenchmarkReadMetadata(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkGenerateLightboxPreview(b *testing.B) {
+	ctx := context.Background()
+	dir := b.TempDir()
+	thumbsDir := filepath.Join(b.TempDir(), "thumbs")
+	backend := NewBackend()
+	cache := NewThumbCache(thumbsDir)
+
+	makeJPEG := func(name string, w, h int) (string, int64) {
+		img := image.NewNRGBA(image.Rect(0, 0, w, h))
+		for y := range h {
+			for x := range w {
+				off := y*img.Stride + x*4
+				img.Pix[off] = uint8((x + y) & 0xff)
+				img.Pix[off+1] = uint8((x * 2) & 0xff)
+				img.Pix[off+2] = uint8((y * 2) & 0xff)
+				img.Pix[off+3] = 255
+			}
+		}
+		p := filepath.Join(dir, name)
+		writeWithUTIAndProps(b, p, img, "public.jpeg", 0)
+		st, err := os.Stat(p)
+		if err != nil {
+			b.Fatalf("Stat %s: %v", p, err)
+		}
+		return p, st.Size()
+	}
+
+	largePath, largeSize := makeJPEG("large_4000x3000.jpg", 4000, 3000)
+	smallPath, smallSize := makeJPEG("srgb_2000x1500.jpg", 2000, 1500)
+
+	b.Run("Downscale_4000x3000_JPEG", func(b *testing.B) {
+		opts := PreviewGenerateOptions{
+			SourcePath:  largePath,
+			UUID:        "cc000000-0000-7000-8000-000000000001",
+			Rev:         1,
+			Format:      "jpeg",
+			SizeBytes:   largeSize,
+			Width:       4000,
+			Height:      3000,
+			Orientation: 1,
+			ColorSpace:  "sRGB",
+		}
+		b.ReportAllocs()
+		b.ResetTimer()
+		for b.Loop() {
+			if _, err := cache.GenerateLightboxPreview(ctx, backend, opts); err != nil {
+				b.Fatalf("GenerateLightboxPreview downscale: %v", err)
+			}
+		}
+	})
+
+	b.Run("DirectCopy_SRGB_JPEG", func(b *testing.B) {
+		opts := PreviewGenerateOptions{
+			SourcePath:  smallPath,
+			UUID:        "cc000000-0000-7000-8000-000000000002",
+			Rev:         1,
+			Format:      "jpeg",
+			SizeBytes:   smallSize,
+			Width:       2000,
+			Height:      1500,
+			Orientation: 1,
+			ColorSpace:  "sRGB",
+		}
+		b.ReportAllocs()
+		b.ResetTimer()
+		for b.Loop() {
+			if _, err := cache.GenerateLightboxPreview(ctx, backend, opts); err != nil {
+				b.Fatalf("GenerateLightboxPreview direct copy: %v", err)
+			}
+		}
+	})
+}
+
+func BenchmarkGenerateThumbHash(b *testing.B) {
+	ctx := context.Background()
+	dir := b.TempDir()
+	backend := NewBackend()
+
+	const w, h = 4000, 3000
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			off := y*img.Stride + x*4
+			img.Pix[off] = uint8((x + y) & 0xff)
+			img.Pix[off+1] = uint8((x * 3) & 0xff)
+			img.Pix[off+2] = uint8((y * 5) & 0xff)
+			img.Pix[off+3] = 255
+		}
+	}
+	jpgPath := filepath.Join(dir, "thumbhash_4000x3000.jpg")
+	writeWithUTIAndProps(b, jpgPath, img, "public.jpeg", 0)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		if h, err := GenerateThumbHash(ctx, backend, jpgPath); err != nil || h == "" {
+			b.Fatalf("GenerateThumbHash: %q err=%v", h, err)
+		}
+	}
+}

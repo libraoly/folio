@@ -32,6 +32,26 @@ export function resolveCommandTargetIds(ctx: FolioCommandContext): number[] {
   return Array.from(ctx.workspace.selectedAssetIds())
 }
 
+export function commandTargetCount(ctx: FolioCommandContext): number {
+  return ctx.workspace.lightboxAssetId() !== null ? 1 : ctx.workspace.selectedAssetIds().size
+}
+
+export function hasCommandTargets(ctx: FolioCommandContext): boolean {
+  return commandTargetCount(ctx) > 0
+}
+
+function hasMissingTarget(ctx: FolioCommandContext): boolean {
+  if (!hasCommandTargets(ctx)) {
+    return false
+  }
+  const lbId = ctx.workspace.lightboxAssetId()
+  if (lbId !== null) {
+    return ctx.library.assets().some((a) => a.id === lbId && a.status === 'missing')
+  }
+  const selected = ctx.workspace.selectedAssetIds()
+  return ctx.library.assets().some((a) => selected.has(a.id) && a.status === 'missing')
+}
+
 export function resolveTargetAssets(ctx: FolioCommandContext): AssetDTO[] {
   const ids = resolveCommandTargetIds(ctx)
   if (ids.length === 0) {
@@ -313,7 +333,7 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     palettePriority: 'primary',
     hotkeyId: 'triage.pick',
     scope: 'photo',
-    enabled: (ctx) => resolveCommandTargetIds(ctx).length > 0,
+    enabled: (ctx) => hasCommandTargets(ctx),
     active: (ctx) => {
       const targets = resolveTargetAssets(ctx)
       return targets.length > 0 && targets.every((a) => a.pickStatus === 'pick')
@@ -334,7 +354,7 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     targetScope: 'photo',
     hotkeyId: 'triage.reject',
     scope: 'photo',
-    enabled: (ctx) => resolveCommandTargetIds(ctx).length > 0,
+    enabled: (ctx) => hasCommandTargets(ctx),
     active: (ctx) => {
       const targets = resolveTargetAssets(ctx)
       return targets.length > 0 && targets.every((a) => a.pickStatus === 'reject')
@@ -355,7 +375,7 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     targetScope: 'photo',
     hotkeyId: 'triage.unflag',
     scope: 'photo',
-    enabled: (ctx) => resolveCommandTargetIds(ctx).length > 0,
+    enabled: (ctx) => hasCommandTargets(ctx),
     run: (ctx) => {
       const ids = resolveCommandTargetIds(ctx)
       if (ids.length > 0) {
@@ -374,7 +394,7 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
       targetScope: 'photo',
       hotkeyId: `triage.rate.${rating}`,
       scope: 'photo',
-      enabled: (ctx) => resolveCommandTargetIds(ctx).length > 0,
+      enabled: (ctx) => hasCommandTargets(ctx),
       run: (ctx) => {
         const ids = resolveCommandTargetIds(ctx)
         if (ids.length > 0) {
@@ -387,7 +407,7 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
   registry.register({
     id: 'triage.setRating',
     title: (ctx) => {
-      const count = resolveCommandTargetIds(ctx).length
+      const count = commandTargetCount(ctx)
       return count > 1 ? `Set Rating (${count})…` : 'Set Rating…'
     },
     category: 'triage',
@@ -396,14 +416,14 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     palettePriority: 'primary',
     shortcutHint: '0–5',
     scope: 'photo',
-    enabled: (ctx) => resolveCommandTargetIds(ctx).length > 0,
+    enabled: (ctx) => hasCommandTargets(ctx),
     run: () => {},
   })
 
   registry.register({
     id: 'tags.editSelection',
     title: (ctx) => {
-      const count = resolveCommandTargetIds(ctx).length
+      const count = commandTargetCount(ctx)
       return count > 1 ? `Edit Tags (${count})…` : 'Edit Tags…'
     },
     category: 'tags',
@@ -413,9 +433,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     transfersFocus: true,
     hotkeyId: 'tags.editSelection',
     scope: 'photo',
-    enabled: (ctx) => resolveCommandTargetIds(ctx).length > 0,
+    enabled: (ctx) => hasCommandTargets(ctx),
     run: (ctx) => {
-      if (resolveCommandTargetIds(ctx).length > 0) {
+      if (hasCommandTargets(ctx)) {
         ctx.workspace.setTagEditorOpen(true)
       }
     },
@@ -424,7 +444,7 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
   registry.register({
     id: 'collection.create',
     title: (ctx) => {
-      const count = resolveCommandTargetIds(ctx).length
+      const count = commandTargetCount(ctx)
       return count > 0 ? `New Collection from Selection (${count})…` : 'New Collection…'
     },
     category: 'collection',
@@ -451,7 +471,7 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     transfersFocus: (ctx) => ctx.library.targetCollectionId() === 0,
     hotkeyId: 'collection.quickAdd',
     scope: 'photo',
-    enabled: (ctx) => ctx.library.wailsConnected() && resolveCommandTargetIds(ctx).length > 0,
+    enabled: (ctx) => ctx.library.wailsConnected() && hasCommandTargets(ctx),
     run: (ctx) => {
       const ids = resolveCommandTargetIds(ctx)
       if (ids.length === 0) {
@@ -473,7 +493,7 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
   registry.register({
     id: 'collection.addToPicker',
     title: (ctx) => {
-      const count = resolveCommandTargetIds(ctx).length
+      const count = commandTargetCount(ctx)
       return count > 1 ? `Add ${count} Photos to Collection…` : 'Add to Collection…'
     },
     category: 'collection',
@@ -481,9 +501,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     targetScope: 'photo',
     palettePriority: 'primary',
     transfersFocus: true,
-    enabled: (ctx) => ctx.library.wailsConnected() && resolveCommandTargetIds(ctx).length > 0,
+    enabled: (ctx) => ctx.library.wailsConnected() && hasCommandTargets(ctx),
     run: (ctx) => {
-      if (resolveCommandTargetIds(ctx).length > 0) {
+      if (hasCommandTargets(ctx)) {
         ctx.workspace.openCollectionPicker({ forQuickAdd: false })
       }
     },
@@ -497,14 +517,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     targetScope: 'photo',
     palettePriority: 'primary',
     when: (ctx) =>
-      ctx.library.baseScope().kind === 'collection' &&
-      !ctx.workspace.lightboxOpen() &&
-      resolveCommandTargetIds(ctx).length === 1,
-    enabled: (ctx) => {
-      const col = ctx.library.activeCollection()
-      const ids = resolveCommandTargetIds(ctx)
-      return Boolean(ctx.library.wailsConnected() && col && ids.length === 1)
-    },
+      ctx.library.baseScope().kind === 'collection' && !ctx.workspace.lightboxOpen() && commandTargetCount(ctx) === 1,
+    enabled: (ctx) =>
+      Boolean(ctx.library.wailsConnected() && ctx.library.activeCollection() && commandTargetCount(ctx) === 1),
     active: (ctx) => {
       const col = ctx.library.activeCollection()
       const ids = resolveCommandTargetIds(ctx)
@@ -522,7 +537,7 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
   registry.register({
     id: 'collection.removeSelected',
     title: (ctx) => {
-      const count = resolveCommandTargetIds(ctx).length
+      const count = commandTargetCount(ctx)
       return count > 1 ? `Remove ${count} Photos from Collection` : 'Remove from Collection'
     },
     category: 'collection',
@@ -532,10 +547,8 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     hotkeyId: 'collection.removeSelected',
     scope: 'browse',
     when: (ctx) =>
-      ctx.library.baseScope().kind === 'collection' &&
-      !ctx.workspace.lightboxOpen() &&
-      resolveCommandTargetIds(ctx).length > 0,
-    enabled: (ctx) => ctx.library.wailsConnected() && resolveCommandTargetIds(ctx).length > 0,
+      ctx.library.baseScope().kind === 'collection' && !ctx.workspace.lightboxOpen() && hasCommandTargets(ctx),
+    enabled: (ctx) => ctx.library.wailsConnected() && hasCommandTargets(ctx),
     run: (ctx) => {
       const cid = ctx.library.selectedCollectionId()
       const ids = resolveCommandTargetIds(ctx)
@@ -732,13 +745,13 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
       if (!ctx.library.wailsConnected()) {
         return false
       }
+      const lbId = ctx.workspace.lightboxAssetId()
       if (ctx.workspace.lightboxOpen()) {
-        const targets = resolveTargetAssets(ctx)
-        return targets.some((a) => a.status === 'online')
+        return lbId !== null && ctx.library.assets().some((a) => a.id === lbId && a.status === 'online')
       }
-      const selected = resolveTargetAssets(ctx)
-      if (selected.length > 0) {
-        return selected.some((a) => a.status === 'online')
+      const selected = ctx.workspace.selectedAssetIds()
+      if (selected.size > 0) {
+        return ctx.library.assets().some((a) => selected.has(a.id) && a.status === 'online')
       }
       const activeCol = ctx.library.activeCollection()
       if (activeCol) {
@@ -797,8 +810,8 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     keywords: ['relocate', 'missing', 'rebind'],
     targetScope: 'photo',
     palettePriority: 'primary',
-    when: (ctx) => resolveMissingTargetIds(ctx).length > 0,
-    enabled: (ctx) => resolveMissingTargetIds(ctx).length > 0 && ctx.library.wailsConnected() && !ctx.library.busy(),
+    when: (ctx) => hasMissingTarget(ctx),
+    enabled: (ctx) => hasMissingTarget(ctx) && ctx.library.wailsConnected() && !ctx.library.busy(),
     run: (ctx) => {
       const missing = resolveMissingTargetIds(ctx)
       if (missing.length > 0) {
@@ -818,8 +831,8 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     tone: 'danger',
     targetScope: 'photo',
     transfersFocus: true,
-    when: (ctx) => resolveMissingTargetIds(ctx).length > 0,
-    enabled: (ctx) => resolveMissingTargetIds(ctx).length > 0 && ctx.library.wailsConnected() && !ctx.library.busy(),
+    when: (ctx) => hasMissingTarget(ctx),
+    enabled: (ctx) => hasMissingTarget(ctx) && ctx.library.wailsConnected() && !ctx.library.busy(),
     run: (ctx) => {
       const missing = resolveMissingTargetIds(ctx)
       if (missing.length > 0) {

@@ -34,6 +34,10 @@ type decodedEncoder interface {
 	encodeDecoded(decoded DecodedImage, opts EncodeOptions) ([]byte, error)
 }
 
+type directThumbGenerator interface {
+	generateDirectThumb(ctx context.Context, sourcePath string, maxEdge int, quality int, needThumbhash bool) (encoded []byte, format Format, thumbhash string, width, height int, err error)
+}
+
 // IsSRGBColorSpace reports whether colorSpace represents sRGB or an untagged RGB baseline.
 func IsSRGBColorSpace(colorSpace string) bool {
 	norm := strings.ToLower(strings.TrimSpace(colorSpace))
@@ -95,12 +99,13 @@ func (c *ThumbCache) GenerateLightboxPreview(ctx context.Context, backend Backen
 		}, nil
 	}
 
-	decoded, outPath, outFormat, encodedLen, err := c.decodeEncodeAndWrite(
+	outPath, outFormat, _, encodedLen, width, height, err := c.decodeEncodeAndWrite(
 		ctx,
 		backend,
 		opts.SourcePath,
 		PreviewMaxEdge,
 		PreviewJPEGQuality,
+		false,
 		func(hasAlpha bool) (string, Format, error) {
 			return c.PreviewPath(opts.UUID, opts.Rev, hasAlpha)
 		},
@@ -109,25 +114,25 @@ func (c *ThumbCache) GenerateLightboxPreview(ctx context.Context, backend Backen
 		return ThumbResult{}, err
 	}
 
-	b := decoded.Image.Bounds()
 	return ThumbResult{
 		Path:      outPath,
 		Format:    outFormat,
 		SizeBytes: encodedLen,
-		Width:     b.Dx(),
-		Height:    b.Dy(),
+		Width:     width,
+		Height:    height,
 	}, nil
 }
 
 // GenerateGridThumb decodes sourcePath to at most 800px sRGB, encodes a native
 // JPEG (or PNG when source has transparency), writes atomically, and computes ThumbHash.
 func (c *ThumbCache) GenerateGridThumb(ctx context.Context, backend Backend, sourcePath, uuid string, rev int64) (ThumbResult, error) {
-	decoded, outPath, outFormat, encodedLen, err := c.decodeEncodeAndWrite(
+	outPath, outFormat, hash, encodedLen, width, height, err := c.decodeEncodeAndWrite(
 		ctx,
 		backend,
 		sourcePath,
 		GridThumbMaxEdge,
 		GridThumbJPEGQuality,
+		true,
 		func(hasAlpha bool) (string, Format, error) {
 			return c.GridPath(uuid, rev, hasAlpha)
 		},
@@ -136,14 +141,13 @@ func (c *ThumbCache) GenerateGridThumb(ctx context.Context, backend Backend, sou
 		return ThumbResult{}, err
 	}
 
-	b := decoded.Image.Bounds()
 	return ThumbResult{
 		Path:      outPath,
 		Format:    outFormat,
-		Thumbhash: encodeThumbHashNRGBA(decoded.Image),
+		Thumbhash: hash,
 		SizeBytes: encodedLen,
-		Width:     b.Dx(),
-		Height:    b.Dy(),
+		Width:     width,
+		Height:    height,
 	}, nil
 }
 
@@ -153,29 +157,48 @@ func (c *ThumbCache) decodeEncodeAndWrite(
 	sourcePath string,
 	maxEdge int,
 	quality int,
+	needThumbhash bool,
 	resolvePath func(hasAlpha bool) (string, Format, error),
-) (DecodedImage, string, Format, int64, error) {
+) (outPath string, outFormat Format, thumbhash string, encodedLen int64, width, height int, err error) {
 	if err := ctx.Err(); err != nil {
-		return DecodedImage{}, "", "", 0, err
+		return "", "", "", 0, 0, 0, err
 	}
-	decoded, err := backend.Decode(ctx, sourcePath, DecodeOptions{MaxEdge: maxEdge})
-	if err != nil {
-		return DecodedImage{}, "", "", 0, err
-	}
-	if err := ctx.Err(); err != nil {
-		return DecodedImage{}, "", "", 0, err
-	}
-	if decoded.Image == nil {
-		return DecodedImage{}, "", "", 0, fmt.Errorf("decode %s returned nil image", sourcePath)
+	if direct, ok := backend.(directThumbGenerator); ok {
+		encoded, fmtOut, hash, w, h, directErr := direct.generateDirectThumb(ctx, sourcePath, maxEdge, quality, needThumbhash)
+		if directErr != nil {
+			return "", "", "", 0, 0, 0, directErr
+		}
+		if err := ctx.Err(); err != nil {
+			return "", "", "", 0, 0, 0, err
+		}
+		resolvedPath, resolvedFormat, pathErr := resolvePath(fmtOut == FormatPNG)
+		if pathErr != nil {
+			return "", "", "", 0, 0, 0, pathErr
+		}
+		if writeErr := c.writeBytesAtomic(resolvedPath, encoded); writeErr != nil {
+			return "", "", "", 0, 0, 0, writeErr
+		}
+		return resolvedPath, resolvedFormat, hash, int64(len(encoded)), w, h, nil
 	}
 
-	outPath, outFormat, err := resolvePath(decoded.HasAlpha)
+	decoded, err := backend.Decode(ctx, sourcePath, DecodeOptions{MaxEdge: maxEdge})
 	if err != nil {
-		return DecodedImage{}, "", "", 0, err
+		return "", "", "", 0, 0, 0, err
+	}
+	if err := ctx.Err(); err != nil {
+		return "", "", "", 0, 0, 0, err
+	}
+	if decoded.Image == nil {
+		return "", "", "", 0, 0, 0, fmt.Errorf("decode %s returned nil image", sourcePath)
+	}
+
+	resolvedPath, resolvedFormat, err := resolvePath(decoded.HasAlpha)
+	if err != nil {
+		return "", "", "", 0, 0, 0, err
 	}
 
 	encOpts := EncodeOptions{
-		Format:  outFormat,
+		Format:  resolvedFormat,
 		Quality: quality,
 	}
 	var encoded []byte
@@ -185,15 +208,20 @@ func (c *ThumbCache) decodeEncodeAndWrite(
 		encoded, err = backend.Encode(decoded.Image, encOpts)
 	}
 	if err != nil {
-		return DecodedImage{}, "", "", 0, err
+		return "", "", "", 0, 0, 0, err
 	}
 	if err := ctx.Err(); err != nil {
-		return DecodedImage{}, "", "", 0, err
+		return "", "", "", 0, 0, 0, err
 	}
 
-	if err := c.writeBytesAtomic(outPath, encoded); err != nil {
-		return DecodedImage{}, "", "", 0, err
+	if err := c.writeBytesAtomic(resolvedPath, encoded); err != nil {
+		return "", "", "", 0, 0, 0, err
 	}
 
-	return decoded, outPath, outFormat, int64(len(encoded)), nil
+	var hash string
+	if needThumbhash {
+		hash = encodeThumbHashNRGBA(decoded.Image)
+	}
+	b := decoded.Image.Bounds()
+	return resolvedPath, resolvedFormat, hash, int64(len(encoded)), b.Dx(), b.Dy(), nil
 }

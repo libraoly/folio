@@ -24,17 +24,22 @@ export interface GridKeyboardDeps {
 }
 
 function findRowForAsset(
-  rows: readonly LayoutRow[],
+  layout: JustifiedLayoutResult,
   assetId: number,
 ): { index: number; row: LayoutRow; center: number } | null {
-  for (let r = 0; r < rows.length; r += 1) {
-    const row = rows[r]
-    const found = row.items.find((item) => item.id === assetId)
-    if (found) {
-      return { index: r, row, center: found.left + found.width / 2 }
-    }
+  const rowIdx = layout.rowIndexById.get(assetId)
+  if (rowIdx === undefined) {
+    return null
   }
-  return null
+  const row = layout.rows[rowIdx]
+  if (!row) {
+    return null
+  }
+  const found = row.items.find((item) => item.id === assetId)
+  if (!found) {
+    return null
+  }
+  return { index: rowIdx, row, center: found.left + found.width / 2 }
 }
 
 function isRowInViewport(row: LayoutRow, bounds: GridViewportBounds): boolean {
@@ -141,9 +146,10 @@ export function createGridKeyboardActions(deps: GridKeyboardDeps): GridKeyboardA
     }
 
     const selectedId = deps.getPrimarySelectedId()
-    const rows = deps.getLayout().rows
+    const currentLayout = deps.getLayout()
+    const rows = currentLayout.rows
     const bounds = deps.getViewportBounds?.() ?? null
-    const selectedRowInfo = selectedId !== null ? findRowForAsset(rows, selectedId) : null
+    const selectedRowInfo = selectedId !== null ? findRowForAsset(currentLayout, selectedId) : null
     let nextId: number | null = null
 
     if (selectedId === null) {

@@ -305,37 +305,42 @@ func (q *Queries) ListCollectionsForAsset(ctx context.Context, assetID int64) ([
 }
 
 const listCollectionsWithMeta = `-- name: ListCollectionsWithMeta :many
-WITH first_items AS (
+WITH base AS (
     SELECT
-        collection_id,
-        asset_id,
-        ROW_NUMBER() OVER (PARTITION BY collection_id ORDER BY position ASC, added_at ASC, asset_id ASC) AS rn
-    FROM collection_items
-),
-item_counts AS (
-    SELECT
-        collection_id,
-        COUNT(*) AS item_count
-    FROM collection_items
-    GROUP BY collection_id
+        c.id,
+        c.title,
+        c.description,
+        c.cover_asset_id,
+        c.created_at,
+        c.updated_at,
+        CAST((SELECT COUNT(*) FROM collection_items ci WHERE ci.collection_id = c.id) AS INTEGER) AS item_count,
+        COALESCE(
+            c.cover_asset_id,
+            (
+                SELECT ci.asset_id
+                FROM collection_items ci
+                WHERE ci.collection_id = c.id
+                ORDER BY ci.position ASC, ci.added_at ASC, ci.asset_id ASC
+                LIMIT 1
+            )
+        ) AS target_cover_id
+    FROM collections c
 )
 SELECT
-    c.id,
-    c.title,
-    c.description,
-    c.cover_asset_id,
-    c.created_at,
-    c.updated_at,
-    CAST(COALESCE(ic.item_count, 0) AS INTEGER) AS item_count,
+    b.id,
+    b.title,
+    b.description,
+    b.cover_asset_id,
+    b.created_at,
+    b.updated_at,
+    b.item_count,
     ca.id AS effective_cover_asset_id,
     COALESCE(ca.uuid, '') AS cover_uuid,
     CAST(COALESCE(ca.rev, 0) AS INTEGER) AS cover_rev,
     COALESCE(ca.thumbhash, '') AS cover_thumbhash
-FROM collections c
-LEFT JOIN first_items fi ON fi.collection_id = c.id AND fi.rn = 1
-LEFT JOIN item_counts ic ON ic.collection_id = c.id
-LEFT JOIN assets ca ON ca.id = COALESCE(c.cover_asset_id, fi.asset_id)
-ORDER BY c.created_at ASC, c.id ASC
+FROM base b
+LEFT JOIN assets ca ON ca.id = b.target_cover_id
+ORDER BY b.created_at ASC, b.id ASC
 `
 
 type ListCollectionsWithMetaRow struct {

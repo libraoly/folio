@@ -29,6 +29,7 @@ export interface JustifiedLayoutOptions {
 
 export interface JustifiedLayoutResult {
   rows: LayoutRow[]
+  rowIndexById: Map<number, number>
   totalHeight: number
 }
 
@@ -84,12 +85,13 @@ export function computeJustifiedLayout(
   const targetH = Math.max(80, options.targetRowHeight)
 
   if (items.length === 0) {
-    return { rows: [], totalHeight: paddingTop + padding }
+    return { rows: [], rowIndexById: new Map(), totalHeight: paddingTop + padding }
   }
 
   const rows: LayoutRow[] = []
+  const rowIndexById = new Map<number, number>()
   let cursorY = paddingTop
-  let pending: Array<{ itemIndex: number; id: number; aspect: number }> = []
+  const pending: Array<{ itemIndex: number; id: number; aspect: number }> = []
   let aspectSum = 0
 
   const commitRow = (justify: boolean) => {
@@ -110,6 +112,7 @@ export function computeJustifiedLayout(
       rowHeight = Math.round(Math.min(targetH, prevRowHeight))
     }
 
+    const rowIndex = rows.length
     const tiles: LayoutTile[] = []
     let cursorX = padding
     const justifyRightEdge = justify || naturalWidth > innerWidth
@@ -125,6 +128,7 @@ export function computeJustifiedLayout(
         }
       }
 
+      rowIndexById.set(entry.id, rowIndex)
       tiles.push({
         itemIndex: entry.itemIndex,
         id: entry.id,
@@ -136,13 +140,13 @@ export function computeJustifiedLayout(
     }
 
     rows.push({
-      index: rows.length,
+      index: rowIndex,
       top: cursorY,
       height: rowHeight,
       items: tiles,
     })
     cursorY += rowHeight + gap
-    pending = []
+    pending.length = 0
     aspectSum = 0
   }
 
@@ -178,7 +182,7 @@ export function computeJustifiedLayout(
   commitRow(false)
 
   const totalHeight = Math.max(paddingTop + padding, cursorY - gap + padding)
-  return { rows, totalHeight }
+  return { rows, rowIndexById, totalHeight }
 }
 
 export function getVisibleRowRange(

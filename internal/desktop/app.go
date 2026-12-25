@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"math"
 	"path/filepath"
+	"runtime/debug"
 	"sync"
 
 	"folio/frontend"
@@ -23,6 +25,10 @@ type Config struct {
 // Run initializes the Folio library manager, binds Wails services, opens the
 // main window, and executes the desktop event loop.
 func Run(cfg Config) error {
+	// Keep a soft Go heap target when GOMEMLIMIT is unset so decode/export spikes reclaim promptly.
+	if debug.SetMemoryLimit(-1) == math.MaxInt64 {
+		debug.SetMemoryLimit(1536 << 20)
+	}
 	native.RegisterAccentColorDefault()
 
 	appDir, appDirSource, err := library.ResolveAppDirWithSource(cfg.DataDir)

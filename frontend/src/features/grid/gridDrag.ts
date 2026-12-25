@@ -68,7 +68,9 @@ export function createGridDragController(deps: GridDragControllerDeps) {
     draggedIds: Set<number>
     draggedUuids: Set<string>
     baselineIds: number[]
+    scrollRect: DOMRect | null
     lastRowIndex: number
+    lastTargetIndex: number
     hysteresis: DragSwapHysteresisState
   } | null = null
 
@@ -151,6 +153,10 @@ export function createGridDragController(deps: GridDragControllerDeps) {
     flip.bumpFlipSeq()
   }
 
+  const isInAutoScrollZone = (rect: DOMRect, clientY: number): boolean =>
+    clientY < rect.top + deps.getTopInset() + AUTO_SCROLL_EDGE_PX ||
+    clientY > rect.bottom - deps.getBottomInset() - AUTO_SCROLL_EDGE_PX
+
   const updateDropPosition = (clientX: number, clientY: number) => {
     const drag = activeDrag
     const scrollEl = deps.getScrollEl()
@@ -158,7 +164,7 @@ export function createGridDragController(deps: GridDragControllerDeps) {
       return
     }
 
-    const scrollRect = scrollEl.getBoundingClientRect()
+    const scrollRect = drag.scrollRect ?? (drag.scrollRect = scrollEl.getBoundingClientRect())
     const pointerX = clientX - scrollRect.left + scrollEl.scrollLeft
     const pointerY = clientY - scrollRect.top + scrollEl.scrollTop
     const currentAssets = untrack(previewAssets) ?? untrack(deps.getAssets)
@@ -168,9 +174,13 @@ export function createGridDragController(deps: GridDragControllerDeps) {
     if (!drop) {
       return
     }
+    if (drop.targetIndex === drag.lastTargetIndex) {
+      return
+    }
 
     const nextIds = moveAssetsToIndex(currentIds, drag.draggedIds, drop.targetIndex)
     if (areOrdersEqual(nextIds, currentIds)) {
+      drag.lastTargetIndex = drop.targetIndex
       return
     }
 
@@ -196,6 +206,7 @@ export function createGridDragController(deps: GridDragControllerDeps) {
       lastSwapY: clientY,
     }
     drag.lastRowIndex = drop.targetRowIndex
+    drag.lastTargetIndex = drop.targetIndex
     applySwapPreview(nextAssets, drag.draggedUuids)
   }
 
@@ -206,7 +217,7 @@ export function createGridDragController(deps: GridDragControllerDeps) {
     if (!drag || !drag.activated || !scrollEl) {
       return
     }
-    const rect = scrollEl.getBoundingClientRect()
+    const rect = drag.scrollRect ?? (drag.scrollRect = scrollEl.getBoundingClientRect())
     const topZoneEnd = rect.top + deps.getTopInset() + AUTO_SCROLL_EDGE_PX
     const bottomZoneStart = rect.bottom - deps.getBottomInset() - AUTO_SCROLL_EDGE_PX
 
@@ -231,7 +242,7 @@ export function createGridDragController(deps: GridDragControllerDeps) {
       }
     }
 
-    if (activeDrag?.activated) {
+    if (activeDrag?.activated && delta !== 0 && isInAutoScrollZone(rect, drag.lastClientY)) {
       autoScrollRaf = window.requestAnimationFrame(stepAutoScroll)
     }
   }
@@ -350,6 +361,7 @@ export function createGridDragController(deps: GridDragControllerDeps) {
       drag.draggedIds = draggedIds
       drag.draggedUuids = draggedUuids
       drag.baselineIds = baselineIds
+      drag.scrollRect = deps.getScrollEl()?.getBoundingClientRect() ?? null
 
       try {
         drag.tileEl.setPointerCapture?.(drag.pointerId)
@@ -379,11 +391,20 @@ export function createGridDragController(deps: GridDragControllerDeps) {
       } else {
         setPreviewAssets(initialAssets)
       }
-      ensureAutoScrollLoop()
     }
 
     drag.lastClientX = e.clientX
     drag.lastClientY = e.clientY
+
+    const scrollEl = deps.getScrollEl()
+    if (scrollEl) {
+      const rect = drag.scrollRect ?? (drag.scrollRect = scrollEl.getBoundingClientRect())
+      if (isInAutoScrollZone(rect, e.clientY)) {
+        ensureAutoScrollLoop()
+      } else {
+        stopAutoScroll()
+      }
+    }
 
     if (ghostEl) {
       const x = e.clientX - drag.offsetX
@@ -457,7 +478,9 @@ export function createGridDragController(deps: GridDragControllerDeps) {
       draggedIds: new Set(),
       draggedUuids: new Set(),
       baselineIds: [],
+      scrollRect: null,
       lastRowIndex: -1,
+      lastTargetIndex: -1,
       hysteresis: {
         prevOrder: null,
         lastSwapAt: 0,

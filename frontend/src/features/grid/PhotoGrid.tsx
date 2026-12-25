@@ -285,9 +285,25 @@ export function PhotoGrid(props: PhotoGridProps) {
     prevSelectedIds = new Set(nextIds)
   }, {})
 
+  let prevPrimaryId: number | null = null
+  const primaryMap = createProjection<Record<number, boolean>>((draft) => {
+    const nextId = resolvedPrimaryId()
+    if (prevPrimaryId !== null && prevPrimaryId !== nextId) {
+      delete draft[prevPrimaryId]
+    }
+    if (nextId !== null) {
+      draft[nextId] = true
+    }
+    prevPrimaryId = nextId
+  }, {})
+
   let clearFailedUrls = () => {}
   let getRowTilesFn: (rowIndex: number) => PositionedTile[] = () => []
-  let layoutAccessor: () => ReturnType<typeof computeJustifiedLayout> = () => ({ rows: [], totalHeight: 0 })
+  let layoutAccessor: () => ReturnType<typeof computeJustifiedLayout> = () => ({
+    rows: [],
+    rowIndexById: new Map(),
+    totalHeight: 0,
+  })
   let flipRef: ReturnType<typeof createGridFlipController> | undefined
   let commitScrollTopFn: (top: number) => void = () => {}
 
@@ -305,6 +321,22 @@ export function PhotoGrid(props: PhotoGridProps) {
     onReorderAssets: (orderedIds) => props.onReorderAssets?.(orderedIds),
     onDraggingChange: (dragging) => props.onDraggingChange?.(dragging),
   })
+
+  let prevDraggingIds = new Set<number>()
+  const draggingMap = createProjection<Record<number, boolean>>((draft) => {
+    const nextIds = drag.draggingIds()
+    for (const id of prevDraggingIds) {
+      if (!nextIds.has(id)) {
+        delete draft[id]
+      }
+    }
+    for (const id of nextIds) {
+      if (!prevDraggingIds.has(id)) {
+        draft[id] = true
+      }
+    }
+    prevDraggingIds = new Set(nextIds)
+  }, {})
 
   const currentAssets = createMemo(() => drag.previewAssets() ?? props.assets)
   const layoutAssets = createMemo(() => currentAssets(), { equals: sameLayoutGeometry })
@@ -599,10 +631,15 @@ export function PhotoGrid(props: PhotoGridProps) {
 
   let disposed = false
   let pendingFocusRaf: number | null = null
+  let pendingNudgeRaf: number | null = null
   const cancelPendingFocus = () => {
     if (pendingFocusRaf !== null) {
       window.cancelAnimationFrame(pendingFocusRaf)
       pendingFocusRaf = null
+    }
+    if (pendingNudgeRaf !== null) {
+      window.cancelAnimationFrame(pendingNudgeRaf)
+      pendingNudgeRaf = null
     }
   }
 
@@ -672,8 +709,14 @@ export function PhotoGrid(props: PhotoGridProps) {
     flip.bumpFlipSeq()
     const primaryId = untrack(resolvedPrimaryId)
     if (primaryId !== null) {
-      window.requestAnimationFrame(() => {
-        scroll.ensureRowVisible(primaryId)
+      if (pendingNudgeRaf !== null) {
+        window.cancelAnimationFrame(pendingNudgeRaf)
+      }
+      pendingNudgeRaf = window.requestAnimationFrame(() => {
+        pendingNudgeRaf = null
+        if (!disposed) {
+          scroll.ensureRowVisible(primaryId)
+        }
       })
     }
   }
@@ -702,16 +745,33 @@ export function PhotoGrid(props: PhotoGridProps) {
       setViewportHeight(Math.max(200, scrollEl.clientHeight || 720))
     }
 
+    let resizeRaf: number | null = null
+    let pendingWidth = 0
+    let pendingHeight = 0
+    const applyResize = () => {
+      resizeRaf = null
+      if (disposed || !scrollEl) {
+        return
+      }
+      const currentRootWidth = scrollEl.parentElement?.parentElement?.clientWidth || window.innerWidth || 0
+      if (flip.getPanelAnimating() && Math.abs(currentRootWidth - flip.getLockedRootWidth()) <= 1) {
+        setViewportHeight(Math.max(200, Math.floor(pendingHeight)))
+        return
+      }
+      flip.setPanelAnimating(false)
+      setContainerWidth(Math.max(320, Math.floor(pendingWidth)))
+      setViewportHeight(Math.max(200, Math.floor(pendingHeight)))
+    }
+
     const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const currentRootWidth = scrollEl?.parentElement?.parentElement?.clientWidth || window.innerWidth || 0
-        if (flip.getPanelAnimating() && Math.abs(currentRootWidth - flip.getLockedRootWidth()) <= 1) {
-          setViewportHeight(Math.max(200, Math.floor(entry.contentRect.height)))
-          continue
-        }
-        flip.setPanelAnimating(false)
-        setContainerWidth(Math.max(320, Math.floor(entry.contentRect.width)))
-        setViewportHeight(Math.max(200, Math.floor(entry.contentRect.height)))
+      const entry = entries[entries.length - 1]
+      if (!entry) {
+        return
+      }
+      pendingWidth = entry.contentRect.width
+      pendingHeight = entry.contentRect.height
+      if (resizeRaf === null) {
+        resizeRaf = window.requestAnimationFrame(applyResize)
       }
     })
     observer.observe(scrollEl)
@@ -754,6 +814,10 @@ export function PhotoGrid(props: PhotoGridProps) {
     return () => {
       disposed = true
       cancelPendingFocus()
+      if (resizeRaf !== null) {
+        window.cancelAnimationFrame(resizeRaf)
+        resizeRaf = null
+      }
       props.onRegisterDensityStepper?.(null)
       props.onRegisterViewSwapHooks?.(null)
       props.onRegisterGridBridgeHooks?.(null)
@@ -857,7 +921,7 @@ export function PhotoGrid(props: PhotoGridProps) {
               return r >= vp.start && r < vp.end
             })
             const deferColdLoad = createMemo(
-              () => scroll.isFastScrolling() || (!isInViewport() && predecode.viewportHasColdPending()),
+              () => scroll.isFastScrolling() || (predecode.viewportHasColdPending() && !isInViewport()),
             )
             return (
               <PhotoTile
@@ -870,13 +934,13 @@ export function PhotoGrid(props: PhotoGridProps) {
                 animateReflow={flip.layoutMode() !== 'idle'}
                 animateEnter={flip.layoutMode() === 'swap'}
                 selected={Boolean(selectionMap[tile().id])}
-                isPrimary={resolvedPrimaryId() === tile().id}
+                isPrimary={Boolean(primaryMap[tile().id])}
                 multiSelectActive={multiSelectActive()}
                 showBadges={props.showBadges}
                 thumbEpoch={currentThumbEpoch()}
                 deferColdLoad={deferColdLoad()}
                 fastScrolling={scroll.isFastScrolling()}
-                draggingSource={drag.draggingIds().has(tile().id)}
+                draggingSource={Boolean(draggingMap[tile().id])}
                 retryFailedEpoch={currentRetryFailedEpoch()}
                 onTileEl={flip.handleTileEl}
                 onThumbSettled={predecode.handleThumbSettled}

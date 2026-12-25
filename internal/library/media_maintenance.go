@@ -3,7 +3,6 @@ package library
 import (
 	"context"
 	"errors"
-	"sync"
 )
 
 type rootPageCursor struct {
@@ -15,26 +14,6 @@ type rootPageCursor struct {
 	lastID       int64
 	hasMore      bool
 	refilling    bool
-}
-
-func newShutdownContext(shutdownCh <-chan struct{}) (context.Context, func()) {
-	ctx, cancel := context.WithCancel(context.Background())
-	if shutdownCh == nil {
-		return ctx, cancel
-	}
-	stopCh := make(chan struct{})
-	go func() {
-		select {
-		case <-shutdownCh:
-			cancel()
-		case <-stopCh:
-		}
-	}()
-	stop := sync.OnceFunc(func() {
-		close(stopCh)
-		cancel()
-	})
-	return ctx, stop
 }
 
 func fetchNextKeysetRequests[C any](
@@ -395,6 +374,10 @@ func (m *mediaScheduler) setThumbCapBytes(capBytes int64) {
 
 func (m *mediaScheduler) maybeEnforceCapLocked() {
 	if m.thumbCapBytes < 0 || m.capRunning || m.stopping || m.purging {
+		return
+	}
+	if m.cacheSizeKnown && m.cachedBytesApprox <= m.thumbCapBytes {
+		m.bytesWrittenSinceCap = 0
 		return
 	}
 	threshold := defaultCapWriteThreshold

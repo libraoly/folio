@@ -20,10 +20,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"folio/internal/export"
 	"folio/internal/library"
 	"folio/internal/media"
+
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -110,10 +113,37 @@ func (c *lruCache[K, V]) put(key K, val V) {
 }
 
 type exportPreviewService struct {
-	mu       sync.Mutex
-	bases    *lruCache[exportBaseKey, media.DecodedImage]
-	logos    *lruCache[string, logoCacheEntry]
-	rendered *lruCache[exportRenderKey, renderedPreviewEntry]
+	mu        sync.Mutex
+	bases     *lruCache[exportBaseKey, media.DecodedImage]
+	logos     *lruCache[string, logoCacheEntry]
+	rendered  *lruCache[exportRenderKey, renderedPreviewEntry]
+	baseGroup singleflight.Group
+}
+
+func (s *exportPreviewService) ClearLibrary(libUUID string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for el := s.bases.order.Front(); el != nil; {
+		next := el.Next()
+		ent := el.Value.(lruEntry[exportBaseKey, media.DecodedImage])
+		if libUUID == "" || ent.key.libUUID == libUUID {
+			s.bases.order.Remove(el)
+			delete(s.bases.items, ent.key)
+		}
+		el = next
+	}
+	for el := s.rendered.order.Front(); el != nil; {
+		next := el.Next()
+		ent := el.Value.(lruEntry[exportRenderKey, renderedPreviewEntry])
+		if libUUID == "" || ent.key.libUUID == libUUID {
+			s.rendered.order.Remove(el)
+			delete(s.rendered.items, ent.key)
+		}
+		el = next
+	}
 }
 
 func newExportPreviewService() *exportPreviewService {
@@ -349,18 +379,48 @@ func newExportPreviewHandler(mgr *library.Manager, svc *exportPreviewService, lo
 			}
 			baseDecoded, baseHit := svc.getBase(baseKey)
 			if !baseHit {
-				baseDecoded, err = loadPreviewBaseImage(r.Context(), sess, src.ThumbSource, decodeEdge)
-				if err != nil {
+				flightKey := libUUID + "/" + assetUUID + "/" + strconv.FormatInt(rev, 10) + "/" + strconv.Itoa(decodeEdge)
+				ch := svc.baseGroup.DoChan(flightKey, func() (any, error) {
+					if cached, hit := svc.getBase(baseKey); hit {
+						return cached, nil
+					}
+					sfRetiring, sfErr := sess.AcquireThumbServeJob()
+					if sfErr != nil || sfRetiring {
+						if sfErr == nil {
+							sess.ReleaseJob()
+						}
+						return media.DecodedImage{}, library.ErrRootUnavailable
+					}
+					defer sess.ReleaseJob()
+
+					bgCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					defer cancel()
+					dec, decErr := loadPreviewBaseImage(bgCtx, sess, src.ThumbSource, decodeEdge)
+					if decErr != nil {
+						return media.DecodedImage{}, decErr
+					}
+					svc.putBase(baseKey, dec)
+					return dec, nil
+				})
+				var res singleflight.Result
+				select {
+				case res = <-ch:
+				case <-r.Context().Done():
 					releaseJob()
-					if errors.Is(err, context.Canceled) || errors.Is(err, library.ErrRootUnavailable) || errors.Is(err, os.ErrNotExist) {
+					http.NotFound(w, r)
+					return
+				}
+				if res.Err != nil {
+					releaseJob()
+					if errors.Is(res.Err, context.Canceled) || errors.Is(res.Err, library.ErrRootUnavailable) || errors.Is(res.Err, os.ErrNotExist) {
 						http.NotFound(w, r)
 						return
 					}
-					logger.Error("decode export preview base failed", "asset_uuid", assetUUID, "err", err)
+					logger.Error("decode export preview base failed", "asset_uuid", assetUUID, "err", res.Err)
 					http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 					return
 				}
-				svc.putBase(baseKey, baseDecoded)
+				baseDecoded = res.Val.(media.DecodedImage)
 			}
 
 			composited, compErr := export.Composite(r.Context(), export.CompositeInput{

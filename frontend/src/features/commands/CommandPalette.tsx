@@ -38,7 +38,7 @@ import {
   X,
 } from '@lucide/solid'
 import { createHotkey, useAppHotkeys, useHotkeysContext } from '@tanstack/solid-hotkeys'
-import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { css } from 'styled-system/css'
 import {
@@ -511,11 +511,22 @@ export function CommandPalette() {
   const [pinFeedback, setPinFeedback] = createSignal<string | null>(null)
 
   let skipNextCloseAutoFocus = false
+  let popFocusRaf: number | null = null
+
+  const cancelPopFocusRaf = () => {
+    if (popFocusRaf !== null) {
+      window.cancelAnimationFrame(popFocusRaf)
+      popFocusRaf = null
+    }
+  }
+
+  onSettled(() => cancelPopFocusRaf)
 
   createEffect(
     () => workspace.commandPaletteOpen(),
     (isOpen) => {
       if (!isOpen) {
+        cancelPopFocusRaf()
         setSession(null)
         setViewStack([{ kind: 'root' }])
         setQuery('')
@@ -633,7 +644,9 @@ export function CommandPalette() {
     setQuery(restoredQuery)
     setHighlightIndex(0)
     setPinFeedback(null)
-    window.requestAnimationFrame(() => {
+    cancelPopFocusRaf()
+    popFocusRaf = window.requestAnimationFrame(() => {
+      popFocusRaf = null
       if (inputEl) {
         inputEl.focus()
         const len = restoredQuery.length

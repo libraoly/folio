@@ -8,8 +8,10 @@ import {
   getSharedPreviewCache,
   isPreviewDecoded,
   MAX_DECODED_PREVIEWS,
+  MAX_PINNED_PREVIEWS,
   MAX_PREVIEW_PREDECODE_CONCURRENCY,
   markPreviewDecoded,
+  releasePreviewBitmaps,
 } from './previewCache'
 
 function makeAsset(id: number, status = 'online'): AssetDTO {
@@ -129,5 +131,36 @@ describe('shared preview cache', () => {
     expect(isPreviewDecoded(url)).toBe(true)
     clearPreviewCache()
     expect(isPreviewDecoded(url)).toBe(false)
+  })
+
+  it('caps pinned preview bitmaps at MAX_PINNED_PREVIEWS and releases them on releasePreviewBitmaps()', () => {
+    const created: FakeImage[] = []
+    const cache = createPreviewCache({
+      createImage: () => {
+        const img = new FakeImage()
+        created.push(img)
+        return img as unknown as HTMLImageElement
+      },
+    })
+
+    const targets = Array.from({ length: MAX_PINNED_PREVIEWS + 1 }, (_, i) => `/thumbs/lib/pin-${i}/1/preview`)
+    cache.setPredecodeTargets(targets)
+    while (created.some((img) => !img.complete && img.src)) {
+      created.find((img) => !img.complete && img.src)?.triggerLoad()
+    }
+
+    expect(created[0].src).toBe('')
+    for (let i = 1; i <= MAX_PINNED_PREVIEWS; i += 1) {
+      expect(created[i].src).toContain(`pin-${i}`)
+    }
+    expect(cache.isDecoded(targets[0])).toBe(true)
+
+    cache.releasePinned()
+    for (const img of created) {
+      expect(img.src).toBe('')
+    }
+    expect(cache.isDecoded(targets[1])).toBe(true)
+
+    expect(() => releasePreviewBitmaps()).not.toThrow()
   })
 })

@@ -235,8 +235,7 @@ func (m *mediaScheduler) fetchNextPrewarmRequests(ctx context.Context, rootID in
 				afterRows, err := q.ListOnlineAssetsWithRootPathByRootPageAfterCaptured(ctx, sqlcgen.ListOnlineAssetsWithRootPathByRootPageAfterCapturedParams{
 					RootID:       rootID,
 					CapturedAt:   sql.NullInt64{Int64: lastCaptured, Valid: true},
-					CapturedAt_2: sql.NullInt64{Int64: lastCaptured, Valid: true},
-					ID:           lastID,
+					CapturedAt_2: sql.NullInt64{Int64: lastID, Valid: true},
 					Limit:        schedulerPageSize,
 				})
 				if err != nil {
@@ -399,10 +398,7 @@ func (m *mediaScheduler) refillPrewarmPage(rootID int64, cur *rootPageCursor, lo
 		}
 	}()
 
-	ctx, stop := newShutdownContext(m.shutdownCh)
-	defer stop()
-
-	reqs, err := m.fetchNextPrewarmRequests(ctx, rootID, &local)
+	reqs, err := m.fetchNextPrewarmRequests(m.shutdownCtx, rootID, &local)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()

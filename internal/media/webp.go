@@ -5,22 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"sync"
 
 	"github.com/gen2brain/webp"
 )
 
 const (
-	defaultWebPQuality    = 85
-	defaultWebPMethod     = 4
-	maxPooledWebPBufBytes = 4 << 20
+	defaultWebPQuality        = 85
+	defaultWebPNativeMethod   = 4
+	defaultWebPFallbackMethod = 2
 )
-
-var webpBufPool = sync.Pool{
-	New: func() any {
-		return new(bytes.Buffer)
-	},
-}
 
 func encodeWebP(img image.Image, opts EncodeOptions) ([]byte, error) {
 	if img == nil {
@@ -41,24 +34,20 @@ func encodeWebP(img image.Image, opts EncodeOptions) ([]byte, error) {
 		q = 100
 	}
 
-	buf := webpBufPool.Get().(*bytes.Buffer)
-	buf.Reset()
-	defer func() {
-		if buf.Cap() <= maxPooledWebPBufBytes {
-			buf.Reset()
-			webpBufPool.Put(buf)
-		}
-	}()
+	method := defaultWebPNativeMethod
+	if webp.Dynamic() == nil {
+		// Method 2 runs 2-3x faster on the pure-Go wasm2go encoder while keeping quality near Method 4.
+		method = defaultWebPFallbackMethod
+	}
 
-	err := webp.Encode(buf, nrgba, webp.Options{
+	var buf bytes.Buffer
+	err := webp.Encode(&buf, nrgba, webp.Options{
 		Quality:  q,
-		Method:   defaultWebPMethod,
+		Method:   method,
 		Lossless: false,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("encode webp: %w", err)
 	}
-	out := make([]byte, buf.Len())
-	copy(out, buf.Bytes())
-	return out, nil
+	return buf.Bytes(), nil
 }

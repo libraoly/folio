@@ -20,7 +20,7 @@ const (
 	defaultCapWriteThreshold                   = int64(32 << 20) // 32 MiB between background LRU passes
 	prewarmEmitInterval                        = 120 * time.Millisecond
 	highBurstWindow                            = 30 * time.Millisecond
-	thumbhashFlushBatchSize                    = 16
+	thumbhashFlushBatchSize                    = 64
 	thumbhashFlushMaxDelay                     = 400 * time.Millisecond
 	thumbhashFlushTimeout                      = 5 * time.Second
 	thumbhashProgressQueryTimeout              = 2 * time.Second
@@ -280,6 +280,8 @@ type mediaScheduler struct {
 	maxIdleWorkers    int
 	getHooks          func() SessionHooks
 	shutdownCh        chan struct{}
+	shutdownCtx       context.Context
+	shutdownCancel    context.CancelFunc
 
 	mu sync.Mutex
 
@@ -366,6 +368,7 @@ func newMediaScheduler(
 	maxIdleWorkers := max(1, min(2, maxBgWorkers))
 	idleCh := make(chan struct{})
 	close(idleCh)
+	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
 	return &mediaScheduler{
 		sess:               sess,
 		backend:            backend,
@@ -377,6 +380,8 @@ func newMediaScheduler(
 		maxIdleWorkers:     maxIdleWorkers,
 		getHooks:           getHooks,
 		shutdownCh:         make(chan struct{}),
+		shutdownCtx:        shutdownCtx,
+		shutdownCancel:     shutdownCancel,
 		idleCh:             idleCh,
 		rootMutationSeq:    1,
 		rootInvalidatedAt:  make(map[int64]uint64),
@@ -544,10 +549,7 @@ func (m *mediaScheduler) ensureHighThumb(ctx context.Context, req ThumbRequest) 
 		if !call.started {
 			call.priority = prioHigh
 			call.enqueuedAt = time.Now()
-			if call.inLowQueue {
-				call.inLowQueue = false
-				m.lowQueue.filterInPlace(func(c *thumbCall) bool { return c != call })
-			}
+			// Leave call inside lowQueue if already queued; popNextLocked skips non-prioLow entries lazily.
 			m.highQueue = removeFromCallQueueLocked(m.highQueue, call)
 			m.highQueue = append(m.highQueue, call)
 			m.ensureWorkersLocked()
@@ -621,6 +623,9 @@ func (m *mediaScheduler) shutdown() {
 	}
 	m.stopping = true
 	close(m.shutdownCh)
+	if m.shutdownCancel != nil {
+		m.shutdownCancel()
+	}
 
 	m.highQueue = m.dropAllUnstartedLocked(m.highQueue, ErrRootUnavailable)
 	droppedExports := m.dropAllExportQueueLocked()

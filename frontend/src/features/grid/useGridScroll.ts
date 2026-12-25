@@ -156,7 +156,9 @@ export function useGridScroll(deps: GridScrollDeps) {
     if (!scrollEl) {
       return
     }
-    const targetRow = deps.getLayout().rows.find((row) => row.items.some((item) => item.id === targetId))
+    const curLayout = deps.getLayout()
+    const rowIdx = curLayout.rowIndexById.get(targetId)
+    const targetRow = rowIdx !== undefined ? curLayout.rows[rowIdx] : undefined
     if (!targetRow) {
       return
     }

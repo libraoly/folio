@@ -297,6 +297,19 @@ func ExportItemWithLogo(
 	opts Options,
 	preloadedLogo *image.NRGBA,
 ) (int64, error) {
+	return ExportItemWithLogoCache(ctx, backend, item, dstPath, opts, preloadedLogo, nil)
+}
+
+// ExportItemWithLogoCache exports item using an optional pre-decoded watermark logo and scaled-logo cache.
+func ExportItemWithLogoCache(
+	ctx context.Context,
+	backend media.Backend,
+	item Item,
+	dstPath string,
+	opts Options,
+	preloadedLogo *image.NRGBA,
+	logoCache *ScaledLogoCache,
+) (int64, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -338,12 +351,16 @@ func ExportItemWithLogo(
 	}
 
 	composited, err := Composite(ctx, CompositeInput{
-		Decoded: decoded,
-		Item:    item,
-		Options: opts,
-		Logo:    logo,
-		InPlace: true,
+		Decoded:   decoded,
+		Item:      item,
+		Options:   opts,
+		Logo:      logo,
+		LogoCache: logoCache,
+		InPlace:   true,
 	})
+	if composited.Image != decoded.Image {
+		decoded.Image = nil
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -358,6 +375,8 @@ func ExportItemWithLogo(
 		Format:  opts.Format,
 		Quality: opts.Quality,
 	})
+	decoded.Image = nil
+	composited.Image = nil
 	if err != nil {
 		return 0, err
 	}

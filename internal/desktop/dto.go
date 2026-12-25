@@ -546,11 +546,26 @@ func thumbURL(libUUID, assetUUID string, rev int64) string {
 	return "/thumbs/" + libUUID + "/" + assetUUID + "/" + strconv.FormatInt(rev, 10) + "/grid"
 }
 
-func previewURL(libUUID, assetUUID string, rev int64) string {
-	return "/thumbs/" + libUUID + "/" + assetUUID + "/" + strconv.FormatInt(rev, 10) + "/preview"
+func assetThumbAndPreviewURLs(libUUID, assetUUID string, rev int64) (string, string) {
+	var stackBuf [256]byte
+	buf := stackBuf[:0]
+	buf = append(buf, "/thumbs/"...)
+	buf = append(buf, libUUID...)
+	buf = append(buf, '/')
+	buf = append(buf, assetUUID...)
+	buf = append(buf, '/')
+	buf = strconv.AppendInt(buf, rev, 10)
+	baseLen := len(buf)
+	buf = append(buf, "/grid"...)
+	thumbEnd := len(buf)
+	buf = append(buf, buf[:baseLen]...)
+	buf = append(buf, "/preview"...)
+	combined := string(buf)
+	return combined[:thumbEnd], combined[thumbEnd:]
 }
 
 func assetToDTO(libUUID string, a sqlcgen.Asset) AssetDTO {
+	thumb, preview := assetThumbAndPreviewURLs(libUUID, a.Uuid, a.Rev)
 	return AssetDTO{
 		ID:         a.ID,
 		UUID:       a.Uuid,
@@ -566,12 +581,43 @@ func assetToDTO(libUUID string, a sqlcgen.Asset) AssetDTO {
 		Rating:     a.Rating,
 		PickStatus: a.PickStatus,
 		CapturedAt: nullableUnixNanoToMilli(a.CapturedAt),
-		ThumbURL:   thumbURL(libUUID, a.Uuid, a.Rev),
-		PreviewURL: previewURL(libUUID, a.Uuid, a.Rev),
+		ThumbURL:   thumb,
+		PreviewURL: preview,
 	}
 }
 
+func gridAssetsToDTOs(libUUID string, rows []sqlcgen.ListGridAssetsRow) []AssetDTO {
+	if len(rows) == 0 {
+		return []AssetDTO{}
+	}
+	out := make([]AssetDTO, len(rows))
+	for i := range rows {
+		a := &rows[i]
+		thumb, preview := assetThumbAndPreviewURLs(libUUID, a.Uuid, a.Rev)
+		out[i] = AssetDTO{
+			ID:         a.ID,
+			UUID:       a.Uuid,
+			Rev:        a.Rev,
+			RootID:     a.RootID,
+			RelPath:    a.RelPath,
+			Filename:   a.Filename,
+			Status:     a.Status,
+			Format:     a.Format,
+			Width:      a.Width,
+			Height:     a.Height,
+			Thumbhash:  a.Thumbhash,
+			Rating:     a.Rating,
+			PickStatus: a.PickStatus,
+			CapturedAt: nullableUnixNanoToMilli(a.CapturedAt),
+			ThumbURL:   thumb,
+			PreviewURL: preview,
+		}
+	}
+	return out
+}
+
 func gridAssetToDTO(libUUID string, a sqlcgen.ListGridAssetsRow) AssetDTO {
+	thumb, preview := assetThumbAndPreviewURLs(libUUID, a.Uuid, a.Rev)
 	return AssetDTO{
 		ID:         a.ID,
 		UUID:       a.Uuid,
@@ -587,8 +633,8 @@ func gridAssetToDTO(libUUID string, a sqlcgen.ListGridAssetsRow) AssetDTO {
 		Rating:     a.Rating,
 		PickStatus: a.PickStatus,
 		CapturedAt: nullableUnixNanoToMilli(a.CapturedAt),
-		ThumbURL:   thumbURL(libUUID, a.Uuid, a.Rev),
-		PreviewURL: previewURL(libUUID, a.Uuid, a.Rev),
+		ThumbURL:   thumb,
+		PreviewURL: preview,
 	}
 }
 
@@ -702,13 +748,16 @@ func nullableUnixNanoToMilliPtr(v sql.NullInt64) *int64 {
 	if !v.Valid {
 		return nil
 	}
-	ms := time.Unix(0, v.Int64).UnixMilli()
+	ms := unixNanoToMilli(v.Int64)
 	return &ms
 }
 
 func unixNanoToMilli(ns int64) int64 {
 	if ns == 0 {
 		return 0
+	}
+	if ns >= 0 {
+		return ns / 1_000_000
 	}
 	return time.Unix(0, ns).UnixMilli()
 }
@@ -721,9 +770,9 @@ func nullableUnixNanoToMilli(v sql.NullInt64) int64 {
 }
 
 func toScanBatchDTO(batch library.ScanBatchEvent) ScanBatchDTO {
-	assets := make([]AssetDTO, 0, len(batch.Assets))
-	for _, a := range batch.Assets {
-		assets = append(assets, assetToDTO(batch.LibraryUUID, a))
+	assets := make([]AssetDTO, len(batch.Assets))
+	for i := range batch.Assets {
+		assets[i] = assetToDTO(batch.LibraryUUID, batch.Assets[i])
 	}
 	roots := make([]RootCountDTO, 0, len(batch.Roots))
 	for _, r := range batch.Roots {

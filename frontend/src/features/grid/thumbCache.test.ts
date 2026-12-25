@@ -184,6 +184,39 @@ describe('thumbCache', () => {
     expect(cache.isDecoded('/thumbs/1.jpg')).toBe(true)
     expect(cache.isDecoded('/thumbs/2.jpg')).toBe(false)
   })
+
+  it('does not allocate an Image in markDecoded without in-flight entry and bounds pinned bitmaps via maxPinned', async () => {
+    const { created, createImage } = makeFakeImageFactory(false)
+    const cache = createThumbCache({ maxEntries: 5, maxPinned: 2, maxConcurrency: 4, createImage })
+
+    cache.markDecoded('/thumbs/cold.jpg')
+    expect(created).toHaveLength(0)
+    expect(cache.isDecoded('/thumbs/cold.jpg')).toBe(true)
+
+    cache.setPredecodeTargets(['/thumbs/1.jpg', '/thumbs/2.jpg', '/thumbs/3.jpg'])
+    expect(created).toHaveLength(3)
+
+    created[0].resolve(800)
+    created[1].resolve(800)
+    await flushPromises()
+    expect(created[0].removedSrc()).toBe(false)
+    expect(created[1].removedSrc()).toBe(false)
+
+    // Resolving #3 exceeds maxPinned=2 and releases oldest pinned #1 while keeping #1 marked decoded.
+    created[2].resolve(800)
+    await flushPromises()
+    expect(created[0].removedSrc()).toBe(true)
+    expect(created[1].removedSrc()).toBe(false)
+    expect(created[2].removedSrc()).toBe(false)
+    expect(cache.isDecoded('/thumbs/1.jpg')).toBe(true)
+
+    // Releasing pinned bitmaps frees remaining pinned images while keeping URLs in decoded history.
+    cache.releasePinned()
+    expect(created[1].removedSrc()).toBe(true)
+    expect(created[2].removedSrc()).toBe(true)
+    expect(cache.isDecoded('/thumbs/2.jpg')).toBe(true)
+    expect(cache.isDecoded('/thumbs/3.jpg')).toBe(true)
+  })
 })
 
 describe('collectPredecodeUrls', () => {

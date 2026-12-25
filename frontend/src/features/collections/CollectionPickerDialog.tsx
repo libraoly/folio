@@ -8,6 +8,9 @@ export function CollectionPickerDialog() {
   const workspace = useWorkspaceStore()
 
   const targetIds = createMemo(() => {
+    if (!workspace.collectionPickerOpen()) {
+      return []
+    }
     const lbId = workspace.lightboxAssetId()
     if (lbId !== null) {
       return [lbId]

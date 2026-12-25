@@ -44,11 +44,7 @@ func (s *AssetService) QueryAssets(ctx context.Context, filter AssetFilterDTO) (
 		return nil, s.rt.userError("query assets", err)
 	}
 
-	out := make([]AssetDTO, 0, len(rows))
-	for _, a := range rows {
-		out = append(out, gridAssetToDTO(sess.Meta.UUID, a))
-	}
-	return out, nil
+	return gridAssetsToDTOs(sess.Meta.UUID, rows), nil
 }
 
 // GetAssetDetail returns full asset metadata, extracted EXIF, and manual EXIF overrides.

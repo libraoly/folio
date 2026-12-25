@@ -1,7 +1,6 @@
 import { HotkeysProvider, type HotkeyPlatform } from '@tanstack/solid-hotkeys'
-import { Errored, onSettled, Show } from 'solid-js'
+import { Errored, lazy, Loading, onSettled, Show } from 'solid-js'
 import { css } from 'styled-system/css'
-import { TokenGallery } from '@/devtools/TokenGallery'
 import {
   CommandProvider,
   createFolioCommandRegistry,
@@ -28,6 +27,8 @@ import { AppShell } from './AppShell'
 export interface AppProps {
   hotkeyPlatform?: HotkeyPlatform
 }
+
+const TokenGallery = lazy(() => import('@/devtools/TokenGallery'), { export: 'TokenGallery' })
 
 export default function App(props: AppProps = {}) {
   let settingsRef: SettingsStore | undefined
@@ -140,11 +141,13 @@ export default function App(props: AppProps = {}) {
                 <Show
                   when={!workspace.showGallery()}
                   fallback={
-                    <TokenGallery
-                      mode={workspace.mode()}
-                      onToggleMode={workspace.toggleMode}
-                      onBack={() => workspace.setShowGallery(false)}
-                    />
+                    <Loading fallback={null}>
+                      <TokenGallery
+                        mode={workspace.mode()}
+                        onToggleMode={workspace.toggleMode}
+                        onBack={() => workspace.setShowGallery(false)}
+                      />
+                    </Loading>
                   }
                 >
                   <GlobalHotkeys />

@@ -1,4 +1,5 @@
 import { createHotkey, HotkeysProvider, useAppHotkeys } from '@tanstack/solid-hotkeys'
+import { createMemo } from 'solid-js'
 import { folioAppHotkeys, type FolioHotkeyId } from './appHotkeys'
 import { useCommands } from './CommandContext'
 
@@ -38,13 +39,14 @@ function RegisterCommandHotkeys(props: { ids: readonly FolioHotkeyId[] }) {
   const appHotkeys = useAppHotkeys()
 
   for (const id of props.ids) {
+    const enabled = createMemo(() => commands.isVisible(id) && commands.isEnabled(id))
     createHotkey(
       () => appHotkeys()[id] ?? folioAppHotkeys[id],
       () => {
         commands.execute(id, undefined, 'shortcut')
       },
       () => ({
-        enabled: commands.isVisible(id) && commands.isEnabled(id),
+        enabled: enabled(),
       }),
     )
   }

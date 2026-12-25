@@ -98,22 +98,40 @@ func downscaleHighQuality(src *image.NRGBA, maxEdge int) *image.NRGBA {
 		dh = maxEdge
 		dw = max(1, (sw*maxEdge+sh/2)/sh)
 	}
-	dst := image.NewNRGBA(image.Rect(0, 0, dw, dh))
-	xdraw.CatmullRom.Scale(dst, dst.Bounds(), src, sb, xdraw.Over, nil)
-	return dst
+	dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
+	xdraw.CatmullRom.Scale(dst, dst.Bounds(), src, sb, xdraw.Src, nil)
+	return toNRGBAWithoutAlphaScan(dst)
 }
 
-func (pureGoBackend) Encode(img image.Image, opts EncodeOptions) ([]byte, error) {
+func (b pureGoBackend) Encode(img image.Image, opts EncodeOptions) ([]byte, error) {
 	if img == nil {
 		return nil, errors.New("encode nil image")
 	}
+	nrgba, hasAlpha := ToNRGBA(img)
+	return b.encodeNRGBA(nrgba, hasAlpha, opts)
+}
+
+func (b pureGoBackend) encodeDecoded(decoded DecodedImage, opts EncodeOptions) ([]byte, error) {
+	if decoded.Image == nil {
+		return nil, errors.New("encode nil image")
+	}
+	nrgba := toNRGBAWithoutAlphaScan(decoded.Image)
+	return b.encodeNRGBA(nrgba, decoded.HasAlpha, opts)
+}
+
+func (pureGoBackend) encodeNRGBA(nrgba *image.NRGBA, hasAlpha bool, opts EncodeOptions) ([]byte, error) {
 	var buf bytes.Buffer
 	switch opts.Format {
 	case FormatJPEG:
-		nrgba, hasAlpha := ToNRGBA(img)
-		var outImg image.Image = nrgba
+		opaque := nrgba
 		if hasAlpha {
-			outImg = FlattenAlphaOnWhite(nrgba)
+			opaque = FlattenAlphaOnWhite(nrgba)
+		}
+		// Wrap opaque NRGBA pixels as *image.RGBA so stdlib image/jpeg uses its fast RGBA encoder path.
+		outImg := &image.RGBA{
+			Pix:    opaque.Pix,
+			Stride: opaque.Stride,
+			Rect:   opaque.Rect,
 		}
 		q := opts.Quality
 		if q <= 0 {
@@ -127,12 +145,12 @@ func (pureGoBackend) Encode(img image.Image, opts EncodeOptions) ([]byte, error)
 		}
 		return buf.Bytes(), nil
 	case FormatPNG:
-		if err := png.Encode(&buf, img); err != nil {
+		if err := png.Encode(&buf, nrgba); err != nil {
 			return nil, err
 		}
 		return buf.Bytes(), nil
 	case FormatWebP:
-		return encodeWebP(img, opts)
+		return encodeWebP(nrgba, opts)
 	default:
 		return nil, fmt.Errorf("unsupported encode format %q on %s", opts.Format, "non-darwin")
 	}

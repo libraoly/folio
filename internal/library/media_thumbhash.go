@@ -233,8 +233,7 @@ func (m *mediaScheduler) fetchNextBackfillRequests(ctx context.Context, rootID i
 				afterRows, err := q.ListOnlineAssetsMissingThumbhashByRootPageAfterCaptured(ctx, sqlcgen.ListOnlineAssetsMissingThumbhashByRootPageAfterCapturedParams{
 					RootID:       rootID,
 					CapturedAt:   sql.NullInt64{Int64: lastCaptured, Valid: true},
-					CapturedAt_2: sql.NullInt64{Int64: lastCaptured, Valid: true},
-					ID:           lastID,
+					CapturedAt_2: sql.NullInt64{Int64: lastID, Valid: true},
 					Limit:        schedulerPageSize,
 				})
 				if err != nil {
@@ -378,10 +377,7 @@ func (m *mediaScheduler) refillBackfillPage(rootID int64, cur *rootPageCursor, l
 		}
 	}()
 
-	ctx, stop := newShutdownContext(m.shutdownCh)
-	defer stop()
-
-	reqs, err := m.fetchNextBackfillRequests(ctx, rootID, &local)
+	reqs, err := m.fetchNextBackfillRequests(m.shutdownCtx, rootID, &local)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -539,41 +535,72 @@ func (m *mediaScheduler) flushThumbhashBatch(batch []pendingThumbhash) {
 	ctx, cancel := context.WithTimeout(context.Background(), thumbhashFlushTimeout)
 	defer cancel()
 
+	m.mu.Lock()
+	if m.purging {
+		m.mu.Unlock()
+		return
+	}
+	validGenByRoot := make(map[int64]uint64, len(m.roots))
+	for rootID, rs := range m.roots {
+		validGenByRoot[rootID] = rs.generation
+	}
+	m.mu.Unlock()
+
 	var written []ThumbhashUpdate
 	var failedMarked int64
-	err := m.sess.Store.WithWriteTx(ctx, func(txCtx context.Context, q *sqlcgen.Queries) error {
-		written = written[:0]
+	err := m.sess.Store.WithWriteTxConn(ctx, func(txCtx context.Context, conn *sql.Conn, _ *sqlcgen.Queries) error {
+		written = make([]ThumbhashUpdate, 0, len(batch))
 		failedMarked = 0
+
+		var stmtFailed *sql.Stmt
+		var stmtIfEmpty *sql.Stmt
+		var stmtUpdate *sql.Stmt
+		defer func() {
+			if stmtFailed != nil {
+				_ = stmtFailed.Close()
+			}
+			if stmtIfEmpty != nil {
+				_ = stmtIfEmpty.Close()
+			}
+			if stmtUpdate != nil {
+				_ = stmtUpdate.Close()
+			}
+		}()
+
 		for _, h := range batch {
-			m.mu.Lock()
-			valid := !m.purging && m.isCurrentGenLocked(h.rootID, h.gen)
-			m.mu.Unlock()
-			if !valid {
+			if validGenByRoot[h.rootID] != h.gen {
 				continue
 			}
 			if h.failed {
-				n, execErr := q.MarkAssetThumbhashFailed(txCtx, sqlcgen.MarkAssetThumbhashFailedParams{
-					ThumbhashFailedRev: h.rev,
-					UpdatedAt:          now,
-					ID:                 h.assetID,
-					Rev:                h.rev,
-				})
+				if stmtFailed == nil {
+					var prepErr error
+					stmtFailed, prepErr = conn.PrepareContext(txCtx, `UPDATE assets SET thumbhash_failed_rev = ?, updated_at = ? WHERE id = ? AND rev = ? AND thumbhash = ''`)
+					if prepErr != nil {
+						return prepErr
+					}
+				}
+				res, execErr := stmtFailed.ExecContext(txCtx, h.rev, now, h.assetID, h.rev)
 				if execErr != nil {
 					return execErr
 				}
-				failedMarked += n
+				if n, _ := res.RowsAffected(); n > 0 {
+					failedMarked += n
+				}
 				continue
 			}
 			if h.onlyIfEmpty {
-				n, execErr := q.UpdateAssetThumbhashIfEmpty(txCtx, sqlcgen.UpdateAssetThumbhashIfEmptyParams{
-					Thumbhash: h.thumbhash,
-					UpdatedAt: now,
-					ID:        h.assetID,
-				})
+				if stmtIfEmpty == nil {
+					var prepErr error
+					stmtIfEmpty, prepErr = conn.PrepareContext(txCtx, `UPDATE assets SET thumbhash = ?, updated_at = ? WHERE id = ? AND thumbhash = ''`)
+					if prepErr != nil {
+						return prepErr
+					}
+				}
+				res, execErr := stmtIfEmpty.ExecContext(txCtx, h.thumbhash, now, h.assetID)
 				if execErr != nil {
 					return execErr
 				}
-				if n > 0 {
+				if n, _ := res.RowsAffected(); n > 0 {
 					written = append(written, ThumbhashUpdate{
 						AssetID:   h.assetID,
 						Thumbhash: h.thumbhash,
@@ -581,11 +608,14 @@ func (m *mediaScheduler) flushThumbhashBatch(batch []pendingThumbhash) {
 				}
 				continue
 			}
-			if execErr := q.UpdateAssetThumbhash(txCtx, sqlcgen.UpdateAssetThumbhashParams{
-				Thumbhash: h.thumbhash,
-				UpdatedAt: now,
-				ID:        h.assetID,
-			}); execErr != nil {
+			if stmtUpdate == nil {
+				var prepErr error
+				stmtUpdate, prepErr = conn.PrepareContext(txCtx, `UPDATE assets SET thumbhash = ?, updated_at = ? WHERE id = ?`)
+				if prepErr != nil {
+					return prepErr
+				}
+			}
+			if _, execErr := stmtUpdate.ExecContext(txCtx, h.thumbhash, now, h.assetID); execErr != nil {
 				return execErr
 			}
 			written = append(written, ThumbhashUpdate{
@@ -596,14 +626,36 @@ func (m *mediaScheduler) flushThumbhashBatch(batch []pendingThumbhash) {
 		return nil
 	})
 	if err == nil {
+		var emitState *ThumbhashState
+		needRefresh := false
+
 		m.mu.Lock()
 		stopping := m.stopping
 		becameInactive := m.lastThumbhashActive && !m.thumbhashActiveLocked()
+		delta := len(written) + int(failedMarked)
+		if !stopping {
+			if m.thumbhashCountsKnown && !becameInactive {
+				if delta > 0 {
+					m.thumbhashCompleted = min(m.thumbhashTotal, m.thumbhashCompleted+delta)
+					st := m.thumbhashStateLocked()
+					if m.lastThumbhashEmit.IsZero() || time.Since(m.lastThumbhashEmit) >= prewarmEmitInterval || st.Active != m.lastThumbhashActive {
+						m.lastThumbhashEmit = time.Now()
+						m.lastThumbhashActive = st.Active
+						emitState = &st
+					}
+				}
+			} else if delta > 0 || becameInactive {
+				needRefresh = true
+			}
+		}
 		m.mu.Unlock()
+
 		if !stopping && len(written) > 0 {
 			m.emitThumbhashesUpdated(written)
 		}
-		if !stopping && (len(written) > 0 || failedMarked > 0 || becameInactive) {
+		if emitState != nil {
+			m.emitThumbhashChanged(*emitState)
+		} else if needRefresh {
 			m.refreshThumbhashProgress(becameInactive, true)
 		}
 	}

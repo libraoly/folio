@@ -3,10 +3,12 @@
 package media
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -22,7 +24,10 @@ const (
 	cgImageAlphaNoneSkipLast      = 5
 	cgImageAlphaNoneSkipFirst     = 6
 
-	cgInterpolationHigh = 3
+	cgRenderingIntentDefault = 0
+	cgInterpolationHigh      = 3
+
+	maxCFStringPtrScanLen = 4096
 )
 
 type cgRect struct {
@@ -32,34 +37,88 @@ type cgRect struct {
 	h float64
 }
 
-type darwinAPIs struct {
-	// Objective-C runtime autorelease pool functions
-	objcAutoreleasePoolPush func() uintptr
-	objcAutoreleasePoolPop  func(uintptr)
+type cfScratch struct {
+	i64 int64
+	f64 float64
+	buf [256]byte
+}
 
-	// CoreFoundation functions
-	cfRelease                       func(uintptr)
-	cfGetTypeID                     func(uintptr) uintptr
-	cfBooleanGetTypeID              func() uintptr
-	cfBooleanGetValue               func(uintptr) bool
-	cfNumberGetTypeID               func() uintptr
-	cfNumberCreate                  func(uintptr, int, unsafe.Pointer) uintptr
-	cfNumberGetValue                func(uintptr, int, unsafe.Pointer) bool
-	cfStringGetTypeID               func() uintptr
-	cfStringCreateWithBytes         func(uintptr, unsafe.Pointer, int, uint32, bool) uintptr
-	cfStringGetLength               func(uintptr) int
-	cfStringGetMaxSizeForEncoding   func(int, uint32) int
-	cfStringGetCString              func(uintptr, unsafe.Pointer, int, uint32) bool
-	cfArrayGetTypeID                func() uintptr
-	cfArrayGetCount                 func(uintptr) int
-	cfArrayGetValueAtIndex          func(uintptr, int) uintptr
-	cfDictionaryGetTypeID           func() uintptr
-	cfDictionaryCreate              func(uintptr, unsafe.Pointer, unsafe.Pointer, int, unsafe.Pointer, unsafe.Pointer) uintptr
-	cfDictionaryGetValue            func(uintptr, uintptr) uintptr
-	cfURLCreateFromFSRepresentation func(uintptr, unsafe.Pointer, int, bool) uintptr
-	cfDataCreateMutable             func(uintptr, int) uintptr
-	cfDataGetLength                 func(uintptr) int
-	cfDataGetBytePtr                func(uintptr) unsafe.Pointer
+var cfScratchPool = sync.Pool{
+	New: func() any {
+		return new(cfScratch)
+	},
+}
+
+func acquireCFScratch() *cfScratch {
+	return cfScratchPool.Get().(*cfScratch)
+}
+
+func releaseCFScratch(s *cfScratch) {
+	if s != nil {
+		cfScratchPool.Put(s)
+	}
+}
+
+type darwinAPIs struct {
+	// Function addresses for zero-alloc purego.SyscallN calls.
+	fnObjcAutoreleasePoolPush uintptr
+	fnObjcAutoreleasePoolPop  uintptr
+
+	fnCFRelease                       uintptr
+	fnCFGetTypeID                     uintptr
+	fnCFBooleanGetTypeID              uintptr
+	fnCFBooleanGetValue               uintptr
+	fnCFNumberGetTypeID               uintptr
+	fnCFNumberCreate                  uintptr
+	fnCFNumberGetValue                uintptr
+	fnCFStringGetTypeID               uintptr
+	fnCFStringCreateWithBytes         uintptr
+	fnCFStringGetLength               uintptr
+	fnCFStringGetMaxSizeForEncoding   uintptr
+	fnCFStringGetCString              uintptr
+	fnCFArrayGetTypeID                uintptr
+	fnCFArrayGetCount                 uintptr
+	fnCFArrayGetValueAtIndex          uintptr
+	fnCFDictionaryGetTypeID           uintptr
+	fnCFDictionaryCreate              uintptr
+	fnCFDictionaryGetValue            uintptr
+	fnCFURLCreateFromFSRepresentation uintptr
+	fnCFDataCreateMutable             uintptr
+	fnCFDataGetLength                 uintptr
+
+	fnCGColorSpaceCreateWithName    uintptr
+	fnCGColorSpaceRelease           uintptr
+	fnCGColorSpaceGetName           uintptr
+	fnCGBitmapContextCreate         uintptr
+	fnCGBitmapContextCreateImage    uintptr
+	fnCGBitmapContextGetBytesPerRow uintptr
+	fnCGContextSetInterpolationQual uintptr
+	fnCGContextRelease              uintptr
+	fnCGImageCreate                 uintptr
+	fnCGImageGetWidth               uintptr
+	fnCGImageGetHeight              uintptr
+	fnCGImageGetBitsPerComponent    uintptr
+	fnCGImageGetAlphaInfo           uintptr
+	fnCGImageGetColorSpace          uintptr
+	fnCGImageRelease                uintptr
+	fnCGDataProviderCreateWithData  uintptr
+	fnCGDataProviderRelease         uintptr
+
+	fnCGImageSourceCreateWithURL          uintptr
+	fnCGImageSourceCopyPropertiesAtIndex  uintptr
+	fnCGImageSourceCopyMetadataAtIndex    uintptr
+	fnCGImageSourceCreateImageAtIndex     uintptr
+	fnCGImageSourceCreateThumbnailAtIndex uintptr
+	fnCGImageMetadataCopyStringWithPath   uintptr
+	fnCGImageDestinationCreateWithData    uintptr
+	fnCGImageDestinationAddImage          uintptr
+	fnCGImageDestinationFinalize          uintptr
+
+	// Functions taking structs/floats or returning unsafe.Pointer stay on RegisterFunc.
+	cgContextDrawImage     func(uintptr, cgRect, uintptr)
+	cfDataGetBytePtr       func(uintptr) unsafe.Pointer
+	cgBitmapContextGetData func(uintptr) unsafe.Pointer
+	cfStringGetCStringPtr  func(uintptr, uint32) unsafe.Pointer
 
 	// CoreFoundation globals
 	kCFBooleanTrue           uintptr
@@ -67,30 +126,7 @@ type darwinAPIs struct {
 	kCFTypeDictionaryKeyCB   unsafe.Pointer
 	kCFTypeDictionaryValueCB unsafe.Pointer
 
-	// CoreGraphics functions and globals
-	cgColorSpaceCreateWithName    func(uintptr) uintptr
-	cgColorSpaceRelease           func(uintptr)
-	cgBitmapContextCreate         func(unsafe.Pointer, uintptr, uintptr, uintptr, uintptr, uintptr, uint32) uintptr
-	cgBitmapContextCreateImage    func(uintptr) uintptr
-	cgContextSetInterpolationQual func(uintptr, int32)
-	cgContextDrawImage            func(uintptr, cgRect, uintptr)
-	cgContextRelease              func(uintptr)
-	cgImageGetWidth               func(uintptr) uintptr
-	cgImageGetHeight              func(uintptr) uintptr
-	cgImageGetAlphaInfo           func(uintptr) uint32
-	cgImageRelease                func(uintptr)
-	kCGColorSpaceSRGB             uintptr
-
-	// ImageIO functions
-	cgImageSourceCreateWithURL          func(uintptr, uintptr) uintptr
-	cgImageSourceCopyPropertiesAtIndex  func(uintptr, uintptr, uintptr) uintptr
-	cgImageSourceCopyMetadataAtIndex    func(uintptr, uintptr, uintptr) uintptr
-	cgImageSourceCreateImageAtIndex     func(uintptr, uintptr, uintptr) uintptr
-	cgImageSourceCreateThumbnailAtIndex func(uintptr, uintptr, uintptr) uintptr
-	cgImageMetadataCopyStringWithPath   func(uintptr, uintptr, uintptr) uintptr
-	cgImageDestinationCreateWithData    func(uintptr, uintptr, uintptr, uintptr) uintptr
-	cgImageDestinationAddImage          func(uintptr, uintptr, uintptr)
-	cgImageDestinationFinalize          func(uintptr) bool
+	kCGColorSpaceSRGB uintptr
 
 	// ImageIO string constants
 	kCGImageSourceShouldCache                      uintptr
@@ -146,11 +182,16 @@ type darwinAPIs struct {
 	cfTypeIDArray   uintptr
 	cfTypeIDDict    uintptr
 
-	srgbColorSpace uintptr
-	noCacheOpts    uintptr
-	utiJPEG        uintptr
-	utiPNG         uintptr
-	utiHEIC        uintptr
+	srgbColorSpace    uintptr
+	noCacheOpts       uintptr
+	thumbOptsEmbedded uintptr // <=100px embedded-preferred options
+	thumbOptsGrid800  uintptr // <=800px always-decode options
+	thumbOptsPrev2560 uintptr // <=2560px always-decode options
+	utiJPEG           uintptr
+	utiPNG            uintptr
+	utiHEIC           uintptr
+	qualityDictMu     sync.Mutex
+	qualityDicts      [101]atomic.Uintptr
 
 	xmpTIFFMake     uintptr
 	xmpTIFFModel    uintptr
@@ -194,55 +235,77 @@ var loadDarwinAPIs = sync.OnceValues(func() (*darwinAPIs, error) {
 	for _, fn := range []struct {
 		lib    uintptr
 		name   string
+		target *uintptr
+	}{
+		{objcLib, "objc_autoreleasePoolPush", &api.fnObjcAutoreleasePoolPush},
+		{objcLib, "objc_autoreleasePoolPop", &api.fnObjcAutoreleasePoolPop},
+
+		{cf, "CFRelease", &api.fnCFRelease},
+		{cf, "CFGetTypeID", &api.fnCFGetTypeID},
+		{cf, "CFBooleanGetTypeID", &api.fnCFBooleanGetTypeID},
+		{cf, "CFBooleanGetValue", &api.fnCFBooleanGetValue},
+		{cf, "CFNumberGetTypeID", &api.fnCFNumberGetTypeID},
+		{cf, "CFNumberCreate", &api.fnCFNumberCreate},
+		{cf, "CFNumberGetValue", &api.fnCFNumberGetValue},
+		{cf, "CFStringGetTypeID", &api.fnCFStringGetTypeID},
+		{cf, "CFStringCreateWithBytes", &api.fnCFStringCreateWithBytes},
+		{cf, "CFStringGetLength", &api.fnCFStringGetLength},
+		{cf, "CFStringGetMaximumSizeForEncoding", &api.fnCFStringGetMaxSizeForEncoding},
+		{cf, "CFStringGetCString", &api.fnCFStringGetCString},
+		{cf, "CFArrayGetTypeID", &api.fnCFArrayGetTypeID},
+		{cf, "CFArrayGetCount", &api.fnCFArrayGetCount},
+		{cf, "CFArrayGetValueAtIndex", &api.fnCFArrayGetValueAtIndex},
+		{cf, "CFDictionaryGetTypeID", &api.fnCFDictionaryGetTypeID},
+		{cf, "CFDictionaryCreate", &api.fnCFDictionaryCreate},
+		{cf, "CFDictionaryGetValue", &api.fnCFDictionaryGetValue},
+		{cf, "CFURLCreateFromFileSystemRepresentation", &api.fnCFURLCreateFromFSRepresentation},
+		{cf, "CFDataCreateMutable", &api.fnCFDataCreateMutable},
+		{cf, "CFDataGetLength", &api.fnCFDataGetLength},
+
+		{cg, "CGColorSpaceCreateWithName", &api.fnCGColorSpaceCreateWithName},
+		{cg, "CGColorSpaceRelease", &api.fnCGColorSpaceRelease},
+		{cg, "CGColorSpaceGetName", &api.fnCGColorSpaceGetName},
+		{cg, "CGBitmapContextCreate", &api.fnCGBitmapContextCreate},
+		{cg, "CGBitmapContextCreateImage", &api.fnCGBitmapContextCreateImage},
+		{cg, "CGBitmapContextGetBytesPerRow", &api.fnCGBitmapContextGetBytesPerRow},
+		{cg, "CGContextSetInterpolationQuality", &api.fnCGContextSetInterpolationQual},
+		{cg, "CGContextRelease", &api.fnCGContextRelease},
+		{cg, "CGImageCreate", &api.fnCGImageCreate},
+		{cg, "CGImageGetWidth", &api.fnCGImageGetWidth},
+		{cg, "CGImageGetHeight", &api.fnCGImageGetHeight},
+		{cg, "CGImageGetBitsPerComponent", &api.fnCGImageGetBitsPerComponent},
+		{cg, "CGImageGetAlphaInfo", &api.fnCGImageGetAlphaInfo},
+		{cg, "CGImageGetColorSpace", &api.fnCGImageGetColorSpace},
+		{cg, "CGImageRelease", &api.fnCGImageRelease},
+		{cg, "CGDataProviderCreateWithData", &api.fnCGDataProviderCreateWithData},
+		{cg, "CGDataProviderRelease", &api.fnCGDataProviderRelease},
+
+		{iio, "CGImageSourceCreateWithURL", &api.fnCGImageSourceCreateWithURL},
+		{iio, "CGImageSourceCopyPropertiesAtIndex", &api.fnCGImageSourceCopyPropertiesAtIndex},
+		{iio, "CGImageSourceCopyMetadataAtIndex", &api.fnCGImageSourceCopyMetadataAtIndex},
+		{iio, "CGImageSourceCreateImageAtIndex", &api.fnCGImageSourceCreateImageAtIndex},
+		{iio, "CGImageSourceCreateThumbnailAtIndex", &api.fnCGImageSourceCreateThumbnailAtIndex},
+		{iio, "CGImageMetadataCopyStringValueWithPath", &api.fnCGImageMetadataCopyStringWithPath},
+		{iio, "CGImageDestinationCreateWithData", &api.fnCGImageDestinationCreateWithData},
+		{iio, "CGImageDestinationAddImage", &api.fnCGImageDestinationAddImage},
+		{iio, "CGImageDestinationFinalize", &api.fnCGImageDestinationFinalize},
+	} {
+		addr, symErr := purego.Dlsym(fn.lib, fn.name)
+		if symErr != nil {
+			return nil, fmt.Errorf("dlsym %s: %w", fn.name, symErr)
+		}
+		*fn.target = addr
+	}
+
+	for _, fn := range []struct {
+		lib    uintptr
+		name   string
 		target any
 	}{
-		{objcLib, "objc_autoreleasePoolPush", &api.objcAutoreleasePoolPush},
-		{objcLib, "objc_autoreleasePoolPop", &api.objcAutoreleasePoolPop},
-
-		{cf, "CFRelease", &api.cfRelease},
-		{cf, "CFGetTypeID", &api.cfGetTypeID},
-		{cf, "CFBooleanGetTypeID", &api.cfBooleanGetTypeID},
-		{cf, "CFBooleanGetValue", &api.cfBooleanGetValue},
-		{cf, "CFNumberGetTypeID", &api.cfNumberGetTypeID},
-		{cf, "CFNumberCreate", &api.cfNumberCreate},
-		{cf, "CFNumberGetValue", &api.cfNumberGetValue},
-		{cf, "CFStringGetTypeID", &api.cfStringGetTypeID},
-		{cf, "CFStringCreateWithBytes", &api.cfStringCreateWithBytes},
-		{cf, "CFStringGetLength", &api.cfStringGetLength},
-		{cf, "CFStringGetMaximumSizeForEncoding", &api.cfStringGetMaxSizeForEncoding},
-		{cf, "CFStringGetCString", &api.cfStringGetCString},
-		{cf, "CFArrayGetTypeID", &api.cfArrayGetTypeID},
-		{cf, "CFArrayGetCount", &api.cfArrayGetCount},
-		{cf, "CFArrayGetValueAtIndex", &api.cfArrayGetValueAtIndex},
-		{cf, "CFDictionaryGetTypeID", &api.cfDictionaryGetTypeID},
-		{cf, "CFDictionaryCreate", &api.cfDictionaryCreate},
-		{cf, "CFDictionaryGetValue", &api.cfDictionaryGetValue},
-		{cf, "CFURLCreateFromFileSystemRepresentation", &api.cfURLCreateFromFSRepresentation},
-		{cf, "CFDataCreateMutable", &api.cfDataCreateMutable},
-		{cf, "CFDataGetLength", &api.cfDataGetLength},
-		{cf, "CFDataGetBytePtr", &api.cfDataGetBytePtr},
-
-		{cg, "CGColorSpaceCreateWithName", &api.cgColorSpaceCreateWithName},
-		{cg, "CGColorSpaceRelease", &api.cgColorSpaceRelease},
-		{cg, "CGBitmapContextCreate", &api.cgBitmapContextCreate},
-		{cg, "CGBitmapContextCreateImage", &api.cgBitmapContextCreateImage},
-		{cg, "CGContextSetInterpolationQuality", &api.cgContextSetInterpolationQual},
 		{cg, "CGContextDrawImage", &api.cgContextDrawImage},
-		{cg, "CGContextRelease", &api.cgContextRelease},
-		{cg, "CGImageGetWidth", &api.cgImageGetWidth},
-		{cg, "CGImageGetHeight", &api.cgImageGetHeight},
-		{cg, "CGImageGetAlphaInfo", &api.cgImageGetAlphaInfo},
-		{cg, "CGImageRelease", &api.cgImageRelease},
-
-		{iio, "CGImageSourceCreateWithURL", &api.cgImageSourceCreateWithURL},
-		{iio, "CGImageSourceCopyPropertiesAtIndex", &api.cgImageSourceCopyPropertiesAtIndex},
-		{iio, "CGImageSourceCopyMetadataAtIndex", &api.cgImageSourceCopyMetadataAtIndex},
-		{iio, "CGImageSourceCreateImageAtIndex", &api.cgImageSourceCreateImageAtIndex},
-		{iio, "CGImageSourceCreateThumbnailAtIndex", &api.cgImageSourceCreateThumbnailAtIndex},
-		{iio, "CGImageMetadataCopyStringValueWithPath", &api.cgImageMetadataCopyStringWithPath},
-		{iio, "CGImageDestinationCreateWithData", &api.cgImageDestinationCreateWithData},
-		{iio, "CGImageDestinationAddImage", &api.cgImageDestinationAddImage},
-		{iio, "CGImageDestinationFinalize", &api.cgImageDestinationFinalize},
+		{cf, "CFDataGetBytePtr", &api.cfDataGetBytePtr},
+		{cg, "CGBitmapContextGetData", &api.cgBitmapContextGetData},
+		{cf, "CFStringGetCStringPtr", &api.cfStringGetCStringPtr},
 	} {
 		addr, symErr := purego.Dlsym(fn.lib, fn.name)
 		if symErr != nil {
@@ -340,6 +403,10 @@ var loadDarwinAPIs = sync.OnceValues(func() (*darwinAPIs, error) {
 		return nil, errors.New("create cached sRGB CGColorSpace failed")
 	}
 	api.noCacheOpts = api.newDict([]uintptr{api.kCGImageSourceShouldCache}, []uintptr{api.kCFBooleanFalse})
+	api.thumbOptsEmbedded = api.newThumbOptsDict(ThumbHashMaxEdge, true)
+	api.thumbOptsGrid800 = api.newThumbOptsDict(GridThumbMaxEdge, false)
+	api.thumbOptsPrev2560 = api.newThumbOptsDict(PreviewMaxEdge, false)
+
 	api.utiJPEG = api.newCFString("public.jpeg")
 	api.utiPNG = api.newCFString("public.png")
 	api.utiHEIC = api.newCFString("public.heic")
@@ -359,20 +426,351 @@ var loadDarwinAPIs = sync.OnceValues(func() (*darwinAPIs, error) {
 	return api, nil
 })
 
+func (api *darwinAPIs) newThumbOptsDict(targetMax int, preferEmbedded bool) uintptr {
+	createThumbKey := api.kCGImageSourceCreateThumbnailFromImageAlways
+	if preferEmbedded {
+		createThumbKey = api.kCGImageSourceCreateThumbnailFromImageIfAbsent
+	}
+	keys := [5]uintptr{
+		createThumbKey,
+		api.kCGImageSourceCreateThumbnailWithTransform,
+		api.kCGImageSourceShouldCache,
+		api.kCGImageSourceShouldCacheImmediately,
+		api.kCGImageSourceThumbnailMaxPixelSize,
+	}
+	vals := [5]uintptr{
+		api.kCFBooleanTrue,
+		api.kCFBooleanTrue,
+		api.kCFBooleanFalse,
+		api.kCFBooleanTrue,
+		0,
+	}
+	n := 4
+	var maxSizeNum uintptr
+	if targetMax > 0 {
+		maxSizeNum = api.newCFInt64(int64(targetMax))
+		if maxSizeNum != 0 {
+			defer api.releaseCF(maxSizeNum)
+			vals[4] = maxSizeNum
+			n = 5
+		}
+	}
+	return api.newDict(keys[:n], vals[:n])
+}
+
+func (api *darwinAPIs) acquireThumbOpts(targetMax int, preferEmbedded bool) (dict uintptr, owned bool) {
+	if preferEmbedded && targetMax == ThumbHashMaxEdge && api.thumbOptsEmbedded != 0 {
+		return api.thumbOptsEmbedded, false
+	}
+	if !preferEmbedded {
+		switch targetMax {
+		case GridThumbMaxEdge:
+			if api.thumbOptsGrid800 != 0 {
+				return api.thumbOptsGrid800, false
+			}
+		case PreviewMaxEdge:
+			if api.thumbOptsPrev2560 != 0 {
+				return api.thumbOptsPrev2560, false
+			}
+		}
+	}
+	return api.newThumbOptsDict(targetMax, preferEmbedded), true
+}
+
+func (api *darwinAPIs) qualityDict(q int) uintptr {
+	if q <= 0 {
+		q = 85
+	} else if q > 100 {
+		q = 100
+	}
+	if d := api.qualityDicts[q].Load(); d != 0 {
+		return d
+	}
+	api.qualityDictMu.Lock()
+	defer api.qualityDictMu.Unlock()
+	if d := api.qualityDicts[q].Load(); d != 0 {
+		return d
+	}
+	qNum := api.newCFFloat64(float64(q) / 100.0)
+	if qNum == 0 {
+		return 0
+	}
+	defer api.releaseCF(qNum)
+	keys := [1]uintptr{api.kCGImageDestinationLossyQuality}
+	vals := [1]uintptr{qNum}
+	d := api.newDict(keys[:], vals[:])
+	if d != 0 {
+		api.qualityDicts[q].Store(d)
+	}
+	return d
+}
+
+// SyscallN wrappers (zero reflect/heap allocation).
+func (api *darwinAPIs) objcAutoreleasePoolPush() uintptr {
+	r, _, _ := purego.SyscallN(api.fnObjcAutoreleasePoolPush)
+	return r
+}
+
+func (api *darwinAPIs) objcAutoreleasePoolPop(pool uintptr) {
+	purego.SyscallN(api.fnObjcAutoreleasePoolPop, pool)
+}
+
+func (api *darwinAPIs) cfRelease(ref uintptr) {
+	purego.SyscallN(api.fnCFRelease, ref)
+}
+
+func (api *darwinAPIs) cfGetTypeID(ref uintptr) uintptr {
+	r, _, _ := purego.SyscallN(api.fnCFGetTypeID, ref)
+	return r
+}
+
+func (api *darwinAPIs) cfBooleanGetTypeID() uintptr {
+	r, _, _ := purego.SyscallN(api.fnCFBooleanGetTypeID)
+	return r
+}
+
+func (api *darwinAPIs) cfBooleanGetValue(ref uintptr) bool {
+	r, _, _ := purego.SyscallN(api.fnCFBooleanGetValue, ref)
+	return r&0xff != 0
+}
+
+func (api *darwinAPIs) cfNumberGetTypeID() uintptr {
+	r, _, _ := purego.SyscallN(api.fnCFNumberGetTypeID)
+	return r
+}
+
+func (api *darwinAPIs) cfNumberCreate(alloc uintptr, numType int, valuePtr unsafe.Pointer) uintptr {
+	r, _, _ := purego.SyscallN(api.fnCFNumberCreate, alloc, uintptr(numType), uintptr(valuePtr))
+	return r
+}
+
+func (api *darwinAPIs) cfNumberGetValue(ref uintptr, numType int, valuePtr unsafe.Pointer) bool {
+	r, _, _ := purego.SyscallN(api.fnCFNumberGetValue, ref, uintptr(numType), uintptr(valuePtr))
+	return r&0xff != 0
+}
+
+func (api *darwinAPIs) cfStringGetTypeID() uintptr {
+	r, _, _ := purego.SyscallN(api.fnCFStringGetTypeID)
+	return r
+}
+
+func (api *darwinAPIs) cfStringCreateWithBytes(alloc uintptr, bytesPtr unsafe.Pointer, numBytes int, enc uint32, isExternal bool) uintptr {
+	var ext uintptr
+	if isExternal {
+		ext = 1
+	}
+	r, _, _ := purego.SyscallN(api.fnCFStringCreateWithBytes, alloc, uintptr(bytesPtr), uintptr(numBytes), uintptr(enc), ext)
+	return r
+}
+
+func (api *darwinAPIs) cfStringGetLength(ref uintptr) int {
+	r, _, _ := purego.SyscallN(api.fnCFStringGetLength, ref)
+	return int(r)
+}
+
+func (api *darwinAPIs) cfStringGetMaxSizeForEncoding(length int, enc uint32) int {
+	r, _, _ := purego.SyscallN(api.fnCFStringGetMaxSizeForEncoding, uintptr(length), uintptr(enc))
+	return int(r)
+}
+
+func (api *darwinAPIs) cfStringGetCString(ref uintptr, buf unsafe.Pointer, bufSize int, enc uint32) bool {
+	r, _, _ := purego.SyscallN(api.fnCFStringGetCString, ref, uintptr(buf), uintptr(bufSize), uintptr(enc))
+	return r&0xff != 0
+}
+
+func (api *darwinAPIs) cfArrayGetTypeID() uintptr {
+	r, _, _ := purego.SyscallN(api.fnCFArrayGetTypeID)
+	return r
+}
+
+func (api *darwinAPIs) cfArrayGetCount(arr uintptr) int {
+	r, _, _ := purego.SyscallN(api.fnCFArrayGetCount, arr)
+	return int(r)
+}
+
+func (api *darwinAPIs) cfArrayGetValueAtIndex(arr uintptr, idx int) uintptr {
+	r, _, _ := purego.SyscallN(api.fnCFArrayGetValueAtIndex, arr, uintptr(idx))
+	return r
+}
+
+func (api *darwinAPIs) cfDictionaryGetTypeID() uintptr {
+	r, _, _ := purego.SyscallN(api.fnCFDictionaryGetTypeID)
+	return r
+}
+
+func (api *darwinAPIs) cfDictionaryCreate(alloc uintptr, keys, vals unsafe.Pointer, count int, keyCB, valCB unsafe.Pointer) uintptr {
+	r, _, _ := purego.SyscallN(api.fnCFDictionaryCreate, alloc, uintptr(keys), uintptr(vals), uintptr(count), uintptr(keyCB), uintptr(valCB))
+	return r
+}
+
+func (api *darwinAPIs) cfDictionaryGetValue(dict, key uintptr) uintptr {
+	r, _, _ := purego.SyscallN(api.fnCFDictionaryGetValue, dict, key)
+	return r
+}
+
+func (api *darwinAPIs) cfURLCreateFromFSRepresentation(alloc uintptr, buf unsafe.Pointer, bufLen int, isDir bool) uintptr {
+	var dir uintptr
+	if isDir {
+		dir = 1
+	}
+	r, _, _ := purego.SyscallN(api.fnCFURLCreateFromFSRepresentation, alloc, uintptr(buf), uintptr(bufLen), dir)
+	return r
+}
+
+func (api *darwinAPIs) cfDataCreateMutable(alloc uintptr, cap int) uintptr {
+	r, _, _ := purego.SyscallN(api.fnCFDataCreateMutable, alloc, uintptr(cap))
+	return r
+}
+
+func (api *darwinAPIs) cfDataGetLength(data uintptr) int {
+	r, _, _ := purego.SyscallN(api.fnCFDataGetLength, data)
+	return int(r)
+}
+
+func (api *darwinAPIs) cgColorSpaceCreateWithName(name uintptr) uintptr {
+	r, _, _ := purego.SyscallN(api.fnCGColorSpaceCreateWithName, name)
+	return r
+}
+
+func (api *darwinAPIs) cgColorSpaceRelease(cs uintptr) {
+	purego.SyscallN(api.fnCGColorSpaceRelease, cs)
+}
+
+func (api *darwinAPIs) cgColorSpaceGetName(cs uintptr) uintptr {
+	if cs == 0 {
+		return 0
+	}
+	r, _, _ := purego.SyscallN(api.fnCGColorSpaceGetName, cs)
+	return r
+}
+
+func (api *darwinAPIs) cgBitmapContextCreate(data unsafe.Pointer, w, h, bpc, bpr, cs uintptr, bitmapInfo uint32) uintptr {
+	r, _, _ := purego.SyscallN(api.fnCGBitmapContextCreate, uintptr(data), w, h, bpc, bpr, cs, uintptr(bitmapInfo))
+	return r
+}
+
+func (api *darwinAPIs) cgBitmapContextCreateImage(ctx uintptr) uintptr {
+	r, _, _ := purego.SyscallN(api.fnCGBitmapContextCreateImage, ctx)
+	return r
+}
+
+func (api *darwinAPIs) cgBitmapContextGetBytesPerRow(ctx uintptr) uintptr {
+	r, _, _ := purego.SyscallN(api.fnCGBitmapContextGetBytesPerRow, ctx)
+	return r
+}
+
+func (api *darwinAPIs) cgContextSetInterpolationQual(ctx uintptr, qual int32) {
+	purego.SyscallN(api.fnCGContextSetInterpolationQual, ctx, uintptr(qual)) // #nosec G115 -- CGInterpolationQuality constants are small non-negative enums.
+}
+
+func (api *darwinAPIs) cgContextRelease(ctx uintptr) {
+	purego.SyscallN(api.fnCGContextRelease, ctx)
+}
+
+func (api *darwinAPIs) cgImageCreate(w, h, bpc, bpp, bpr, cs uintptr, bitmapInfo uint32, provider, decode uintptr, shouldInterpolate bool, intent uint32) uintptr {
+	var interp uintptr
+	if shouldInterpolate {
+		interp = 1
+	}
+	r, _, _ := purego.SyscallN(api.fnCGImageCreate, w, h, bpc, bpp, bpr, cs, uintptr(bitmapInfo), provider, decode, interp, uintptr(intent))
+	return r
+}
+
+func (api *darwinAPIs) cgImageGetWidth(img uintptr) uintptr {
+	r, _, _ := purego.SyscallN(api.fnCGImageGetWidth, img)
+	return r
+}
+
+func (api *darwinAPIs) cgImageGetHeight(img uintptr) uintptr {
+	r, _, _ := purego.SyscallN(api.fnCGImageGetHeight, img)
+	return r
+}
+
+func (api *darwinAPIs) cgImageGetBitsPerComponent(img uintptr) uintptr {
+	r, _, _ := purego.SyscallN(api.fnCGImageGetBitsPerComponent, img)
+	return r
+}
+
+func (api *darwinAPIs) cgImageGetAlphaInfo(img uintptr) uint32 {
+	r, _, _ := purego.SyscallN(api.fnCGImageGetAlphaInfo, img)
+	return uint32(r) // #nosec G115 -- CGImageAlphaInfo is a small unsigned C enum.
+}
+
+func (api *darwinAPIs) cgImageGetColorSpace(img uintptr) uintptr {
+	r, _, _ := purego.SyscallN(api.fnCGImageGetColorSpace, img)
+	return r
+}
+
+func (api *darwinAPIs) cgImageRelease(img uintptr) {
+	purego.SyscallN(api.fnCGImageRelease, img)
+}
+
+func (api *darwinAPIs) cgDataProviderCreateWithData(info uintptr, data unsafe.Pointer, size, releaseCB uintptr) uintptr {
+	r, _, _ := purego.SyscallN(api.fnCGDataProviderCreateWithData, info, uintptr(data), size, releaseCB)
+	return r
+}
+
+func (api *darwinAPIs) cgDataProviderRelease(provider uintptr) {
+	purego.SyscallN(api.fnCGDataProviderRelease, provider)
+}
+
+func (api *darwinAPIs) cgImageSourceCreateWithURL(url, opts uintptr) uintptr {
+	r, _, _ := purego.SyscallN(api.fnCGImageSourceCreateWithURL, url, opts)
+	return r
+}
+
+func (api *darwinAPIs) cgImageSourceCopyPropertiesAtIndex(src, idx, opts uintptr) uintptr {
+	r, _, _ := purego.SyscallN(api.fnCGImageSourceCopyPropertiesAtIndex, src, idx, opts)
+	return r
+}
+
+func (api *darwinAPIs) cgImageSourceCopyMetadataAtIndex(src, idx, opts uintptr) uintptr {
+	r, _, _ := purego.SyscallN(api.fnCGImageSourceCopyMetadataAtIndex, src, idx, opts)
+	return r
+}
+
+func (api *darwinAPIs) cgImageSourceCreateImageAtIndex(src, idx, opts uintptr) uintptr {
+	r, _, _ := purego.SyscallN(api.fnCGImageSourceCreateImageAtIndex, src, idx, opts)
+	return r
+}
+
+func (api *darwinAPIs) cgImageSourceCreateThumbnailAtIndex(src, idx, opts uintptr) uintptr {
+	r, _, _ := purego.SyscallN(api.fnCGImageSourceCreateThumbnailAtIndex, src, idx, opts)
+	return r
+}
+
+func (api *darwinAPIs) cgImageMetadataCopyStringWithPath(meta, parent, path uintptr) uintptr {
+	r, _, _ := purego.SyscallN(api.fnCGImageMetadataCopyStringWithPath, meta, parent, path)
+	return r
+}
+
+func (api *darwinAPIs) cgImageDestinationCreateWithData(data, uti, count, opts uintptr) uintptr {
+	r, _, _ := purego.SyscallN(api.fnCGImageDestinationCreateWithData, data, uti, count, opts)
+	return r
+}
+
+func (api *darwinAPIs) cgImageDestinationAddImage(dest, img, props uintptr) {
+	purego.SyscallN(api.fnCGImageDestinationAddImage, dest, img, props)
+}
+
+func (api *darwinAPIs) cgImageDestinationFinalize(dest uintptr) bool {
+	r, _, _ := purego.SyscallN(api.fnCGImageDestinationFinalize, dest)
+	return r&0xff != 0
+}
+
 func (api *darwinAPIs) openImageSource(path string) (uintptr, error) {
 	if path == "" {
 		return 0, errors.New("empty media path")
 	}
-	b := []byte(path)
-	// #nosec G103 -- purego FFI requires passing the path byte buffer to CFURLCreateFromFileSystemRepresentation.
-	cfURL := api.cfURLCreateFromFSRepresentation(0, unsafe.Pointer(&b[0]), len(b), false)
-	runtime.KeepAlive(b)
+	// #nosec G103 -- purego FFI requires passing the path byte pointer to CFURLCreateFromFileSystemRepresentation.
+	cfURL := api.cfURLCreateFromFSRepresentation(0, unsafe.Pointer(unsafe.StringData(path)), len(path), false)
+	runtime.KeepAlive(path)
 	if cfURL == 0 {
 		return 0, fmt.Errorf("create CFURL for %s failed", path)
 	}
 	defer api.releaseCF(cfURL)
 
-	src := api.cgImageSourceCreateWithURL(cfURL, 0)
+	src := api.cgImageSourceCreateWithURL(cfURL, api.noCacheOpts)
 	if src == 0 {
 		return 0, fmt.Errorf("CGImageSourceCreateWithURL failed for %s", path)
 	}
@@ -386,8 +784,7 @@ func (api *darwinAPIs) releaseCF(ref uintptr) {
 }
 
 func (api *darwinAPIs) newCFString(s string) uintptr {
-	b := []byte(s)
-	if len(b) == 0 {
+	if len(s) == 0 {
 		var empty [1]byte
 		// #nosec G103 -- purego FFI pointer for empty CFString.
 		res := api.cfStringCreateWithBytes(0, unsafe.Pointer(&empty[0]), 0, cfStringEncodingUTF8, false)
@@ -395,8 +792,8 @@ func (api *darwinAPIs) newCFString(s string) uintptr {
 		return res
 	}
 	// #nosec G103 -- purego FFI requires passing UTF-8 bytes pointer to CFStringCreateWithBytes.
-	res := api.cfStringCreateWithBytes(0, unsafe.Pointer(&b[0]), len(b), cfStringEncodingUTF8, false)
-	runtime.KeepAlive(b)
+	res := api.cfStringCreateWithBytes(0, unsafe.Pointer(unsafe.StringData(s)), len(s), cfStringEncodingUTF8, false)
+	runtime.KeepAlive(s)
 	return res
 }
 
@@ -432,9 +829,20 @@ func (api *darwinAPIs) newDict(keys, vals []uintptr) uintptr {
 	return res
 }
 
-func (api *darwinAPIs) readCFString(ref uintptr) (string, bool) {
+func (api *darwinAPIs) readCFStringWithScratch(ref uintptr, scratch *cfScratch) (string, bool) {
 	if ref == 0 || api.cfGetTypeID(ref) != api.cfTypeIDString {
 		return "", false
+	}
+	if ptr := api.cfStringGetCStringPtr(ref, cfStringEncodingUTF8); ptr != nil {
+		for i := range maxCFStringPtrScanLen {
+			// #nosec G103 -- scanning NUL-terminated CFString UTF-8 backing storage one byte at a time while ref is valid.
+			if *(*byte)(unsafe.Add(ptr, i)) == 0 {
+				if i == 0 {
+					return "", true
+				}
+				return string(unsafe.Slice((*byte)(ptr), i)), true
+			}
+		}
 	}
 	length := api.cfStringGetLength(ref)
 	if length <= 0 {
@@ -445,39 +853,40 @@ func (api *darwinAPIs) readCFString(ref uintptr) (string, bool) {
 		return "", false
 	}
 	maxSize := maxLen + 1
-	buf := make([]byte, maxSize)
+	var buf []byte
+	if scratch != nil && maxSize <= len(scratch.buf) {
+		buf = scratch.buf[:maxSize]
+	} else {
+		buf = make([]byte, maxSize)
+	}
 	// #nosec G103 -- purego FFI requires passing C buffer pointer to CFStringGetCString.
 	ok := api.cfStringGetCString(ref, unsafe.Pointer(&buf[0]), maxSize, cfStringEncodingUTF8)
 	runtime.KeepAlive(buf)
 	if !ok {
 		return "", false
 	}
-	for i, c := range buf {
-		if c == 0 {
-			return string(buf[:i]), true
-		}
+	if nul := bytes.IndexByte(buf, 0); nul >= 0 {
+		return string(buf[:nul]), true
 	}
 	return string(buf), true
 }
 
-func (api *darwinAPIs) readCFInt64(ref uintptr) (int64, bool) {
+func (api *darwinAPIs) readCFInt64WithScratch(ref uintptr, scratch *cfScratch) (int64, bool) {
 	if ref == 0 || api.cfGetTypeID(ref) != api.cfTypeIDNumber {
 		return 0, false
 	}
-	var out int64
 	// #nosec G103 -- purego FFI requires passing output pointer to CFNumberGetValue.
-	ok := api.cfNumberGetValue(ref, cfNumberSInt64Type, unsafe.Pointer(&out))
-	return out, ok
+	ok := api.cfNumberGetValue(ref, cfNumberSInt64Type, unsafe.Pointer(&scratch.i64))
+	return scratch.i64, ok
 }
 
-func (api *darwinAPIs) readCFFloat64(ref uintptr) (float64, bool) {
+func (api *darwinAPIs) readCFFloat64WithScratch(ref uintptr, scratch *cfScratch) (float64, bool) {
 	if ref == 0 || api.cfGetTypeID(ref) != api.cfTypeIDNumber {
 		return 0, false
 	}
-	var out float64
 	// #nosec G103 -- purego FFI requires passing output pointer to CFNumberGetValue.
-	ok := api.cfNumberGetValue(ref, cfNumberFloat64Type, unsafe.Pointer(&out))
-	return out, ok
+	ok := api.cfNumberGetValue(ref, cfNumberFloat64Type, unsafe.Pointer(&scratch.f64))
+	return scratch.f64, ok
 }
 
 func (api *darwinAPIs) readCFBool(ref uintptr) (bool, bool) {
@@ -487,21 +896,37 @@ func (api *darwinAPIs) readCFBool(ref uintptr) (bool, bool) {
 	return api.cfBooleanGetValue(ref), true
 }
 
-func (api *darwinAPIs) dictValue(dict, key uintptr) uintptr {
-	if dict == 0 || key == 0 || api.cfGetTypeID(dict) != api.cfTypeIDDict {
+func (api *darwinAPIs) asDict(ref uintptr) uintptr {
+	if ref == 0 || api.cfGetTypeID(ref) != api.cfTypeIDDict {
 		return 0
 	}
-	return api.cfDictionaryGetValue(dict, key)
+	return ref
 }
 
-func (api *darwinAPIs) dictString(dict, key uintptr) (string, bool) {
-	return api.readCFString(api.dictValue(dict, key))
+func (api *darwinAPIs) subDict(parent, key uintptr) uintptr {
+	if parent == 0 || key == 0 {
+		return 0
+	}
+	return api.asDict(api.cfDictionaryGetValue(parent, key))
 }
 
-func (api *darwinAPIs) dictInt(dict, key uintptr) (int64, bool) {
-	return api.readCFInt64(api.dictValue(dict, key))
+func (api *darwinAPIs) dictIntUnchecked(dict, key uintptr, scratch *cfScratch) (int64, bool) {
+	if dict == 0 || key == 0 {
+		return 0, false
+	}
+	return api.readCFInt64WithScratch(api.cfDictionaryGetValue(dict, key), scratch)
 }
 
-func (api *darwinAPIs) dictFloat(dict, key uintptr) (float64, bool) {
-	return api.readCFFloat64(api.dictValue(dict, key))
+func (api *darwinAPIs) dictFloatUnchecked(dict, key uintptr, scratch *cfScratch) (float64, bool) {
+	if dict == 0 || key == 0 {
+		return 0, false
+	}
+	return api.readCFFloat64WithScratch(api.cfDictionaryGetValue(dict, key), scratch)
+}
+
+func (api *darwinAPIs) dictStringUnchecked(dict, key uintptr, scratch *cfScratch) (string, bool) {
+	if dict == 0 || key == 0 {
+		return "", false
+	}
+	return api.readCFStringWithScratch(api.cfDictionaryGetValue(dict, key), scratch)
 }

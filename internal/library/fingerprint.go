@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/cespare/xxhash/v2"
 )
@@ -21,6 +22,12 @@ type fileHasher struct {
 	digest *xxhash.Digest
 	sumBuf [8]byte
 	hexBuf [16]byte
+}
+
+var fileHasherPool = sync.Pool{
+	New: func() any {
+		return newFileHasher()
+	},
 }
 
 func newFileHasher() *fileHasher {
@@ -45,7 +52,18 @@ func (fh *fileHasher) HashFile(path string) (string, int64, error) {
 	size := info.Size()
 
 	fh.digest.Reset()
-	if size <= 2*hashChunkBytes {
+	switch {
+	case size > 0 && size <= hashChunkBytes:
+		n, readErr := io.ReadFull(f, fh.buf[:size])
+		if n > 0 {
+			if _, wErr := fh.digest.Write(fh.buf[:n]); wErr != nil {
+				return "", 0, fmt.Errorf("write chunk to hash: %w", wErr)
+			}
+		}
+		if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+			return "", 0, fmt.Errorf("read file for hash: %w", readErr)
+		}
+	case size <= 2*hashChunkBytes:
 		for {
 			n, readErr := f.Read(fh.buf[:])
 			if n > 0 {
@@ -60,7 +78,7 @@ func (fh *fileHasher) HashFile(path string) (string, int64, error) {
 				return "", 0, fmt.Errorf("read file for hash: %w", readErr)
 			}
 		}
-	} else {
+	default:
 		if err := readFullAt(f, fh.buf[:], 0); err != nil {
 			return "", 0, fmt.Errorf("read head chunk: %w", err)
 		}
@@ -103,7 +121,9 @@ func readFullAt(r io.ReaderAt, buf []byte, off int64) error {
 // HashFile computes the canonical xxHash64 identity fingerprint over head 64KB,
 // tail 64KB, and 8-byte little-endian file size (or full file + size if <= 128KB).
 func HashFile(path string) (string, int64, error) {
-	return newFileHasher().HashFile(path)
+	fh := fileHasherPool.Get().(*fileHasher)
+	defer fileHasherPool.Put(fh)
+	return fh.HashFile(path)
 }
 
 // ShouldIgnore applies the canonical ignore list for files, directories, and symlinks.
@@ -122,22 +142,48 @@ func ShouldIgnore(name string, mode fs.FileMode) bool {
 	}
 }
 
+func asciiLowerEq(s, lower string) bool {
+	if len(s) != len(lower) {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lower[i] {
+			return false
+		}
+	}
+	return true
+}
+
 // ClassifyFormat maps a filename extension to its canonical Folio format tag and MIME type.
 func ClassifyFormat(filename string) (format, mime string, ok bool) {
-	switch strings.ToLower(filepath.Ext(filename)) {
-	case ".png":
-		return "png", "image/png", true
-	case ".jpg", ".jpeg":
-		return "jpeg", "image/jpeg", true
-	case ".heic", ".heif":
-		return "heic", "image/heic", true
-	case ".webp":
-		return "webp", "image/webp", true
-	case ".tif", ".tiff":
-		return "tiff", "image/tiff", true
-	case ".cr3", ".raf", ".arw", ".nef", ".dng", ".cr2":
-		return "raw", "image/x-raw", true
-	default:
-		return "", "", false
+	ext := filepath.Ext(filename)
+	switch len(ext) {
+	case 4:
+		switch {
+		case asciiLowerEq(ext, ".jpg"):
+			return "jpeg", "image/jpeg", true
+		case asciiLowerEq(ext, ".png"):
+			return "png", "image/png", true
+		case asciiLowerEq(ext, ".tif"):
+			return "tiff", "image/tiff", true
+		case asciiLowerEq(ext, ".cr3"), asciiLowerEq(ext, ".raf"), asciiLowerEq(ext, ".arw"), asciiLowerEq(ext, ".nef"), asciiLowerEq(ext, ".dng"), asciiLowerEq(ext, ".cr2"):
+			return "raw", "image/x-raw", true
+		}
+	case 5:
+		switch {
+		case asciiLowerEq(ext, ".jpeg"):
+			return "jpeg", "image/jpeg", true
+		case asciiLowerEq(ext, ".heic"), asciiLowerEq(ext, ".heif"):
+			return "heic", "image/heic", true
+		case asciiLowerEq(ext, ".webp"):
+			return "webp", "image/webp", true
+		case asciiLowerEq(ext, ".tiff"):
+			return "tiff", "image/tiff", true
+		}
 	}
+	return "", "", false
 }

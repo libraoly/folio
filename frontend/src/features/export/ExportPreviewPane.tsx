@@ -304,27 +304,32 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
     return buildThumbUrl(raw, props.thumbEpoch)
   })
 
-  const livePreviewSpec = createMemo(() => {
-    if (!livePreviewActive()) {
-      return null
-    }
-    const asset = currentAsset()
-    if (!asset || !props.libraryUuid) {
-      return null
-    }
-    const url = buildExportPreviewUrl({
-      libraryUuid: props.libraryUuid,
-      assetUuid: asset.uuid,
-      rev: asset.rev,
-      scalePercent: props.scalePercent,
-      watermark: props.watermark,
-      logoId: props.logoId,
-      frame: props.frame,
-      exifFingerprint: props.exifFingerprint,
-    })
-    const slowKey = `${props.watermark.text}\0${props.watermark.font}\0${props.watermark.sizePercent}\0${props.watermark.marginPercent}\0${props.watermark.opacity}\0${props.scalePercent}`
-    return { url, slowKey }
-  })
+  const livePreviewSpec = createMemo(
+    () => {
+      if (!livePreviewActive()) {
+        return null
+      }
+      const asset = currentAsset()
+      if (!asset || !props.libraryUuid) {
+        return null
+      }
+      const url = buildExportPreviewUrl({
+        libraryUuid: props.libraryUuid,
+        assetUuid: asset.uuid,
+        rev: asset.rev,
+        scalePercent: props.scalePercent,
+        watermark: props.watermark,
+        logoId: props.logoId,
+        frame: props.frame,
+        exifFingerprint: props.exifFingerprint,
+      })
+      const slowKey = `${props.watermark.text}\0${props.watermark.font}\0${props.watermark.sizePercent}\0${props.watermark.marginPercent}\0${props.watermark.opacity}\0${props.scalePercent}`
+      return { url, slowKey }
+    },
+    {
+      equals: (a, b) => a === b || (a !== null && b !== null && a.url === b.url && a.slowKey === b.slowKey),
+    },
+  )
 
   const revokeUrl = (url: string) => {
     if (url && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
@@ -457,7 +462,7 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
       }
 
       if (isContinuousEdit) {
-        debounceTimer = setTimeout(startFetch, 50)
+        debounceTimer = setTimeout(startFetch, 80)
       } else {
         startFetch()
       }

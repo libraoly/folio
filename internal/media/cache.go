@@ -1,6 +1,7 @@
 package media
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,10 +9,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -113,32 +115,95 @@ func (c *ThumbCache) Touch(path string) error {
 	return os.Chtimes(path, now, now)
 }
 
+var copyBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 64<<10)
+		return &b
+	},
+}
+
+var cloneTempSeq atomic.Uint64
+
+func readDirEntriesUnsorted(dir string) ([]fs.DirEntry, error) {
+	f, err := os.Open(dir) // #nosec G304 -- dir is a managed thumbnail cache or shard directory.
+	if err != nil {
+		return nil, err
+	}
+	entries, readErr := f.ReadDir(-1)
+	if closeErr := f.Close(); closeErr != nil && readErr == nil {
+		readErr = closeErr
+	}
+	return entries, readErr
+}
+
+// walkCacheFiles iterates files directly inside c.dir and its 1-level shard subdirectories
+// without sorting entries per directory.
+func (c *ThumbCache) walkCacheFiles(ctx context.Context, fn func(path string, info fs.FileInfo) error) error {
+	topEntries, err := readDirEntriesUnsorted(c.dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	for _, top := range topEntries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		topPath := filepath.Join(c.dir, top.Name())
+		if !top.IsDir() {
+			if strings.HasPrefix(top.Name(), ".tmp-") {
+				continue
+			}
+			info, infoErr := top.Info()
+			if infoErr != nil {
+				if errors.Is(infoErr, os.ErrNotExist) {
+					continue
+				}
+				return infoErr
+			}
+			if err := fn(topPath, info); err != nil {
+				return err
+			}
+			continue
+		}
+
+		subEntries, subErr := readDirEntriesUnsorted(topPath)
+		if subErr != nil {
+			if errors.Is(subErr, os.ErrNotExist) {
+				continue
+			}
+			return subErr
+		}
+		for _, sub := range subEntries {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if sub.IsDir() || strings.HasPrefix(sub.Name(), ".tmp-") {
+				continue
+			}
+			info, infoErr := sub.Info()
+			if infoErr != nil {
+				if errors.Is(infoErr, os.ErrNotExist) {
+					continue
+				}
+				return infoErr
+			}
+			if err := fn(filepath.Join(topPath, sub.Name()), info); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // Stats returns the total bytes and file count currently stored in the thumbnail cache.
 func (c *ThumbCache) Stats(ctx context.Context) (CacheStats, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	var stats CacheStats
-	err := filepath.WalkDir(c.dir, func(p string, d fs.DirEntry, walkErr error) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if walkErr != nil {
-			if errors.Is(walkErr, os.ErrNotExist) && p == c.dir {
-				return nil
-			}
-			return walkErr
-		}
-		if d.IsDir() || strings.HasPrefix(d.Name(), ".tmp-") {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return nil
-			}
-			return err
-		}
+	err := c.walkCacheFiles(ctx, func(_ string, info fs.FileInfo) error {
 		stats.TotalBytes += info.Size()
 		stats.FileCount++
 		return nil
@@ -169,40 +234,22 @@ func (c *ThumbCache) EnforceCap(ctx context.Context, maxBytes int64) (EvictRepor
 	}
 
 	type entry struct {
-		path    string
-		size    int64
-		modTime time.Time
+		path        string
+		size        int64
+		modUnixNano int64
 	}
 
-	var entries []entry
+	entries := make([]entry, 0, 256)
 	var total int64
 
-	err := filepath.WalkDir(c.dir, func(p string, d fs.DirEntry, walkErr error) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if walkErr != nil {
-			if errors.Is(walkErr, os.ErrNotExist) && p == c.dir {
-				return nil
-			}
-			return walkErr
-		}
-		if d.IsDir() || strings.HasPrefix(d.Name(), ".tmp-") {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return nil
-			}
-			return err
-		}
+	err := c.walkCacheFiles(ctx, func(p string, info fs.FileInfo) error {
+		sz := info.Size()
 		entries = append(entries, entry{
-			path:    p,
-			size:    info.Size(),
-			modTime: info.ModTime(),
+			path:        p,
+			size:        sz,
+			modUnixNano: info.ModTime().UnixNano(),
 		})
-		total += info.Size()
+		total += sz
 		return nil
 	})
 	if err != nil {
@@ -214,11 +261,11 @@ func (c *ThumbCache) EnforceCap(ctx context.Context, maxBytes int64) (EvictRepor
 		return report, nil
 	}
 
-	sort.Slice(entries, func(i, j int) bool {
-		if !entries[i].modTime.Equal(entries[j].modTime) {
-			return entries[i].modTime.Before(entries[j].modTime)
+	slices.SortFunc(entries, func(a, b entry) int {
+		if c := cmp.Compare(a.modUnixNano, b.modUnixNano); c != 0 {
+			return c
 		}
-		return entries[i].path < entries[j].path
+		return cmp.Compare(a.path, b.path)
 	})
 
 	touchedParents := make(map[string]struct{})
@@ -312,7 +359,7 @@ func (c *ThumbCache) InvalidateAssets(uuids []string) error {
 
 	for shard, uuidSet := range byShard {
 		shardDir := filepath.Join(c.dir, shard)
-		entries, err := os.ReadDir(shardDir)
+		entries, err := readDirEntriesUnsorted(shardDir)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				continue
@@ -391,10 +438,6 @@ func (c *ThumbCache) writeBytesAtomic(path string, data []byte) error {
 		_ = tmp.Close()
 		return fmt.Errorf("write temp thumb: %w", err)
 	}
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("chmod temp thumb: %w", err)
-	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close temp thumb: %w", err)
 	}
@@ -405,10 +448,64 @@ func (c *ThumbCache) writeBytesAtomic(path string, data []byte) error {
 	return nil
 }
 
+func (c *ThumbCache) tryCloneFileAtomic(srcPath, dstPath string) (int64, bool, error) {
+	if !supportsClonefile {
+		return 0, false, nil
+	}
+	dstDir := filepath.Dir(dstPath)
+	if err := c.ensureShardDir(dstDir); err != nil {
+		return 0, false, err
+	}
+
+	pid := os.Getpid()
+	for range 3 {
+		seq := cloneTempSeq.Add(1)
+		tmpName := filepath.Join(dstDir, ".tmp-c-"+strconv.Itoa(pid)+"-"+strconv.FormatUint(seq, 36))
+		if err := cloneFileNative(srcPath, tmpName); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				continue
+			}
+			_ = os.Remove(tmpName)
+			return 0, false, nil
+		}
+
+		if err := os.Chmod(tmpName, 0o600); err != nil {
+			_ = os.Remove(tmpName)
+			//nolint:nilerr // Best-effort clonefile helper intentionally falls back to streaming copy.
+			return 0, false, nil
+		}
+		now := time.Now()
+		if err := os.Chtimes(tmpName, now, now); err != nil {
+			_ = os.Remove(tmpName)
+			//nolint:nilerr // Best-effort clonefile helper intentionally falls back to streaming copy.
+			return 0, false, nil
+		}
+		info, err := os.Stat(tmpName)
+		if err != nil {
+			_ = os.Remove(tmpName)
+			//nolint:nilerr // Best-effort clonefile helper intentionally falls back to streaming copy.
+			return 0, false, nil
+		}
+		if err := os.Rename(tmpName, dstPath); err != nil {
+			_ = os.Remove(tmpName)
+			return 0, true, fmt.Errorf("rename cloned preview: %w", err)
+		}
+		return info.Size(), true, nil
+	}
+	return 0, false, nil
+}
+
 func (c *ThumbCache) copyFileAtomic(ctx context.Context, srcPath, dstPath string) (int64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
+	if size, cloned, cloneErr := c.tryCloneFileAtomic(srcPath, dstPath); cloned || cloneErr != nil {
+		if cloneErr != nil {
+			return 0, cloneErr
+		}
+		return size, nil
+	}
+
 	src, err := os.Open(srcPath) // #nosec G304 -- srcPath comes from a validated library root asset.
 	if err != nil {
 		return 0, err
@@ -429,7 +526,10 @@ func (c *ThumbCache) copyFileAtomic(ctx context.Context, srcPath, dstPath string
 		}
 	}()
 
-	buf := make([]byte, 64<<10)
+	bufPtr := copyBufPool.Get().(*[]byte)
+	buf := *bufPtr
+	defer copyBufPool.Put(bufPtr)
+
 	var written int64
 	for {
 		if err := ctx.Err(); err != nil {
@@ -457,10 +557,6 @@ func (c *ThumbCache) copyFileAtomic(ctx context.Context, srcPath, dstPath string
 	if err := ctx.Err(); err != nil {
 		_ = tmp.Close()
 		return 0, err
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return 0, fmt.Errorf("chmod temp preview: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
 		return 0, fmt.Errorf("close temp preview: %w", err)

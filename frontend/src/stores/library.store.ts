@@ -1608,8 +1608,9 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
       return ok
     },
     relocateMissingAssets: async (assetIDs: readonly number[]) => {
+      const targetSet = new Set(assetIDs)
       const missingIds = assets()
-        .filter((a) => a.status === 'missing' && assetIDs.includes(a.id))
+        .filter((a) => a.status === 'missing' && targetSet.has(a.id))
         .map((a) => a.id)
       if (missingIds.length === 0) {
         return
@@ -1661,8 +1662,9 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
       })
     },
     purgeMissingAssets: async (assetIDs: readonly number[]) => {
+      const targetSet = new Set(assetIDs)
       const missingIds = assets()
-        .filter((a) => a.status === 'missing' && assetIDs.includes(a.id))
+        .filter((a) => a.status === 'missing' && targetSet.has(a.id))
         .map((a) => a.id)
       if (missingIds.length === 0) {
         return false

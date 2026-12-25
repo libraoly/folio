@@ -1,6 +1,6 @@
 import { thumbHashToDataURL } from 'thumbhash'
 
-const MAX_CACHE_ENTRIES = 4096
+const MAX_CACHE_ENTRIES = 1024
 const decodedCache = new Map<string, string>()
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/
 
@@ -16,12 +16,18 @@ function decodeBase64Bytes(base64: string): Uint8Array | null {
   return out
 }
 
+export function clearThumbHashCache(): void {
+  decodedCache.clear()
+}
+
 export function decodeThumbHashDataURL(base64: string): string | null {
   if (!base64) {
     return null
   }
   const hit = decodedCache.get(base64)
   if (hit !== undefined) {
+    decodedCache.delete(base64)
+    decodedCache.set(base64, hit)
     return hit
   }
 

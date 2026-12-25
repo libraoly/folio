@@ -1,6 +1,6 @@
 import { rgbaToThumbHash } from 'thumbhash'
 import { describe, expect, it } from 'vite-plus/test'
-import { decodeThumbHashDataURL } from './thumbhash'
+import { clearThumbHashCache, decodeThumbHashDataURL } from './thumbhash'
 
 function encodeBase64(bytes: Uint8Array): string {
   let bin = ''
@@ -37,5 +37,16 @@ describe('decodeThumbHashDataURL', () => {
     expect(decodeThumbHashDataURL('')).toBeNull()
     expect(decodeThumbHashDataURL('%%%not-base64%%%')).toBeNull()
     expect(decodeThumbHashDataURL('AA==')).toBeNull()
+  })
+
+  it('clears cached thumbhashes when clearThumbHashCache is called', () => {
+    const w = 16
+    const h = 16
+    const rgba = new Uint8Array(w * h * 4).fill(128)
+    const b64 = encodeBase64(rgbaToThumbHash(w, h, rgba))
+    const url = decodeThumbHashDataURL(b64)
+    expect(url).not.toBeNull()
+    clearThumbHashCache()
+    expect(decodeThumbHashDataURL(b64)).toBe(url)
   })
 })

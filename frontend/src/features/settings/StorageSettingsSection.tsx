@@ -1,4 +1,4 @@
-import { createMemo, Show } from 'solid-js'
+import { createMemo, onSettled, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { formatByteSize, THUMB_CAP_OPTIONS } from '@/lib/formatBytes'
 import { middleTruncate } from '@/lib/text'
@@ -80,6 +80,14 @@ export function StorageSettingsSection() {
     return null
   })
 
+  let statsTimer: ReturnType<typeof setTimeout> | undefined
+  onSettled(() => () => {
+    if (statsTimer !== undefined) {
+      clearTimeout(statsTimer)
+      statsTimer = undefined
+    }
+  })
+
   const handleCapChange = async (value: string) => {
     const parsed = Number(value)
     if (!Number.isFinite(parsed) || !settings) {
@@ -87,7 +95,11 @@ export function StorageSettingsSection() {
     }
     const ok = await settings.updateLibrarySettings({ thumbCapBytes: parsed })
     if (ok) {
-      setTimeout(() => {
+      if (statsTimer !== undefined) {
+        clearTimeout(statsTimer)
+      }
+      statsTimer = setTimeout(() => {
+        statsTimer = undefined
         void settings.refreshStorageStats()
       }, 250)
     }

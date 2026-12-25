@@ -53,6 +53,71 @@ func TestFormatShutterSpeedAndParseExifDateTime(t *testing.T) {
 	}
 }
 
+func TestParseExifDateTimeEdgeCases(t *testing.T) {
+	valid := []struct {
+		raw, offset string
+		want        time.Time
+	}{
+		{"2026:10:15 14:30:05", "", time.Date(2026, 10, 15, 14, 30, 5, 0, time.UTC)},
+		{"  2026:10:15 14:30:05  ", " +09:00 ", time.Date(2026, 10, 15, 5, 30, 5, 0, time.UTC)},
+		{"2026:10:15 14:30:05", "-0430", time.Date(2026, 10, 15, 19, 0, 5, 0, time.UTC)},
+		{"2026-10-15T14:30:05Z", "", time.Date(2026, 10, 15, 14, 30, 5, 0, time.UTC)},
+		{"2026-10-15T14:30:05.250000+02:00", "", time.Date(2026, 10, 15, 12, 30, 5, 250_000_000, time.UTC)},
+		{"2026-10-15 14:30:05", "Z", time.Date(2026, 10, 15, 14, 30, 5, 0, time.UTC)},
+	}
+	for _, tc := range valid {
+		got, ok := media.ParseExifDateTime(tc.raw, tc.offset)
+		if !ok || got != tc.want.UnixNano() {
+			t.Fatalf("ParseExifDateTime(%q, %q) = (%d, %v), want (%d, true)", tc.raw, tc.offset, got, ok, tc.want.UnixNano())
+		}
+	}
+
+	invalid := [][2]string{
+		{"", ""},
+		{"0000:00:00 00:00:00", ""},
+		{"2026:13:45 25:61:00", ""},
+		{"not-a-date", ""},
+		{"2026:10:15", ""},
+	}
+	for _, tc := range invalid {
+		if got, ok := media.ParseExifDateTime(tc[0], tc[1]); ok || got != 0 {
+			t.Fatalf("expected ParseExifDateTime(%q, %q) to fail, got (%d, %v)", tc[0], tc[1], got, ok)
+		}
+	}
+}
+
+func TestFlattenAlphaOnWhiteExhaustive(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 256, 256))
+	for a := range 256 {
+		for c := range 256 {
+			off := img.PixOffset(c, a)
+			img.Pix[off] = uint8(c)
+			img.Pix[off+1] = uint8(255 - c)
+			img.Pix[off+2] = uint8((c * 7) & 0xff)
+			img.Pix[off+3] = uint8(a)
+		}
+	}
+
+	flat := media.FlattenAlphaOnWhite(img)
+	exactWhiteBlend := func(c, a uint8) uint8 {
+		return uint8((uint32(c)*uint32(a) + 255*uint32(255-a) + 127) / 255) // #nosec G115 -- blend math bounded in [0, 255].
+	}
+
+	for a := range 256 {
+		for c := range 256 {
+			off := flat.PixOffset(c, a)
+			wantR := exactWhiteBlend(uint8(c), uint8(a))
+			wantG := exactWhiteBlend(uint8(255-c), uint8(a))
+			wantB := exactWhiteBlend(uint8((c*7)&0xff), uint8(a))
+			if flat.Pix[off] != wantR || flat.Pix[off+1] != wantG || flat.Pix[off+2] != wantB || flat.Pix[off+3] != 255 {
+				t.Fatalf("pixel (%d,%d) got RGBA=(%d,%d,%d,%d), want (%d,%d,%d,255)",
+					c, a, flat.Pix[off], flat.Pix[off+1], flat.Pix[off+2], flat.Pix[off+3],
+					wantR, wantG, wantB)
+			}
+		}
+	}
+}
+
 func TestEncodeThumbHashRoundTrip(t *testing.T) {
 	img := image.NewNRGBA(image.Rect(0, 0, 300, 200))
 	for y := 0; y < 200; y++ {

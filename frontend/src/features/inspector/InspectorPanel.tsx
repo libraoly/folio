@@ -226,13 +226,14 @@ export function InspectorPanel(props: InspectorPanelProps) {
   const isMulti = createMemo(() => selectionList().length > 1)
   const singleAsset = createMemo(() => (selectionList().length === 1 ? selectionList()[0] : null))
 
+  const loadTargetId = createMemo(() => (props.open ? (singleAsset()?.id ?? null) : null))
+
   createEffect(
-    () => ({ open: props.open, assetId: singleAsset()?.id ?? null }),
-    (next) => {
-      if (!next.open || next.assetId === null) {
+    () => loadTargetId(),
+    (targetId) => {
+      if (targetId === null) {
         return
       }
-      const targetId = next.assetId
       const timer = window.setTimeout(() => {
         props.onLoadDetail(targetId)
       }, 50)

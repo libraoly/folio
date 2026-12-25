@@ -353,16 +353,9 @@ func (s *Session) startResumeBackgroundWork() {
 		return
 	}
 
-	var shutdownCh <-chan struct{}
-	if s.media != nil {
-		shutdownCh = s.media.shutdownCh
-	}
-	qCtx, stopQ := newShutdownContext(shutdownCh)
-	watermarks, err := s.readQueries().ListRootsWithScanWatermark(qCtx)
-	stopQ()
-	if err != nil || len(watermarks) == 0 {
-		s.ReleaseJob()
-		return
+	bgCtx := context.Background()
+	if s.media != nil && s.media.shutdownCtx != nil {
+		bgCtx = s.media.shutdownCtx
 	}
 
 	s.resumeMu.Lock()
@@ -386,9 +379,10 @@ func (s *Session) startResumeBackgroundWork() {
 			s.ReleaseJob()
 		}()
 
-		bgCtx, stop := newShutdownContext(shutdownCh)
-		defer stop()
-
+		watermarks, err := s.readQueries().ListRootsWithScanWatermark(bgCtx)
+		if err != nil || len(watermarks) == 0 {
+			return
+		}
 		s.resumeBackgroundWork(bgCtx, watermarks)
 	}()
 }

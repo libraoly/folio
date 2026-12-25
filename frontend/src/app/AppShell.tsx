@@ -9,6 +9,8 @@ import { ExportDialog } from '@/features/export'
 import { FilterBar } from '@/features/filter'
 import { PhotoGrid } from '@/features/grid/PhotoGrid'
 import type { TileClickModifiers } from '@/features/grid/PhotoTile'
+import { clearThumbCache } from '@/features/grid/thumbCache'
+import { clearThumbHashCache } from '@/features/grid/thumbhash'
 import { InspectorPanel } from '@/features/inspector'
 import { CreateLibraryDialog } from '@/features/library/CreateLibraryDialog'
 import { EmptyLibraryState } from '@/features/library/EmptyLibraryState'
@@ -16,7 +18,7 @@ import { Sidebar } from '@/features/library/Sidebar'
 import { clearPreviewCache, LightboxView } from '@/features/lightbox'
 import { PurgeCacheDialog, SettingsDialog } from '@/features/settings'
 import { PurgeMissingDialog, TagEditorDialog } from '@/features/tags'
-import { useLibraryStore, useWorkspaceStore } from '@/stores'
+import { useLibraryStore, useWorkspaceStore, type AssetDTO } from '@/stores'
 import { Banner, Button, Toast, ToastRegion } from '@/ui'
 
 export function AppShell() {
@@ -25,19 +27,43 @@ export function AppShell() {
   let topChromeEl: HTMLDivElement | undefined
 
   const hasPhotos = createMemo(() => library.assets().length > 0)
+  const assetById = createMemo(() => {
+    const map = new Map<number, AssetDTO>()
+    for (const asset of library.assets()) {
+      map.set(asset.id, asset)
+    }
+    return map
+  })
+
+  const browseInspectorOpen = createMemo(() => hasPhotos() && workspace.browseInspectorOpen())
+  const browseInspectorDesktop = createMemo(
+    () => hasPhotos() && workspace.browseInspectorOpen() && !workspace.isCompactInspector(),
+  )
+
   const selectedAsset = createMemo(() => {
     const id = workspace.primarySelectedAssetId()
     if (id === null) {
       return null
     }
-    return library.assets().find((a) => a.id === id) ?? null
+    return assetById().get(id) ?? null
   })
   const selectedAssets = createMemo(() => {
+    if (!browseInspectorOpen() && !workspace.isMultiSelect()) {
+      return []
+    }
     const ids = workspace.selectedAssetIds()
     if (ids.size === 0) {
       return []
     }
-    return library.assets().filter((a) => ids.has(a.id))
+    const byId = assetById()
+    const out: AssetDTO[] = []
+    for (const id of ids) {
+      const asset = byId.get(id)
+      if (asset) {
+        out.push(asset)
+      }
+    }
+    return out
   })
 
   const activeLightboxAsset = createMemo(() => {
@@ -45,13 +71,8 @@ export function AppShell() {
     if (id === null) {
       return null
     }
-    return library.assets().find((a) => a.id === id) ?? null
+    return assetById().get(id) ?? null
   })
-
-  const browseInspectorOpen = createMemo(() => hasPhotos() && workspace.browseInspectorOpen())
-  const browseInspectorDesktop = createMemo(
-    () => hasPhotos() && workspace.browseInspectorOpen() && !workspace.isCompactInspector(),
-  )
 
   const previewCacheScope = createMemo(() => `${library.activeLibraryUUID()}:${library.thumbEpoch()}`)
   createEffect(
@@ -63,11 +84,20 @@ export function AppShell() {
   )
 
   createEffect(
+    () => library.activeLibraryUUID(),
+    () => {
+      clearThumbCache()
+      clearThumbHashCache()
+    },
+    { defer: true },
+  )
+
+  createEffect(
     () => library.assets(),
     (currentAssets) => {
       workspace.reconcileSelection(currentAssets.map((a) => a.id))
       const lbId = workspace.lightboxAssetId()
-      if (lbId !== null && !currentAssets.some((a) => a.id === lbId)) {
+      if (lbId !== null && !assetById().has(lbId)) {
         workspace.closeLightbox()
       }
     },
@@ -78,8 +108,8 @@ export function AppShell() {
       workspace.clearSelection()
       return
     }
-    const orderedIds = library.assets().map((a) => a.id)
     if (modifiers?.shiftKey) {
+      const orderedIds = library.assets().map((a) => a.id)
       workspace.selectRangeToAsset(id, orderedIds, Boolean(modifiers.metaKey || modifiers.ctrlKey))
       return
     }

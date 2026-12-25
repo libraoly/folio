@@ -16,8 +16,9 @@ import (
 
 // Store wraps a per-library SQLite pool and its generated sqlc queries.
 type Store struct {
-	db      *sql.DB
-	queries *sqlcgen.Queries
+	db       *sql.DB
+	queries  *sqlcgen.Queries
+	readOnly bool
 }
 
 // OpenWriter opens a read-write SQLite library database, ensures its parent
@@ -48,10 +49,15 @@ func OpenWriter(ctx context.Context, dbPath string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if _, err := db.ExecContext(ctx, "PRAGMA optimize=0x10002"); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("optimize sqlite after migrate: %w", err)
+	}
 
 	return &Store{
-		db:      db,
-		queries: sqlcgen.New(db),
+		db:       db,
+		queries:  sqlcgen.New(db),
+		readOnly: false,
 	}, nil
 }
 
@@ -75,8 +81,9 @@ func OpenReader(ctx context.Context, dbPath string) (*Store, error) {
 	}
 
 	return &Store{
-		db:      db,
-		queries: sqlcgen.New(db),
+		db:       db,
+		queries:  sqlcgen.New(db),
+		readOnly: true,
 	}, nil
 }
 
@@ -102,6 +109,7 @@ func buildDSN(dbPath string, readOnly bool) (string, error) {
 	} else {
 		q.Add("_pragma", "journal_mode(WAL)")
 		q.Add("_pragma", "synchronous(NORMAL)")
+		q.Add("_pragma", "journal_size_limit(67108864)")
 		q.Add("_pragma", "busy_timeout(5000)")
 		q.Add("_pragma", "foreign_keys(1)")
 		q.Add("_pragma", "cache_size(-32000)")
@@ -120,6 +128,9 @@ func buildDSN(dbPath string, readOnly bool) (string, error) {
 func (s *Store) Close() error {
 	if s == nil || s.db == nil {
 		return nil
+	}
+	if !s.readOnly {
+		_, _ = s.db.Exec("PRAGMA optimize")
 	}
 	return s.db.Close()
 }

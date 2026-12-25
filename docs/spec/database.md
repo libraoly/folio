@@ -12,8 +12,8 @@ This specification is the single source of truth for per-library SQLite connecti
 
 ### Writer (`cmd/folio` — sole writer)
 - DSN:
-  `file:<libraryDir>/library.db?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=cache_size(-32000)&_pragma=temp_store(MEMORY)`
-- Pool settings: `db.SetMaxOpenConns(1)` to serialize writes inside the desktop process.
+  `file:<libraryDir>/library.db?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(67108864)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=cache_size(-32000)&_pragma=temp_store(MEMORY)`
+- Pool settings: `db.SetMaxOpenConns(1)` to serialize writes inside the desktop process, running `PRAGMA optimize=0x10002` after migrations and `PRAGMA optimize` before close.
 - Write transactions: open with `BEGIN IMMEDIATE` so write-lock acquisition fails fast instead of deadlocking on read-to-write upgrades.
 - Read-only companion pool: each desktop session also opens a read-only WAL pool via `store.OpenReader` (`SetMaxOpenConns(4)`, `SetMaxIdleConns(4)`) for grid asset listing, catalog snapshots, and thumbnail source resolution so read queries do not queue behind scanner or ThumbHash write transactions.
 - Library lifecycle: each open library session owns its writer and reader pools (`db.Close()` on session close). Switching the active UI library leaves the previous library's pools open while its in-flight background jobs (scan, thumbnail, export) complete, then closes them once idle or on application shutdown.

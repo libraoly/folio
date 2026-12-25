@@ -90,7 +90,6 @@ const frameBoxClass = css({
   borderRadius: 'photo',
   overflow: 'hidden',
   transformOrigin: 'center center',
-  willChange: 'transform',
   "&[data-zoomable='true']": {
     cursor: 'zoom-in',
   },
@@ -463,6 +462,7 @@ export function LightboxStage(props: LightboxStageProps) {
               !props.previewInstant && props.thumbhashDataUrl ? `url("${props.thumbhashDataUrl}")` : undefined,
             'background-size': 'cover',
             'background-position': 'center',
+            'will-change': props.isZoomed || props.isPanning ? 'transform' : undefined,
             transform:
               props.zoomScale !== 1 || props.panOffset.x !== 0 || props.panOffset.y !== 0
                 ? `translate3d(${props.panOffset.x}px, ${props.panOffset.y}px, 0) scale(${props.zoomScale})`

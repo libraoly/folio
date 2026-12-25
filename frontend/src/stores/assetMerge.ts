@@ -154,6 +154,60 @@ export function mergeScanBatchAssets(
     return changed ? next : (current as AssetDTO[])
   }
 
+  const indexById = new Map<number, number>()
+  for (let i = 0; i < current.length; i += 1) {
+    indexById.set(current[i].id, i)
+  }
+
+  let needsFullRebuild = false
+  for (const asset of incoming) {
+    const existingIdx = indexById.get(asset.id)
+    if (!restrictedView && selectedRootId > 0 && asset.rootId !== selectedRootId) {
+      if (existingIdx !== undefined) {
+        needsFullRebuild = true
+        break
+      }
+      continue
+    }
+    if (existingIdx === undefined) {
+      if (!restrictedView) {
+        needsFullRebuild = true
+        break
+      }
+      continue
+    }
+    if (current[existingIdx].capturedAt !== asset.capturedAt) {
+      needsFullRebuild = true
+      break
+    }
+  }
+
+  if (!needsFullRebuild) {
+    let next: AssetDTO[] | null = null
+    for (const id of missingIds) {
+      const idx = indexById.get(id)
+      if (idx === undefined) {
+        continue
+      }
+      const existing = (next ?? current)[idx]
+      if (existing.status !== 'missing') {
+        next ??= current.slice()
+        next[idx] = { ...existing, status: 'missing' }
+      }
+    }
+    for (const asset of incoming) {
+      if (!restrictedView && selectedRootId > 0 && asset.rootId !== selectedRootId) {
+        continue
+      }
+      const idx = indexById.get(asset.id)
+      if (idx !== undefined) {
+        next ??= current.slice()
+        next[idx] = asset
+      }
+    }
+    return next ?? (current as AssetDTO[])
+  }
+
   const byId = new Map<number, AssetDTO>()
   for (const asset of current) {
     byId.set(asset.id, asset)
@@ -171,7 +225,6 @@ export function mergeScanBatchAssets(
 
   for (const asset of incoming) {
     if (restrictedView) {
-      // Filtered/tag views only update already-listed assets; newly scanned files wait for completion re-query.
       if (byId.has(asset.id)) {
         byId.set(asset.id, asset)
         changed = true

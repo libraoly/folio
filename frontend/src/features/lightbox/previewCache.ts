@@ -2,6 +2,7 @@ import { buildThumbUrl, createThumbCache, type ThumbCache, type ThumbCacheOption
 import type { AssetDTO } from '@/platform/bindings'
 
 export const MAX_DECODED_PREVIEWS = 16
+export const MAX_PINNED_PREVIEWS = 4
 export const MAX_PREVIEW_PREDECODE_CONCURRENCY = 2
 
 export function collectNeighborPreviewUrls(
@@ -35,6 +36,7 @@ export function collectNeighborPreviewUrls(
 export function createPreviewCache(options: ThumbCacheOptions = {}): ThumbCache {
   return createThumbCache({
     maxEntries: options.maxEntries ?? MAX_DECODED_PREVIEWS,
+    maxPinned: options.maxPinned ?? MAX_PINNED_PREVIEWS,
     maxConcurrency: options.maxConcurrency ?? MAX_PREVIEW_PREDECODE_CONCURRENCY,
     createImage: options.createImage,
   })
@@ -60,6 +62,10 @@ export function evictPreviewDecoded(url: string): void {
 
 export function setPreviewPredecodeTargets(urls: readonly string[]): void {
   defaultPreviewCache.setPredecodeTargets(urls)
+}
+
+export function releasePreviewBitmaps(): void {
+  defaultPreviewCache.releasePinned()
 }
 
 export function clearPreviewCache(): void {

@@ -1,8 +1,16 @@
 import type { LayoutRow } from './justifiedLayout'
 
 export const MAX_DECODED_THUMBS = 384
+export const MAX_PINNED_THUMBS = 96
 export const MAX_PREDECODE_CONCURRENCY = 4
 export const CANCEL_IMAGE_SRC = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+
+function releaseImageBitmap(img: HTMLImageElement): void {
+  img.onload = null
+  img.onerror = null
+  img.src = CANCEL_IMAGE_SRC
+  img.removeAttribute?.('src')
+}
 
 export function abortImageLoad(img: HTMLImageElement | undefined): void {
   if (!img) {
@@ -18,6 +26,7 @@ export function abortImageLoad(img: HTMLImageElement | undefined): void {
 
 export interface ThumbCacheOptions {
   maxEntries?: number
+  maxPinned?: number
   maxConcurrency?: number
   createImage?: () => HTMLImageElement | null
 }
@@ -27,6 +36,7 @@ export interface ThumbCache {
   markDecoded: (url: string) => void
   evict: (url: string) => void
   setPredecodeTargets: (urls: readonly string[]) => void
+  releasePinned: () => void
   clear: () => void
   size: () => number
 }
@@ -40,40 +50,90 @@ export function buildThumbUrl(thumbUrl: string, thumbEpoch: number): string {
 
 export function createThumbCache(options: ThumbCacheOptions = {}): ThumbCache {
   const maxEntries = Math.max(1, options.maxEntries ?? MAX_DECODED_THUMBS)
+  const maxPinned = Math.max(0, options.maxPinned ?? Math.min(maxEntries, MAX_PINNED_THUMBS))
   const maxConcurrency = Math.max(1, options.maxConcurrency ?? MAX_PREDECODE_CONCURRENCY)
   const createImage = options.createImage ?? (() => (typeof Image !== 'undefined' ? new Image() : null))
 
-  const decodedPool = new Map<string, HTMLImageElement>()
+  const decodedUrls = new Map<string, HTMLImageElement | null>()
+  const pinnedOrder = new Map<string, HTMLImageElement>()
   const inFlight = new Map<string, HTMLImageElement>()
   let pendingQueue: string[] = []
   let generation = 0
 
-  const putDecoded = (url: string, img: HTMLImageElement) => {
-    if (decodedPool.has(url)) {
-      decodedPool.delete(url)
-    } else if (decodedPool.size >= maxEntries) {
-      const oldest = decodedPool.keys().next().value
-      if (oldest !== undefined) {
-        decodedPool.delete(oldest)
+  const unpinUrl = (url: string) => {
+    const pinned = pinnedOrder.get(url)
+    if (pinned) {
+      pinnedOrder.delete(url)
+      releaseImageBitmap(pinned)
+    }
+  }
+
+  const pinImage = (url: string, img: HTMLImageElement) => {
+    if (maxPinned === 0) {
+      releaseImageBitmap(img)
+      decodedUrls.set(url, null)
+      return
+    }
+    const prev = pinnedOrder.get(url)
+    if (prev) {
+      if (prev !== img) {
+        releaseImageBitmap(prev)
+      }
+      pinnedOrder.delete(url)
+    }
+    pinnedOrder.set(url, img)
+    while (pinnedOrder.size > maxPinned) {
+      const oldestPinned = pinnedOrder.keys().next().value
+      if (oldestPinned === undefined) {
+        break
+      }
+      const oldImg = pinnedOrder.get(oldestPinned)
+      pinnedOrder.delete(oldestPinned)
+      if (oldImg) {
+        releaseImageBitmap(oldImg)
+      }
+      if (decodedUrls.has(oldestPinned)) {
+        decodedUrls.set(oldestPinned, null)
       }
     }
-    decodedPool.set(url, img)
+  }
+
+  const putDecoded = (url: string, img: HTMLImageElement | null) => {
+    const existing = decodedUrls.get(url) ?? null
+    if (decodedUrls.has(url)) {
+      decodedUrls.delete(url)
+    } else if (decodedUrls.size >= maxEntries) {
+      const oldest = decodedUrls.keys().next().value
+      if (oldest !== undefined) {
+        decodedUrls.delete(oldest)
+        unpinUrl(oldest)
+      }
+    }
+    const nextImg = img ?? existing
+    decodedUrls.set(url, nextImg)
+    if (img) {
+      pinImage(url, img)
+    }
   }
 
   const touchDecoded = (url: string): boolean => {
-    const existing = decodedPool.get(url)
-    if (!existing) {
+    if (!decodedUrls.has(url)) {
       return false
     }
-    decodedPool.delete(url)
-    decodedPool.set(url, existing)
+    const existing = decodedUrls.get(url) ?? null
+    decodedUrls.delete(url)
+    decodedUrls.set(url, existing)
+    if (existing && pinnedOrder.has(url)) {
+      pinnedOrder.delete(url)
+      pinnedOrder.set(url, existing)
+    }
     return true
   }
 
   const pump = () => {
     while (inFlight.size < maxConcurrency && pendingQueue.length > 0) {
       const url = pendingQueue.shift()
-      if (!url || decodedPool.has(url) || inFlight.has(url)) {
+      if (!url || decodedUrls.has(url) || inFlight.has(url)) {
         continue
       }
 
@@ -94,6 +154,8 @@ export function createThumbCache(options: ThumbCacheOptions = {}): ThumbCache {
         img.onerror = null
         if (active && ok && gen === generation && img.complete && img.naturalWidth > 0) {
           putDecoded(url, img)
+        } else {
+          releaseImageBitmap(img)
         }
         if (gen === generation) {
           pump()
@@ -139,20 +201,15 @@ export function createThumbCache(options: ThumbCacheOptions = {}): ThumbCache {
         pump()
         return
       }
-      const pin = createImage()
-      if (!pin) {
-        return
-      }
-      pin.decoding = 'async'
-      pin.src = url
-      putDecoded(url, pin)
+      putDecoded(url, null)
     },
 
     evict(url: string): void {
       if (!url) {
         return
       }
-      decodedPool.delete(url)
+      decodedUrls.delete(url)
+      unpinUrl(url)
       const img = inFlight.get(url)
       if (img) {
         inFlight.delete(url)
@@ -172,7 +229,7 @@ export function createThumbCache(options: ThumbCacheOptions = {}): ThumbCache {
       const seen = new Set<string>()
       const next: string[] = []
       for (const url of urls) {
-        if (!url || seen.has(url) || decodedPool.has(url) || inFlight.has(url)) {
+        if (!url || seen.has(url) || decodedUrls.has(url) || inFlight.has(url)) {
           continue
         }
         seen.add(url)
@@ -182,6 +239,16 @@ export function createThumbCache(options: ThumbCacheOptions = {}): ThumbCache {
       pump()
     },
 
+    releasePinned(): void {
+      for (const [url, img] of pinnedOrder) {
+        releaseImageBitmap(img)
+        if (decodedUrls.has(url)) {
+          decodedUrls.set(url, null)
+        }
+      }
+      pinnedOrder.clear()
+    },
+
     clear(): void {
       generation += 1
       pendingQueue = []
@@ -189,11 +256,15 @@ export function createThumbCache(options: ThumbCacheOptions = {}): ThumbCache {
         abortImageLoad(img)
       }
       inFlight.clear()
-      decodedPool.clear()
+      for (const img of pinnedOrder.values()) {
+        releaseImageBitmap(img)
+      }
+      pinnedOrder.clear()
+      decodedUrls.clear()
     },
 
     size(): number {
-      return decodedPool.size
+      return decodedUrls.size
     },
   }
 }
@@ -214,6 +285,10 @@ export function evictThumbDecoded(url: string): void {
 
 export function setPredecodeTargets(urls: readonly string[]): void {
   defaultThumbCache.setPredecodeTargets(urls)
+}
+
+export function releaseThumbBitmaps(): void {
+  defaultThumbCache.releasePinned()
 }
 
 export function clearThumbCache(): void {

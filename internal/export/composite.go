@@ -10,11 +10,12 @@ import (
 
 // CompositeInput describes a photo image and watermark/EXIF frame compositing request.
 type CompositeInput struct {
-	Decoded media.DecodedImage
-	Item    Item
-	Options Options
-	Logo    *image.NRGBA
-	InPlace bool
+	Decoded   media.DecodedImage
+	Item      Item
+	Options   Options
+	Logo      *image.NRGBA
+	LogoCache *ScaledLogoCache
+	InPlace   bool
 }
 
 // CompositeResult holds the composited sRGB image and whether transparency remains.
@@ -64,7 +65,7 @@ func Composite(ctx context.Context, in CompositeInput) (CompositeResult, error) 
 	hasAlpha := in.Decoded.HasAlpha
 
 	if frameActive {
-		cur = applyEXIFFrame(cur, in.Item, in.Options.Frame, in.Options.Watermark, in.Logo)
+		cur = applyEXIFFrame(cur, hasAlpha, in.Item, in.Options.Frame, in.Options.Watermark, in.Logo, in.LogoCache)
 		// Frame canvases are opaque matte surfaces (paper, warm, darkroom).
 		hasAlpha = false
 		if err := ctx.Err(); err != nil {
@@ -74,7 +75,7 @@ func Composite(ctx context.Context, in CompositeInput) (CompositeResult, error) 
 		if !in.InPlace {
 			cur = cloneNRGBA(cur)
 		}
-		applyWatermark(cur, in.Options.Watermark, in.Logo)
+		applyWatermark(cur, in.Options.Watermark, in.Logo, in.LogoCache)
 		if err := ctx.Err(); err != nil {
 			return CompositeResult{}, err
 		}

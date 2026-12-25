@@ -264,6 +264,27 @@ func truncateRunes(s string, maxRunes int) string {
 	return s
 }
 
+// ReadDirExistingLowerNames reads entries inside dir into a lowercase name set
+// for fast batch collision preflighting. Returns nil if dir cannot be read.
+func ReadDirExistingLowerNames(dir string) map[string]struct{} {
+	f, err := os.Open(dir) // #nosec G304 -- caller validates destination directory.
+	if err != nil {
+		return nil
+	}
+	entries, readErr := f.ReadDir(-1)
+	if closeErr := f.Close(); closeErr != nil && readErr == nil {
+		readErr = closeErr
+	}
+	if readErr != nil {
+		return nil
+	}
+	existing := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		existing[strings.ToLower(entry.Name())] = struct{}{}
+	}
+	return existing
+}
+
 // ResolveOutputPath chooses the final file path inside destDir according to
 // claimed batch names and policy, guaranteeing no path escapes destDir and no
 // two items in the same batch collide (case-insensitively).
@@ -271,6 +292,18 @@ func ResolveOutputPath(
 	destDir string,
 	filename string,
 	claimed map[string]struct{},
+	policy CollisionPolicy,
+) (dstPath string, skip bool, err error) {
+	return ResolveOutputPathWithExisting(destDir, filename, claimed, nil, policy)
+}
+
+// ResolveOutputPathWithExisting behaves like ResolveOutputPath while using an optional
+// pre-read set of lowercase filenames in destDir to skip redundant Lstat syscalls.
+func ResolveOutputPathWithExisting(
+	destDir string,
+	filename string,
+	claimed map[string]struct{},
+	existingLower map[string]struct{},
 	policy CollisionPolicy,
 ) (dstPath string, skip bool, err error) {
 	cleanDest := filepath.Clean(destDir)
@@ -298,7 +331,12 @@ func ResolveOutputPath(
 		return candidate, strings.ToLower(name), nil
 	}
 
-	pathExistsOnDisk := func(p string) (bool, error) {
+	pathExistsOnDisk := func(p, low string) (bool, error) {
+		if existingLower != nil {
+			if _, ok := existingLower[low]; !ok {
+				return false, nil
+			}
+		}
 		_, statErr := os.Lstat(p)
 		if statErr == nil {
 			return true, nil
@@ -330,7 +368,7 @@ func ResolveOutputPath(
 					continue
 				}
 				if policy == CollisionSuffix {
-					exists, statErr := pathExistsOnDisk(cand)
+					exists, statErr := pathExistsOnDisk(cand, low)
 					if statErr != nil {
 						return "", false, statErr
 					}
@@ -351,7 +389,7 @@ func ResolveOutputPath(
 		}
 		return candidate, false, nil
 	case CollisionSkip:
-		exists, statErr := pathExistsOnDisk(candidate)
+		exists, statErr := pathExistsOnDisk(candidate, lowerName)
 		if statErr != nil {
 			return "", false, statErr
 		}
@@ -373,7 +411,7 @@ func ResolveOutputPath(
 					continue
 				}
 			}
-			exists, statErr := pathExistsOnDisk(cand)
+			exists, statErr := pathExistsOnDisk(cand, low)
 			if statErr != nil {
 				return "", false, statErr
 			}

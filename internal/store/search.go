@@ -97,15 +97,16 @@ func BuildFTS5MatchExpr(terms []string) string {
 	return strings.Join(quoted, " ")
 }
 
+var likePatternReplacer = strings.NewReplacer(
+	`\`, `\\`,
+	`%`, `\%`,
+	`_`, `\_`,
+)
+
 // EscapeLikePattern escapes LIKE wildcards (\, %, _) using '\' as the escape
 // character and wraps term in %...% for substring matching.
 func EscapeLikePattern(term string) string {
-	replacer := strings.NewReplacer(
-		`\`, `\\`,
-		`%`, `\%`,
-		`_`, `\_`,
-	)
-	return "%" + replacer.Replace(term) + "%"
+	return "%" + likePatternReplacer.Replace(term) + "%"
 }
 
 // BuildAssetQuerySQL constructs a parameterized SQL query over assets (and
@@ -261,7 +262,7 @@ func (s *Store) QueryGridAssets(ctx context.Context, filter AssetFilter) ([]sqlc
 		_ = rows.Close()
 	}()
 
-	items := []sqlcgen.ListGridAssetsRow{}
+	items := make([]sqlcgen.ListGridAssetsRow, 0, 256)
 	for rows.Next() {
 		var row sqlcgen.ListGridAssetsRow
 		if scanErr := rows.Scan(

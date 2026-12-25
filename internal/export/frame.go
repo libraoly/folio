@@ -248,7 +248,19 @@ func joinNonEmpty(sep string, items ...string) string {
 	return strings.Join(out, sep)
 }
 
-func applyEXIFFrame(photo *image.NRGBA, item Item, opts FrameOptions, wm WatermarkOptions, logo *image.NRGBA) *image.NRGBA {
+func copyNRGBARect(dst *image.NRGBA, dstPt image.Point, src *image.NRGBA) {
+	sb := src.Bounds()
+	w := sb.Dx()
+	h := sb.Dy()
+	rowBytes := w * 4
+	for y := range h {
+		srcOff := (sb.Min.Y+y-src.Rect.Min.Y)*src.Stride + (sb.Min.X-src.Rect.Min.X)*4
+		dstOff := (dstPt.Y+y-dst.Rect.Min.Y)*dst.Stride + (dstPt.X-dst.Rect.Min.X)*4
+		copy(dst.Pix[dstOff:dstOff+rowBytes], src.Pix[srcOff:srcOff+rowBytes])
+	}
+}
+
+func applyEXIFFrame(photo *image.NRGBA, hasAlpha bool, item Item, opts FrameOptions, wm WatermarkOptions, logo *image.NRGBA, logoCache *ScaledLogoCache) *image.NRGBA {
 	if photo == nil || opts.Template == "" || opts.Template == FrameNone {
 		return photo
 	}
@@ -265,14 +277,21 @@ func applyEXIFFrame(photo *image.NRGBA, item Item, opts FrameOptions, wm Waterma
 	pal := paletteForTone(opts.Tone)
 
 	canvas := image.NewNRGBA(image.Rect(0, 0, outW, outH))
-	fillNRGBA(canvas, canvas.Bounds(), pal.bg)
-
-	// Composite photo onto solid matte backdrop so transparent PNGs flatten cleanly.
 	photoRect := image.Rect(geom.Left, geom.Top, geom.Left+pw, geom.Top+ph)
-	blendOverNRGBA(canvas, photoRect.Min, photo, 1.0)
+	if !hasAlpha {
+		// Fill only the four outer border strips and SIMD-copy opaque photo rows directly.
+		fillNRGBA(canvas, image.Rect(0, 0, outW, geom.Top), pal.bg)
+		fillNRGBA(canvas, image.Rect(0, photoRect.Max.Y, outW, outH), pal.bg)
+		fillNRGBA(canvas, image.Rect(0, geom.Top, geom.Left, photoRect.Max.Y), pal.bg)
+		fillNRGBA(canvas, image.Rect(photoRect.Max.X, geom.Top, outW, photoRect.Max.Y), pal.bg)
+		copyNRGBARect(canvas, photoRect.Min, photo)
+	} else {
+		fillNRGBA(canvas, canvas.Bounds(), pal.bg)
+		blendOverNRGBA(canvas, photoRect.Min, photo, 1.0)
+	}
 
 	meta := FormatExifForFrame(item.Exif, item.Title, opts.Fields)
-	mark := buildFrameMark(wm, logo, pal)
+	mark := buildFrameMark(wm, logo, logoCache, pal)
 	switch opts.Template {
 	case FrameClassic:
 		renderClassicFrame(canvas, photoRect, geom, pal, meta, mark)
@@ -292,6 +311,7 @@ type frameMark struct {
 	font      *sfnt.Font
 	col       color.NRGBA
 	logo      *image.NRGBA
+	logoCache *ScaledLogoCache
 	opacity   float64
 	sizeScale float64
 }
@@ -300,7 +320,7 @@ func (m frameMark) active() bool {
 	return m.mode == WatermarkText || m.mode == WatermarkLogo
 }
 
-func buildFrameMark(wm WatermarkOptions, logo *image.NRGBA, pal framePalette) frameMark {
+func buildFrameMark(wm WatermarkOptions, logo *image.NRGBA, logoCache *ScaledLogoCache, pal framePalette) frameMark {
 	if wm.Opacity <= 0 || wm.Mode == "" || wm.Mode == WatermarkNone {
 		return frameMark{}
 	}
@@ -347,6 +367,7 @@ func buildFrameMark(wm WatermarkOptions, logo *image.NRGBA, pal framePalette) fr
 		return frameMark{
 			mode:      WatermarkLogo,
 			logo:      logo,
+			logoCache: logoCache,
 			opacity:   float64(opacity) / 100.0,
 			sizeScale: sizeScale,
 		}
@@ -413,6 +434,7 @@ type preparedFrameMark struct {
 	col        color.NRGBA
 	trackingEm float64
 	logo       *image.NRGBA
+	logoCache  *ScaledLogoCache
 	opacity    float64
 	logoW      int
 	logoH      int
@@ -464,13 +486,14 @@ func prepareFrameMark(
 			return preparedFrameMark{}
 		}
 		return preparedFrameMark{
-			mode:    WatermarkLogo,
-			logo:    mark.logo,
-			opacity: mark.opacity,
-			logoW:   outW,
-			logoH:   outH,
-			width:   float64(outW),
-			height:  float64(outH),
+			mode:      WatermarkLogo,
+			logo:      mark.logo,
+			logoCache: mark.logoCache,
+			opacity:   mark.opacity,
+			logoW:     outW,
+			logoH:     outH,
+			width:     float64(outW),
+			height:    float64(outH),
 		}
 	default:
 		return preparedFrameMark{}
@@ -496,7 +519,12 @@ func (p preparedFrameMark) draw(r *textRenderer, canvas *image.NRGBA, align int,
 		}
 		r.drawLine(canvas, p.font, p.line.sizePx, p.trackingEm, x, baselineY, p.line.text, p.col)
 	case WatermarkLogo:
-		scaled := scaleNRGBA(p.logo, p.logoW, p.logoH)
+		var scaled *image.NRGBA
+		if p.logoCache != nil {
+			scaled = p.logoCache.Scale(p.logoW, p.logoH)
+		} else {
+			scaled = scaleNRGBA(p.logo, p.logoW, p.logoH)
+		}
 		if scaled == nil {
 			return
 		}
@@ -510,31 +538,6 @@ func (p preparedFrameMark) draw(r *textRenderer, canvas *image.NRGBA, align int,
 		py := int(math.Round(centerY - float64(p.logoH)/2.0))
 		blendOverNRGBA(canvas, image.Pt(int(math.Round(px)), py), scaled, p.opacity)
 	}
-}
-
-func drawFittedText(
-	r *textRenderer,
-	canvas *image.NRGBA,
-	font *sfnt.Font,
-	sizePx float64,
-	minSizePx float64,
-	trackingEm float64,
-	text string,
-	maxWidth float64,
-	alignRight bool,
-	anchorX float64,
-	baselineY float64,
-	col color.NRGBA,
-) {
-	fl := fitSingleLine(r, font, sizePx, minSizePx, trackingEm, text, maxWidth)
-	if fl.text == "" {
-		return
-	}
-	x := anchorX
-	if alignRight {
-		x = anchorX - fl.metrics.width
-	}
-	r.drawLine(canvas, font, fl.sizePx, trackingEm, x, baselineY, fl.text, col)
 }
 
 func drawCenteredFittedText(
@@ -557,20 +560,78 @@ func drawCenteredFittedText(
 	r.drawLine(canvas, font, fl.sizePx, trackingEm, centerX-fl.metrics.width/2.0, baselineY, fl.text, col)
 }
 
-func measureTwoLineStackWidth(
+type twoLineStackSpec struct {
+	topLine  fittedLine
+	botLine  fittedLine
+	topFont  *sfnt.Font
+	botFont  *sfnt.Font
+	topSize  float64
+	botSize  float64
+	topTrack float64
+	botTrack float64
+	width    float64
+}
+
+func fitTwoLineStack(
 	r *textRenderer,
 	topText, botText string,
 	topFont, botFont *sfnt.Font,
 	topSize, botSize, minTop, minBot, topTracking, botTracking, budget float64,
-) float64 {
-	var w float64
+) twoLineStackSpec {
+	spec := twoLineStackSpec{
+		topFont:  topFont,
+		botFont:  botFont,
+		topSize:  topSize,
+		botSize:  botSize,
+		topTrack: topTracking,
+		botTrack: botTracking,
+	}
 	if topText != "" {
-		w = max(w, fitSingleLine(r, topFont, topSize, minTop, topTracking, topText, budget).metrics.width)
+		spec.topLine = fitSingleLine(r, topFont, topSize, minTop, topTracking, topText, budget)
+		spec.width = max(spec.width, spec.topLine.metrics.width)
 	}
 	if botText != "" {
-		w = max(w, fitSingleLine(r, botFont, botSize, minBot, botTracking, botText, budget).metrics.width)
+		spec.botLine = fitSingleLine(r, botFont, botSize, minBot, botTracking, botText, budget)
+		spec.width = max(spec.width, spec.botLine.metrics.width)
 	}
-	return w
+	return spec
+}
+
+func (s twoLineStackSpec) draw(
+	r *textRenderer,
+	canvas *image.NRGBA,
+	barTop, barH float64,
+	pal framePalette,
+	anchorX float64,
+	alignRight bool,
+) {
+	drawPreFit := func(fl fittedLine, f *sfnt.Font, track, by float64, col color.NRGBA) {
+		if fl.text == "" {
+			return
+		}
+		x := anchorX
+		if alignRight {
+			x = anchorX - fl.metrics.width
+		}
+		r.drawLine(canvas, f, fl.sizePx, track, x, by, fl.text, col)
+	}
+
+	hasTop := s.topLine.text != ""
+	hasBot := s.botLine.text != ""
+	switch {
+	case hasTop && hasBot:
+		gap := s.topSize * 0.42
+		topY := barTop + barH/2.0 - gap*0.32
+		botY := topY + s.botSize + gap*0.70
+		drawPreFit(s.topLine, s.topFont, s.topTrack, topY, pal.primary)
+		drawPreFit(s.botLine, s.botFont, s.botTrack, botY, pal.secondary)
+	case hasTop:
+		baselineY := barTop + barH/2.0 + s.topSize*0.35
+		drawPreFit(s.topLine, s.topFont, s.topTrack, baselineY, pal.primary)
+	case hasBot:
+		baselineY := barTop + barH/2.0 + s.botSize*0.35
+		drawPreFit(s.botLine, s.botFont, s.botTrack, baselineY, pal.secondary)
+	}
 }
 
 func drawTwoLineStack(
@@ -583,20 +644,8 @@ func drawTwoLineStack(
 	topSize, botSize, minTop, minBot, topTracking, botTracking, budget, anchorX float64,
 	alignRight bool,
 ) {
-	switch {
-	case topText != "" && botText != "":
-		gap := topSize * 0.42
-		topY := barTop + barH/2.0 - gap*0.32
-		botY := topY + botSize + gap*0.70
-		drawFittedText(r, canvas, topFont, topSize, minTop, topTracking, topText, budget, alignRight, anchorX, topY, pal.primary)
-		drawFittedText(r, canvas, botFont, botSize, minBot, botTracking, botText, budget, alignRight, anchorX, botY, pal.secondary)
-	case topText != "":
-		baselineY := barTop + barH/2.0 + topSize*0.35
-		drawFittedText(r, canvas, topFont, topSize, minTop, topTracking, topText, budget, alignRight, anchorX, baselineY, pal.primary)
-	case botText != "":
-		baselineY := barTop + barH/2.0 + botSize*0.35
-		drawFittedText(r, canvas, botFont, botSize, minBot, botTracking, botText, budget, alignRight, anchorX, baselineY, pal.secondary)
-	}
+	fitTwoLineStack(r, topText, botText, topFont, botFont, topSize, botSize, minTop, minBot, topTracking, botTracking, budget).
+		draw(r, canvas, barTop, barH, pal, anchorX, alignRight)
 }
 
 func renderClassicFrame(canvas *image.NRGBA, photoRect image.Rectangle, geom FrameGeometry, pal framePalette, meta FormattedExif, mark frameMark) {
@@ -655,18 +704,18 @@ func renderClassicFrame(canvas *image.NRGBA, photoRect image.Rectangle, geom Fra
 		case hasLeft && !hasRight:
 			gap := max(12.0, barH*0.18)
 			leftBudget := (availTotalW - gap) * 0.56
-			leftW := measureTwoLineStackWidth(r, leftTop, leftBot, fonts.bold, fonts.regular, primarySize, secondarySize, minPrimary, minSecondary, 0.01, 0.01, leftBudget)
-			drawTwoLineStack(r, canvas, barTop, barH, pal, leftTop, leftBot, fonts.bold, fonts.regular, primarySize, secondarySize, minPrimary, minSecondary, 0.01, 0.01, leftBudget, leftX, false)
-			markMaxW := min(availTotalW*0.44, max(0, availTotalW-leftW-gap))
+			leftStack := fitTwoLineStack(r, leftTop, leftBot, fonts.bold, fonts.regular, primarySize, secondarySize, minPrimary, minSecondary, 0.01, 0.01, leftBudget)
+			leftStack.draw(r, canvas, barTop, barH, pal, leftX, false)
+			markMaxW := min(availTotalW*0.44, max(0, availTotalW-leftStack.width-gap))
 			pm := prepareFrameMark(r, mark, markTextBase, markTextMin, markTextMax, markLogoBase, markLogoMax, markMaxW)
 			pm.draw(r, canvas, 2, rightX, barCenterY)
 			return
 		case !hasLeft && hasRight:
 			gap := max(12.0, barH*0.18)
 			rightBudget := (availTotalW - gap) * 0.56
-			rightW := measureTwoLineStackWidth(r, rightTop, rightBot, fonts.monoBold, fonts.mono, primarySize*0.94, secondarySize*0.96, minPrimary, minSecondary, 0.01, 0.01, rightBudget)
-			drawTwoLineStack(r, canvas, barTop, barH, pal, rightTop, rightBot, fonts.monoBold, fonts.mono, primarySize*0.94, secondarySize*0.96, minPrimary, minSecondary, 0.01, 0.01, rightBudget, rightX, true)
-			markMaxW := min(availTotalW*0.44, max(0, availTotalW-rightW-gap))
+			rightStack := fitTwoLineStack(r, rightTop, rightBot, fonts.monoBold, fonts.mono, primarySize*0.94, secondarySize*0.96, minPrimary, minSecondary, 0.01, 0.01, rightBudget)
+			rightStack.draw(r, canvas, barTop, barH, pal, rightX, true)
+			markMaxW := min(availTotalW*0.44, max(0, availTotalW-rightStack.width-gap))
 			pm := prepareFrameMark(r, mark, markTextBase, markTextMin, markTextMax, markLogoBase, markLogoMax, markMaxW)
 			pm.draw(r, canvas, 0, leftX, barCenterY)
 			return
@@ -677,19 +726,19 @@ func renderClassicFrame(canvas *image.NRGBA, photoRect image.Rectangle, geom Fra
 			usable := max(1.0, availTotalW-gap-2*divGap-float64(divW))
 			leftBudget := usable * 0.38
 			rightBudget := usable * 0.42
-			leftW := measureTwoLineStackWidth(r, leftTop, leftBot, fonts.bold, fonts.regular, primarySize, secondarySize, minPrimary, minSecondary, 0.01, 0.01, leftBudget)
-			rightW := measureTwoLineStackWidth(r, rightTop, rightBot, fonts.monoBold, fonts.mono, primarySize*0.94, secondarySize*0.96, minPrimary, minSecondary, 0.01, 0.01, rightBudget)
+			leftStack := fitTwoLineStack(r, leftTop, leftBot, fonts.bold, fonts.regular, primarySize, secondarySize, minPrimary, minSecondary, 0.01, 0.01, leftBudget)
+			rightStack := fitTwoLineStack(r, rightTop, rightBot, fonts.monoBold, fonts.mono, primarySize*0.94, secondarySize*0.96, minPrimary, minSecondary, 0.01, 0.01, rightBudget)
 
-			drawTwoLineStack(r, canvas, barTop, barH, pal, leftTop, leftBot, fonts.bold, fonts.regular, primarySize, secondarySize, minPrimary, minSecondary, 0.01, 0.01, leftBudget, leftX, false)
-			drawTwoLineStack(r, canvas, barTop, barH, pal, rightTop, rightBot, fonts.monoBold, fonts.mono, primarySize*0.94, secondarySize*0.96, minPrimary, minSecondary, 0.01, 0.01, rightBudget, rightX, true)
+			leftStack.draw(r, canvas, barTop, barH, pal, leftX, false)
+			rightStack.draw(r, canvas, barTop, barH, pal, rightX, true)
 
-			remaining := availTotalW - leftW - rightW - gap - 2*divGap - float64(divW)
+			remaining := availTotalW - leftStack.width - rightStack.width - gap - 2*divGap - float64(divW)
 			markMaxW := min(usable*0.32, remaining)
 			pm := prepareFrameMark(r, mark, markTextBase, markTextMin, markTextMax, markLogoBase, markLogoMax, markMaxW)
 			if pm.valid() {
 				divH := max(6, int(math.Round(barH*0.42)))
 				divY := photoRect.Max.Y + (geom.Bottom-divH)/2
-				divX := int(math.Round(rightX-rightW-divGap)) - divW
+				divX := int(math.Round(rightX-rightStack.width-divGap)) - divW
 				drawSolidRect(canvas, image.Rect(divX, divY, divX+divW, divY+divH), pal.hairline)
 				pm.draw(r, canvas, 2, float64(divX)-divGap, barCenterY)
 			}
@@ -947,18 +996,18 @@ func renderDarkroomFrame(canvas *image.NRGBA, photoRect image.Rectangle, geom Fr
 		case hasLeft && !hasRight:
 			gap := max(12.0, barH*0.18)
 			leftBudget := (availW - gap) * 0.56
-			leftW := measureTwoLineStackWidth(r, leftTop, leftBot, fonts.bold, fonts.mono, primarySize, secondarySize, min1, min2, 0.06, 0.01, leftBudget)
-			drawTwoLineStack(r, canvas, barTop, barH, pal, leftTop, leftBot, fonts.bold, fonts.mono, primarySize, secondarySize, min1, min2, 0.06, 0.01, leftBudget, leftEdge, false)
-			markMaxW := min(availW*0.44, max(0, availW-leftW-gap))
+			leftStack := fitTwoLineStack(r, leftTop, leftBot, fonts.bold, fonts.mono, primarySize, secondarySize, min1, min2, 0.06, 0.01, leftBudget)
+			leftStack.draw(r, canvas, barTop, barH, pal, leftEdge, false)
+			markMaxW := min(availW*0.44, max(0, availW-leftStack.width-gap))
 			pm := prepareFrameMark(r, mark, markTextBase, markTextMin, markTextMax, markLogoBase, markLogoMax, markMaxW)
 			pm.draw(r, canvas, 2, rightEdge, barCenterY)
 			return
 		case !hasLeft && hasRight:
 			gap := max(12.0, barH*0.18)
 			rightBudget := (availW - gap) * 0.56
-			rightW := measureTwoLineStackWidth(r, rightTop, rightBot, fonts.monoBold, fonts.mono, primarySize*0.95, secondarySize, min1, min2, 0.01, 0.02, rightBudget)
-			drawTwoLineStack(r, canvas, barTop, barH, pal, rightTop, rightBot, fonts.monoBold, fonts.mono, primarySize*0.95, secondarySize, min1, min2, 0.01, 0.02, rightBudget, rightEdge, true)
-			markMaxW := min(availW*0.44, max(0, availW-rightW-gap))
+			rightStack := fitTwoLineStack(r, rightTop, rightBot, fonts.monoBold, fonts.mono, primarySize*0.95, secondarySize, min1, min2, 0.01, 0.02, rightBudget)
+			rightStack.draw(r, canvas, barTop, barH, pal, rightEdge, true)
+			markMaxW := min(availW*0.44, max(0, availW-rightStack.width-gap))
 			pm := prepareFrameMark(r, mark, markTextBase, markTextMin, markTextMax, markLogoBase, markLogoMax, markMaxW)
 			pm.draw(r, canvas, 0, leftEdge, barCenterY)
 			return
@@ -969,19 +1018,19 @@ func renderDarkroomFrame(canvas *image.NRGBA, photoRect image.Rectangle, geom Fr
 			usable := max(1.0, availW-gap-2*divGap-float64(divW))
 			leftBudget := usable * 0.38
 			rightBudget := usable * 0.42
-			leftW := measureTwoLineStackWidth(r, leftTop, leftBot, fonts.bold, fonts.mono, primarySize, secondarySize, min1, min2, 0.06, 0.01, leftBudget)
-			rightW := measureTwoLineStackWidth(r, rightTop, rightBot, fonts.monoBold, fonts.mono, primarySize*0.95, secondarySize, min1, min2, 0.01, 0.02, rightBudget)
+			leftStack := fitTwoLineStack(r, leftTop, leftBot, fonts.bold, fonts.mono, primarySize, secondarySize, min1, min2, 0.06, 0.01, leftBudget)
+			rightStack := fitTwoLineStack(r, rightTop, rightBot, fonts.monoBold, fonts.mono, primarySize*0.95, secondarySize, min1, min2, 0.01, 0.02, rightBudget)
 
-			drawTwoLineStack(r, canvas, barTop, barH, pal, leftTop, leftBot, fonts.bold, fonts.mono, primarySize, secondarySize, min1, min2, 0.06, 0.01, leftBudget, leftEdge, false)
-			drawTwoLineStack(r, canvas, barTop, barH, pal, rightTop, rightBot, fonts.monoBold, fonts.mono, primarySize*0.95, secondarySize, min1, min2, 0.01, 0.02, rightBudget, rightEdge, true)
+			leftStack.draw(r, canvas, barTop, barH, pal, leftEdge, false)
+			rightStack.draw(r, canvas, barTop, barH, pal, rightEdge, true)
 
-			remaining := availW - leftW - rightW - gap - 2*divGap - float64(divW)
+			remaining := availW - leftStack.width - rightStack.width - gap - 2*divGap - float64(divW)
 			markMaxW := min(usable*0.32, remaining)
 			pm := prepareFrameMark(r, mark, markTextBase, markTextMin, markTextMax, markLogoBase, markLogoMax, markMaxW)
 			if pm.valid() {
 				divH := max(6, int(math.Round(barH*0.42)))
 				divY := photoRect.Max.Y + (geom.Bottom-divH)/2
-				divX := int(math.Round(rightEdge-rightW-divGap)) - divW
+				divX := int(math.Round(rightEdge-rightStack.width-divGap)) - divW
 				drawSolidRect(canvas, image.Rect(divX, divY, divX+divW, divY+divH), pal.hairline)
 				pm.draw(r, canvas, 2, float64(divX)-divGap, barCenterY)
 			}

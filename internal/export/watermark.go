@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"folio/internal/media"
 
@@ -19,7 +20,52 @@ const (
 	maxWatermarkTextRunes = 200
 	maxWatermarkLogoBytes = 20 << 20
 	maxWatermarkLines     = 3
+	maxCachedLogoSizes    = 16
 )
+
+// ScaledLogoCache memoizes scaled watermark logo images across batch export items
+// so batches sharing output dimensions scale the logo once per target size.
+type ScaledLogoCache struct {
+	base   *image.NRGBA
+	mu     sync.Mutex
+	bySize map[[2]int]*image.NRGBA
+}
+
+// NewScaledLogoCache returns a batch-scoped cache for scaled copies of base.
+func NewScaledLogoCache(base *image.NRGBA) *ScaledLogoCache {
+	if base == nil {
+		return nil
+	}
+	return &ScaledLogoCache{
+		base:   base,
+		bySize: make(map[[2]int]*image.NRGBA, 4),
+	}
+}
+
+// Scale returns base resized to dstW x dstH, caching the result for reuse.
+func (c *ScaledLogoCache) Scale(dstW, dstH int) *image.NRGBA {
+	if c == nil || c.base == nil || dstW <= 0 || dstH <= 0 {
+		return nil
+	}
+	key := [2]int{dstW, dstH}
+	c.mu.Lock()
+	if hit, ok := c.bySize[key]; ok {
+		c.mu.Unlock()
+		return hit
+	}
+	c.mu.Unlock()
+
+	scaled := scaleNRGBA(c.base, dstW, dstH)
+	if scaled == nil {
+		return nil
+	}
+	c.mu.Lock()
+	if len(c.bySize) < maxCachedLogoSizes {
+		c.bySize[key] = scaled
+	}
+	c.mu.Unlock()
+	return scaled
+}
 
 // DecodeWatermarkLogo validates logoPath and decodes it to an sRGB straight-alpha image.
 func DecodeWatermarkLogo(ctx context.Context, backend media.Backend, logoPath string, maxEdge int) (*image.NRGBA, error) {
@@ -140,7 +186,7 @@ func splitWatermarkLines(raw string) []string {
 	return out
 }
 
-func applyWatermark(dst *image.NRGBA, opts WatermarkOptions, logo *image.NRGBA) {
+func applyWatermark(dst *image.NRGBA, opts WatermarkOptions, logo *image.NRGBA, logoCache *ScaledLogoCache) {
 	if dst == nil || opts.Opacity <= 0 || opts.Mode == "" || opts.Mode == WatermarkNone {
 		return
 	}
@@ -280,7 +326,12 @@ func applyWatermark(dst *image.NRGBA, opts WatermarkOptions, logo *image.NRGBA) 
 		}
 		outW := max(1, int(math.Round(targetW)))
 		outH := max(1, int(math.Round(targetH)))
-		scaled := scaleNRGBA(logo, outW, outH)
+		var scaled *image.NRGBA
+		if logoCache != nil {
+			scaled = logoCache.Scale(outW, outH)
+		} else {
+			scaled = scaleNRGBA(logo, outW, outH)
+		}
 		if scaled == nil {
 			return
 		}

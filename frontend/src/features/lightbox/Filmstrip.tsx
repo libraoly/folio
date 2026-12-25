@@ -1,6 +1,6 @@
-import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import { createEffect, createMemo, createProjection, createSignal, For, onSettled, Show } from 'solid-js'
 import { css } from 'styled-system/css'
-import { buildThumbUrl } from '@/features/grid/thumbCache'
+import { buildThumbUrl, isThumbDecoded } from '@/features/grid/thumbCache'
 import { decodeThumbHashDataURL } from '@/features/grid/thumbhash'
 import type { AssetDTO } from '@/platform/bindings'
 import { computeFilmstripLayout, computeFilmstripScrollTarget, findVisibleFilmstripRange } from './filmstripLayout'
@@ -114,6 +114,16 @@ export function Filmstrip(props: FilmstripProps) {
 
   const layout = createMemo(() => computeFilmstripLayout(props.assets))
 
+  let prevActiveId: number | null = null
+  const activeMap = createProjection<Record<number, boolean>>((draft) => {
+    const nextId = props.activeAssetId
+    if (prevActiveId !== null && prevActiveId !== nextId) {
+      delete draft[prevActiveId]
+    }
+    draft[nextId] = true
+    prevActiveId = nextId
+  }, {})
+
   const visibleItems = createMemo(() => {
     const currentLayout = layout()
     const range = findVisibleFilmstripRange(currentLayout.items, scrollLeft(), viewportWidth())
@@ -212,41 +222,47 @@ export function Filmstrip(props: FilmstripProps) {
       }}
     >
       <div class={stripTrackClass} style={{ width: `${layout().totalWidth}px` }}>
-        <For each={visibleItems()}>
+        <For each={visibleItems()} keyed={(item) => item.asset.uuid}>
           {(item) => {
-            const isActive = () => item.asset.id === props.activeAssetId
-            const thumbUrl = () => buildThumbUrl(item.asset.thumbUrl, props.thumbEpoch)
-            const placeholderUrl = () => decodeThumbHashDataURL(item.asset.thumbhash)
+            const isActive = () => Boolean(activeMap[item().asset.id])
+            const thumbUrl = createMemo(() => buildThumbUrl(item().asset.thumbUrl, props.thumbEpoch))
+            const placeholderUrl = createMemo(() => {
+              const url = thumbUrl()
+              if (url && isThumbDecoded(url)) {
+                return null
+              }
+              return decodeThumbHashDataURL(item().asset.thumbhash)
+            })
 
             return (
               <button
                 type="button"
                 class={thumbBtnClass}
-                aria-label={item.asset.filename}
+                aria-label={item().asset.filename}
                 aria-current={isActive() ? 'true' : undefined}
                 data-active={isActive() ? 'true' : 'false'}
                 style={{
-                  left: `${item.left}px`,
-                  width: `${item.width}px`,
+                  left: `${item().left}px`,
+                  width: `${item().width}px`,
                   'background-image': placeholderUrl() ? `url("${placeholderUrl()}")` : undefined,
                   'background-size': 'cover',
                   'background-position': 'center',
                 }}
-                onClick={() => props.onSelectAsset(item.asset.id)}
+                onClick={() => props.onSelectAsset(item().asset.id)}
               >
-                <Show when={item.asset.status === 'online' && thumbUrl()}>
+                <Show when={item().asset.status === 'online' && thumbUrl()}>
                   {(src) => (
                     <img
                       src={src()}
-                      alt={item.asset.filename}
+                      alt={item().asset.filename}
                       class={thumbImgClass}
                       draggable="false"
                       decoding="async"
                     />
                   )}
                 </Show>
-                <Show when={item.asset.pickStatus === 'pick' || item.asset.pickStatus === 'reject'}>
-                  <span class={pickDotClass} data-tone={item.asset.pickStatus} aria-hidden="true" />
+                <Show when={item().asset.pickStatus === 'pick' || item().asset.pickStatus === 'reject'}>
+                  <span class={pickDotClass} data-tone={item().asset.pickStatus} aria-hidden="true" />
                 </Show>
               </button>
             )

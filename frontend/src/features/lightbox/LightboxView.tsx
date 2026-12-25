@@ -250,7 +250,15 @@ export function LightboxView(props: LightboxViewProps) {
     { defer: true },
   )
 
-  const activeIndex = createMemo(() => props.assets.findIndex((a) => a.id === props.activeAssetId))
+  const indexById = createMemo(() => {
+    const map = new Map<number, number>()
+    const list = props.assets
+    for (let i = 0; i < list.length; i += 1) {
+      map.set(list[i].id, i)
+    }
+    return map
+  })
+  const activeIndex = createMemo(() => indexById().get(props.activeAssetId) ?? -1)
   const activeAsset = createMemo<AssetDTO | null>(() => {
     const idx = activeIndex()
     return idx >= 0 ? props.assets[idx] : null
@@ -272,11 +280,6 @@ export function LightboxView(props: LightboxViewProps) {
     return buildThumbUrl(asset.previewUrl, props.thumbEpoch)
   })
 
-  const thumbhashDataUrl = createMemo(() => {
-    const asset = activeAsset()
-    return asset ? decodeThumbHashDataURL(asset.thumbhash) : null
-  })
-
   const resolveInitialPreviewState = (url: string, status: string): PreviewLoadState => {
     if (url && status === 'online' && previewCache.isDecoded(url)) {
       return 'instant'
@@ -287,6 +290,14 @@ export function LightboxView(props: LightboxViewProps) {
   const [previewState, setPreviewState] = createSignal<PreviewLoadState>(
     untrack(() => resolveInitialPreviewState(previewUrl(), activeAsset()?.status ?? 'missing')),
   )
+
+  const thumbhashDataUrl = createMemo(() => {
+    if (previewState() === 'instant') {
+      return null
+    }
+    const asset = activeAsset()
+    return asset ? decodeThumbHashDataURL(asset.thumbhash) : null
+  })
 
   const previewLoaded = () => previewState() === 'instant' || previewState() === 'fading'
   const previewInstant = () => previewState() === 'instant'
@@ -781,6 +792,7 @@ export function LightboxView(props: LightboxViewProps) {
       pendingNeighborPredecode = false
       flip.cancelActiveFlip()
       previewCache.setPredecodeTargets([])
+      previewCache.releasePinned()
     }
   })
 

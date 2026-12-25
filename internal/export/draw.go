@@ -127,8 +127,10 @@ func blendOverNRGBA(dst *image.NRGBA, dstPt image.Point, src *image.NRGBA, opaci
 	for y := range h {
 		dRow := dst.Pix[(dstRect.Min.Y+y-dst.Rect.Min.Y)*dst.Stride+(dstRect.Min.X-dst.Rect.Min.X)*4:]
 		sRow := src.Pix[(srcOffsetY+y-src.Rect.Min.Y)*src.Stride+(srcOffsetX-src.Rect.Min.X)*4:]
-		for x := range w {
-			off := x * 4
+		rowBytes := w * 4
+		_ = dRow[rowBytes-1]
+		_ = sRow[rowBytes-1]
+		for off := 0; off < rowBytes; off += 4 {
 			saRaw := int(sRow[off+3])
 			if saRaw == 0 {
 				continue
@@ -147,16 +149,19 @@ func blendOverNRGBA(dst *image.NRGBA, dstPt image.Point, src *image.NRGBA, opaci
 			da := int(dRow[off+3])
 			inv := 255 - sa
 			if da == 255 {
-				dRow[off] = clampUint8((int(sRow[off])*sa + int(dRow[off])*inv + 127) / 255)
-				dRow[off+1] = clampUint8((int(sRow[off+1])*sa + int(dRow[off+1])*inv + 127) / 255)
-				dRow[off+2] = clampUint8((int(sRow[off+2])*sa + int(dRow[off+2])*inv + 127) / 255)
+				xr := int(sRow[off])*sa + int(dRow[off])*inv + 127
+				xg := int(sRow[off+1])*sa + int(dRow[off+1])*inv + 127
+				xb := int(sRow[off+2])*sa + int(dRow[off+2])*inv + 127
+				dRow[off] = uint8((xr + 1 + (xr >> 8)) >> 8)   // #nosec G115 -- bounded in [0, 255].
+				dRow[off+1] = uint8((xg + 1 + (xg >> 8)) >> 8) // #nosec G115 -- bounded in [0, 255].
+				dRow[off+2] = uint8((xb + 1 + (xb >> 8)) >> 8) // #nosec G115 -- bounded in [0, 255].
 				continue
 			}
 			if da == 0 {
 				dRow[off] = sRow[off]
 				dRow[off+1] = sRow[off+1]
 				dRow[off+2] = sRow[off+2]
-				dRow[off+3] = clampUint8(sa)
+				dRow[off+3] = uint8(sa) // #nosec G115 -- bounded in (0, 255).
 				continue
 			}
 			daPremul := da * inv
@@ -194,6 +199,7 @@ func blendMaskOverNRGBA(dst *image.NRGBA, dr image.Rectangle, mask *image.Alpha,
 	h := clipped.Dy()
 
 	colA := int(col.A)
+	rowBytes := w * 4
 	for y := range h {
 		my := maskPt.Y + dyOff + y
 		if my < mask.Rect.Min.Y || my >= mask.Rect.Max.Y {
@@ -201,12 +207,15 @@ func blendMaskOverNRGBA(dst *image.NRGBA, dr image.Rectangle, mask *image.Alpha,
 		}
 		mRow := mask.Pix[(my-mask.Rect.Min.Y)*mask.Stride+(maskPt.X+dxOff-mask.Rect.Min.X):]
 		dRow := dst.Pix[(clipped.Min.Y+y-dst.Rect.Min.Y)*dst.Stride+(clipped.Min.X-dst.Rect.Min.X)*4:]
+		_ = mRow[w-1]
+		_ = dRow[rowBytes-1]
 		for x := range w {
 			ma := int(mRow[x])
 			if ma == 0 {
 				continue
 			}
-			sa := (ma*colA + 127) / 255
+			xa := ma*colA + 127
+			sa := (xa + 1 + (xa >> 8)) >> 8
 			if sa == 0 {
 				continue
 			}
@@ -221,16 +230,19 @@ func blendMaskOverNRGBA(dst *image.NRGBA, dr image.Rectangle, mask *image.Alpha,
 			da := int(dRow[off+3])
 			inv := 255 - sa
 			if da == 255 {
-				dRow[off] = clampUint8((int(col.R)*sa + int(dRow[off])*inv + 127) / 255)
-				dRow[off+1] = clampUint8((int(col.G)*sa + int(dRow[off+1])*inv + 127) / 255)
-				dRow[off+2] = clampUint8((int(col.B)*sa + int(dRow[off+2])*inv + 127) / 255)
+				xr := int(col.R)*sa + int(dRow[off])*inv + 127
+				xg := int(col.G)*sa + int(dRow[off+1])*inv + 127
+				xb := int(col.B)*sa + int(dRow[off+2])*inv + 127
+				dRow[off] = uint8((xr + 1 + (xr >> 8)) >> 8)   // #nosec G115 -- bounded in [0, 255].
+				dRow[off+1] = uint8((xg + 1 + (xg >> 8)) >> 8) // #nosec G115 -- bounded in [0, 255].
+				dRow[off+2] = uint8((xb + 1 + (xb >> 8)) >> 8) // #nosec G115 -- bounded in [0, 255].
 				continue
 			}
 			if da == 0 {
 				dRow[off] = col.R
 				dRow[off+1] = col.G
 				dRow[off+2] = col.B
-				dRow[off+3] = clampUint8(sa)
+				dRow[off+3] = uint8(sa) // #nosec G115 -- bounded in (0, 255).
 				continue
 			}
 			daPremul := da * inv
@@ -247,13 +259,95 @@ func blendMaskOverNRGBA(dst *image.NRGBA, dr image.Rectangle, mask *image.Alpha,
 	}
 }
 
+var unpremulScaleLUT = func() [256]uint32 {
+	var t [256]uint32
+	for a := 1; a < 255; a++ {
+		t[a] = ((255 << 24) + uint32(a) - 1) / uint32(a)
+	}
+	return t
+}()
+
+var unpremulBiasLUT = func() [256]uint32 {
+	var t [256]uint32
+	for a := 1; a < 255; a++ {
+		t[a] = ((uint32(a/2) << 24) + uint32(a) - 1) / uint32(a)
+	}
+	return t
+}()
+
 // ScaleNRGBA resizes straight-alpha src to dstW x dstH using premultiplied CatmullRom scaling.
 func ScaleNRGBA(src *image.NRGBA, dstW, dstH int) *image.NRGBA {
 	return scaleNRGBA(src, dstW, dstH)
 }
 
-// scaleNRGBA resizes straight-alpha src to dstW x dstH by premultiplying into *image.RGBA
-// before CatmullRom filtering and unpremultiplying back to straight alpha, preventing dark edge halos.
+func halveNRGBAPremul(src *image.NRGBA) *image.RGBA {
+	sb := src.Bounds()
+	hw := sb.Dx() / 2
+	hh := sb.Dy() / 2
+	dst := image.NewRGBA(image.Rect(0, 0, hw, hh))
+	sBaseX := sb.Min.X
+	sBaseY := sb.Min.Y
+	for y := range hh {
+		r0 := src.Pix[(sBaseY+y*2)*src.Stride+sBaseX*4:]
+		r1 := src.Pix[(sBaseY+y*2+1)*src.Stride+sBaseX*4:]
+		dRow := dst.Pix[y*dst.Stride:]
+		for x := range hw {
+			so := x * 8
+			var sr, sg, sbSum, sa uint32
+			for _, row := range [2][]byte{r0, r1} {
+				a0 := uint32(row[so+3])
+				sr += uint32(row[so]) * a0
+				sg += uint32(row[so+1]) * a0
+				sbSum += uint32(row[so+2]) * a0
+				sa += a0
+
+				a1 := uint32(row[so+7])
+				sr += uint32(row[so+4]) * a1
+				sg += uint32(row[so+5]) * a1
+				sbSum += uint32(row[so+6]) * a1
+				sa += a1
+			}
+			do := x * 4
+			// Convert summed straight*alpha across 4 samples (max 4*255*255) to 8-bit premultiplied RGBA.
+			// Dividing by 4*255 = 1020 rounds as (sum + 510) / 1020.
+			dRow[do] = uint8(min(255, (sr+510)/1020))      // #nosec G115 -- bounded in [0, 255].
+			dRow[do+1] = uint8(min(255, (sg+510)/1020))    // #nosec G115 -- bounded in [0, 255].
+			dRow[do+2] = uint8(min(255, (sbSum+510)/1020)) // #nosec G115 -- bounded in [0, 255].
+			dRow[do+3] = uint8((sa + 2) >> 2)              // #nosec G115 -- bounded in [0, 255].
+		}
+	}
+	return dst
+}
+
+func halveRGBAPremulInPlace(img *image.RGBA) {
+	w := img.Rect.Dx()
+	h := img.Rect.Dy()
+	hw := w / 2
+	hh := h / 2
+	newStride := hw * 4
+	for y := range hh {
+		r0 := img.Pix[(y*2)*img.Stride:]
+		r1 := img.Pix[(y*2+1)*img.Stride:]
+		dRow := img.Pix[y*newStride:]
+		for x := range hw {
+			so := x * 8
+			do := x * 4
+			r := uint32(r0[so]) + uint32(r0[so+4]) + uint32(r1[so]) + uint32(r1[so+4]) + 2
+			g := uint32(r0[so+1]) + uint32(r0[so+5]) + uint32(r1[so+1]) + uint32(r1[so+5]) + 2
+			b := uint32(r0[so+2]) + uint32(r0[so+6]) + uint32(r1[so+2]) + uint32(r1[so+6]) + 2
+			a := uint32(r0[so+3]) + uint32(r0[so+7]) + uint32(r1[so+3]) + uint32(r1[so+7]) + 2
+			dRow[do] = uint8(r >> 2)   // #nosec G115 -- average of 4 uint8s.
+			dRow[do+1] = uint8(g >> 2) // #nosec G115 -- average of 4 uint8s.
+			dRow[do+2] = uint8(b >> 2) // #nosec G115 -- average of 4 uint8s.
+			dRow[do+3] = uint8(a >> 2) // #nosec G115 -- average of 4 uint8s.
+		}
+	}
+	img.Rect = image.Rect(0, 0, hw, hh)
+	img.Stride = newStride
+}
+
+// scaleNRGBA resizes straight-alpha src to dstW x dstH using premultiplied 2x2 pre-halving
+// and CatmullRom filtering, then unpremultiplies in place without allocating an extra copy.
 func scaleNRGBA(src *image.NRGBA, dstW, dstH int) *image.NRGBA {
 	if src == nil || dstW <= 0 || dstH <= 0 {
 		return nil
@@ -265,63 +359,62 @@ func scaleNRGBA(src *image.NRGBA, dstW, dstH int) *image.NRGBA {
 		return cloneNRGBA(src)
 	}
 
-	premulSrc := image.NewRGBA(image.Rect(0, 0, sw, sh))
-	for y := range sh {
-		sRow := src.Pix[y*src.Stride : y*src.Stride+sw*4]
-		pRow := premulSrc.Pix[y*premulSrc.Stride : y*premulSrc.Stride+sw*4]
-		for x := range sw {
-			off := x * 4
-			a := int(sRow[off+3])
-			switch a {
-			case 0:
-				pRow[off] = 0
-				pRow[off+1] = 0
-				pRow[off+2] = 0
-				pRow[off+3] = 0
-			case 255:
-				pRow[off] = sRow[off]
-				pRow[off+1] = sRow[off+1]
-				pRow[off+2] = sRow[off+2]
-				pRow[off+3] = 255
-			default:
-				pRow[off] = clampUint8((int(sRow[off])*a + 127) / 255)
-				pRow[off+1] = clampUint8((int(sRow[off+1])*a + 127) / 255)
-				pRow[off+2] = clampUint8((int(sRow[off+2])*a + 127) / 255)
-				pRow[off+3] = clampUint8(a)
-			}
+	var scaleSrc image.Image = src
+	scaleRect := sb
+	if sw >= 2*dstW && sh >= 2*dstH && dstW >= 1 && dstH >= 1 {
+		premulHalf := halveNRGBAPremul(src)
+		for premulHalf.Rect.Dx() >= 2*dstW && premulHalf.Rect.Dy() >= 2*dstH &&
+			premulHalf.Rect.Dx()/2 >= dstW && premulHalf.Rect.Dy()/2 >= dstH {
+			halveRGBAPremulInPlace(premulHalf)
 		}
+		scaleSrc = premulHalf
+		scaleRect = premulHalf.Rect
 	}
 
 	premulDst := image.NewRGBA(image.Rect(0, 0, dstW, dstH))
-	xdraw.CatmullRom.Scale(premulDst, premulDst.Bounds(), premulSrc, premulSrc.Bounds(), xdraw.Src, nil)
+	xdraw.CatmullRom.Scale(premulDst, premulDst.Bounds(), scaleSrc, scaleRect, xdraw.Src, nil)
 
-	dst := image.NewNRGBA(image.Rect(0, 0, dstW, dstH))
+	lut := &unpremulScaleLUT
+	biasLut := &unpremulBiasLUT
+	rowBytes := dstW * 4
 	for y := range dstH {
-		pRow := premulDst.Pix[y*premulDst.Stride : y*premulDst.Stride+dstW*4]
-		dRow := dst.Pix[y*dst.Stride : y*dst.Stride+dstW*4]
-		for x := range dstW {
-			off := x * 4
-			a := int(pRow[off+3])
-			switch a {
-			case 0:
-				dRow[off] = 0
-				dRow[off+1] = 0
-				dRow[off+2] = 0
-				dRow[off+3] = 0
-			case 255:
-				dRow[off] = pRow[off]
-				dRow[off+1] = pRow[off+1]
-				dRow[off+2] = pRow[off+2]
-				dRow[off+3] = 255
-			default:
-				dRow[off] = clampUint8((int(pRow[off])*255 + a/2) / a)
-				dRow[off+1] = clampUint8((int(pRow[off+1])*255 + a/2) / a)
-				dRow[off+2] = clampUint8((int(pRow[off+2])*255 + a/2) / a)
-				dRow[off+3] = clampUint8(a)
+		row := premulDst.Pix[y*premulDst.Stride : y*premulDst.Stride+rowBytes]
+		_ = row[rowBytes-1]
+		for off := 0; off < rowBytes; off += 4 {
+			a := row[off+3]
+			if a == 255 {
+				continue
 			}
+			if a == 0 {
+				row[off] = 0
+				row[off+1] = 0
+				row[off+2] = 0
+				continue
+			}
+			scale := uint64(lut[a])
+			bias := uint64(biasLut[a])
+			r := (uint64(row[off])*scale + bias) >> 24
+			g := (uint64(row[off+1])*scale + bias) >> 24
+			bl := (uint64(row[off+2])*scale + bias) >> 24
+			if r > 255 {
+				r = 255
+			}
+			if g > 255 {
+				g = 255
+			}
+			if bl > 255 {
+				bl = 255
+			}
+			row[off] = uint8(r)    // #nosec G115 -- clamped to <= 255 above.
+			row[off+1] = uint8(g)  // #nosec G115 -- clamped to <= 255 above.
+			row[off+2] = uint8(bl) // #nosec G115 -- clamped to <= 255 above.
 		}
 	}
-	return dst
+	return &image.NRGBA{
+		Pix:    premulDst.Pix,
+		Stride: premulDst.Stride,
+		Rect:   premulDst.Rect,
+	}
 }
 
 func clampUint8(v int) uint8 {

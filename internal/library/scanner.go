@@ -122,6 +122,7 @@ type scanRunner struct {
 	earlyTouches  []preparedFile
 	work          []walkFile
 	counts        scanCountTracker
+	missingHashes map[string]struct{}
 	maxCommitTime int64
 }
 
@@ -327,7 +328,12 @@ func (r *scanRunner) walkSingleRoot(root sqlcgen.Root) error {
 	wr := walkedRoot{
 		root:      root,
 		walkClean: true,
-		visited:   make(map[string]struct{}),
+		visited:   make(map[string]struct{}, len(existingList)),
+	}
+	rootClean := filepath.Clean(root.AbsPath)
+	rootPrefix := rootClean
+	if !strings.HasSuffix(rootPrefix, string(filepath.Separator)) {
+		rootPrefix += string(filepath.Separator)
 	}
 	var rootTouches []preparedFile
 	var rootWork []walkFile
@@ -366,13 +372,22 @@ func (r *scanRunner) walkSingleRoot(root sqlcgen.Root) error {
 			return nil
 		}
 
-		rel, err := filepath.Rel(root.AbsPath, p)
-		if err != nil {
-			wr.walkClean = false
-			rootWalkErrors = append(rootWalkErrors, fmt.Sprintf("rel path %s: %v", p, err))
-			return nil
+		var relPath string
+		if trimmed, hasPrefix := strings.CutPrefix(p, rootPrefix); hasPrefix && trimmed != "" {
+			if filepath.Separator == '/' {
+				relPath = trimmed
+			} else {
+				relPath = filepath.ToSlash(trimmed)
+			}
+		} else {
+			rel, relErr := filepath.Rel(root.AbsPath, p)
+			if relErr != nil {
+				wr.walkClean = false
+				rootWalkErrors = append(rootWalkErrors, fmt.Sprintf("rel path %s: %v", p, relErr))
+				return nil
+			}
+			relPath = filepath.ToSlash(rel)
 		}
-		relPath := filepath.ToSlash(rel)
 		wr.visited[relPath] = struct{}{}
 
 		info, err := d.Info()
@@ -453,6 +468,28 @@ func (r *scanRunner) runHashProbePipeline(totalWork int) error {
 	pipeCtx, cancelPipe := context.WithCancel(r.ctx)
 	defer cancelPipe()
 
+	rootProbeCtxs := make(map[int64]context.Context, len(r.walked))
+	var rootProbeCancels []func()
+	for _, wr := range r.walked {
+		baseRootCtx := r.rootCtxFor(wr.root.ID)
+		if baseRootCtx == r.ctx {
+			rootProbeCtxs[wr.root.ID] = pipeCtx
+			continue
+		}
+		pCtx, pCancel := context.WithCancel(baseRootCtx)
+		stopAfter := context.AfterFunc(pipeCtx, pCancel)
+		rootProbeCancels = append(rootProbeCancels, func() {
+			stopAfter()
+			pCancel()
+		})
+		rootProbeCtxs[wr.root.ID] = pCtx
+	}
+	defer func() {
+		for _, cleanup := range rootProbeCancels {
+			cleanup()
+		}
+	}()
+
 	eg, egCtx := errgroup.WithContext(pipeCtx)
 	workCh := make(chan walkFile)
 	preparedCh := make(chan preparedFile, batchSize*2)
@@ -474,7 +511,7 @@ func (r *scanRunner) runHashProbePipeline(totalWork int) error {
 
 	for range workers {
 		eg.Go(func() error {
-			return r.hashProbeWorker(egCtx, workCh, preparedCh)
+			return r.hashProbeWorker(egCtx, rootProbeCtxs, workCh, preparedCh)
 		})
 	}
 
@@ -486,7 +523,7 @@ func (r *scanRunner) runHashProbePipeline(totalWork int) error {
 	}()
 
 	cache := media.NewThumbCache(r.sess.ThumbsDir)
-	var batch []preparedFile
+	batch := make([]preparedFile, 0, batchSize)
 	scannedCount := 0
 	var timer *time.Timer
 	var timerCh <-chan time.Time
@@ -509,9 +546,10 @@ func (r *scanRunner) runHashProbePipeline(totalWork int) error {
 			return nil
 		}
 		scannedCount = min(totalWork, scannedCount+len(batch))
-		toFlush := batch
-		batch = nil
-		return r.commitPreparedBatch(cache, toFlush, scannedCount, totalWork)
+		err := r.commitPreparedBatch(cache, batch, scannedCount, totalWork)
+		clear(batch)
+		batch = batch[:0]
+		return err
 	}
 
 	var commitErr error
@@ -560,104 +598,113 @@ collectLoop:
 	return workerErr
 }
 
-func (r *scanRunner) hashProbeWorker(egCtx context.Context, workCh <-chan walkFile, preparedCh chan<- preparedFile) error {
-	fh := newFileHasher()
-	for wf := range workCh {
-		if err := egCtx.Err(); err != nil {
-			return err
-		}
-		if r.isExcluded(wf.rootID) {
-			continue
-		}
-
-		hashHex, actualSize, err := fh.HashFile(wf.absPath)
-		if err != nil {
+func (r *scanRunner) hashProbeWorker(egCtx context.Context, rootProbeCtxs map[int64]context.Context, workCh <-chan walkFile, preparedCh chan<- preparedFile) error {
+	var runErr error
+	withBackgroundQoS(prioLow, func() {
+		fh := newFileHasher()
+		for wf := range workCh {
+			if err := egCtx.Err(); err != nil {
+				runErr = err
+				return
+			}
 			if r.isExcluded(wf.rootID) {
 				continue
 			}
-			if egCtx.Err() != nil {
-				return egCtx.Err()
-			}
-			r.reportMu.Lock()
-			r.report.Errors = append(r.report.Errors, formatScanFileError("hash", wf.absPath, err))
-			markRootUnclean(r.walked, wf.rootID)
-			r.reportMu.Unlock()
-			continue
-		}
-		wf.size = actualSize
 
-		if wf.existing != nil && wf.existing.Xxhash == hashHex {
-			prep := preparedFile{
-				file:   wf,
-				hash:   hashHex,
-				action: actionTouch,
+			hashHex, actualSize, err := fh.HashFile(wf.absPath)
+			if err != nil {
+				if r.isExcluded(wf.rootID) {
+					continue
+				}
+				if egCtx.Err() != nil {
+					runErr = egCtx.Err()
+					return
+				}
+				r.reportMu.Lock()
+				r.report.Errors = append(r.report.Errors, formatScanFileError("hash", wf.absPath, err))
+				markRootUnclean(r.walked, wf.rootID)
+				r.reportMu.Unlock()
+				continue
 			}
+			wf.size = actualSize
+
+			if wf.existing != nil && wf.existing.Xxhash == hashHex {
+				prep := preparedFile{
+					file:   wf,
+					hash:   hashHex,
+					action: actionTouch,
+				}
+				select {
+				case preparedCh <- prep:
+					continue
+				case <-egCtx.Done():
+					runErr = egCtx.Err()
+					return
+				}
+			}
+
+			if err := egCtx.Err(); err != nil {
+				runErr = err
+				return
+			}
+			if r.isExcluded(wf.rootID) {
+				continue
+			}
+
+			probeCtx := rootProbeCtxs[wf.rootID]
+			if probeCtx == nil {
+				probeCtx = egCtx
+			}
+			probeRes, err := r.prober.Probe(probeCtx, wf.absPath, wf.format)
+
+			if err != nil {
+				if r.isExcluded(wf.rootID) {
+					continue
+				}
+				if egCtx.Err() != nil {
+					runErr = egCtx.Err()
+					return
+				}
+				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					runErr = err
+					return
+				}
+				r.reportMu.Lock()
+				r.report.UnreadableFiles++
+				if len(r.report.UnreadableSampleNames) < maxUnreadableSampleNames {
+					r.report.UnreadableSampleNames = append(r.report.UnreadableSampleNames, wf.filename)
+				}
+				r.report.UnreadableDetails = append(r.report.UnreadableDetails, formatScanFileError("probe", wf.absPath, err))
+				r.reportMu.Unlock()
+				probeRes = ProbeResult{Orientation: 1}
+			}
+			if r.isExcluded(wf.rootID) {
+				continue
+			}
+			if probeRes.Orientation < 1 || probeRes.Orientation > 8 {
+				probeRes.Orientation = 1
+			}
+
+			prep := preparedFile{
+				file:  wf,
+				hash:  hashHex,
+				probe: probeRes,
+			}
+			if wf.existing != nil {
+				prep.action = actionUpdateContent
+			} else {
+				prep.action = actionNewCandidate
+			}
+
 			select {
 			case preparedCh <- prep:
-				continue
 			case <-egCtx.Done():
-				return egCtx.Err()
+				runErr = egCtx.Err()
+				return
 			}
 		}
-
-		if err := egCtx.Err(); err != nil {
-			return err
-		}
-		if r.isExcluded(wf.rootID) {
-			continue
-		}
-
-		rCtx := r.rootCtxFor(wf.rootID)
-		probeCtx, cancelProbe := context.WithCancel(rCtx)
-		stopAfter := context.AfterFunc(egCtx, cancelProbe)
-		probeRes, err := r.prober.Probe(probeCtx, wf.absPath, wf.format)
-		stopAfter()
-		cancelProbe()
-
-		if err != nil {
-			if r.isExcluded(wf.rootID) {
-				continue
-			}
-			if egCtx.Err() != nil {
-				return egCtx.Err()
-			}
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return err
-			}
-			r.reportMu.Lock()
-			r.report.UnreadableFiles++
-			if len(r.report.UnreadableSampleNames) < maxUnreadableSampleNames {
-				r.report.UnreadableSampleNames = append(r.report.UnreadableSampleNames, wf.filename)
-			}
-			r.report.UnreadableDetails = append(r.report.UnreadableDetails, formatScanFileError("probe", wf.absPath, err))
-			r.reportMu.Unlock()
-			probeRes = ProbeResult{Orientation: 1}
-		}
-		if r.isExcluded(wf.rootID) {
-			continue
-		}
-		if probeRes.Orientation < 1 || probeRes.Orientation > 8 {
-			probeRes.Orientation = 1
-		}
-
-		prep := preparedFile{
-			file:  wf,
-			hash:  hashHex,
-			probe: probeRes,
-		}
-		if wf.existing != nil {
-			prep.action = actionUpdateContent
-		} else {
-			prep.action = actionNewCandidate
-		}
-
-		select {
-		case preparedCh <- prep:
-		case <-egCtx.Done():
-			return egCtx.Err()
-		}
-	}
-	return nil
+	})
+	return runErr
 }
 
 // Step 2d: Update last_scan_at only after all streaming batches complete cleanly.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"folio/internal/media"
@@ -132,64 +133,115 @@ func (r *scanRunner) commitInitialSweep(totalWork int) error {
 		if err := r.ctx.Err(); err != nil {
 			return err
 		}
-		var touchedAssets []sqlcgen.Asset
+
+		rq := r.sess.readQueries()
 		var missingIDs []int64
+		for _, wr := range r.walked {
+			if !wr.walkClean || r.isExcluded(wr.root.ID) {
+				continue
+			}
+			onlineAssets, err := rq.ListOnlineAssetsByRoot(r.ctx, wr.root.ID)
+			if err != nil {
+				return fmt.Errorf("list online assets for root %d: %w", wr.root.ID, err)
+			}
+			for _, oa := range onlineAssets {
+				if _, seen := wr.visited[oa.RelPath]; !seen {
+					missingIDs = append(missingIDs, oa.ID)
+				}
+			}
+		}
+
+		var touches []preparedFile
+		if len(r.earlyTouches) > 0 {
+			touches = make([]preparedFile, 0, len(r.earlyTouches))
+			for _, t := range r.earlyTouches {
+				if !r.isExcluded(t.file.rootID) {
+					touches = append(touches, t)
+				}
+			}
+		}
+
+		// Free per-root visited sets and earlyTouches right after initial sweep inspection.
+		r.earlyTouches = nil
+		for i := range r.walked {
+			r.walked[i].visited = nil
+		}
+
+		var touchedAssets []sqlcgen.Asset
 		var counts []RootCountSnapshot
 
-		err := r.sess.Store.WithWriteTx(r.ctx, func(txCtx context.Context, q *sqlcgen.Queries) error {
-			for _, t := range r.earlyTouches {
-				if r.isExcluded(t.file.rootID) {
-					continue
-				}
-				updated, err := q.TouchAssetOnline(txCtx, sqlcgen.TouchAssetOnlineParams{
-					MtimeNs:   t.file.mtimeNs,
-					UpdatedAt: now,
-					ID:        t.file.existing.ID,
-				})
-				if err != nil {
-					return fmt.Errorf("touch asset %d: %w", t.file.existing.ID, err)
-				}
-				touchedAssets = append(touchedAssets, updated)
-				r.report.Touched++
-			}
+		needWrite := len(touches) > 0 || len(missingIDs) > 0
+		needReadSnapshot := totalWork > 0 || r.opts.OnBatch != nil
 
-			for _, wr := range r.walked {
-				if !wr.walkClean || r.isExcluded(wr.root.ID) {
-					continue
-				}
-				onlineAssets, err := q.ListOnlineAssetsByRoot(txCtx, wr.root.ID)
-				if err != nil {
-					return fmt.Errorf("list online assets for root %d: %w", wr.root.ID, err)
-				}
-				for _, oa := range onlineAssets {
-					if _, seen := wr.visited[oa.RelPath]; seen {
-						continue
-					}
-					if err := q.MarkAssetMissing(txCtx, sqlcgen.MarkAssetMissingParams{
-						MissingSince: sql.NullInt64{Int64: now, Valid: true},
-						UpdatedAt:    now,
-						ID:           oa.ID,
-					}); err != nil {
-						return fmt.Errorf("mark asset %d missing: %w", oa.ID, err)
-					}
-					missingIDs = append(missingIDs, oa.ID)
-					r.report.Missing++
-				}
-			}
-
-			if totalWork > 0 || r.opts.OnBatch != nil {
+		if !needWrite {
+			if needReadSnapshot {
 				var totalOnline, totalMissing int64
 				var snapErr error
-				counts, totalOnline, totalMissing, snapErr = queryCountsSnapshot(txCtx, q)
+				counts, totalOnline, totalMissing, snapErr = queryCountsSnapshot(r.ctx, rq)
 				if snapErr != nil {
 					return snapErr
 				}
 				r.counts.setFromSnapshot(counts, totalOnline, totalMissing)
+				if totalWork > 0 && r.counts.totalMissing > 0 {
+					hashes, hErr := rq.ListMissingAssetHashes(r.ctx)
+					if hErr != nil {
+						return fmt.Errorf("list missing asset hashes: %w", hErr)
+					}
+					r.missingHashes = make(map[string]struct{}, len(hashes))
+					for _, h := range hashes {
+						r.missingHashes[h] = struct{}{}
+					}
+				}
 			}
-			return nil
-		})
-		if err != nil {
-			return err
+		} else {
+			err := r.sess.Store.WithWriteTxConn(r.ctx, func(txCtx context.Context, conn *sql.Conn, q *sqlcgen.Queries) error {
+				if len(touches) > 0 {
+					touchedAssets = make([]sqlcgen.Asset, 0, len(touches))
+					for _, t := range touches {
+						updated, err := q.TouchAssetOnline(txCtx, sqlcgen.TouchAssetOnlineParams{
+							MtimeNs:   t.file.mtimeNs,
+							UpdatedAt: now,
+							ID:        t.file.existing.ID,
+						})
+						if err != nil {
+							return fmt.Errorf("touch asset %d: %w", t.file.existing.ID, err)
+						}
+						touchedAssets = append(touchedAssets, updated)
+						r.report.Touched++
+					}
+				}
+
+				if len(missingIDs) > 0 {
+					if err := batchMarkAssetsMissing(txCtx, conn, missingIDs, now); err != nil {
+						return err
+					}
+					r.report.Missing += len(missingIDs)
+				}
+
+				if needReadSnapshot {
+					var totalOnline, totalMissing int64
+					var snapErr error
+					counts, totalOnline, totalMissing, snapErr = queryCountsSnapshot(txCtx, q)
+					if snapErr != nil {
+						return snapErr
+					}
+					r.counts.setFromSnapshot(counts, totalOnline, totalMissing)
+					if totalWork > 0 && r.counts.totalMissing > 0 {
+						hashes, hErr := q.ListMissingAssetHashes(txCtx)
+						if hErr != nil {
+							return fmt.Errorf("list missing asset hashes: %w", hErr)
+						}
+						r.missingHashes = make(map[string]struct{}, len(hashes))
+						for _, h := range hashes {
+							r.missingHashes[h] = struct{}{}
+						}
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				return err
+			}
 		}
 
 		if r.opts.OnBatch != nil && (len(touchedAssets) > 0 || len(missingIDs) > 0 || totalWork > 0) {
@@ -214,6 +266,25 @@ func (r *scanRunner) commitInitialSweep(totalWork int) error {
 	return nil
 }
 
+func batchMarkAssetsMissing(ctx context.Context, conn *sql.Conn, ids []int64, now int64) error {
+	const chunkSize = 500
+	for start := 0; start < len(ids); start += chunkSize {
+		end := min(len(ids), start+chunkSize)
+		chunk := ids[start:end]
+		args := make([]any, 0, len(chunk)+2)
+		args = append(args, now, now)
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		// #nosec G202 -- placeholders generated strictly from slice length.
+		q := `UPDATE assets SET status = 'missing', missing_since = ?, updated_at = ? WHERE status = 'online' AND id IN (` + strings.Repeat("?, ", len(chunk)-1) + `?` + `)`
+		if _, err := conn.ExecContext(ctx, q, args...); err != nil {
+			return fmt.Errorf("batch mark assets missing: %w", err)
+		}
+	}
+	return nil
+}
+
 func (r *scanRunner) commitPreparedBatch(cache *media.ThumbCache, toFlush []preparedFile, scannedCount, totalWork int) error {
 	var committedAssets []sqlcgen.Asset
 	var updatedUUIDs []string
@@ -228,7 +299,7 @@ func (r *scanRunner) commitPreparedBatch(cache *media.ThumbCache, toFlush []prep
 		if err := r.ctx.Err(); err != nil {
 			return err
 		}
-		var activeItems []preparedFile
+		activeItems := make([]preparedFile, 0, len(toFlush))
 		hasNewCandidate := false
 		for _, item := range toFlush {
 			if !r.isExcluded(item.file.rootID) {
@@ -241,6 +312,7 @@ func (r *scanRunner) commitPreparedBatch(cache *media.ThumbCache, toFlush []prep
 		if len(activeItems) == 0 {
 			return nil
 		}
+		committedAssets = make([]sqlcgen.Asset, 0, len(activeItems))
 
 		return r.sess.Store.WithWriteTxConn(r.ctx, func(txCtx context.Context, conn *sql.Conn, q *sqlcgen.Queries) error {
 			var stmtInsert *sql.Stmt
@@ -411,7 +483,11 @@ func (r *scanRunner) applyNewCandidate(
 	item preparedFile,
 	commitNow int64,
 ) (sqlcgen.Asset, error) {
-	if r.counts.totalMissing > 0 {
+	mayHaveMissing := r.counts.totalMissing > 0
+	if mayHaveMissing && r.missingHashes != nil {
+		_, mayHaveMissing = r.missingHashes[item.hash]
+	}
+	if mayHaveMissing {
 		missingMatches, err := q.FindMissingAssetsByHash(txCtx, item.hash)
 		if err != nil {
 			return sqlcgen.Asset{}, fmt.Errorf("find missing by hash %s: %w", item.hash, err)
@@ -529,9 +605,9 @@ func queryCountsSnapshot(ctx context.Context, q *sqlcgen.Queries) ([]RootCountSn
 	return snapshots, totalOnline, totalMissing, nil
 }
 
-func pickMissingMatch(candidates []sqlcgen.Asset, rootID int64, filename string) (sqlcgen.Asset, bool) {
+func pickMissingMatch(candidates []sqlcgen.FindMissingAssetsByHashRow, rootID int64, filename string) (sqlcgen.FindMissingAssetsByHashRow, bool) {
 	if len(candidates) == 0 {
-		return sqlcgen.Asset{}, false
+		return sqlcgen.FindMissingAssetsByHashRow{}, false
 	}
 	best := candidates[0]
 	for _, c := range candidates[1:] {
@@ -542,7 +618,7 @@ func pickMissingMatch(candidates []sqlcgen.Asset, rootID int64, filename string)
 	return best, true
 }
 
-func betterMissingMatch(a, b sqlcgen.Asset, rootID int64, filename string) bool {
+func betterMissingMatch(a, b sqlcgen.FindMissingAssetsByHashRow, rootID int64, filename string) bool {
 	aSameRoot := a.RootID == rootID
 	bSameRoot := b.RootID == rootID
 	if aSameRoot != bSameRoot {

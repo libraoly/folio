@@ -147,8 +147,8 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
   let snapshotInFlight = false
   let pendingSnapshotLibUUID = ''
   let activeQueryPromise: QueryAssetsPromise | null = null
-  let bufferedScanBatches: BufferedScanBatch[] = []
-  let bufferedThumbhashes: BufferedThumbhashBatch[] = []
+  let bufferedScanBatches = new Map<string, { assetsById: Map<number, AssetDTO>; missingIds: Set<number> }>()
+  let bufferedThumbhashes = new Map<string, Map<number, string>>()
   let bufferedPrewarm: BufferedPrewarm | null = null
   let bufferedThumbhashProgress: BufferedThumbhashProgress | null = null
   let bufferedExportProgress: ExportProgressDTO | null = null
@@ -166,8 +166,8 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
     const seq = ++refreshSeq
     snapshotInFlight = true
     pendingSnapshotLibUUID = libUUID
-    bufferedScanBatches = []
-    bufferedThumbhashes = []
+    bufferedScanBatches.clear()
+    bufferedThumbhashes.clear()
     bufferedPrewarm = null
     bufferedThumbhashProgress = null
     bufferedExportProgress = null
@@ -178,8 +178,8 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
     if (seq === refreshSeq) {
       snapshotInFlight = false
       pendingSnapshotLibUUID = ''
-      bufferedScanBatches = []
-      bufferedThumbhashes = []
+      bufferedScanBatches.clear()
+      bufferedThumbhashes.clear()
       bufferedPrewarm = null
       bufferedThumbhashProgress = null
       bufferedExportProgress = null
@@ -205,17 +205,28 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
     let merged = initialAssets
     const restricted = isRestrictedFilter(filter, scope)
     const preserveOrder = scope.kind === 'collection'
-    for (const batch of bufferedScanBatches) {
-      if (libUUID && batch.libraryUuid && batch.libraryUuid !== libUUID) {
+    for (const [batchLibUUID, bucket] of bufferedScanBatches) {
+      if (libUUID && batchLibUUID && batchLibUUID !== libUUID) {
         continue
       }
-      merged = mergeScanBatchAssets(merged, batch.assets, batch.missingIds, filter.rootId, restricted, preserveOrder)
+      merged = mergeScanBatchAssets(
+        merged,
+        Array.from(bucket.assetsById.values()),
+        Array.from(bucket.missingIds),
+        filter.rootId,
+        restricted,
+        preserveOrder,
+      )
     }
-    for (const batch of bufferedThumbhashes) {
-      if (libUUID && batch.libraryUuid && batch.libraryUuid !== libUUID) {
+    for (const [batchLibUUID, updatesById] of bufferedThumbhashes) {
+      if (libUUID && batchLibUUID && batchLibUUID !== libUUID) {
         continue
       }
-      merged = patchAssetThumbhashes(merged, batch.updates)
+      const updates: ThumbhashUpdateDTO[] = []
+      for (const [id, thumbhash] of updatesById) {
+        updates.push({ id, thumbhash })
+      }
+      merged = patchAssetThumbhashes(merged, updates)
     }
     return merged
   }
@@ -653,8 +664,24 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
       pendingExternalRefresh = true
     },
     bufferScanBatch: (batch: BufferedScanBatch) => {
-      if (shouldBufferFor(batch.libraryUuid)) {
-        bufferedScanBatches.push(batch)
+      if (!shouldBufferFor(batch.libraryUuid)) {
+        return
+      }
+      let bucket = bufferedScanBatches.get(batch.libraryUuid)
+      if (!bucket) {
+        bucket = { assetsById: new Map(), missingIds: new Set() }
+        bufferedScanBatches.set(batch.libraryUuid, bucket)
+      }
+      for (const id of batch.missingIds) {
+        bucket.missingIds.add(id)
+        const cur = bucket.assetsById.get(id)
+        if (cur && cur.status !== 'missing') {
+          bucket.assetsById.set(id, { ...cur, status: 'missing' })
+        }
+      }
+      for (const asset of batch.assets) {
+        bucket.missingIds.delete(asset.id)
+        bucket.assetsById.set(asset.id, asset)
       }
     },
     bufferPrewarm: (state: BufferedPrewarm) => {
@@ -673,8 +700,16 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
       }
     },
     bufferThumbhashes: (batch: BufferedThumbhashBatch) => {
-      if (shouldBufferFor(batch.libraryUuid)) {
-        bufferedThumbhashes.push(batch)
+      if (!shouldBufferFor(batch.libraryUuid)) {
+        return
+      }
+      let updatesById = bufferedThumbhashes.get(batch.libraryUuid)
+      if (!updatesById) {
+        updatesById = new Map()
+        bufferedThumbhashes.set(batch.libraryUuid, updatesById)
+      }
+      for (const update of batch.updates) {
+        updatesById.set(update.id, update.thumbhash)
       }
     },
   }

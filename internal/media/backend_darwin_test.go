@@ -583,3 +583,24 @@ func assertWebPNoMetadataChunks(tb testing.TB, data []byte) {
 		off += 8 + size + (size & 1)
 	}
 }
+
+func TestUnpremulLUTExactness(t *testing.T) {
+	for a := 1; a < 255; a++ {
+		scale := uint64(unpremulScaleLUT[a])
+		bias := uint64(unpremulBiasLUT[a])
+		for c := range 256 {
+			got := (uint64(c)*scale + bias) >> 24
+			if got > 255 {
+				got = 255
+			}
+			if c <= a {
+				want := uint64((uint32(c)*255 + uint32(a)/2) / uint32(a))
+				if got != want {
+					t.Fatalf("unpremul(c=%d, a=%d) = %d, want %d", c, a, got, want)
+				}
+			} else if got != 255 {
+				t.Fatalf("ringing unpremul(c=%d, a=%d) = %d, want saturated 255", c, a, got)
+			}
+		}
+	}
+}

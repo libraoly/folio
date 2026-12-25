@@ -1,8 +1,6 @@
 -- name: ListScanAssetsByRoot :many
 SELECT
     id,
-    uuid,
-    rev,
     rel_path,
     status,
     size_bytes,
@@ -13,8 +11,7 @@ WHERE root_id = ?;
 
 -- name: ListOnlineAssetsByRoot :many
 SELECT id, rel_path FROM assets
-WHERE root_id = ? AND status = 'online'
-ORDER BY id ASC;
+WHERE root_id = ? AND status = 'online';
 
 -- name: InsertAsset :one
 INSERT INTO assets (
@@ -77,9 +74,18 @@ SET status = 'missing',
 WHERE id = ? AND status = 'online';
 
 -- name: FindMissingAssetsByHash :many
-SELECT * FROM assets
+SELECT
+    id,
+    root_id,
+    filename,
+    missing_since
+FROM assets
 WHERE xxhash = ? AND status = 'missing'
 ORDER BY missing_since DESC, id ASC;
+
+-- name: ListMissingAssetHashes :many
+SELECT DISTINCT xxhash FROM assets
+WHERE status = 'missing';
 
 -- name: RelinkAsset :one
 UPDATE assets

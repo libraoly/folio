@@ -124,12 +124,22 @@ func loadCJKFallbackFont() *sfnt.Font {
 	return cjkFont
 }
 
+const maxPooledMaskPixCap = 256 << 10
+
+type cachedGlyphMask struct {
+	dr     image.Rectangle
+	offset int
+	length int
+}
+
 type textRenderer struct {
-	buf      sfnt.Buffer
-	rast     vector.Rasterizer
-	mask     image.Alpha
-	cjk      *sfnt.Font
-	fallback *sfnt.Font
+	buf         sfnt.Buffer
+	rast        vector.Rasterizer
+	mask        image.Alpha
+	shadowArena []uint8
+	shadowMasks []cachedGlyphMask
+	cjk         *sfnt.Font
+	fallback    *sfnt.Font
 }
 
 var textRendererPool = sync.Pool{
@@ -156,6 +166,13 @@ func acquireTextRenderer() *textRenderer {
 
 func releaseTextRenderer(r *textRenderer) {
 	if r != nil {
+		if cap(r.mask.Pix) > maxPooledMaskPixCap {
+			r.mask.Pix = nil
+		}
+		if cap(r.shadowArena) > maxPooledMaskPixCap {
+			r.shadowArena = nil
+		}
+		r.shadowMasks = r.shadowMasks[:0]
 		textRendererPool.Put(r)
 	}
 }
@@ -354,19 +371,138 @@ func (r *textRenderer) drawLineWithShadow(
 	col color.NRGBA,
 	shadow bool,
 ) {
-	if shadow && col.A > 0 {
-		offset := max(1.0, math.Round(sizePx*0.045))
-		shadowCol := color.NRGBA{R: 0, G: 0, B: 0, A: clampUint8((int(col.A)*42 + 50) / 100)}
-		if int(col.R)+int(col.G)+int(col.B) < 180 {
-			// Dark text uses a subtle translucent lift instead of muddy black-on-black.
-			shadowCol = color.NRGBA{R: 255, G: 255, B: 255, A: clampUint8((int(col.A)*34 + 50) / 100)}
-		}
-		softAlpha := clampUint8((int(shadowCol.A)*45 + 50) / 100)
-		softCol := color.NRGBA{R: shadowCol.R, G: shadowCol.G, B: shadowCol.B, A: softAlpha}
-		r.drawLine(dst, primary, sizePx, trackingEm, x+offset*0.65, baselineY+offset*0.65, text, softCol)
-		r.drawLine(dst, primary, sizePx, trackingEm, x+offset, baselineY+offset, text, shadowCol)
+	if !shadow || col.A == 0 || dst == nil || text == "" || primary == nil || sizePx <= 0 {
+		r.drawLine(dst, primary, sizePx, trackingEm, x, baselineY, text, col)
+		return
 	}
-	r.drawLine(dst, primary, sizePx, trackingEm, x, baselineY, text, col)
+
+	offset := max(1.0, math.Round(sizePx*0.045))
+	shadowCol := color.NRGBA{R: 0, G: 0, B: 0, A: clampUint8((int(col.A)*42 + 50) / 100)}
+	if int(col.R)+int(col.G)+int(col.B) < 180 {
+		// Dark text uses a subtle translucent lift instead of muddy black-on-black.
+		shadowCol = color.NRGBA{R: 255, G: 255, B: 255, A: clampUint8((int(col.A)*34 + 50) / 100)}
+	}
+	softAlpha := clampUint8((int(shadowCol.A)*45 + 50) / 100)
+	softCol := color.NRGBA{R: shadowCol.R, G: shadowCol.G, B: shadowCol.B, A: softAlpha}
+
+	// Rasterize each glyph once into r.shadowArena/r.shadowMasks, then composite
+	// soft shadow -> crisp shadow -> foreground fill in the exact pass order.
+	r.shadowArena = r.shadowArena[:0]
+	r.shadowMasks = r.shadowMasks[:0]
+
+	tracking26 := fixed.Int26_6(math.Round(trackingEm * sizePx * 64))
+	penX := fixed.Int26_6(math.Round(x * 64))
+	dotY := fixed.Int26_6(math.Round(baselineY * 64))
+	dstBounds := dst.Bounds()
+
+	softDXF := offset * 0.65
+	r.drawLine(dst, primary, sizePx, trackingEm, x+softDXF, baselineY+softDXF, text, softCol)
+
+	hardOffset := int(math.Round(offset))
+
+	var prevFont *sfnt.Font
+	var prevIdx sfnt.GlyphIndex
+	first := true
+
+	for _, ch := range text {
+		f, idx, scale, ok := r.resolveGlyph(primary, ch, sizePx)
+		if !ok {
+			continue
+		}
+		if !first {
+			penX += tracking26
+			if f == prevFont && idx != 0 && prevIdx != 0 {
+				if k, kErr := f.Kern(&r.buf, prevIdx, idx, scale, font.HintingNone); kErr == nil {
+					penX += k
+				}
+			}
+		}
+		first = false
+
+		adv, advErr := f.GlyphAdvance(&r.buf, idx, scale, font.HintingNone)
+		if advErr != nil {
+			prevFont = f
+			prevIdx = idx
+			continue
+		}
+
+		segments, segErr := f.LoadGlyph(&r.buf, idx, scale, nil)
+		if segErr == nil && len(segments) > 0 {
+			dot := fixed.Point26_6{X: penX, Y: dotY}
+			dBounds := segments.Bounds().Add(dot)
+			dr := image.Rectangle{
+				Min: image.Point{X: dBounds.Min.X.Floor(), Y: dBounds.Min.Y.Floor()},
+				Max: image.Point{X: dBounds.Max.X.Ceil(), Y: dBounds.Max.Y.Ceil()},
+			}
+			w := dr.Dx()
+			h := dr.Dy()
+			shadowDr := dr.Add(image.Pt(hardOffset, hardOffset))
+			if w > 0 && h > 0 && (!dr.Intersect(dstBounds).Empty() || !shadowDr.Intersect(dstBounds).Empty()) {
+				biasX := dot.X - fixed.I(dr.Min.X)
+				biasY := dot.Y - fixed.I(dr.Min.Y)
+
+				nPixels := w * h
+				start := len(r.shadowArena)
+				need := start + nPixels
+				if cap(r.shadowArena) < need {
+					grown := make([]uint8, need, max(need*2, 4096))
+					copy(grown, r.shadowArena)
+					r.shadowArena = grown
+				} else {
+					r.shadowArena = r.shadowArena[:need]
+				}
+				pix := r.shadowArena[start:need]
+				glyphMask := image.Alpha{
+					Pix:    pix,
+					Stride: w,
+					Rect:   image.Rect(0, 0, w, h),
+				}
+
+				r.rast.Reset(w, h)
+				r.rast.DrawOp = draw.Src
+				for _, seg := range segments {
+					switch seg.Op {
+					case sfnt.SegmentOpMoveTo:
+						r.rast.MoveTo(float32(seg.Args[0].X+biasX)/64, float32(seg.Args[0].Y+biasY)/64)
+					case sfnt.SegmentOpLineTo:
+						r.rast.LineTo(float32(seg.Args[0].X+biasX)/64, float32(seg.Args[0].Y+biasY)/64)
+					case sfnt.SegmentOpQuadTo:
+						r.rast.QuadTo(
+							float32(seg.Args[0].X+biasX)/64, float32(seg.Args[0].Y+biasY)/64,
+							float32(seg.Args[1].X+biasX)/64, float32(seg.Args[1].Y+biasY)/64,
+						)
+					case sfnt.SegmentOpCubeTo:
+						r.rast.CubeTo(
+							float32(seg.Args[0].X+biasX)/64, float32(seg.Args[0].Y+biasY)/64,
+							float32(seg.Args[1].X+biasX)/64, float32(seg.Args[1].Y+biasY)/64,
+							float32(seg.Args[2].X+biasX)/64, float32(seg.Args[2].Y+biasY)/64,
+						)
+					}
+				}
+				r.rast.Draw(&glyphMask, glyphMask.Bounds(), image.Opaque, image.Point{})
+				r.shadowMasks = append(r.shadowMasks, cachedGlyphMask{
+					dr:     dr,
+					offset: start,
+					length: nPixels,
+				})
+				blendMaskOverNRGBA(dst, shadowDr, &glyphMask, image.Point{}, shadowCol)
+			}
+		}
+
+		penX += adv
+		prevFont = f
+		prevIdx = idx
+	}
+
+	// Pass 2: composite cached glyph masks at exact foreground coordinates.
+	for _, gm := range r.shadowMasks {
+		glyphMask := image.Alpha{
+			Pix:    r.shadowArena[gm.offset : gm.offset+gm.length],
+			Stride: gm.dr.Dx(),
+			Rect:   image.Rect(0, 0, gm.dr.Dx(), gm.dr.Dy()),
+		}
+		blendMaskOverNRGBA(dst, gm.dr, &glyphMask, image.Point{}, col)
+	}
 }
 
 func (r *textRenderer) fitTextWithEllipsis(primary *sfnt.Font, sizePx, trackingEm float64, text string, maxWidth float64) (string, textLineMetrics) {

@@ -28,12 +28,23 @@ function ignoreAbortError(anim: Animation): void {
 
 export function createLightboxFlipController(deps: LightboxFlipControllerDeps) {
   let activeFlipAnim: Animation | null = null
+  let rootAnim: Animation | null = null
+  let closeFallbackTimer: number | null = null
   let isClosing = false
+  let closeFinished = false
 
   const cancelActiveFlip = () => {
     if (activeFlipAnim) {
       activeFlipAnim.cancel()
       activeFlipAnim = null
+    }
+    if (rootAnim) {
+      rootAnim.cancel()
+      rootAnim = null
+    }
+    if (closeFallbackTimer !== null) {
+      window.clearTimeout(closeFallbackTimer)
+      closeFallbackTimer = null
     }
   }
 
@@ -91,6 +102,10 @@ export function createLightboxFlipController(deps: LightboxFlipControllerDeps) {
   }
 
   const finishClose = () => {
+    if (closeFinished) {
+      return
+    }
+    closeFinished = true
     cancelActiveFlip()
     deps.onClose()
   }
@@ -150,7 +165,7 @@ export function createLightboxFlipController(deps: LightboxFlipControllerDeps) {
     rootEl.style.pointerEvents = 'none'
 
     if (typeof rootEl.animate === 'function') {
-      const rootAnim = rootEl.animate([{ opacity: 1 }, { opacity: 0 }], {
+      rootAnim = rootEl.animate([{ opacity: 1 }, { opacity: 0 }], {
         duration: CLOSE_FLIP_DURATION_MS,
         easing: FLIP_EASING,
         fill: 'forwards',
@@ -166,11 +181,11 @@ export function createLightboxFlipController(deps: LightboxFlipControllerDeps) {
     activeFlipAnim = closeAnim
     ignoreAbortError(closeAnim)
 
-    const fallbackTimer = window.setTimeout(() => {
+    closeFallbackTimer = window.setTimeout(() => {
+      closeFallbackTimer = null
       finishClose()
     }, CLOSE_FLIP_DURATION_MS + 60)
     void closeAnim.finished?.finally(() => {
-      window.clearTimeout(fallbackTimer)
       finishClose()
     })
   }

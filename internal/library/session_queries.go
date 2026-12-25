@@ -157,29 +157,67 @@ type ExportPreviewSource struct {
 // ResolveExportPreviewSource resolves the source file, title, and strictly resolved
 // EXIF metadata for assetUUID at rev. Callers must already hold AcquireThumbServeJob.
 func (s *Session) ResolveExportPreviewSource(ctx context.Context, assetUUID string, rev int64) (ExportPreviewSource, error) {
-	src, err := s.ResolveThumbSource(ctx, assetUUID, rev)
-	if err != nil {
-		return ExportPreviewSource{}, err
-	}
-
-	assetRow, err := s.readQueries().GetAssetByID(ctx, src.AssetID)
+	row, err := s.readQueries().GetExportPreviewSourceByUUID(ctx, assetUUID)
 	if err != nil {
 		if store.IsNotFound(err) {
 			return ExportPreviewSource{}, ErrAssetNotFound
 		}
-		return ExportPreviewSource{}, fmt.Errorf("get asset %d: %w", src.AssetID, err)
+		return ExportPreviewSource{}, fmt.Errorf("lookup export preview asset %s: %w", assetUUID, err)
+	}
+	if row.Rev != rev || row.Status != "online" {
+		return ExportPreviewSource{}, ErrAssetNotFound
+	}
+	if row.RootStatus != "online" {
+		return ExportPreviewSource{}, ErrRootUnavailable
 	}
 
-	exifMeta, fp, err := s.loadEffectiveExifAndFingerprint(ctx, src.AssetID, assetRow.Title)
-	if err != nil {
-		return ExportPreviewSource{}, err
+	relNative := filepath.FromSlash(row.RelPath)
+	if !filepath.IsLocal(relNative) || relNative == "." {
+		return ExportPreviewSource{}, ErrAssetNotFound
 	}
+
+	exifMeta := resolveEffectiveExportExifFromRow(store.ExportAssetRow{
+		ExifMake:            row.ExifMake,
+		ExifModel:           row.ExifModel,
+		ExifLensModel:       row.ExifLensModel,
+		ExifFocalLengthMM:   row.ExifFocalLengthMm,
+		ExifFocalLength35MM: row.ExifFocalLength35mm,
+		ExifAperture:        row.ExifAperture,
+		ExifShutterSpeed:    row.ExifShutterSpeed,
+		ExifISO:             row.ExifIso,
+		ExifExposureBias:    row.ExifExposureBias,
+		ExifCapturedAt:      row.ExifCapturedAt,
+		OvMake:              row.OvMake,
+		OvModel:             row.OvModel,
+		OvLensModel:         row.OvLensModel,
+		OvFocalLengthMM:     row.OvFocalLengthMm,
+		OvFocalLength35MM:   row.OvFocalLength35mm,
+		OvAperture:          row.OvAperture,
+		OvShutterSpeed:      row.OvShutterSpeed,
+		OvISO:               row.OvIso,
+		OvExposureBias:      row.OvExposureBias,
+		OvCapturedAt:        row.OvCapturedAt,
+		OvClearedFields:     row.OvClearedFields,
+	})
 
 	return ExportPreviewSource{
-		ThumbSource:     src,
-		Title:           assetRow.Title,
+		ThumbSource: ThumbSource{
+			AssetID:     row.ID,
+			UUID:        row.Uuid,
+			Rev:         row.Rev,
+			RootID:      row.RootID,
+			Format:      row.Format,
+			SizeBytes:   row.SizeBytes,
+			Width:       int(row.Width),
+			Height:      int(row.Height),
+			Orientation: int(row.Orientation),
+			ColorSpace:  row.ColorSpace.String,
+			Thumbhash:   row.Thumbhash,
+			SourcePath:  filepath.Join(row.RootAbsPath, relNative),
+		},
+		Title:           row.Title,
 		Exif:            exifMeta,
-		ExifFingerprint: fp,
+		ExifFingerprint: fingerprintExportExif(row.Title, exifMeta),
 	}, nil
 }
 

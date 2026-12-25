@@ -99,63 +99,68 @@ func systemFontDirs() []string {
 	}
 }
 
+func scanSystemFonts() ([]SystemFont, map[string]discoveredFontEntry) {
+	builtins := builtinSystemFonts()
+	byFamily := make(map[string]discoveredFontEntry, 128)
+	var buf sfnt.Buffer
+
+	for dirOrder, root := range systemFontDirs() {
+		info, err := os.Stat(root)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				//nolint:nilerr // Skip unreadable system font entries without aborting the font scan.
+				return nil
+			}
+			if d.Type()&fs.ModeSymlink != 0 {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if d.IsDir() {
+				rel, relErr := filepath.Rel(root, path)
+				if relErr == nil && rel != "." && strings.Count(rel, string(filepath.Separator)) >= 3 {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !isSupportedFontExt(path) {
+				return nil
+			}
+			scanFontFile(path, dirOrder, &buf, byFamily)
+			return nil
+		})
+	}
+
+	entries := make([]discoveredFontEntry, 0, len(byFamily))
+	for _, entry := range byFamily {
+		entries = append(entries, entry)
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		li := strings.ToLower(entries[i].meta.Family)
+		lj := strings.ToLower(entries[j].meta.Family)
+		if li != lj {
+			return li < lj
+		}
+		return entries[i].meta.Family < entries[j].meta.Family
+	})
+
+	byID := make(map[string]discoveredFontEntry, len(entries))
+	list := make([]SystemFont, 0, len(builtins)+len(entries))
+	list = append(list, builtins...)
+	for _, entry := range entries {
+		byID[entry.meta.ID] = entry
+		list = append(list, entry.meta)
+	}
+	return list, byID
+}
+
 func ensureSystemFontsScanned() {
 	sysFontsOnce.Do(func() {
-		builtins := builtinSystemFonts()
-		byFamily := make(map[string]discoveredFontEntry, 128)
-		var buf sfnt.Buffer
-
-		for dirOrder, root := range systemFontDirs() {
-			info, err := os.Stat(root)
-			if err != nil || !info.IsDir() {
-				continue
-			}
-			_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
-				if walkErr != nil {
-					//nolint:nilerr // Skip unreadable system font entries without aborting the font scan.
-					return nil
-				}
-				if d.Type()&fs.ModeSymlink != 0 {
-					if d.IsDir() {
-						return filepath.SkipDir
-					}
-					return nil
-				}
-				if d.IsDir() {
-					rel, relErr := filepath.Rel(root, path)
-					if relErr == nil && rel != "." && strings.Count(rel, string(filepath.Separator)) >= 3 {
-						return filepath.SkipDir
-					}
-					return nil
-				}
-				if !isSupportedFontExt(path) {
-					return nil
-				}
-				scanFontFile(path, dirOrder, &buf, byFamily)
-				return nil
-			})
-		}
-
-		entries := make([]discoveredFontEntry, 0, len(byFamily))
-		for _, entry := range byFamily {
-			entries = append(entries, entry)
-		}
-		sort.Slice(entries, func(i, j int) bool {
-			li := strings.ToLower(entries[i].meta.Family)
-			lj := strings.ToLower(entries[j].meta.Family)
-			if li != lj {
-				return li < lj
-			}
-			return entries[i].meta.Family < entries[j].meta.Family
-		})
-
-		sysFontsByID = make(map[string]discoveredFontEntry, len(entries))
-		sysFontsList = make([]SystemFont, 0, len(builtins)+len(entries))
-		sysFontsList = append(sysFontsList, builtins...)
-		for _, entry := range entries {
-			sysFontsByID[entry.meta.ID] = entry
-			sysFontsList = append(sysFontsList, entry.meta)
-		}
+		sysFontsList, sysFontsByID = scanSystemFonts()
 	})
 }
 
@@ -169,18 +174,12 @@ func isSupportedFontExt(path string) bool {
 }
 
 func scanFontFile(path string, dirOrder int, buf *sfnt.Buffer, byFamily map[string]discoveredFontEntry) {
-	f, err := os.Open(path) // #nosec G304 -- path discovered from OS system font directories only.
+	col, release, err := parseFontCollectionFile(path)
 	if err != nil {
 		return
 	}
-	defer func() {
-		_ = f.Close()
-	}()
+	defer release()
 
-	col, err := sfnt.ParseCollectionReaderAt(f)
-	if err != nil {
-		return
-	}
 	numFaces := col.NumFonts()
 	for idx := range numFaces {
 		face, faceErr := col.Font(idx)
@@ -191,9 +190,6 @@ func scanFontFile(path string, dirOrder int, buf *sfnt.Buffer, byFamily map[stri
 		if family == "" || strings.HasPrefix(family, ".") || strings.HasPrefix(family, "#") {
 			continue
 		}
-		if !hasRenderableVectorGlyph(face, buf) {
-			continue
-		}
 		style := readFontName(face, buf, sfnt.NameIDTypographicSubfamily, sfnt.NameIDSubfamily)
 		rank := rankFontStyle(style)
 		familyKey := strings.ToLower(family)
@@ -202,6 +198,9 @@ func scanFontFile(path string, dirOrder int, buf *sfnt.Buffer, byFamily map[stri
 			if rank < existing.rank || (rank == existing.rank && dirOrder >= existing.dirOrder) {
 				continue
 			}
+		}
+		if !hasRenderableVectorGlyph(face, buf) {
+			continue
 		}
 
 		id := makeSystemFontID(path, idx)

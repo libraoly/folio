@@ -189,14 +189,16 @@ func (m *mediaScheduler) popHighLocked() *thumbCall {
 	m.highQueue[len(m.highQueue)-1] = nil
 	m.highQueue = m.highQueue[:len(m.highQueue)-1]
 
-	// Trim any leading invalid entries.
+	// Trim any leading invalid entries and compact to keep slice head anchored at 0.
 	trimStart := 0
 	for trimStart < len(m.highQueue) && !m.isValidQueuedCallLocked(m.highQueue[trimStart], prioHigh) {
 		m.highQueue[trimStart] = nil
 		trimStart++
 	}
 	if trimStart > 0 {
-		m.highQueue = m.highQueue[trimStart:]
+		n := copy(m.highQueue, m.highQueue[trimStart:])
+		clear(m.highQueue[n:])
+		m.highQueue = m.highQueue[:n]
 	}
 	if len(m.highQueue) == 0 {
 		m.highQueue = nil
@@ -261,7 +263,7 @@ func (m *mediaScheduler) exitWorkerLocked(prewarmDropped, prewarmDone bool, drop
 		m.workersRunning--
 	}
 	var flushBatch []pendingThumbhash
-	if !m.stopping && !m.purging && len(m.pendingHashes) > 0 {
+	if !m.stopping && !m.purging && m.workersRunning == 0 && len(m.pendingHashes) > 0 {
 		flushBatch = m.takePendingHashesLocked()
 	}
 	shouldRelease := m.releaseActivityTokenIfIdleLocked()
@@ -397,7 +399,11 @@ func (m *mediaScheduler) workerLoop() {
 			}
 		}
 
-		res, err := m.executeCall(workCtx, call)
+		var res media.ThumbResult
+		var err error
+		withBackgroundQoS(execPrio, func() {
+			res, err = m.executeCall(workCtx, call)
+		})
 
 		workCancel()
 
@@ -497,7 +503,11 @@ func (m *mediaScheduler) workerLoop() {
 		m.mu.Unlock()
 
 		if len(flushBatch) > 0 {
-			m.flushThumbhashBatch(flushBatch)
+			if execPrio == prioHigh {
+				go m.flushThumbhashBatch(flushBatch)
+			} else {
+				m.flushThumbhashBatch(flushBatch)
+			}
 		}
 		if emitThumbhashInactive {
 			m.refreshThumbhashProgress(true, true)

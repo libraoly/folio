@@ -11,48 +11,37 @@ import (
 )
 
 const findMissingAssetsByHash = `-- name: FindMissingAssetsByHash :many
-SELECT id, uuid, rev, root_id, rel_path, filename, status, missing_since, format, mime, size_bytes, mtime_ns, xxhash, width, height, orientation, thumbhash, title, caption, alt, tags_text, rating, pick_status, captured_at, created_at, updated_at, thumbhash_failed_rev FROM assets
+SELECT
+    id,
+    root_id,
+    filename,
+    missing_since
+FROM assets
 WHERE xxhash = ? AND status = 'missing'
 ORDER BY missing_since DESC, id ASC
 `
 
-func (q *Queries) FindMissingAssetsByHash(ctx context.Context, xxhash string) ([]Asset, error) {
+type FindMissingAssetsByHashRow struct {
+	ID           int64         `json:"id"`
+	RootID       int64         `json:"root_id"`
+	Filename     string        `json:"filename"`
+	MissingSince sql.NullInt64 `json:"missing_since"`
+}
+
+func (q *Queries) FindMissingAssetsByHash(ctx context.Context, xxhash string) ([]FindMissingAssetsByHashRow, error) {
 	rows, err := q.db.QueryContext(ctx, findMissingAssetsByHash, xxhash)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Asset{}
+	items := []FindMissingAssetsByHashRow{}
 	for rows.Next() {
-		var i Asset
+		var i FindMissingAssetsByHashRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.Uuid,
-			&i.Rev,
 			&i.RootID,
-			&i.RelPath,
 			&i.Filename,
-			&i.Status,
 			&i.MissingSince,
-			&i.Format,
-			&i.Mime,
-			&i.SizeBytes,
-			&i.MtimeNs,
-			&i.Xxhash,
-			&i.Width,
-			&i.Height,
-			&i.Orientation,
-			&i.Thumbhash,
-			&i.Title,
-			&i.Caption,
-			&i.Alt,
-			&i.TagsText,
-			&i.Rating,
-			&i.PickStatus,
-			&i.CapturedAt,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.ThumbhashFailedRev,
 		); err != nil {
 			return nil, err
 		}
@@ -192,10 +181,37 @@ func (q *Queries) ListAssetUUIDsByRoot(ctx context.Context, rootID int64) ([]str
 	return items, nil
 }
 
+const listMissingAssetHashes = `-- name: ListMissingAssetHashes :many
+SELECT DISTINCT xxhash FROM assets
+WHERE status = 'missing'
+`
+
+func (q *Queries) ListMissingAssetHashes(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listMissingAssetHashes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var xxhash string
+		if err := rows.Scan(&xxhash); err != nil {
+			return nil, err
+		}
+		items = append(items, xxhash)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOnlineAssetsByRoot = `-- name: ListOnlineAssetsByRoot :many
 SELECT id, rel_path FROM assets
 WHERE root_id = ? AND status = 'online'
-ORDER BY id ASC
 `
 
 type ListOnlineAssetsByRootRow struct {
@@ -229,8 +245,6 @@ func (q *Queries) ListOnlineAssetsByRoot(ctx context.Context, rootID int64) ([]L
 const listScanAssetsByRoot = `-- name: ListScanAssetsByRoot :many
 SELECT
     id,
-    uuid,
-    rev,
     rel_path,
     status,
     size_bytes,
@@ -242,8 +256,6 @@ WHERE root_id = ?
 
 type ListScanAssetsByRootRow struct {
 	ID        int64  `json:"id"`
-	Uuid      string `json:"uuid"`
-	Rev       int64  `json:"rev"`
 	RelPath   string `json:"rel_path"`
 	Status    string `json:"status"`
 	SizeBytes int64  `json:"size_bytes"`
@@ -262,8 +274,6 @@ func (q *Queries) ListScanAssetsByRoot(ctx context.Context, rootID int64) ([]Lis
 		var i ListScanAssetsByRootRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.Uuid,
-			&i.Rev,
 			&i.RelPath,
 			&i.Status,
 			&i.SizeBytes,
