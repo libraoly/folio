@@ -29,6 +29,7 @@ type Session struct {
 	scanRunMu      sync.Mutex
 	scanCommitMu   sync.Mutex
 	scans          *scanQueue
+	exports        *exportQueue
 	media          *mediaScheduler
 	thumbsRootMu   sync.RWMutex
 	thumbsRoot     *os.Root
@@ -285,6 +286,9 @@ func (s *Session) Shutdown() error {
 	if s.scans != nil {
 		s.scans.shutdown()
 	}
+	if s.exports != nil {
+		s.exports.shutdown()
+	}
 	if s.media != nil {
 		s.media.shutdown()
 	}
@@ -479,14 +483,19 @@ func (s *Session) WaitIdle(ctx context.Context) error {
 		if err := s.scans.waitIdle(ctx); err != nil {
 			return err
 		}
+		if s.exports != nil {
+			if err := s.exports.waitIdle(ctx); err != nil {
+				return err
+			}
+		}
 		if err := s.media.waitIdle(ctx); err != nil {
 			return err
 		}
-		if !s.scans.state().Active && s.media.waitIdle(context.Background()) == nil {
+		if !s.scans.state().Active && (s.exports == nil || !s.exports.state().Active) && s.media.waitIdle(context.Background()) == nil {
 			s.resumeMu.Lock()
 			resuming := s.resumeInFlight > 0
 			s.resumeMu.Unlock()
-			if !resuming && !s.scans.state().Active {
+			if !resuming && !s.scans.state().Active && (s.exports == nil || !s.exports.state().Active) {
 				return nil
 			}
 		}

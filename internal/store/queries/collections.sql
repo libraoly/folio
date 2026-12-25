@@ -83,3 +83,23 @@ FROM collections c
 JOIN collection_items ci ON ci.collection_id = c.id
 WHERE ci.asset_id = ?
 ORDER BY c.created_at ASC, c.id ASC;
+
+-- name: ListCollectionExportAssets :many
+SELECT
+    a.id,
+    a.uuid,
+    a.root_id,
+    a.rel_path,
+    a.filename,
+    a.status,
+    a.title,
+    a.width,
+    a.height,
+    a.captured_at,
+    r.abs_path AS root_abs_path,
+    r.status AS root_status
+FROM collection_items ci
+JOIN assets a ON a.id = ci.asset_id
+JOIN roots r ON r.id = a.root_id
+WHERE ci.collection_id = ?
+ORDER BY ci.position ASC, ci.added_at ASC, a.id ASC;

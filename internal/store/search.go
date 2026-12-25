@@ -526,3 +526,104 @@ func placeholders(n int) string {
 	}
 	return strings.Repeat("?, ", n-1) + "?"
 }
+
+// ExportAssetRow holds the read-only metadata needed to plan and run an export item.
+type ExportAssetRow struct {
+	ID          int64
+	UUID        string
+	RootID      int64
+	RelPath     string
+	Filename    string
+	Status      string
+	Title       string
+	Width       int64
+	Height      int64
+	CapturedAt  sql.NullInt64
+	RootAbsPath string
+	RootStatus  string
+}
+
+// ListExportAssetsByIDs returns export asset rows matching ids in the caller's
+// deduplicated ID order.
+func (s *Store) ListExportAssetsByIDs(ctx context.Context, ids []int64) ([]ExportAssetRow, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	uniqueIDs := normalizePositiveIDs(ids)
+	if len(uniqueIDs) == 0 {
+		return nil, nil
+	}
+
+	const chunkSize = 500
+	byID := make(map[int64]ExportAssetRow, len(uniqueIDs))
+	for start := 0; start < len(uniqueIDs); start += chunkSize {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		end := min(len(uniqueIDs), start+chunkSize)
+		chunk := uniqueIDs[start:end]
+
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		// #nosec G202 -- placeholders() emits only ?, ? parameter markers.
+		q := `SELECT
+    a.id,
+    a.uuid,
+    a.root_id,
+    a.rel_path,
+    a.filename,
+    a.status,
+    a.title,
+    a.width,
+    a.height,
+    a.captured_at,
+    r.abs_path,
+    r.status
+FROM assets a
+JOIN roots r ON r.id = a.root_id
+WHERE a.id IN (` + placeholders(len(chunk)) + `)`
+
+		rows, err := s.db.QueryContext(ctx, q, args...)
+		if err != nil {
+			return nil, fmt.Errorf("list export assets by ids: %w", err)
+		}
+		for rows.Next() {
+			var r ExportAssetRow
+			if scanErr := rows.Scan(
+				&r.ID,
+				&r.UUID,
+				&r.RootID,
+				&r.RelPath,
+				&r.Filename,
+				&r.Status,
+				&r.Title,
+				&r.Width,
+				&r.Height,
+				&r.CapturedAt,
+				&r.RootAbsPath,
+				&r.RootStatus,
+			); scanErr != nil {
+				_ = rows.Close()
+				return nil, fmt.Errorf("scan export asset: %w", scanErr)
+			}
+			byID[r.ID] = r
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("iterate export assets: %w", err)
+		}
+		if err := rows.Close(); err != nil {
+			return nil, fmt.Errorf("close export assets: %w", err)
+		}
+	}
+
+	out := make([]ExportAssetRow, 0, len(byID))
+	for _, id := range uniqueIDs {
+		if row, ok := byID[id]; ok {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}

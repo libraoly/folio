@@ -4,11 +4,15 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"folio/internal/desktop/native"
+	"folio/internal/export"
 	"folio/internal/library"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -60,6 +64,13 @@ func NewRuntime(mgr *library.Manager, logger *slog.Logger) *Runtime {
 			},
 			OnThumbhashesUpdated: func(batch library.ThumbhashBatchEvent) {
 				rt.EmitEvent(EventThumbhashesUpdated, toThumbhashBatchDTO(batch))
+			},
+			OnExportProgress: func(progress export.Progress) {
+				rt.EmitEvent(EventExportProgress, toExportProgressDTO(progress))
+			},
+			OnExportCompleted: func(summary export.Summary) {
+				rt.logExportSummary(summary)
+				rt.EmitEvent(EventExportCompleted, toExportSummaryDTO(summary))
 			},
 		})
 	}
@@ -202,6 +213,29 @@ func (rt *Runtime) PickFile(ctx context.Context, title string) (string, error) {
 	return picker.PickFile(ctx, title)
 }
 
+// OpenDirectory opens an existing directory in the OS file manager.
+func (rt *Runtime) OpenDirectory(dir string) error {
+	clean := filepath.Clean(strings.TrimSpace(dir))
+	if clean == "" || !filepath.IsAbs(clean) {
+		return export.ErrInvalidDestination
+	}
+	info, err := os.Stat(clean)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return library.ErrNotDirectory
+	}
+
+	rt.mu.RLock()
+	app := rt.app
+	rt.mu.RUnlock()
+	if app == nil || app.Browser == nil {
+		return errors.New("file browser unavailable")
+	}
+	return app.Browser.OpenFile(clean)
+}
+
 // EmitEvent dispatches a named Wails custom event when an application is attached.
 func (rt *Runtime) EmitEvent(name string, payload any) {
 	rt.mu.RLock()
@@ -254,6 +288,8 @@ func (rt *Runtime) AppState(ctx context.Context) (AppStateDTO, error) {
 	scanState := sess.ScanState()
 	prewarmState := sess.PrewarmState()
 	thumbhashState := sess.ThumbhashState()
+	exportState := sess.ExportState()
+	supportedFormats := toFormatStrings(sess.SupportedExportFormats())
 
 	roots := make([]RootDTO, 0, len(snap.Roots))
 	for _, row := range snap.Roots {
@@ -327,7 +363,21 @@ func (rt *Runtime) AppState(ctx context.Context) (AppStateDTO, error) {
 			Completed: thumbhashState.Completed,
 			Total:     thumbhashState.Total,
 		},
+		Export:                 toExportProgressDTO(exportState),
+		SupportedExportFormats: supportedFormats,
 	}, nil
+}
+
+func (rt *Runtime) logExportSummary(summary export.Summary) {
+	if summary.Canceled || rt.logger == nil || summary.Failed == 0 {
+		return
+	}
+	rt.logger.Warn("export completed with item failures",
+		"library_uuid", summary.LibraryUUID,
+		"job_id", summary.JobID,
+		"failed", summary.Failed,
+		"failures", summary.Failures,
+	)
 }
 
 func (rt *Runtime) logScanSummary(summary library.ScanSummary) {

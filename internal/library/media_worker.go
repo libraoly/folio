@@ -13,7 +13,7 @@ func (m *mediaScheduler) ensureWorkersLocked() {
 		return
 	}
 	highTarget := m.highInFlight + len(m.highQueue)
-	bgWanted := m.lowInFlight + m.lowQueue.len() + min(m.maxIdleWorkers, m.idleInFlight+m.idleQueue.len())
+	bgWanted := m.exportInFlight + m.exportQueue.len() + m.lowInFlight + m.lowQueue.len() + min(m.maxIdleWorkers, m.idleInFlight+m.idleQueue.len())
 	bgTarget := min(m.maxBgWorkers, bgWanted)
 	target := min(m.maxWorkers, highTarget+bgTarget)
 	for m.workersRunning < target {
@@ -131,6 +131,19 @@ func (m *mediaScheduler) dropAllCallQueueLocked(q *callQueue, dropErr error) {
 	q.reset()
 }
 
+func (m *mediaScheduler) dropAllExportQueueLocked() []*exportTask {
+	var dropped []*exportTask
+	m.exportQueue.filterInPlace(func(task *exportTask) bool {
+		if !task.started && !task.dropped {
+			task.dropped = true
+			dropped = append(dropped, task)
+		}
+		return false
+	})
+	m.exportQueue.reset()
+	return dropped
+}
+
 func (m *mediaScheduler) isValidQueuedCallLocked(call *thumbCall, wantPrio thumbPriority) bool {
 	if call == nil || call.dropped || call.started || call.priority != wantPrio {
 		return false
@@ -191,48 +204,59 @@ func (m *mediaScheduler) popHighLocked() *thumbCall {
 	return picked
 }
 
-func (m *mediaScheduler) popNextLocked() (*thumbCall, bool) {
-	if call := m.popHighLocked(); call != nil {
-		return call, false
+func (m *mediaScheduler) popNextLocked() (call *thumbCall, expTask *exportTask, droppedExports []*exportTask, prewarmDropped bool) {
+	if high := m.popHighLocked(); high != nil {
+		return high, nil, nil, false
 	}
 
-	prewarmDropped := false
-	if m.lowInFlight+m.idleInFlight < m.maxBgWorkers {
-		for m.lowQueue.len() > 0 {
-			call := m.lowQueue.popFront()
-			call.inLowQueue = false
-			if call.dropped || call.started || call.priority != prioLow || !m.isCurrentGenLocked(call.rootID(), call.gen) {
+	if m.exportInFlight+m.lowInFlight+m.idleInFlight < m.maxBgWorkers {
+		for m.exportQueue.len() > 0 {
+			task := m.exportQueue.popFront()
+			if task == nil || task.dropped || task.started {
 				continue
 			}
-			if call.fromPrewarm && (call.prewarmCountedOut || m.isOverPrewarmCapLocked()) {
-				call.dropped = true
-				m.deleteCallLocked(call.key, call)
-				m.finishPrewarmCallLocked(call)
-				closeDoneLocked(call)
+			if task.ctx != nil && task.ctx.Err() != nil {
+				task.dropped = true
+				droppedExports = append(droppedExports, task)
+				continue
+			}
+			return nil, task, droppedExports, false
+		}
+		for m.lowQueue.len() > 0 {
+			c := m.lowQueue.popFront()
+			c.inLowQueue = false
+			if c.dropped || c.started || c.priority != prioLow || !m.isCurrentGenLocked(c.rootID(), c.gen) {
+				continue
+			}
+			if c.fromPrewarm && (c.prewarmCountedOut || m.isOverPrewarmCapLocked()) {
+				c.dropped = true
+				m.deleteCallLocked(c.key, c)
+				m.finishPrewarmCallLocked(c)
+				closeDoneLocked(c)
 				prewarmDropped = true
 				continue
 			}
 			m.maybeSchedulePageRefillLocked()
-			return call, prewarmDropped
+			return c, nil, droppedExports, prewarmDropped
 		}
 		m.maybeSchedulePageRefillLocked()
 		if m.idleInFlight < m.maxIdleWorkers {
 			for m.idleQueue.len() > 0 {
-				call := m.idleQueue.popFront()
-				if call.dropped || call.started || call.priority != prioIdle || !m.isCurrentGenLocked(call.rootID(), call.gen) {
+				c := m.idleQueue.popFront()
+				if c.dropped || c.started || c.priority != prioIdle || !m.isCurrentGenLocked(c.rootID(), c.gen) {
 					continue
 				}
 				m.maybeSchedulePageRefillLocked()
-				return call, prewarmDropped
+				return c, nil, droppedExports, prewarmDropped
 			}
 			m.maybeSchedulePageRefillLocked()
 		}
 	}
-	return nil, prewarmDropped
+	return nil, nil, droppedExports, prewarmDropped
 }
 
 // Caller must hold m.mu; exitWorkerLocked releases m.mu before returning.
-func (m *mediaScheduler) exitWorkerLocked(prewarmDropped, prewarmDone bool) {
+func (m *mediaScheduler) exitWorkerLocked(prewarmDropped, prewarmDone bool, droppedExports []*exportTask) {
 	if m.workersRunning > 0 {
 		m.workersRunning--
 	}
@@ -243,6 +267,11 @@ func (m *mediaScheduler) exitWorkerLocked(prewarmDropped, prewarmDone bool) {
 	shouldRelease := m.releaseActivityTokenIfIdleLocked()
 	m.mu.Unlock()
 
+	for _, task := range droppedExports {
+		if task.done != nil {
+			task.done(task.ctx.Err())
+		}
+	}
 	if prewarmDropped {
 		m.emitPrewarmChanged(prewarmDone)
 	}
@@ -259,14 +288,55 @@ func (m *mediaScheduler) workerLoop() {
 	for {
 		m.mu.Lock()
 		if m.stopping || m.purging {
-			m.exitWorkerLocked(false, false)
+			m.exitWorkerLocked(false, false, nil)
 			return
 		}
-		call, prewarmDropped := m.popNextLocked()
-		if call == nil {
+		call, expTask, droppedExports, prewarmDropped := m.popNextLocked()
+		if call == nil && expTask == nil {
 			prewarmDone := len(m.prewarmRootPending) == 0 && len(m.prewarmCursors) == 0
-			m.exitWorkerLocked(prewarmDropped, prewarmDone)
+			m.exitWorkerLocked(prewarmDropped, prewarmDone, droppedExports)
 			return
+		}
+
+		if expTask != nil {
+			baseCtx := expTask.ctx
+			if baseCtx == nil {
+				baseCtx = context.Background()
+			}
+			workCtx, workCancel := context.WithCancel(baseCtx)
+			expTask.started = true
+			expTask.cancel = workCancel
+			m.exportInFlight++
+			m.activeExports[expTask] = struct{}{}
+			m.mu.Unlock()
+
+			for _, dt := range droppedExports {
+				if dt.done != nil {
+					dt.done(dt.ctx.Err())
+				}
+			}
+
+			var expErr error
+			if expTask.run != nil {
+				expErr = expTask.run(workCtx)
+			}
+			workCancel()
+
+			m.mu.Lock()
+			if m.exportInFlight > 0 {
+				m.exportInFlight--
+			}
+			delete(m.activeExports, expTask)
+			expTask.cancel = nil
+			if !m.stopping && !m.purging && (len(m.highQueue) > 0 || m.exportQueue.len() > 0 || m.lowQueue.len() > 0 || m.idleQueue.len() > 0) {
+				m.ensureWorkersLocked()
+			}
+			m.mu.Unlock()
+
+			if expTask.done != nil {
+				expTask.done(expErr)
+			}
+			continue
 		}
 
 		rootID := call.rootID()
@@ -282,6 +352,11 @@ func (m *mediaScheduler) workerLoop() {
 			}
 			prewarmDone := len(m.prewarmRootPending) == 0 && len(m.prewarmCursors) == 0
 			m.mu.Unlock()
+			for _, dt := range droppedExports {
+				if dt.done != nil {
+					dt.done(dt.ctx.Err())
+				}
+			}
 			if prewarmDropped {
 				m.emitPrewarmChanged(prewarmDone)
 			}
@@ -315,6 +390,12 @@ func (m *mediaScheduler) workerLoop() {
 			m.idleInFlight++
 		}
 		m.mu.Unlock()
+
+		for _, dt := range droppedExports {
+			if dt.done != nil {
+				dt.done(dt.ctx.Err())
+			}
+		}
 
 		res, err := m.executeCall(workCtx, call)
 
@@ -409,7 +490,7 @@ func (m *mediaScheduler) workerLoop() {
 			m.maybeEnforceCapLocked()
 		}
 		m.maybeSchedulePageRefillLocked()
-		if !m.stopping && !m.purging && (len(m.highQueue) > 0 || m.lowQueue.len() > 0 || m.idleQueue.len() > 0) {
+		if !m.stopping && !m.purging && (len(m.highQueue) > 0 || m.exportQueue.len() > 0 || m.lowQueue.len() > 0 || m.idleQueue.len() > 0) {
 			m.ensureWorkersLocked()
 		}
 		emitThumbhashInactive = !m.stopping && !m.purging && execPrio == prioIdle && m.lastThumbhashActive && !m.thumbhashActiveLocked() && len(flushBatch) == 0 && len(m.pendingHashes) == 0 && m.flushInFlight == 0

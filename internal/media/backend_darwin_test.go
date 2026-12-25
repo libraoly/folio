@@ -3,7 +3,9 @@
 package media
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"image"
 	"image/color"
 	"math"
@@ -406,5 +408,178 @@ func TestDarwinLightboxPreviewWideGamutAndOrientation(t *testing.T) {
 	}
 	if metaOrient.Orientation != 1 || metaOrient.Width != 120 || metaOrient.Height != 240 {
 		t.Fatalf("expected normalized orientation=1 120x240, got %+v", metaOrient)
+	}
+}
+
+func TestDarwinExportMetadataStrippingAlphaAndNeverUpscale(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	backend := NewBackend()
+
+	// 1. Rich metadata JPEG -> all 4 formats strip EXIF/XMP/GPS/serials at container level too.
+	richPath := filepath.Join(dir, "rich.jpg")
+	writeFixtureWithRichMetadata(t, richPath, 800, 600)
+
+	decNoUpscale, err := backend.Decode(ctx, richPath, DecodeOptions{MaxEdge: 2560})
+	if err != nil {
+		t.Fatalf("Decode rich: %v", err)
+	}
+	if decNoUpscale.Image.Bounds().Dx() != 800 || decNoUpscale.Image.Bounds().Dy() != 600 {
+		t.Fatalf("expected never-upscale 800x600, got %v", decNoUpscale.Image.Bounds())
+	}
+
+	decDownscale, err := backend.Decode(ctx, richPath, DecodeOptions{MaxEdge: 400})
+	if err != nil {
+		t.Fatalf("Decode downscale: %v", err)
+	}
+	if decDownscale.Image.Bounds().Dx() != 400 || decDownscale.Image.Bounds().Dy() != 300 {
+		t.Fatalf("expected 400x300, got %v", decDownscale.Image.Bounds())
+	}
+
+	decFull, err := backend.Decode(ctx, richPath, DecodeOptions{MaxEdge: 0})
+	if err != nil {
+		t.Fatalf("Decode full: %v", err)
+	}
+	if decFull.Image.Bounds().Dx() != 800 || decFull.Image.Bounds().Dy() != 600 {
+		t.Fatalf("expected full 800x600, got %v", decFull.Image.Bounds())
+	}
+
+	for _, outFmt := range backend.SupportedFormats() {
+		encoded, err := EncodeDecoded(backend, decNoUpscale, EncodeOptions{Format: outFmt, Quality: 90})
+		if err != nil {
+			t.Fatalf("Encode(%s): %v", outFmt, err)
+		}
+		outPath := filepath.Join(dir, "out"+FileExtension(outFmt))
+		if err := os.WriteFile(outPath, encoded, 0o600); err != nil {
+			t.Fatalf("WriteFile(%s): %v", outFmt, err)
+		}
+		meta, err := backend.ReadMetadata(ctx, outPath)
+		if err != nil {
+			t.Fatalf("ReadMetadata(%s): %v", outFmt, err)
+		}
+		if meta.Make.Valid || meta.Model.Valid || meta.LensModel.Valid || meta.GPSLat.Valid || meta.CameraSerial.Valid || meta.LensSerial.Valid || meta.CapturedAt.Valid {
+			t.Fatalf("metadata leaked in %s: %+v", outFmt, meta)
+		}
+		switch outFmt {
+		case FormatPNG:
+			assertPNGNoTextOrExifChunks(t, encoded)
+		case FormatJPEG:
+			assertJPEGNoExifOrXMP(t, encoded)
+		case FormatHEIC:
+			for _, forbidden := range []string{"BODY-12345", "LENS-98765", "XF23mmF1.4", "Fujifilm"} {
+				if bytes.Contains(encoded, []byte(forbidden)) {
+					t.Fatalf("HEIC output leaked %q", forbidden)
+				}
+			}
+		case FormatWebP:
+			assertWebPNoMetadataChunks(t, encoded)
+		}
+	}
+
+	// 2. Transparent PNG -> JPEG flattens onto white (not black), while PNG/HEIC/WebP preserve alpha.
+	alphaImg := image.NewNRGBA(image.Rect(0, 0, 64, 64))
+	for y := range 64 {
+		for x := range 64 {
+			if x < 32 {
+				alphaImg.SetNRGBA(x, y, color.NRGBA{R: 0, G: 0, B: 0, A: 0})
+			} else {
+				alphaImg.SetNRGBA(x, y, color.NRGBA{R: 200, G: 40, B: 40, A: 128})
+			}
+		}
+	}
+	alphaSrc := filepath.Join(dir, "alpha.png")
+	alphaPNGBytes, err := backend.Encode(alphaImg, EncodeOptions{Format: FormatPNG})
+	if err != nil {
+		t.Fatalf("Encode alphaSrc: %v", err)
+	}
+	if err := os.WriteFile(alphaSrc, alphaPNGBytes, 0o600); err != nil {
+		t.Fatalf("WriteFile alphaSrc: %v", err)
+	}
+	decAlpha, err := backend.Decode(ctx, alphaSrc, DecodeOptions{})
+	if err != nil {
+		t.Fatalf("Decode alphaSrc: %v", err)
+	}
+	if !decAlpha.HasAlpha {
+		t.Fatal("expected alphaSrc to decode with HasAlpha=true")
+	}
+
+	jpgBytes, err := EncodeDecoded(backend, decAlpha, EncodeOptions{Format: FormatJPEG, Quality: 95})
+	if err != nil {
+		t.Fatalf("Encode alpha -> JPEG: %v", err)
+	}
+	jpgPath := filepath.Join(dir, "alpha_flat.jpg")
+	if err := os.WriteFile(jpgPath, jpgBytes, 0o600); err != nil {
+		t.Fatalf("WriteFile jpgPath: %v", err)
+	}
+	decJPG, err := backend.Decode(ctx, jpgPath, DecodeOptions{})
+	if err != nil {
+		t.Fatalf("Decode alpha_flat.jpg: %v", err)
+	}
+	bgPixel := decJPG.Image.NRGBAAt(16, 32)
+	if bgPixel.R < 245 || bgPixel.G < 245 || bgPixel.B < 245 {
+		t.Fatalf("expected white-matted transparent pixel in JPEG, got %+v", bgPixel)
+	}
+
+	heicBytes, err := EncodeDecoded(backend, decAlpha, EncodeOptions{Format: FormatHEIC, Quality: 90})
+	if err != nil {
+		t.Fatalf("Encode alpha -> HEIC: %v", err)
+	}
+	heicPath := filepath.Join(dir, "alpha.heic")
+	if err := os.WriteFile(heicPath, heicBytes, 0o600); err != nil {
+		t.Fatalf("WriteFile heicPath: %v", err)
+	}
+	decHEIC, err := backend.Decode(ctx, heicPath, DecodeOptions{})
+	if err != nil {
+		t.Fatalf("Decode alpha.heic: %v", err)
+	}
+	if !decHEIC.HasAlpha {
+		t.Fatal("expected HEIC export to preserve alpha channel")
+	}
+}
+
+func assertPNGNoTextOrExifChunks(tb testing.TB, data []byte) {
+	tb.Helper()
+	if len(data) < 8 {
+		tb.Fatal("invalid PNG")
+	}
+	off := 8
+	for off+12 <= len(data) {
+		length := int(binary.BigEndian.Uint32(data[off : off+4]))
+		chunkType := string(data[off+4 : off+8])
+		switch chunkType {
+		case "eXIf", "tEXt", "iTXt", "zTXt":
+			tb.Fatalf("unexpected metadata chunk %q in stripped PNG", chunkType)
+		}
+		off += 12 + length
+		if chunkType == "IEND" {
+			break
+		}
+	}
+}
+
+func assertJPEGNoExifOrXMP(tb testing.TB, data []byte) {
+	tb.Helper()
+	if idx := bytes.Index(data, []byte("Exif\x00\x00")); idx >= 0 {
+		end := min(len(data), idx+128)
+		tb.Fatalf("unexpected EXIF payload at %d: %q", idx, data[idx:end])
+	}
+	if bytes.Contains(data, []byte("http://ns.adobe.com/xap/1.0/")) {
+		tb.Fatal("unexpected XMP payload in stripped JPEG")
+	}
+}
+
+func assertWebPNoMetadataChunks(tb testing.TB, data []byte) {
+	tb.Helper()
+	if len(data) < 12 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WEBP" {
+		tb.Fatalf("invalid WebP header")
+	}
+	off := 12
+	for off+8 <= len(data) {
+		fourCC := string(data[off : off+4])
+		size := int(binary.LittleEndian.Uint32(data[off+4 : off+8]))
+		if fourCC == "EXIF" || fourCC == "XMP " || fourCC == "ICCP" {
+			tb.Fatalf("unexpected chunk %q in stripped WebP", fourCC)
+		}
+		off += 8 + size + (size & 1)
 	}
 }

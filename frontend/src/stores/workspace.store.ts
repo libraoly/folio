@@ -31,6 +31,11 @@ export interface GridBridgeHooks {
   prepareFilterTransition: (req: GridFilterTransitionRequest) => void
 }
 
+export type ExportDialogTarget =
+  | { kind: 'selection'; assetIds: number[] }
+  | { kind: 'collection'; collectionId: number; selectedAssetIds: number[] }
+  | { kind: 'view'; assetIds: number[] }
+
 export interface WorkspaceStore {
   mode: Accessor<AppearanceMode>
   toggleMode: () => void
@@ -119,6 +124,10 @@ export interface WorkspaceStore {
   setDraggingCollection: (dragging: boolean) => void
   purgeMissingIds: Accessor<number[] | null>
   setPurgeMissingIds: (ids: number[] | null) => void
+  exportDialogTarget: Accessor<ExportDialogTarget | null>
+  exportDialogOpen: Accessor<boolean>
+  openExportDialog: (target: ExportDialogTarget) => void
+  closeExportDialog: () => void
   gridScrolled: Accessor<boolean>
   setGridScrolled: (scrolled: boolean) => void
   topChromeHeight: Accessor<number>
@@ -170,6 +179,7 @@ export function createWorkspaceStore(): WorkspaceStore {
   })
   const [draggingCollection, setDraggingCollection] = createSignal(false)
   const [purgeMissingIds, setPurgeMissingIds] = createSignal<number[] | null>(null)
+  const [exportDialogTarget, setExportDialogTarget] = createSignal<ExportDialogTarget | null>(null)
   const [gridScrolled, setGridScrolled] = createSignal(false)
   const [topChromeHeight, setTopChromeHeight] = createSignal(44)
 
@@ -438,6 +448,14 @@ export function createWorkspaceStore(): WorkspaceStore {
     setDraggingCollection,
     purgeMissingIds,
     setPurgeMissingIds,
+    exportDialogTarget,
+    exportDialogOpen: () => exportDialogTarget() !== null,
+    openExportDialog: (target: ExportDialogTarget) => {
+      setExportDialogTarget(target)
+    },
+    closeExportDialog: () => {
+      setExportDialogTarget(null)
+    },
     gridScrolled,
     setGridScrolled,
     topChromeHeight,

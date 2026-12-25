@@ -91,6 +91,7 @@ type thumbPriority int
 const (
 	prioIdle thumbPriority = iota
 	prioLow
+	prioExport
 	prioHigh
 )
 
@@ -127,6 +128,78 @@ type genSlot struct {
 	inFlight  int
 	cancels   map[uint64]context.CancelFunc
 	drainedCh chan struct{}
+}
+
+type exportTask struct {
+	jobID   string
+	ctx     context.Context
+	run     func(context.Context) error
+	done    func(error)
+	started bool
+	dropped bool
+	cancel  context.CancelFunc
+}
+
+type exportTaskQueue struct {
+	items []*exportTask
+	head  int
+}
+
+func (q *exportTaskQueue) len() int {
+	return len(q.items) - q.head
+}
+
+func (q *exportTaskQueue) push(t *exportTask) {
+	q.items = append(q.items, t)
+}
+
+func (q *exportTaskQueue) popFront() *exportTask {
+	if q.head >= len(q.items) {
+		return nil
+	}
+	t := q.items[q.head]
+	q.items[q.head] = nil
+	q.head++
+	if q.head == len(q.items) {
+		q.items = nil
+		q.head = 0
+	} else if q.head >= 64 && q.head*2 >= len(q.items) {
+		n := copy(q.items, q.items[q.head:])
+		clear(q.items[n:])
+		q.items = q.items[:n]
+		q.head = 0
+	}
+	return t
+}
+
+func (q *exportTaskQueue) filterInPlace(keep func(*exportTask) bool) {
+	if q.len() == 0 {
+		q.items = nil
+		q.head = 0
+		return
+	}
+	kept := q.items[:0]
+	for i := q.head; i < len(q.items); i++ {
+		t := q.items[i]
+		if keep(t) {
+			kept = append(kept, t)
+		}
+	}
+	clear(q.items[len(kept):])
+	q.head = 0
+	if len(kept) == 0 {
+		q.items = nil
+		return
+	}
+	q.items = kept
+}
+
+func (q *exportTaskQueue) reset() {
+	if q.head < len(q.items) {
+		clear(q.items[q.head:])
+	}
+	q.items = nil
+	q.head = 0
 }
 
 type rootMediaState struct {
@@ -216,6 +289,7 @@ type mediaScheduler struct {
 	hasJobToken     bool
 	workersRunning  int
 	highInFlight    int
+	exportInFlight  int
 	lowInFlight     int
 	idleInFlight    int
 	cleanupInFlight int
@@ -232,6 +306,8 @@ type mediaScheduler struct {
 	purgeSeq          uint64
 	rootInvalidatedAt map[int64]uint64
 	highQueue         []*thumbCall
+	exportQueue       exportTaskQueue
+	activeExports     map[*exportTask]struct{}
 	lowQueue          callQueue
 	idleQueue         callQueue
 	calls             map[thumbKey]*thumbCall
@@ -305,6 +381,7 @@ func newMediaScheduler(
 		rootMutationSeq:    1,
 		rootInvalidatedAt:  make(map[int64]uint64),
 		calls:              make(map[thumbKey]*thumbCall),
+		activeExports:      make(map[*exportTask]struct{}),
 		roots:              make(map[int64]*rootMediaState),
 		prewarmRootPending: make(map[int64]int),
 		prewarmManualRoots: make(map[int64]struct{}),
@@ -372,10 +449,56 @@ func (m *mediaScheduler) releaseActivityTokenIfIdleLocked() bool {
 
 func (m *mediaScheduler) resumeWorkers() {
 	m.mu.Lock()
-	if !m.stopping && !m.purging && (len(m.highQueue) > 0 || m.lowQueue.len() > 0 || m.idleQueue.len() > 0) {
+	if !m.stopping && !m.purging && (len(m.highQueue) > 0 || m.exportQueue.len() > 0 || m.lowQueue.len() > 0 || m.idleQueue.len() > 0) {
 		m.ensureWorkersLocked()
 	}
 	m.mu.Unlock()
+}
+
+func (m *mediaScheduler) enqueueExportTask(task *exportTask) bool {
+	if task == nil {
+		return false
+	}
+	m.mu.Lock()
+	if m.stopping {
+		m.mu.Unlock()
+		return false
+	}
+	if !m.acquireActivityTokenLocked() {
+		m.mu.Unlock()
+		return false
+	}
+	m.exportQueue.push(task)
+	m.ensureWorkersLocked()
+	m.mu.Unlock()
+	return true
+}
+
+func (m *mediaScheduler) dropExportTasks(jobID string, dropErr error) {
+	var dropped []*exportTask
+	m.mu.Lock()
+	m.exportQueue.filterInPlace(func(task *exportTask) bool {
+		if task.jobID != jobID {
+			return true
+		}
+		if !task.started && !task.dropped {
+			task.dropped = true
+			dropped = append(dropped, task)
+		}
+		return false
+	})
+	for task := range m.activeExports {
+		if task.jobID == jobID && task.cancel != nil {
+			task.cancel()
+		}
+	}
+	m.mu.Unlock()
+
+	for _, task := range dropped {
+		if task.done != nil {
+			task.done(dropErr)
+		}
+	}
 }
 
 func (m *mediaScheduler) ensureGridThumb(ctx context.Context, req ThumbRequest) (media.ThumbResult, error) {
@@ -500,6 +623,7 @@ func (m *mediaScheduler) shutdown() {
 	close(m.shutdownCh)
 
 	m.highQueue = m.dropAllUnstartedLocked(m.highQueue, ErrRootUnavailable)
+	droppedExports := m.dropAllExportQueueLocked()
 	m.dropAllCallQueueLocked(&m.lowQueue, ErrRootUnavailable)
 	m.dropAllCallQueueLocked(&m.idleQueue, ErrRootUnavailable)
 	clear(m.prewarmRootPending)
@@ -523,11 +647,21 @@ func (m *mediaScheduler) shutdown() {
 			}
 		}
 	}
+	for task := range m.activeExports {
+		if task.cancel != nil {
+			task.cancel()
+		}
+	}
 	if m.capCancel != nil {
 		m.capCancel()
 	}
 	m.mu.Unlock()
 
+	for _, task := range droppedExports {
+		if task.done != nil {
+			task.done(context.Canceled)
+		}
+	}
 	if len(flushBatch) > 0 {
 		go m.flushThumbhashBatch(flushBatch)
 	}

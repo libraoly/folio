@@ -1,4 +1,4 @@
-import { Ellipsis, Layers, Pencil, Plus, RotateCcw, Target, Trash2 } from '@lucide/solid'
+import { Ellipsis, Layers, Pencil, Plus, RotateCcw, Share, Target, Trash2 } from '@lucide/solid'
 import { createSignal, For, Show } from 'solid-js'
 import { css, cx } from 'styled-system/css'
 import { navRow } from 'styled-system/recipes'
@@ -23,6 +23,7 @@ export function CollectionList() {
 
   const renderCollectionMenuItems = (col: () => CollectionDTO) => (
     <>
+      <CommandMenuItem id="collection.export" payload={col()} icon={<Share size={14} />} showShortcut={false} />
       <CommandMenuItem id="collection.toggleTarget" payload={col()} icon={<Target size={14} />} showShortcut={false} />
       <CommandMenuItem id="collection.edit" payload={col()} icon={<Pencil size={14} />} showShortcut={false} />
       <Show when={col().coverAssetId}>

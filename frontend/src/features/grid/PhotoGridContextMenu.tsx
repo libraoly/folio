@@ -11,6 +11,7 @@ import {
   Maximize2,
   Plus,
   RefreshCw,
+  Share,
   Star,
   Tag,
   Trash2,
@@ -110,6 +111,7 @@ export function PhotoGridContextMenu(props: PhotoGridContextMenuProps) {
       <CommandMenuItem id="tags.editSelection" icon={<Tag size={14} />} />
       <CommandMenuItem id="collection.quickAdd" icon={<Plus size={14} />} />
       <CommandMenuItem id="collection.addToPicker" icon={<Layers size={14} />} showShortcut={false} />
+      <CommandMenuItem id="export.open" icon={<Share size={14} />} />
       <Show when={commands.isVisible('collection.setCover') || commands.isVisible('collection.removeSelected')}>
         <MenuSeparator />
         <CommandMenuItem id="collection.setCover" icon={<Image size={14} />} showShortcut={false} />

@@ -147,23 +147,37 @@ export function ActivityControl() {
       .filter((label) => label.length > 0),
   )
 
-  const model = createMemo(() =>
-    deriveActivityModel({
+  const model = createMemo(() => {
+    const exp = library.exportProgress()
+    const exportLabel =
+      exp.active && exp.queuedJobs > 0 ? `${exp.label || 'Exporting photos'} (+${exp.queuedJobs} queued)` : exp.label
+    return deriveActivityModel({
       scanVisible: scanVisible(),
       scanProgress: library.scanProgress(),
       scanningRootLabels: scanningRootLabels(),
       prewarm: library.prewarm(),
       thumbhashProgress: library.thumbhashProgress(),
       isCompact: workspace.isCompact(),
-    }),
-  )
+      exportTask: exp.active
+        ? {
+            active: true,
+            completed: exp.completed,
+            total: exp.total,
+            label: exportLabel,
+          }
+        : null,
+    })
+  })
 
   let prevLibUUID = untrack(() => library.activeLibraryUUID())
   let prevHadForeground = false
   let prevScanActive = false
   let prevManualPrewarmActive = false
+  let prevExportActive = false
   let baselineCancelSeq = untrack(() => library.prewarmCancelSeq())
+  let baselineExportCancelSeq = untrack(() => library.exportCancelSeq())
   let baselineScanOutcomeSeq = untrack(() => library.lastScanOutcome().seq)
+  let baselineExportOutcomeSeq = untrack(() => library.lastExportOutcome().seq)
 
   createEffect(
     () => ({
@@ -173,10 +187,13 @@ export function ActivityControl() {
       rawScanning: library.isScanning(),
       scanActive: scanVisible(),
       manualPrewarmActive: library.prewarm().active && library.prewarm().manual,
+      exportActive: library.exportProgress().active,
       isCompact: workspace.isCompact(),
       isOpen: open(),
       cancelSeq: library.prewarmCancelSeq(),
+      exportCancelSeq: library.exportCancelSeq(),
       scanOutcome: library.lastScanOutcome(),
+      exportOutcome: library.lastExportOutcome(),
     }),
     (cur) => {
       if (cur.libUUID !== prevLibUUID) {
@@ -186,8 +203,11 @@ export function ActivityControl() {
         prevHadForeground = cur.hasForeground
         prevScanActive = cur.scanActive
         prevManualPrewarmActive = cur.manualPrewarmActive
+        prevExportActive = cur.exportActive
         baselineCancelSeq = cur.cancelSeq
+        baselineExportCancelSeq = cur.exportCancelSeq
         baselineScanOutcomeSeq = cur.scanOutcome.seq
+        baselineExportOutcomeSeq = cur.exportOutcome.seq
         return
       }
 
@@ -200,9 +220,14 @@ export function ActivityControl() {
         if (prevManualPrewarmActive && !cur.manualPrewarmActive) {
           baselineCancelSeq = cur.cancelSeq
         }
+        if (prevExportActive && !cur.exportActive) {
+          baselineExportOutcomeSeq = cur.exportOutcome.seq
+          baselineExportCancelSeq = cur.exportCancelSeq
+        }
         prevHadForeground = true
         prevScanActive = cur.scanActive
         prevManualPrewarmActive = cur.manualPrewarmActive
+        prevExportActive = cur.exportActive
         return
       }
 
@@ -215,14 +240,27 @@ export function ActivityControl() {
         const prewarmCanceled = prevManualPrewarmActive && cur.cancelSeq !== baselineCancelSeq
         const scanErroredOrCanceled =
           prevScanActive && cur.scanOutcome.seq !== baselineScanOutcomeSeq && !cur.scanOutcome.ok
+        const exportErroredOrCanceled =
+          prevExportActive &&
+          (cur.exportCancelSeq !== baselineExportCancelSeq ||
+            (cur.exportOutcome.seq !== baselineExportOutcomeSeq && !cur.exportOutcome.ok))
 
         baselineCancelSeq = cur.cancelSeq
+        baselineExportCancelSeq = cur.exportCancelSeq
         baselineScanOutcomeSeq = cur.scanOutcome.seq
+        baselineExportOutcomeSeq = cur.exportOutcome.seq
         prevHadForeground = false
         prevScanActive = false
         prevManualPrewarmActive = false
+        prevExportActive = false
 
-        if (!prewarmCanceled && !scanErroredOrCanceled && !cur.hasBackground && !cur.isOpen) {
+        if (
+          !prewarmCanceled &&
+          !scanErroredOrCanceled &&
+          !exportErroredOrCanceled &&
+          !cur.hasBackground &&
+          !cur.isOpen
+        ) {
           clearSettledTimer()
           setSettledAsPill(!cur.isCompact)
           setSettled(true)
@@ -235,9 +273,12 @@ export function ActivityControl() {
       }
 
       baselineCancelSeq = cur.cancelSeq
+      baselineExportCancelSeq = cur.exportCancelSeq
       baselineScanOutcomeSeq = cur.scanOutcome.seq
+      baselineExportOutcomeSeq = cur.exportOutcome.seq
       prevScanActive = false
       prevManualPrewarmActive = false
+      prevExportActive = false
     },
   )
 
@@ -301,10 +342,12 @@ export function ActivityControl() {
               variant="ghost"
               size="iconXs"
               class={cancelButtonClass}
-              aria-label="Cancel thumbnail generation"
-              title="Cancel thumbnail generation"
+              aria-label={task().id === 'export' ? 'Cancel export' : 'Cancel thumbnail generation'}
+              title={task().id === 'export' ? 'Cancel export' : 'Cancel thumbnail generation'}
               onClick={() => {
-                if (task().id === 'prewarm') {
+                if (task().id === 'export') {
+                  library.cancelExport()
+                } else if (task().id === 'prewarm') {
                   library.cancelPrewarm()
                 }
               }}

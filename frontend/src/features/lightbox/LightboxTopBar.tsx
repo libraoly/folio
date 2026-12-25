@@ -1,4 +1,4 @@
-import { Ban, Eye, EyeOff, Flag, Maximize2, Minimize2, PanelRight } from '@lucide/solid'
+import { Ban, Eye, EyeOff, Flag, Maximize2, Minimize2, PanelRight, Share } from '@lucide/solid'
 import { Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { ShortcutTooltip, useHotkeyAria } from '@/features/commands'
@@ -21,6 +21,7 @@ export interface LightboxTopBarProps {
   onToggleZoom: () => void
   onToggleChrome: () => void
   onToggleInspector: () => void
+  onExport?: () => void
 }
 
 const topBarClass = css({
@@ -123,6 +124,7 @@ export function LightboxTopBar(props: LightboxTopBarProps) {
   const zoomAria = useHotkeyAria(() => 'lightbox.toggleZoom')
   const chromeAria = useHotkeyAria(() => 'lightbox.toggleChrome')
   const inspectorAria = useHotkeyAria(() => 'view.toggleInspector')
+  const exportAria = useHotkeyAria(() => 'export.open')
 
   return (
     <header class={topBarClass} data-hidden={props.chromeHidden ? 'true' : 'false'} inert={props.chromeHidden}>
@@ -233,6 +235,24 @@ export function LightboxTopBar(props: LightboxTopBarProps) {
             <PanelRight size={14} />
           </Button>
         </ShortcutTooltip>
+
+        <Show when={props.onExport}>
+          {(onExport) => (
+            <ShortcutTooltip label="Export photo" hotkeyId="export.open">
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={props.asset.status !== 'online'}
+                aria-label="Export photo"
+                aria-keyshortcuts={exportAria()}
+                onClick={() => onExport()()}
+              >
+                <Share size={13} />
+                <span>Export</span>
+              </Button>
+            </ShortcutTooltip>
+          )}
+        </Show>
       </div>
     </header>
   )

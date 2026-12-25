@@ -570,6 +570,7 @@ func (m *Manager) openSession(ctx context.Context, canonDir string) (*Session, e
 		doneCh:       make(chan struct{}),
 	}
 	sess.scans = newScanQueue(sess, m.backend, m.sessionHooks)
+	sess.exports = newExportQueue(sess, m.backend, m.sessionHooks)
 	sess.media = newMediaScheduler(sess, m.backend, m.thumbCapBytes, m.autoPrewarmBudget, m.sessionHooks)
 	return sess, nil
 }

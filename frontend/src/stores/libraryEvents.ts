@@ -1,6 +1,8 @@
 import type {
   AppStateDTO,
   AssetDTO,
+  ExportProgressDTO,
+  ExportSummaryDTO,
   FolioEventHandlers,
   ScanProgressDTO,
   ThumbhashProgressDTO,
@@ -8,6 +10,12 @@ import type {
 import { mergeScanBatchAssets } from './assetMerge'
 
 export interface ScanOutcomeState {
+  seq: number
+  libraryUuid: string
+  ok: boolean
+}
+
+export interface ExportOutcomeState {
   seq: number
   libraryUuid: string
   ok: boolean
@@ -53,10 +61,13 @@ export interface LibraryEventDeps {
   setScanProgress: (progress: ScanProgressDTO) => void
   setAppState: (updater: (prev: AppStateDTO) => AppStateDTO) => void
   setThumbhashProgress: (progress: ThumbhashProgressDTO) => void
+  setExportProgress: (progress: ExportProgressDTO) => void
   setThumbhashById: (fn: (draft: Record<number, string>) => void) => void
   setLastScanOutcome: (updater: (prev: ScanOutcomeState) => ScanOutcomeState) => void
+  setLastExportOutcome: (updater: (prev: ExportOutcomeState) => ExportOutcomeState) => void
   reportScanError: (notice: ScanNoticeContent) => void
   emitScanWarning: (notice: ScanNoticeContent) => void
+  onExportSummary?: (summary: ExportSummaryDTO) => void
   bumpRetryFailedEpoch: () => void
   handleIncomingScanAssets: (incoming: readonly AssetDTO[]) => void
   snapshot: {
@@ -81,6 +92,7 @@ export interface LibraryEventDeps {
       rootIds: number[]
     }) => void
     bufferThumbhashProgress: (state: { libraryUuid: string; active: boolean; completed: number; total: number }) => void
+    bufferExportProgress: (state: ExportProgressDTO) => void
     bufferThumbhashes: (batch: { libraryUuid: string; updates: Array<{ id: number; thumbhash: string }> }) => void
   }
 }
@@ -271,6 +283,48 @@ export function subscribeLibraryEvents(deps: LibraryEventDeps): () => void {
           }
         }
       })
+    },
+    onExportProgress: (progress) => {
+      if (!progress) {
+        return
+      }
+      if (snapshot.isSnapshotInFlight()) {
+        snapshot.bufferExportProgress(progress)
+        return
+      }
+      const activeUUID = deps.getActiveLibraryUUID()
+      if (activeUUID && progress.libraryUuid && progress.libraryUuid !== activeUUID) {
+        return
+      }
+      deps.setExportProgress(progress)
+    },
+    onExportCompleted: (summary) => {
+      if (!summary) {
+        return
+      }
+      const activeUUID = deps.getActiveLibraryUUID()
+      if (!activeUUID || !summary.libraryUuid || summary.libraryUuid === activeUUID) {
+        deps.setExportProgress({
+          libraryUuid: activeUUID || summary.libraryUuid,
+          jobId: '',
+          active: false,
+          label: '',
+          destinationDir: '',
+          completed: 0,
+          succeeded: 0,
+          skipped: 0,
+          failed: 0,
+          total: 0,
+          queuedJobs: 0,
+          currentFilename: '',
+        })
+      }
+      deps.setLastExportOutcome((prev) => ({
+        seq: prev.seq + 1,
+        libraryUuid: summary.libraryUuid || activeUUID,
+        ok: !summary.canceled && summary.failed === 0,
+      }))
+      deps.onExportSummary?.(summary)
     },
   })
 }

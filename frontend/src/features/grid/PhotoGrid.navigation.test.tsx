@@ -294,6 +294,27 @@ describe('PhotoGrid navigation and keyboard interaction', () => {
       purgeMissingAssets: vi.fn(async () => true),
       updateAssetTextMetadata: vi.fn(async () => true),
       updateAssetExifOverride: vi.fn(async () => true),
+      exportProgress: () => ({
+        libraryUuid: '',
+        jobId: '',
+        active: false,
+        label: '',
+        destinationDir: '',
+        completed: 0,
+        succeeded: 0,
+        skipped: 0,
+        failed: 0,
+        total: 0,
+        queuedJobs: 0,
+        currentFilename: '',
+      }),
+      supportedExportFormats: () => ['jpeg', 'png', 'webp'],
+      exportCancelSeq: () => 0,
+      lastExportOutcome: () => ({ seq: 0, libraryUuid: '', ok: true }),
+      pickExportDirectory: vi.fn(async () => null),
+      startExport: vi.fn(async () => null),
+      cancelExport: vi.fn(),
+      openExportFolder: vi.fn(),
     } as unknown as LibraryStore
 
     const workspaceStub = {
@@ -308,6 +329,10 @@ describe('PhotoGrid navigation and keyboard interaction', () => {
       selectAllAssets: () => setSelState({ ids: new Set([1, 2, 3, 4]), anchorId: 1, leadId: 4 }),
       setTagEditorOpen: vi.fn(),
       setPurgeMissingIds: vi.fn(),
+      exportDialogTarget: () => null,
+      exportDialogOpen: () => false,
+      openExportDialog: vi.fn(),
+      closeExportDialog: vi.fn(),
     } as unknown as WorkspaceStore
 
     const view = render(() => (

@@ -171,6 +171,8 @@ export const tokens = defineTokens({
     switchW: { value: '28px' },
     switchH: { value: '16px' },
     switchThumb: { value: '12px' },
+    sliderThumb: { value: '14px' },
+    exportQualityRowH: { value: '72px' },
     textareaMinH: { value: '64px' },
     dot: { value: '6px' },
     gridMin: { value: '560px' },

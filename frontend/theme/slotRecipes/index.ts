@@ -1,6 +1,6 @@
 import { drawer, inspectorDrawer } from './drawers'
 import { progressBar, toast } from './feedback'
-import { radioGroup, switchControl, textField } from './inputs'
+import { radioGroup, segmentedControl, slider, switchControl, textField } from './inputs'
 import { commandDialog, dialog, menu, popover, tooltip } from './overlays'
 
 export const slotRecipes = {
@@ -13,6 +13,8 @@ export const slotRecipes = {
   textField,
   switchControl,
   radioGroup,
+  segmentedControl,
+  slider,
   popover,
   tooltip,
   progressBar,

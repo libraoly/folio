@@ -18,6 +18,7 @@ export const CATEGORY_LABELS: Record<CommandCategory, string> = {
   triage: 'Triage',
   tags: 'Tags',
   collection: 'Collection',
+  export: 'Export',
   missing: 'Missing',
   folder: 'Folder',
   tag: 'Tag',
@@ -584,6 +585,7 @@ export function buildEntityActionItems(params: {
     }
 
     const colCmdIds = [
+      'collection.export',
       'collection.toggleTarget',
       'collection.edit',
       'collection.resetCover',

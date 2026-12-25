@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode"
 
+	"folio/internal/export"
 	"folio/internal/library"
 )
 
@@ -115,6 +116,27 @@ func formatDesktopError(op string, err error) (string, bool) {
 	if errors.Is(err, library.ErrRootUnavailable) {
 		return "Folder is currently unavailable\nCheck that the drive is connected and try again.", false
 	}
+	if errors.Is(err, export.ErrUnsupportedFormat) {
+		return "Unsupported export format\nChoose a supported output format and try again.", false
+	}
+	if errors.Is(err, export.ErrInvalidQuality) {
+		return "Invalid export quality\nEnter a quality between 1 and 100.", false
+	}
+	if errors.Is(err, export.ErrInvalidMaxEdge) {
+		return "Invalid export size\nEnter a max long edge between 16 and 32,768 pixels.", false
+	}
+	if errors.Is(err, export.ErrInvalidTemplate) {
+		return "Invalid filename template\nCheck template braces and supported tokens, then try again.", false
+	}
+	if errors.Is(err, export.ErrInvalidDestination) {
+		return "Invalid export folder\nChoose an existing local folder as the export destination.", false
+	}
+	if errors.Is(err, export.ErrDestinationNotWritable) {
+		return "Cannot write to export folder\nChoose a writable folder or check folder permissions.", false
+	}
+	if errors.Is(err, export.ErrNoExportableAssets) {
+		return "No online photos to export\nOnly online photos on connected drives can be exported.", false
+	}
 	if errors.Is(err, errNoActiveSession) {
 		return "Library unavailable\nReopen the library and try again.", false
 	}
@@ -203,6 +225,14 @@ func fallbackErrorTitle(op string) string {
 		return "Could not load library"
 	case "query assets":
 		return "Could not load photos"
+	case "start export":
+		return "Could not start export"
+	case "cancel export":
+		return "Could not cancel export"
+	case "pick export folder":
+		return "Could not choose export folder"
+	case "open export folder":
+		return "Could not open export folder"
 	default:
 		return "Could not complete action"
 	}

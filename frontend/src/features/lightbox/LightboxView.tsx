@@ -90,6 +90,7 @@ export interface LightboxViewProps {
   onPurgeMissing?: (assetIds: readonly number[]) => void
   onUpdateTextMetadata: (assetId: number, patch: TextMetadataPatch) => Promise<boolean | void>
   onUpdateExifOverride: (assetId: number, patch: ExifOverridePatchDTO) => Promise<boolean | void>
+  onExport?: () => void
 }
 
 const overlayClass = css({
@@ -849,6 +850,7 @@ export function LightboxView(props: LightboxViewProps) {
                   onToggleZoom={() => toggleZoom()}
                   onToggleChrome={props.onToggleChrome}
                   onToggleInspector={props.onToggleInspector}
+                  onExport={props.onExport}
                 />
 
                 <LightboxStage

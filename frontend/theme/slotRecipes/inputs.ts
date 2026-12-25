@@ -217,3 +217,184 @@ export const radioGroup = defineSlotRecipe({
     },
   },
 })
+
+export const segmentedControl = defineSlotRecipe({
+  className: 'folio-segmented',
+  description: 'Single-select pill track with sliding GPU indicator and full-hit-area radio buttons',
+  slots: ['root', 'track', 'indicator', 'item', 'itemLabel'],
+  base: {
+    root: {
+      border: 'hairline',
+      borderRadius: 'control',
+      bg: 'bg.canvas',
+      p: '0.5',
+      userSelect: 'none',
+      _disabled: {
+        opacity: 0.42,
+        pointerEvents: 'none',
+      },
+    },
+    track: {
+      position: 'relative',
+      display: 'grid',
+      gridAutoFlow: 'column',
+      gridAutoColumns: 'minmax(0, 1fr)',
+      alignItems: 'center',
+    },
+    indicator: {
+      position: 'absolute',
+      top: '0',
+      bottom: '0',
+      left: '0',
+      borderRadius: 'photo',
+      bg: 'bg.surface',
+      border: 'hairline',
+      boxShadow: 'subtle',
+      pointerEvents: 'none',
+      transitionProperty: 'transform',
+      transitionDuration: 'popover',
+      transitionTimingFunction: 'out',
+      _osDark: {
+        bg: 'bg.raised',
+        borderColor: 'border.floatTop',
+      },
+      _dark: {
+        bg: 'bg.raised',
+        borderColor: 'border.floatTop',
+      },
+      _light: {
+        bg: 'bg.surface',
+        borderColor: 'border.hairline',
+      },
+      _motionReduce: {
+        transitionDuration: 'instant',
+      },
+    },
+    item: {
+      position: 'relative',
+      zIndex: 'sticky',
+      w: 'full',
+      h: 'chip',
+      px: '2.5',
+      border: 'none',
+      bg: 'transparent',
+      borderRadius: 'photo',
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      cursor: 'pointer',
+      color: 'fg.secondary',
+      transitionProperty: 'color',
+      transitionDuration: 'press',
+      transitionTimingFunction: 'out',
+      _hover: {
+        color: 'fg.default',
+      },
+      '&[data-checked]': {
+        color: 'fg.default',
+      },
+      _disabled: {
+        opacity: 0.42,
+        cursor: 'not-allowed',
+        pointerEvents: 'none',
+      },
+      _focusVisible: {
+        outlineStyle: 'solid',
+        outlineWidth: 'selection',
+        outlineColor: 'accent.default',
+        outlineOffset: '-0.5',
+      },
+    },
+    itemLabel: {
+      textStyle: 'meta',
+      fontWeight: 'medium',
+      whiteSpace: 'nowrap',
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+      pointerEvents: 'none',
+    },
+  },
+})
+
+export const slider = defineSlotRecipe({
+  className: 'folio-slider',
+  description: 'Accessible range slider with accent fill and tactile thumb',
+  slots: ['root', 'header', 'label', 'valueLabel', 'track', 'fill', 'thumb'],
+  base: {
+    root: {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '2',
+      userSelect: 'none',
+      _disabled: {
+        opacity: 0.42,
+        pointerEvents: 'none',
+      },
+    },
+    header: {
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: '2',
+    },
+    label: {
+      textStyle: 'meta',
+      color: 'fg.secondary',
+    },
+    valueLabel: {
+      textStyle: 'mono',
+      color: 'fg.default',
+    },
+    track: {
+      position: 'relative',
+      w: 'full',
+      h: 'progressH',
+      borderRadius: 'full',
+      bg: 'bg.raised',
+      cursor: 'pointer',
+      my: '1.5',
+    },
+    fill: {
+      position: 'absolute',
+      top: '0',
+      bottom: '0',
+      borderRadius: 'full',
+      bg: 'accent.default',
+    },
+    thumb: {
+      position: 'absolute',
+      top: '0',
+      bottom: '0',
+      my: 'auto',
+      w: 'sliderThumb',
+      h: 'sliderThumb',
+      borderRadius: 'full',
+      bg: 'overlay.white',
+      border: 'hairline',
+      boxShadow: 'float',
+      cursor: 'grab',
+      transitionProperty: 'border-color, scale',
+      transitionDuration: 'press',
+      transitionTimingFunction: 'out',
+      _hover: {
+        borderColor: 'accent.default',
+      },
+      _active: {
+        cursor: 'grabbing',
+        scale: 0.95,
+      },
+      '&:has(input:focus-visible)': {
+        outlineStyle: 'solid',
+        outlineWidth: 'selection',
+        outlineColor: 'accent.default',
+        outlineOffset: '0.5',
+      },
+      _motionReduce: {
+        transitionProperty: 'border-color',
+        _active: {
+          scale: 1,
+        },
+      },
+    },
+  },
+})

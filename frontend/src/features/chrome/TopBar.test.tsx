@@ -41,6 +41,9 @@ interface TopBarTestOverrides {
   filterBarOpen?: Accessor<boolean>
   onToggleFilterBar?: () => void
   onSetSearchQuery?: (q: string) => void
+  assetStatus?: string
+  isMultiSelect?: Accessor<boolean>
+  onOpenExportDialog?: (target: Parameters<WorkspaceStore['openExportDialog']>[0]) => void
 }
 
 function renderTopBar(overrides: TopBarTestOverrides = {}) {
@@ -52,7 +55,7 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     rootId: 1,
     relPath: `img_${idx + 1}.jpg`,
     filename: `img_${idx + 1}.jpg`,
-    status: 'online',
+    status: overrides.assetStatus ?? 'online',
     format: 'jpeg',
     width: 120,
     height: 80,
@@ -167,6 +170,27 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     purgeMissingAssets: vi.fn(async () => true),
     updateAssetTextMetadata: vi.fn(async () => true),
     updateAssetExifOverride: vi.fn(async () => true),
+    exportProgress: () => ({
+      libraryUuid: '',
+      jobId: '',
+      active: false,
+      label: '',
+      destinationDir: '',
+      completed: 0,
+      succeeded: 0,
+      skipped: 0,
+      failed: 0,
+      total: 0,
+      queuedJobs: 0,
+      currentFilename: '',
+    }),
+    supportedExportFormats: () => ['jpeg', 'png', 'webp'],
+    exportCancelSeq: () => 0,
+    lastExportOutcome: () => ({ seq: 0, libraryUuid: '', ok: true }),
+    pickExportDirectory: vi.fn(async () => null),
+    startExport: vi.fn(async () => null),
+    cancelExport: vi.fn(),
+    openExportFolder: vi.fn(),
   }
 
   const workspaceStore: WorkspaceStore = {
@@ -175,10 +199,10 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     showGallery: () => false,
     setShowGallery: vi.fn(),
     selection: () => ({ ids: new Set<number>(), anchorId: null, leadId: null }),
-    selectedAssetIds: () => new Set<number>(),
-    selectedCount: () => 0,
-    hasSelection: () => false,
-    isMultiSelect: () => false,
+    selectedAssetIds: () => (overrides.isMultiSelect?.() ? new Set([1, 2]) : new Set<number>()),
+    selectedCount: () => (overrides.isMultiSelect?.() ? 2 : 0),
+    hasSelection: () => Boolean(overrides.isMultiSelect?.()),
+    isMultiSelect: () => Boolean(overrides.isMultiSelect?.()),
     primarySelectedAssetId: () => null,
     selectionAnchorId: () => null,
     selectionLeadId: () => null,
@@ -257,6 +281,10 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     setDraggingCollection: vi.fn(),
     purgeMissingIds: () => null,
     setPurgeMissingIds: vi.fn(),
+    exportDialogTarget: () => null,
+    exportDialogOpen: () => false,
+    openExportDialog: overrides.onOpenExportDialog ?? vi.fn(),
+    closeExportDialog: vi.fn(),
     gridScrolled: () => overrides.scrolled ?? false,
     setGridScrolled: vi.fn(),
     topChromeHeight: () => 44,
@@ -539,5 +567,46 @@ describe('TopBar minimal browse chrome', () => {
     expect(onToggleFilterBar).toHaveBeenCalledTimes(1)
     expect(filterBtn.getAttribute('aria-pressed')).toBe('true')
     expect(header?.getAttribute('data-scrolled')).toBe('false')
+  })
+
+  it('opens Export dialog from TopBar, disables when unavailable, and steps down during multi-select', () => {
+    const onOpenExportDialog = vi.fn()
+    const [multi, setMulti] = createSignal(false)
+
+    const view = renderTopBar({
+      photoCount: 3,
+      isMultiSelect: multi,
+      onOpenExportDialog,
+    })
+
+    const exportBtn = view.getByLabelText('Export photos') as HTMLButtonElement
+    expect(exportBtn.disabled).toBe(false)
+    expect(exportBtn.className).toContain('variant_primary')
+
+    fireEvent.click(exportBtn)
+    expect(onOpenExportDialog).toHaveBeenCalledWith({
+      kind: 'view',
+      assetIds: [1, 2, 3],
+    })
+
+    setMulti(true)
+    flush()
+    expect(exportBtn.className).toContain('variant_secondary')
+
+    cleanup()
+
+    const missingOnlyView = renderTopBar({
+      photoCount: 2,
+      assetStatus: 'missing',
+    })
+    expect((missingOnlyView.getByLabelText('Export photos') as HTMLButtonElement).disabled).toBe(true)
+
+    cleanup()
+
+    const offlineView = renderTopBar({
+      photoCount: 2,
+      wailsConnected: false,
+    })
+    expect((offlineView.getByLabelText('Export photos') as HTMLButtonElement).disabled).toBe(true)
   })
 })

@@ -37,6 +37,8 @@ export {
   type RadioGroupLabelProps,
   type RadioGroupProps,
 } from './RadioGroup'
+export { SegmentedControl, type SegmentedControlProps, type SegmentedOption } from './SegmentedControl'
+export { Slider, type SliderProps } from './Slider'
 export { StarRating, type StarRatingProps } from './StarRating'
 export { Switch, type SwitchProps } from './Switch'
 export {

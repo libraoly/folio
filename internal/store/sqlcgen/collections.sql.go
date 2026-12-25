@@ -102,6 +102,78 @@ func (q *Queries) HasCollectionItem(ctx context.Context, arg HasCollectionItemPa
 	return count, err
 }
 
+const listCollectionExportAssets = `-- name: ListCollectionExportAssets :many
+SELECT
+    a.id,
+    a.uuid,
+    a.root_id,
+    a.rel_path,
+    a.filename,
+    a.status,
+    a.title,
+    a.width,
+    a.height,
+    a.captured_at,
+    r.abs_path AS root_abs_path,
+    r.status AS root_status
+FROM collection_items ci
+JOIN assets a ON a.id = ci.asset_id
+JOIN roots r ON r.id = a.root_id
+WHERE ci.collection_id = ?
+ORDER BY ci.position ASC, ci.added_at ASC, a.id ASC
+`
+
+type ListCollectionExportAssetsRow struct {
+	ID          int64         `json:"id"`
+	Uuid        string        `json:"uuid"`
+	RootID      int64         `json:"root_id"`
+	RelPath     string        `json:"rel_path"`
+	Filename    string        `json:"filename"`
+	Status      string        `json:"status"`
+	Title       string        `json:"title"`
+	Width       int64         `json:"width"`
+	Height      int64         `json:"height"`
+	CapturedAt  sql.NullInt64 `json:"captured_at"`
+	RootAbsPath string        `json:"root_abs_path"`
+	RootStatus  string        `json:"root_status"`
+}
+
+func (q *Queries) ListCollectionExportAssets(ctx context.Context, collectionID int64) ([]ListCollectionExportAssetsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listCollectionExportAssets, collectionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCollectionExportAssetsRow{}
+	for rows.Next() {
+		var i ListCollectionExportAssetsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Uuid,
+			&i.RootID,
+			&i.RelPath,
+			&i.Filename,
+			&i.Status,
+			&i.Title,
+			&i.Width,
+			&i.Height,
+			&i.CapturedAt,
+			&i.RootAbsPath,
+			&i.RootStatus,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCollectionItemIDs = `-- name: ListCollectionItemIDs :many
 SELECT asset_id FROM collection_items
 WHERE collection_id = ?

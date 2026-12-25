@@ -6,6 +6,8 @@ import {
   EMPTY_APP_STATE,
   LibraryContext,
   WorkspaceContext,
+  type ExportOutcome,
+  type ExportProgressDTO,
   type LibraryStore,
   type PrewarmProgressDTO,
   type RootDTO,
@@ -26,8 +28,12 @@ function renderActivityControl(
     thumbhashProgress?: Accessor<ThumbhashProgressDTO>
     prewarmCancelSeq?: Accessor<number>
     lastScanOutcome?: Accessor<ScanOutcome>
+    exportProgress?: Accessor<ExportProgressDTO>
+    exportCancelSeq?: Accessor<number>
+    lastExportOutcome?: Accessor<ExportOutcome>
     isCompact?: Accessor<boolean>
     onCancelPrewarm?: () => void
+    onCancelExport?: () => void
   } = {},
 ) {
   const libraryStore: LibraryStore = {
@@ -133,6 +139,29 @@ function renderActivityControl(
     purgeMissingAssets: vi.fn(async () => true),
     updateAssetTextMetadata: vi.fn(async () => true),
     updateAssetExifOverride: vi.fn(async () => true),
+    exportProgress:
+      options.exportProgress ??
+      (() => ({
+        libraryUuid: '',
+        jobId: '',
+        active: false,
+        label: '',
+        destinationDir: '',
+        completed: 0,
+        succeeded: 0,
+        skipped: 0,
+        failed: 0,
+        total: 0,
+        queuedJobs: 0,
+        currentFilename: '',
+      })),
+    supportedExportFormats: () => ['jpeg', 'png', 'webp'],
+    exportCancelSeq: options.exportCancelSeq ?? (() => 0),
+    lastExportOutcome: options.lastExportOutcome ?? (() => ({ seq: 0, libraryUuid: '', ok: true })),
+    pickExportDirectory: vi.fn(async () => null),
+    startExport: vi.fn(async () => null),
+    cancelExport: options.onCancelExport ?? vi.fn(),
+    openExportFolder: vi.fn(),
   }
 
   const workspaceStore: WorkspaceStore = {
@@ -223,6 +252,10 @@ function renderActivityControl(
     setDraggingCollection: vi.fn(),
     purgeMissingIds: () => null,
     setPurgeMissingIds: vi.fn(),
+    exportDialogTarget: () => null,
+    exportDialogOpen: () => false,
+    openExportDialog: vi.fn(),
+    closeExportDialog: vi.fn(),
     gridScrolled: () => false,
     setGridScrolled: vi.fn(),
     topChromeHeight: () => 44,
@@ -518,5 +551,88 @@ describe('ActivityControl', () => {
     flush()
 
     expect(screen.getByText('Scanning 2026.10 新都桥')).toBeTruthy()
+  })
+
+  it('renders active export as a cancellable foreground task and settles with Done only on clean completion', () => {
+    vi.useFakeTimers()
+
+    const [exportProgress, setExportProgress] = createSignal<ExportProgressDTO>({
+      libraryUuid: 'lib-1',
+      jobId: 'exp-1',
+      active: true,
+      label: 'Export “Kyoto”',
+      destinationDir: '/tmp/out',
+      completed: 3,
+      succeeded: 3,
+      skipped: 0,
+      failed: 0,
+      total: 10,
+      queuedJobs: 1,
+      currentFilename: 'IMG_0003.JPG',
+    })
+    const [exportCancelSeq, setExportCancelSeq] = createSignal(0)
+    const [lastExportOutcome, setLastExportOutcome] = createSignal<ExportOutcome>({
+      seq: 0,
+      libraryUuid: 'lib-1',
+      ok: true,
+    })
+    const onCancelExport = vi.fn(() => {
+      setExportCancelSeq((n) => n + 1)
+      setExportProgress((cur) => ({ ...cur, active: false }))
+      setLastExportOutcome((prev) => ({ seq: prev.seq + 1, libraryUuid: 'lib-1', ok: false }))
+    })
+
+    renderActivityControl({
+      exportProgress,
+      exportCancelSeq,
+      lastExportOutcome,
+      onCancelExport,
+    })
+
+    const trigger = screen.getByLabelText('Activity')
+    expect(trigger.getAttribute('data-activity-mode')).toBe('pill')
+    expect(screen.getByText('Exporting')).toBeTruthy()
+    expect(screen.getByText('3 / 10')).toBeTruthy()
+
+    fireEvent.click(trigger)
+    flush()
+    expect(screen.getByText('Export “Kyoto” (+1 queued)')).toBeTruthy()
+
+    const cancelBtn = screen.getByLabelText('Cancel export')
+    fireEvent.click(cancelBtn)
+    flush()
+    expect(onCancelExport).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(trigger)
+    flush()
+    expect(screen.queryByText('Done')).toBeNull()
+    expect(screen.queryByLabelText('Activity')).toBeNull()
+
+    // Clean completion triggers Done settled pill and clears after 1.2s.
+    setExportProgress({
+      libraryUuid: 'lib-1',
+      jobId: 'exp-2',
+      active: true,
+      label: 'Export 4 Photos',
+      destinationDir: '/tmp/out',
+      completed: 2,
+      succeeded: 2,
+      skipped: 0,
+      failed: 0,
+      total: 4,
+      queuedJobs: 0,
+      currentFilename: 'IMG_0002.JPG',
+    })
+    flush()
+    setExportProgress((cur) => ({ ...cur, active: false, completed: 4, succeeded: 4 }))
+    setLastExportOutcome((prev) => ({ seq: prev.seq + 1, libraryUuid: 'lib-1', ok: true }))
+    flush()
+
+    expect(screen.getByText('Done')).toBeTruthy()
+    expect(screen.getByLabelText('Activity').getAttribute('data-activity-mode')).toBe('settled-pill')
+
+    vi.advanceTimersByTime(1200)
+    flush()
+    expect(screen.queryByLabelText('Activity')).toBeNull()
   })
 })

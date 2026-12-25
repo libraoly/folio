@@ -369,6 +369,9 @@ func (m *mediaScheduler) purge(ctx context.Context) error {
 		m.cacheSizeKnown = false
 	}
 	shouldRefreshThumbhash := !m.stopping && m.lastThumbhashActive
+	if !m.stopping && (len(m.highQueue) > 0 || m.exportQueue.len() > 0 || m.lowQueue.len() > 0 || m.idleQueue.len() > 0) {
+		m.ensureWorkersLocked()
+	}
 	m.mu.Unlock()
 
 	if shouldRefreshThumbhash {

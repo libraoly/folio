@@ -17,6 +17,7 @@ const PHOTO_IDS: readonly FolioHotkeyId[] = [
   'triage.rate.5',
   'tags.editSelection',
   'collection.quickAdd',
+  'export.open',
 ]
 
 const BROWSE_IDS: readonly FolioHotkeyId[] = [

@@ -5,6 +5,7 @@ export type CommandCategory =
   | 'triage'
   | 'tags'
   | 'collection'
+  | 'export'
   | 'missing'
   | 'folder'
   | 'tag'

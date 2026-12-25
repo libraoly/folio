@@ -12,6 +12,7 @@ export interface DialogProps {
   title: string
   description?: JSX.Element
   contentClass?: string
+  headerClass?: string
   hotkeyScope?: string
   onOpenChange: (open: boolean) => void
   onOpenAutoFocus?: (event: Event) => void
@@ -83,7 +84,7 @@ export function Dialog(props: DialogProps) {
             onCloseAutoFocus={handleCloseAutoFocus}
             onEscapeKeyDown={props.onEscapeKeyDown}
           >
-            <div class={styles.header}>
+            <div class={cx(styles.header, props.headerClass)}>
               <KobalteDialog.Title class={styles.title}>{props.title}</KobalteDialog.Title>
               <KobalteDialog.CloseButton
                 as={Button}

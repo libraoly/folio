@@ -46,6 +46,7 @@ function makeStubs(opts?: {
   drawerOpen?: boolean
   isCompactInspector?: boolean
   browseInspectorOpen?: boolean
+  exportActive?: boolean
 }) {
   const selectedIds = new Set(opts?.selectedIds ?? [])
   const assets = opts?.assets ?? [makeAsset(1), makeAsset(2), makeAsset(3)]
@@ -93,6 +94,10 @@ function makeStubs(opts?: {
     setFilterBarOpen: vi.fn(),
     toggleFilterBar: vi.fn(),
     focusSearchInput: vi.fn(),
+    exportDialogTarget: () => null,
+    exportDialogOpen: () => false,
+    openExportDialog: vi.fn(),
+    closeExportDialog: vi.fn(),
   } as unknown as WorkspaceStore
 
   const library = {
@@ -133,6 +138,27 @@ function makeStubs(opts?: {
     setCollectionCover: vi.fn(),
     setTargetCollection: vi.fn(),
     purgeCache: vi.fn(),
+    exportProgress: () => ({
+      libraryUuid: 'lib-1',
+      jobId: opts?.exportActive ? 'job-1' : '',
+      active: Boolean(opts?.exportActive),
+      label: opts?.exportActive ? 'Exporting 2 Photos' : '',
+      destinationDir: '/tmp/out',
+      completed: opts?.exportActive ? 1 : 0,
+      succeeded: opts?.exportActive ? 1 : 0,
+      skipped: 0,
+      failed: 0,
+      total: opts?.exportActive ? 2 : 0,
+      queuedJobs: 0,
+      currentFilename: '',
+    }),
+    supportedExportFormats: () => ['jpeg', 'png', 'heic', 'webp'],
+    exportCancelSeq: () => 0,
+    lastExportOutcome: () => ({ seq: 0, libraryUuid: '', ok: true }),
+    pickExportDirectory: vi.fn(async () => null),
+    startExport: vi.fn(async () => null),
+    cancelExport: vi.fn(),
+    openExportFolder: vi.fn(),
   } as unknown as LibraryStore
 
   return { workspace, library }
@@ -345,5 +371,50 @@ describe('folioCommands', () => {
     regWithUuid.execute('palette.resetRanking')
     expect(window.localStorage.getItem(GLOBAL_USAGE_STORAGE_KEY)).toBeNull()
     expect(window.localStorage.getItem(`${LIBRARY_USAGE_STORAGE_PREFIX}${libUuid}`)).toBeNull()
+  })
+
+  it('registers export.open, collection.export, and export.cancel with expected state guards', () => {
+    const col = {
+      id: 5,
+      title: 'Selection Set',
+      description: '',
+      coverAssetId: null,
+      effectiveCoverAssetId: null,
+      coverThumbUrl: '',
+      coverThumbhash: '',
+      itemCount: 3,
+      createdAt: 100,
+      updatedAt: 200,
+    }
+
+    const s1 = makeStubs({ selectedIds: [1, 2], collections: [col], collectionId: 5 })
+    const r1 = createFolioCommandRegistry(() => ({ workspace: s1.workspace, library: s1.library, dialogs: {} }))
+    expect(r1.getTitle('export.open')).toBe('Export 2 Photos…')
+    expect(r1.execute('export.open', undefined, 'shortcut')).toBe(true)
+    expect(s1.workspace.openExportDialog).toHaveBeenCalledWith({
+      kind: 'collection',
+      collectionId: 5,
+      selectedAssetIds: [1, 2],
+    })
+
+    expect(r1.execute('collection.export', col, 'menu')).toBe(true)
+    expect(s1.workspace.openExportDialog).toHaveBeenCalledWith({
+      kind: 'collection',
+      collectionId: 5,
+      selectedAssetIds: [],
+    })
+    expect(r1.isVisible('export.cancel')).toBe(false)
+
+    const s2 = makeStubs({ lightboxOpen: true, lightboxAssetId: 2, exportActive: true })
+    const r2 = createFolioCommandRegistry(() => ({ workspace: s2.workspace, library: s2.library, dialogs: {} }))
+    expect(r2.getTitle('export.open')).toBe('Export Photo…')
+    expect(r2.execute('export.open', undefined, 'shortcut')).toBe(true)
+    expect(s2.workspace.openExportDialog).toHaveBeenCalledWith({
+      kind: 'selection',
+      assetIds: [2],
+    })
+    expect(r2.isVisible('export.cancel')).toBe(true)
+    expect(r2.execute('export.cancel', undefined, 'palette')).toBe(true)
+    expect(s2.library.cancelExport).toHaveBeenCalledTimes(1)
   })
 })

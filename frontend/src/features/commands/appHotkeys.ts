@@ -315,6 +315,16 @@ export const folioAppHotkeys = defineAppHotkeys({
       group: 'Curation & Triage',
     },
   },
+  'export.open': {
+    hotkey: 'Mod+Shift+E',
+    scope: 'photo',
+    options: { requireReset: true },
+    meta: {
+      name: 'Export Photos',
+      description: 'Export selected photos, collection, or current view',
+      group: 'Curation & Triage',
+    },
+  },
 
   'lightbox.prev': {
     hotkey: 'ArrowLeft',

@@ -8,9 +8,9 @@ Each slice's Deliverables define its scope; every deliverable must be implemente
 
 | Field | State |
 | :--- | :--- |
-| **Active Stage** | **S4 Complete → Ready for S5 (Multi-Format Export)** |
-| **Next Immediate Work** | S5 `ImageEncoder` (`ImageIO` + `gen2brain/webp`), export orchestrator, and export dialog |
-| **Last Updated** | 2026-12-24 |
+| **Active Stage** | **S5 Complete → Ready for S6 (Watermarks & EXIF Photo Frames)** |
+| **Next Immediate Work** | S6 pure-Go font/drawing library evaluation, watermark & EXIF frame compositor, and live export preview |
+| **Last Updated** | 2026-12-25 |
 
 ---
 
@@ -117,11 +117,11 @@ Each slice's Deliverables define its scope; every deliverable must be implemente
 
 ### Deliverables
 - **Pure-Go Export Pipeline (`internal/export`, `internal/media`)**
-  - [ ] Add `ImageEncoder` capability declaration (`SupportedFormats()`), macOS `ImageIO` JPEG/PNG/HEIC encoder, and introduce `gen2brain/webp` (`wazero` WASM in bounded worker pool) for cross-platform WebP encoding (ask before adding dependency; benchmark and record in [docs/technology.md](technology.md)).
-  - [ ] Export orchestrator supporting single asset, multi-selection, and entire collection targets; configurable max long-edge resize (never upscale), quality, and filename template; strip all file metadata across all four formats by default.
-  - [ ] Run export as a background job type on the existing `MediaScheduler` and scan-queue task model (progress events, cancellation, top-bar progress) at a priority that never starves visible-grid thumbnails; no separate worker pool.
+  - [x] Add `ImageEncoder` capability declaration (`SupportedFormats()`), macOS `ImageIO` JPEG/PNG/HEIC encoder, and introduce `gen2brain/webp` (`wazero` WASM in bounded worker pool) for cross-platform WebP encoding (ask before adding dependency; benchmark and record in [docs/technology.md](technology.md)).
+  - [x] Export orchestrator supporting single asset, multi-selection, and entire collection targets; configurable max long-edge resize (never upscale), quality, and filename template; strip all file metadata across all four formats by default.
+  - [x] Run export as a background job type on the existing `MediaScheduler` and scan-queue task model (progress events, cancellation, top-bar progress) at a priority that never starves visible-grid thumbnails; no separate worker pool.
 - **Desktop Export UI (`frontend/`)**
-  - [ ] Export dialog exposing supported formats, sizing, quality, destination picker, filename pattern, and progress/cancellation feedback.
+  - [x] Export dialog exposing supported formats, sizing, quality, destination picker, filename pattern, and progress/cancellation feedback.
 
 **Done when**: You can export a collection of 16-bit PNGs to JPEG, PNG, HEIC, or WebP in one batch with accurate sRGB color, zero leaked EXIF/GPS/serial metadata, and untouched originals. Cancelling mid-export stops work promptly and leaves no partial files, quitting mid-export does not corrupt the library, and the grid stays responsive while an export runs.
 

@@ -3,14 +3,17 @@ package desktop
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/jpeg"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"folio/internal/export"
 	"folio/internal/library"
 	"folio/internal/media"
 )
@@ -907,5 +910,119 @@ func TestCollectionServiceLifecycleReorderCoverAndUndo(t *testing.T) {
 	colsAfter, err := colSvc.ListCollections(ctx)
 	if err != nil || len(colsAfter) != 0 {
 		t.Fatalf("expected 0 collections after delete, got %+v err=%v", colsAfter, err)
+	}
+}
+
+func TestExportServiceLifecycleCancelAndValidation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	appDir := filepath.Join(t.TempDir(), "folio-app")
+	mgr, err := library.NewManager(ctx, appDir, library.WithMediaBackend(media.NewBackend()), library.WithAutoPrewarmBudget(0))
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() {
+		if closeErr := mgr.Close(ctx); closeErr != nil {
+			t.Errorf("Manager.Close: %v", closeErr)
+		}
+	}()
+
+	rt := NewRuntime(mgr, nil)
+	picker := &stubDirectoryPicker{}
+	rt.picker = picker
+	libSvc := NewLibraryService(rt)
+	assetSvc := NewAssetService(rt)
+	colSvc := NewCollectionService(rt)
+	exportSvc := NewExportService(rt)
+
+	state, err := libSvc.GetAppState(ctx)
+	if err != nil {
+		t.Fatalf("GetAppState: %v", err)
+	}
+	if len(state.SupportedExportFormats) < 3 {
+		t.Fatalf("expected supportedExportFormats in AppState, got %+v", state.SupportedExportFormats)
+	}
+
+	rootDir := filepath.Join(t.TempDir(), "ExportPhotos")
+	if err := os.MkdirAll(rootDir, 0o750); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	writeTestPNGFile(t, filepath.Join(rootDir, "frame_1.png"), false)
+	writeTestPNGFile(t, filepath.Join(rootDir, "frame_2.png"), true)
+
+	sess := mgr.ActiveSession()
+	root, err := sess.AddRoot(ctx, rootDir, "ExportPhotos")
+	if err != nil {
+		t.Fatalf("AddRoot: %v", err)
+	}
+	if _, err := sess.Scan(ctx, library.NewMediaProber(media.NewBackend()), library.ScanOptions{RootIDs: []int64{root.ID}}); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if err := sess.WaitIdle(ctx); err != nil {
+		t.Fatalf("WaitIdle: %v", err)
+	}
+
+	assets, err := assetSvc.QueryAssets(ctx, AssetFilterDTO{RootID: root.ID})
+	if err != nil || len(assets) != 2 {
+		t.Fatalf("QueryAssets: len=%d err=%v", len(assets), err)
+	}
+	col, err := colSvc.CreateCollection(ctx, CreateCollectionRequestDTO{
+		Title:           "Delivery",
+		InitialAssetIDs: []int64{assets[0].ID, assets[1].ID},
+	})
+	if err != nil {
+		t.Fatalf("CreateCollection: %v", err)
+	}
+
+	// PickExportDirectory returns "" when canceled.
+	if picked, pickErr := exportSvc.PickExportDirectory(ctx); pickErr != nil || picked != "" {
+		t.Fatalf("expected empty string on canceled PickExportDirectory, got %q err=%v", picked, pickErr)
+	}
+
+	destDir := filepath.Join(t.TempDir(), "Out")
+	if err := os.MkdirAll(destDir, 0o750); err != nil {
+		t.Fatalf("MkdirAll Out: %v", err)
+	}
+	picker.chosen = destDir
+	if picked, pickErr := exportSvc.PickExportDirectory(ctx); pickErr != nil || picked != destDir {
+		t.Fatalf("expected %q, got %q err=%v", destDir, picked, pickErr)
+	}
+
+	// Validation surfaces clean user-facing error for bad template.
+	if _, startErr := exportSvc.StartExport(ctx, StartExportRequestDTO{
+		CollectionID:     col.ID,
+		Format:           "webp",
+		Quality:          85,
+		FilenameTemplate: "{badtoken}",
+		DestinationDir:   destDir,
+	}); !errors.Is(startErr, export.ErrInvalidTemplate) || !strings.Contains(startErr.Error(), "Invalid filename template") {
+		t.Fatalf("expected wrapped ErrInvalidTemplate user-facing error, got %v", startErr)
+	}
+
+	// Valid WebP export of collection writes both files.
+	prog, err := exportSvc.StartExport(ctx, StartExportRequestDTO{
+		CollectionID:     col.ID,
+		Format:           "webp",
+		Quality:          85,
+		MaxEdge:          80,
+		FilenameTemplate: "{seq}_{collection}_{name}",
+		CollisionPolicy:  "suffix",
+		DestinationDir:   destDir,
+	})
+	if err != nil || !prog.Active || prog.Total != 2 {
+		t.Fatalf("StartExport: prog=%+v err=%v", prog, err)
+	}
+	if err := sess.WaitIdle(ctx); err != nil {
+		t.Fatalf("WaitIdle export: %v", err)
+	}
+	outEntries, err := os.ReadDir(destDir)
+	if err != nil || len(outEntries) != 2 {
+		t.Fatalf("expected 2 exported WebP files, got %+v err=%v", outEntries, err)
+	}
+
+	// CancelExport stops without error even when idle.
+	if err := exportSvc.CancelExport(ctx); err != nil {
+		t.Fatalf("CancelExport: %v", err)
 	}
 }

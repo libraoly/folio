@@ -153,6 +153,27 @@ function mountPalette(opts?: {
     setTargetCollection: vi.fn(),
     setCollectionCover: vi.fn(),
     removeAssetsFromCollection: vi.fn(),
+    exportProgress: () => ({
+      libraryUuid: '',
+      jobId: '',
+      active: false,
+      label: '',
+      destinationDir: '',
+      completed: 0,
+      succeeded: 0,
+      skipped: 0,
+      failed: 0,
+      total: 0,
+      queuedJobs: 0,
+      currentFilename: '',
+    }),
+    supportedExportFormats: () => ['jpeg', 'png', 'webp'],
+    exportCancelSeq: () => 0,
+    lastExportOutcome: () => ({ seq: 0, libraryUuid: '', ok: true }),
+    pickExportDirectory: vi.fn(async () => null),
+    startExport: vi.fn(async () => null),
+    cancelExport: vi.fn(),
+    openExportFolder: vi.fn(),
   } as unknown as LibraryStore
 
   const setShortcutsHelpOpen = vi.fn()
@@ -213,6 +234,10 @@ function mountPalette(opts?: {
     setCreateLibOpen: vi.fn(),
     openCollectionPicker: vi.fn(),
     setFilterBarOpen: vi.fn(),
+    exportDialogTarget: () => null,
+    exportDialogOpen: () => false,
+    openExportDialog: vi.fn(),
+    closeExportDialog: vi.fn(),
   } as unknown as WorkspaceStore
 
   const registry = createFolioCommandRegistry(() => ({ workspace, library, dialogs: {} }))

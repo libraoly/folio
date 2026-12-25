@@ -5,6 +5,7 @@ import { BatchActionBar } from '@/features/batch'
 import { TopBar } from '@/features/chrome/TopBar'
 import { CollectionHeader, CollectionPickerDialog } from '@/features/collections'
 import { BrowseHotkeys, CommandPalette, ShortcutsDialog } from '@/features/commands'
+import { ExportDialog } from '@/features/export'
 import { FilterBar } from '@/features/filter'
 import { PhotoGrid } from '@/features/grid/PhotoGrid'
 import type { TileClickModifiers } from '@/features/grid/PhotoTile'
@@ -402,6 +403,7 @@ export function AppShell() {
             onPurgeMissing={(ids) => workspace.setPurgeMissingIds([...ids])}
             onUpdateTextMetadata={library.updateAssetTextMetadata}
             onUpdateExifOverride={library.updateAssetExifOverride}
+            onExport={() => workspace.openExportDialog({ kind: 'selection', assetIds: [asset().id] })}
           />
         )}
       </Show>
@@ -409,6 +411,7 @@ export function AppShell() {
       <CreateLibraryDialog />
       <TagEditorDialog />
       <CollectionPickerDialog />
+      <ExportDialog />
       <CommandPalette />
       <ShortcutsDialog />
       <PurgeMissingDialog />
@@ -421,8 +424,8 @@ export function AppShell() {
         seq={library.batchNotice()?.seq}
         persistent={false}
         duration={library.batchNotice()?.duration ?? 5000}
-        actionLabel={library.batchNotice()?.onUndo ? 'Undo' : undefined}
-        onAction={library.batchNotice()?.onUndo}
+        actionLabel={library.batchNotice()?.actionLabel ?? (library.batchNotice()?.onUndo ? 'Undo' : undefined)}
+        onAction={library.batchNotice()?.onAction ?? library.batchNotice()?.onUndo}
         onDismiss={() => library.dismissBatchNotice()}
       />
       <Toast

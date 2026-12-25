@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 
+	"folio/internal/export"
 	"folio/internal/media"
 	"folio/internal/store/sqlcgen"
 )
@@ -57,6 +58,8 @@ type SessionHooks struct {
 	OnPrewarmChanged     func(state ThumbPrewarmState)
 	OnThumbhashChanged   func(state ThumbhashState)
 	OnThumbhashesUpdated func(batch ThumbhashBatchEvent)
+	OnExportProgress     func(progress export.Progress)
+	OnExportCompleted    func(summary export.Summary)
 }
 
 type scanScope struct {

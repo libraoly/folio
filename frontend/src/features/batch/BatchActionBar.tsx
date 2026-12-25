@@ -1,4 +1,4 @@
-import { Ban, Flag, FolderSearch, Layers, Tag, Trash2, X } from '@lucide/solid'
+import { Ban, Flag, FolderSearch, Layers, Share, Tag, Trash2, X } from '@lucide/solid'
 import { createMemo, createSignal, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { CollectionPickerContent } from '@/features/collections'
@@ -125,6 +125,7 @@ export function BatchActionBar() {
   const tagsAria = useHotkeyAria(() => 'tags.editSelection')
   const quickAddAria = useHotkeyAria(() => 'collection.quickAdd')
   const removeAria = useHotkeyAria(() => 'collection.removeSelected')
+  const exportAria = useHotkeyAria(() => 'export.open')
 
   const selectedAssets = createMemo(() => {
     const ids = workspace.selectedAssetIds()
@@ -325,6 +326,20 @@ export function BatchActionBar() {
               <span>Purge ({missingCount()})</span>
             </Button>
           </Show>
+
+          <span aria-hidden="true" class={dividerClass} />
+          <ShortcutTooltip label="Export selected" hotkeyId="export.open">
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={!commands.isEnabled('export.open')}
+              aria-keyshortcuts={exportAria()}
+              onClick={() => commands.execute('export.open', undefined, 'batchbar')}
+            >
+              <Share size={13} />
+              <span>Export</span>
+            </Button>
+          </ShortcutTooltip>
         </div>
       </div>
     </Show>

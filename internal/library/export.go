@@ -1,0 +1,598 @@
+package library
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"folio/internal/export"
+	"folio/internal/media"
+	"folio/internal/store"
+
+	"github.com/google/uuid"
+)
+
+const (
+	exportProgressEmitInterval = 100 * time.Millisecond
+	maxExportFailureSamples    = 20
+)
+
+// ExportRequest specifies the target assets or collection and encoding options for an export run.
+type ExportRequest struct {
+	AssetIDs     []int64
+	CollectionID int64
+	Label        string
+	Options      export.Options
+}
+
+type preparedExportJob struct {
+	jobID          string
+	label          string
+	opts           export.Options
+	items          []export.Item
+	missingSkipped int
+}
+
+type activeExportJob struct {
+	jobID           string
+	label           string
+	destinationDir  string
+	format          media.Format
+	total           int
+	missingSkipped  int
+	ctx             context.Context
+	cancel          context.CancelFunc
+	canceled        bool
+	mu              sync.Mutex
+	completed       int
+	succeeded       int
+	skipped         int
+	failed          int
+	currentFilename string
+	failures        []export.ItemFailure
+	lastEmit        time.Time
+}
+
+type exportQueue struct {
+	sess     *Session
+	backend  media.Backend
+	getHooks func() SessionHooks
+
+	mu       sync.Mutex
+	running  bool
+	stopping bool
+	idleCh   chan struct{}
+	active   *activeExportJob
+	pending  []*preparedExportJob
+}
+
+func newExportQueue(sess *Session, backend media.Backend, getHooks func() SessionHooks) *exportQueue {
+	if backend == nil {
+		backend = media.NewBackend()
+	}
+	idleCh := make(chan struct{})
+	close(idleCh)
+	return &exportQueue{
+		sess:     sess,
+		backend:  backend,
+		getHooks: getHooks,
+		idleCh:   idleCh,
+	}
+}
+
+func (q *exportQueue) hooks() SessionHooks {
+	if q.getHooks == nil {
+		return SessionHooks{}
+	}
+	return q.getHooks()
+}
+
+func (q *exportQueue) emitProgress(p export.Progress) {
+	if fn := q.hooks().OnExportProgress; fn != nil {
+		fn(p)
+	}
+}
+
+func (q *exportQueue) emitCompleted(s export.Summary) {
+	if fn := q.hooks().OnExportCompleted; fn != nil {
+		fn(s)
+	}
+}
+
+func (q *exportQueue) enqueue(ctx context.Context, req ExportRequest) (export.Progress, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return export.Progress{}, err
+	}
+
+	opts, err := export.ValidateOptions(req.Options, q.backend.SupportedFormats())
+	if err != nil {
+		return export.Progress{}, err
+	}
+	if err := export.CheckDestinationWritable(opts.DestinationDir); err != nil {
+		return export.Progress{}, err
+	}
+
+	job, err := q.prepareJob(ctx, req, opts)
+	if err != nil {
+		return export.Progress{}, err
+	}
+
+	var emitQueuedProgress *export.Progress
+	q.mu.Lock()
+	if q.stopping {
+		q.mu.Unlock()
+		return export.Progress{}, errors.New("library session is closing")
+	}
+	if !q.running {
+		if err := q.sess.AcquireJob(); err != nil {
+			q.mu.Unlock()
+			return export.Progress{}, err
+		}
+		q.running = true
+		q.idleCh = make(chan struct{})
+		q.pending = append(q.pending, job)
+		q.startLoop()
+	} else {
+		q.pending = append(q.pending, job)
+		p := q.progressLocked()
+		emitQueuedProgress = &p
+	}
+
+	progress := q.progressLocked()
+	if !progress.Active {
+		progress = export.Progress{
+			JobID:          job.jobID,
+			LibraryUUID:    q.sess.Meta.UUID,
+			Active:         true,
+			Label:          job.label,
+			DestinationDir: job.opts.DestinationDir,
+			Total:          len(job.items),
+			QueuedJobs:     max(0, len(q.pending)-1),
+		}
+	}
+	q.mu.Unlock()
+
+	if emitQueuedProgress != nil && emitQueuedProgress.Active {
+		q.emitProgress(*emitQueuedProgress)
+	}
+
+	return progress, nil
+}
+
+func (q *exportQueue) startLoop() {
+	// #nosec G118 -- exportQueue outlives the initiating RPC context and is canceled via CancelExport or Shutdown.
+	go q.loop()
+}
+
+func (q *exportQueue) prepareJob(ctx context.Context, req ExportRequest, opts export.Options) (*preparedExportJob, error) {
+	var collectionTitle string
+	if req.CollectionID > 0 {
+		col, err := q.sess.readQueries().GetCollectionByID(ctx, req.CollectionID)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, ErrCollectionNotFound
+			}
+			return nil, err
+		}
+		collectionTitle = col.Title
+	}
+
+	var rawRows []store.ExportAssetRow
+	if len(req.AssetIDs) > 0 {
+		readSt := q.sess.ReadStore
+		if readSt == nil {
+			readSt = q.sess.Store
+		}
+		rows, err := readSt.ListExportAssetsByIDs(ctx, req.AssetIDs)
+		if err != nil {
+			return nil, err
+		}
+		rawRows = rows
+	} else if req.CollectionID > 0 {
+		colRows, err := q.sess.readQueries().ListCollectionExportAssets(ctx, req.CollectionID)
+		if err != nil {
+			return nil, err
+		}
+		rawRows = make([]store.ExportAssetRow, 0, len(colRows))
+		for _, r := range colRows {
+			rawRows = append(rawRows, store.ExportAssetRow{
+				ID:          r.ID,
+				UUID:        r.Uuid,
+				RootID:      r.RootID,
+				RelPath:     r.RelPath,
+				Filename:    r.Filename,
+				Status:      r.Status,
+				Title:       r.Title,
+				Width:       r.Width,
+				Height:      r.Height,
+				CapturedAt:  r.CapturedAt,
+				RootAbsPath: r.RootAbsPath,
+				RootStatus:  r.RootStatus,
+			})
+		}
+	}
+
+	items := make([]export.Item, 0, len(rawRows))
+	missingSkipped := 0
+	for _, r := range rawRows {
+		if r.Status != "online" || r.RootStatus != "online" {
+			missingSkipped++
+			continue
+		}
+		relNative := filepath.FromSlash(r.RelPath)
+		if !filepath.IsLocal(relNative) || relNative == "." {
+			missingSkipped++
+			continue
+		}
+		var captured *time.Time
+		if r.CapturedAt.Valid {
+			t := time.Unix(0, r.CapturedAt.Int64).In(time.Local)
+			captured = &t
+		}
+		items = append(items, export.Item{
+			AssetID:         r.ID,
+			UUID:            r.UUID,
+			RootID:          r.RootID,
+			SourcePath:      filepath.Join(r.RootAbsPath, relNative),
+			Filename:        r.Filename,
+			Title:           r.Title,
+			Width:           int(r.Width),
+			Height:          int(r.Height),
+			CapturedAt:      captured,
+			CollectionTitle: collectionTitle,
+		})
+	}
+
+	if len(items) == 0 {
+		return nil, export.ErrNoExportableAssets
+	}
+
+	total := len(items)
+	for i := range items {
+		items[i].Index = i + 1
+		items[i].Total = total
+	}
+
+	label := strings.TrimSpace(req.Label)
+	if label == "" {
+		switch {
+		case collectionTitle != "" && len(req.AssetIDs) == 0:
+			label = "Exporting " + collectionTitle
+		case total == 1:
+			label = "Exporting 1 photo"
+		default:
+			label = "Exporting " + strconv.Itoa(total) + " photos"
+		}
+	}
+
+	return &preparedExportJob{
+		jobID:          uuid.NewString(),
+		label:          label,
+		opts:           opts,
+		items:          items,
+		missingSkipped: missingSkipped,
+	}, nil
+}
+
+func (q *exportQueue) loop() {
+	defer q.sess.ReleaseJob()
+
+	for {
+		q.mu.Lock()
+		if q.stopping || len(q.pending) == 0 {
+			q.active = nil
+			q.running = false
+			close(q.idleCh)
+			stopping := q.stopping
+			q.mu.Unlock()
+			if !stopping {
+				q.emitProgress(export.Progress{LibraryUUID: q.sess.Meta.UUID})
+			}
+			return
+		}
+
+		job := q.pending[0]
+		q.pending[0] = nil
+		q.pending = q.pending[1:]
+		if len(q.pending) == 0 {
+			q.pending = nil
+		}
+
+		jobCtx, jobCancel := context.WithCancel(context.Background())
+		act := &activeExportJob{
+			jobID:          job.jobID,
+			label:          job.label,
+			destinationDir: job.opts.DestinationDir,
+			format:         job.opts.Format,
+			total:          len(job.items),
+			missingSkipped: job.missingSkipped,
+			ctx:            jobCtx,
+			cancel:         jobCancel,
+			lastEmit:       time.Now(),
+		}
+		q.active = act
+		startProgress := q.progressLocked()
+		q.mu.Unlock()
+
+		q.emitProgress(startProgress)
+
+		summary := q.runJob(job, act)
+
+		jobCancel()
+
+		q.mu.Lock()
+		stopping := q.stopping
+		canceled := act.canceled || stopping
+		q.active = nil
+		q.mu.Unlock()
+
+		summary.Canceled = canceled
+		if !stopping {
+			q.emitCompleted(summary)
+		}
+	}
+}
+
+func (q *exportQueue) runJob(job *preparedExportJob, act *activeExportJob) export.Summary {
+	type plannedItem struct {
+		item    export.Item
+		dstPath string
+	}
+
+	claimed := make(map[string]struct{}, len(job.items))
+	planned := make([]plannedItem, 0, len(job.items))
+
+	for _, item := range job.items {
+		if act.ctx.Err() != nil {
+			break
+		}
+		rendered, err := export.RenderFilename(job.opts.FilenameTemplate, item, job.opts.Format)
+		if err != nil {
+			act.recordFailure(item, err)
+			continue
+		}
+		dstPath, skip, err := export.ResolveOutputPath(job.opts.DestinationDir, rendered, claimed, job.opts.CollisionPolicy)
+		if err != nil {
+			act.recordFailure(item, err)
+			continue
+		}
+		if skip {
+			act.recordSkip(item.Filename)
+			continue
+		}
+		planned = append(planned, plannedItem{item: item, dstPath: dstPath})
+	}
+
+	if len(planned) > 0 && act.ctx.Err() == nil && q.sess.media != nil {
+		var wg sync.WaitGroup
+		for _, p := range planned {
+			if act.ctx.Err() != nil {
+				break
+			}
+			wg.Add(1)
+			item := p.item
+			dstPath := p.dstPath
+			task := &exportTask{
+				jobID: job.jobID,
+				ctx:   act.ctx,
+				run: func(taskCtx context.Context) error {
+					_, err := export.ExportItem(taskCtx, q.backend, item, dstPath, job.opts)
+					return err
+				},
+				done: func(err error) {
+					defer wg.Done()
+					switch {
+					case err == nil:
+						act.recordSuccess(item.Filename)
+					case errors.Is(err, context.Canceled), errors.Is(err, ErrRootUnavailable):
+						// Cancellation stops cleanly without polluting Failures.
+					default:
+						act.recordFailure(item, err)
+					}
+					if p, ok := q.snapshotThrottledProgress(act); ok {
+						q.emitProgress(p)
+					}
+				},
+			}
+			if !q.sess.media.enqueueExportTask(task) {
+				wg.Done()
+				break
+			}
+		}
+		wg.Wait()
+	}
+
+	act.mu.Lock()
+	defer act.mu.Unlock()
+	return export.Summary{
+		JobID:          act.jobID,
+		LibraryUUID:    q.sess.Meta.UUID,
+		Label:          act.label,
+		DestinationDir: act.destinationDir,
+		Format:         act.format,
+		Total:          act.total,
+		Succeeded:      act.succeeded,
+		Skipped:        act.skipped,
+		Failed:         act.failed,
+		MissingSkipped: act.missingSkipped,
+		Failures:       slices.Clone(act.failures),
+	}
+}
+
+func (a *activeExportJob) recordSuccess(filename string) {
+	a.mu.Lock()
+	a.completed++
+	a.succeeded++
+	a.currentFilename = filename
+	a.mu.Unlock()
+}
+
+func (a *activeExportJob) recordSkip(filename string) {
+	a.mu.Lock()
+	a.completed++
+	a.skipped++
+	a.currentFilename = filename
+	a.mu.Unlock()
+}
+
+func (a *activeExportJob) recordFailure(item export.Item, err error) {
+	a.mu.Lock()
+	a.completed++
+	a.failed++
+	a.currentFilename = item.Filename
+	if len(a.failures) < maxExportFailureSamples {
+		a.failures = append(a.failures, export.ItemFailure{
+			AssetID:  item.AssetID,
+			Filename: item.Filename,
+			Reason:   err.Error(),
+		})
+	}
+	a.mu.Unlock()
+}
+
+func (q *exportQueue) snapshotThrottledProgress(act *activeExportJob) (export.Progress, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.stopping || q.active != act {
+		return export.Progress{}, false
+	}
+	act.mu.Lock()
+	now := time.Now()
+	if now.Sub(act.lastEmit) < exportProgressEmitInterval && act.completed < act.total {
+		act.mu.Unlock()
+		return export.Progress{}, false
+	}
+	act.lastEmit = now
+	act.mu.Unlock()
+	return q.progressLocked(), true
+}
+
+func (q *exportQueue) progressLocked() export.Progress {
+	if q.active == nil {
+		return export.Progress{LibraryUUID: q.sess.Meta.UUID}
+	}
+	act := q.active
+	act.mu.Lock()
+	p := export.Progress{
+		JobID:           act.jobID,
+		LibraryUUID:     q.sess.Meta.UUID,
+		Active:          true,
+		Label:           act.label,
+		DestinationDir:  act.destinationDir,
+		Completed:       act.completed,
+		Succeeded:       act.succeeded,
+		Skipped:         act.skipped,
+		Failed:          act.failed,
+		Total:           act.total,
+		QueuedJobs:      len(q.pending),
+		CurrentFilename: act.currentFilename,
+	}
+	act.mu.Unlock()
+	return p
+}
+
+func (q *exportQueue) state() export.Progress {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.progressLocked()
+}
+
+func (q *exportQueue) cancel() {
+	var jobID string
+	var cancelFn context.CancelFunc
+
+	q.mu.Lock()
+	q.pending = nil
+	if q.active != nil {
+		q.active.canceled = true
+		jobID = q.active.jobID
+		cancelFn = q.active.cancel
+	}
+	q.mu.Unlock()
+
+	if cancelFn != nil {
+		cancelFn()
+	}
+	if jobID != "" && q.sess.media != nil {
+		q.sess.media.dropExportTasks(jobID, context.Canceled)
+	}
+}
+
+func (q *exportQueue) shutdown() {
+	var jobID string
+	var cancelFn context.CancelFunc
+
+	q.mu.Lock()
+	q.stopping = true
+	q.pending = nil
+	if q.active != nil {
+		q.active.canceled = true
+		jobID = q.active.jobID
+		cancelFn = q.active.cancel
+	}
+	q.mu.Unlock()
+
+	if cancelFn != nil {
+		cancelFn()
+	}
+	if jobID != "" && q.sess.media != nil {
+		q.sess.media.dropExportTasks(jobID, context.Canceled)
+	}
+}
+
+func (q *exportQueue) waitIdle(ctx context.Context) error {
+	q.mu.Lock()
+	if !q.running {
+		q.mu.Unlock()
+		return nil
+	}
+	ch := q.idleCh
+	q.mu.Unlock()
+
+	select {
+	case <-ch:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// SupportedExportFormats returns the output formats supported by this platform backend.
+func (s *Session) SupportedExportFormats() []media.Format {
+	if s.backend == nil {
+		return nil
+	}
+	return slices.Clone(s.backend.SupportedFormats())
+}
+
+// StartExport validates and enqueues a multi-format export job on this session.
+func (s *Session) StartExport(ctx context.Context, req ExportRequest) (export.Progress, error) {
+	if s.exports == nil {
+		return export.Progress{}, errors.New("export queue unavailable")
+	}
+	return s.exports.enqueue(ctx, req)
+}
+
+// CancelExport cancels the active export job and clears any queued export jobs.
+func (s *Session) CancelExport() {
+	if s.exports != nil {
+		s.exports.cancel()
+	}
+}
+
+// ExportState returns the current export progress snapshot for this session.
+func (s *Session) ExportState() export.Progress {
+	if s.exports == nil {
+		return export.Progress{LibraryUUID: s.Meta.UUID}
+	}
+	return s.exports.state()
+}

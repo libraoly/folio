@@ -10,6 +10,8 @@ const (
 	EventPrewarmChanged     = "folio:prewarm-changed"
 	EventThumbhashProgress  = "folio:thumbhash-progress"
 	EventThumbhashesUpdated = "folio:thumbhashes-updated"
+	EventExportProgress     = "folio:export-progress"
+	EventExportCompleted    = "folio:export-completed"
 )
 
 func init() {
@@ -19,4 +21,6 @@ func init() {
 	application.RegisterEvent[PrewarmStateDTO](EventPrewarmChanged)
 	application.RegisterEvent[ThumbhashStateDTO](EventThumbhashProgress)
 	application.RegisterEvent[ThumbhashBatchDTO](EventThumbhashesUpdated)
+	application.RegisterEvent[ExportProgressDTO](EventExportProgress)
+	application.RegisterEvent[ExportSummaryDTO](EventExportCompleted)
 }

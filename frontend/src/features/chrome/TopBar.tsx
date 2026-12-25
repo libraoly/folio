@@ -1,4 +1,4 @@
-import { Moon, PanelLeft, PanelRight, RefreshCw, SlidersHorizontal, Sun } from '@lucide/solid'
+import { Moon, PanelLeft, PanelRight, RefreshCw, Share, SlidersHorizontal, Sun } from '@lucide/solid'
 import { createMemo, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { ShortcutTooltip, useHotkeyAria } from '@/features/commands'
@@ -13,6 +13,30 @@ export function TopBar() {
   const sidebarAria = useHotkeyAria(() => 'view.toggleSidebar')
   const filterAria = useHotkeyAria(() => 'filter.toggleBar')
   const inspectorAria = useHotkeyAria(() => 'view.toggleInspector')
+  const exportAria = useHotkeyAria(() => 'export.open')
+
+  const hasExportableOnline = createMemo(() => library.assets().some((a) => a.status === 'online'))
+
+  const handleOpenExport = () => {
+    const selectedIds = Array.from(workspace.selectedAssetIds())
+    const activeCol = library.activeCollection()
+    if (activeCol) {
+      workspace.openExportDialog({
+        kind: 'collection',
+        collectionId: activeCol.id,
+        selectedAssetIds: selectedIds,
+      })
+      return
+    }
+    if (selectedIds.length > 0) {
+      workspace.openExportDialog({ kind: 'selection', assetIds: selectedIds })
+      return
+    }
+    workspace.openExportDialog({
+      kind: 'view',
+      assetIds: library.assets().map((a) => a.id),
+    })
+  }
 
   const isScrolled = createMemo(
     () => library.assets().length > 0 && workspace.gridScrolled() && !workspace.filterBarOpen(),
@@ -297,6 +321,24 @@ export function TopBar() {
             <PanelRight size={14} />
           </Button>
         </ShortcutTooltip>
+
+        <Show when={library.hasRoots() || library.assets().length > 0}>
+          <ShortcutTooltip label="Export photos" hotkeyId="export.open">
+            <Button
+              variant={workspace.isMultiSelect() ? 'secondary' : 'primary'}
+              size={workspace.isCompact() ? 'iconSm' : 'sm'}
+              disabled={!library.wailsConnected() || !hasExportableOnline()}
+              aria-label="Export photos"
+              aria-keyshortcuts={exportAria()}
+              onClick={handleOpenExport}
+            >
+              <Share size={13} />
+              <Show when={!workspace.isCompact()}>
+                <span>Export</span>
+              </Show>
+            </Button>
+          </ShortcutTooltip>
+        </Show>
       </div>
     </header>
   )

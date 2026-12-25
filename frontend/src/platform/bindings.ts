@@ -1,6 +1,7 @@
 import * as FolioEvents from '@bindings/events'
 import * as AssetService from '@bindings/folio/internal/desktop/assetservice'
 import * as CollectionService from '@bindings/folio/internal/desktop/collectionservice'
+import * as ExportService from '@bindings/folio/internal/desktop/exportservice'
 import * as LibraryService from '@bindings/folio/internal/desktop/libraryservice'
 import type {
   AddCollectionItemsResultDTO,
@@ -20,6 +21,9 @@ import type {
   ExifOverridePatchDTO,
   ExifReadOnlyDTO,
   ExifValuesDTO,
+  ExportFailureDTO,
+  ExportProgressDTO,
+  ExportSummaryDTO,
   FormatFacetDTO,
   LibraryDTO,
   PrewarmProgressDTO,
@@ -36,6 +40,7 @@ import type {
   ScanSummaryDTO,
   SelectionCollectionStateDTO,
   SelectionTagStateDTO,
+  StartExportRequestDTO,
   TagDTO,
   TagDeltaDTO,
   TagRestoreOpDTO,
@@ -69,6 +74,9 @@ export type {
   ExifOverridePatchDTO,
   ExifReadOnlyDTO,
   ExifValuesDTO,
+  ExportFailureDTO,
+  ExportProgressDTO,
+  ExportSummaryDTO,
   FormatFacetDTO,
   LibraryDTO,
   PrewarmProgressDTO,
@@ -85,6 +93,7 @@ export type {
   ScanSummaryDTO,
   SelectionCollectionStateDTO,
   SelectionTagStateDTO,
+  StartExportRequestDTO,
   TagDTO,
   TagDeltaDTO,
   TagRestoreOpDTO,
@@ -259,6 +268,22 @@ export function purgeThumbCache(): CancellablePromise<void> {
   return LibraryService.PurgeThumbCache()
 }
 
+export function pickExportDirectory(): CancellablePromise<string> {
+  return ExportService.PickExportDirectory()
+}
+
+export function startExport(req: StartExportRequestDTO): CancellablePromise<ExportProgressDTO> {
+  return ExportService.StartExport(req)
+}
+
+export function cancelExport(): CancellablePromise<void> {
+  return ExportService.CancelExport()
+}
+
+export function openExportFolder(dir: string): CancellablePromise<void> {
+  return ExportService.OpenExportFolder(dir)
+}
+
 export interface FolioEventHandlers {
   onStateChanged: (libraryUUID?: string) => void
   onScanBatch: (batch?: ScanBatchDTO) => void
@@ -266,6 +291,8 @@ export interface FolioEventHandlers {
   onPrewarmChanged: (state?: PrewarmStateDTO) => void
   onThumbhashProgress: (state?: ThumbhashStateDTO) => void
   onThumbhashesUpdated: (batch?: ThumbhashBatchDTO) => void
+  onExportProgress?: (progress?: ExportProgressDTO) => void
+  onExportCompleted?: (summary?: ExportSummaryDTO) => void
 }
 
 export function subscribeFolioEvents(handlers: FolioEventHandlers): () => void {
@@ -287,6 +314,12 @@ export function subscribeFolioEvents(handlers: FolioEventHandlers): () => void {
   const unsubThumbhashes = Events.On(FolioEvents.FolioThumbhashesUpdated, (ev) => {
     handlers.onThumbhashesUpdated(ev.data ?? undefined)
   })
+  const unsubExportProgress = Events.On(FolioEvents.FolioExportProgress, (ev) => {
+    handlers.onExportProgress?.(ev.data ?? undefined)
+  })
+  const unsubExportCompleted = Events.On(FolioEvents.FolioExportCompleted, (ev) => {
+    handlers.onExportCompleted?.(ev.data ?? undefined)
+  })
 
   return () => {
     unsubState()
@@ -295,5 +328,7 @@ export function subscribeFolioEvents(handlers: FolioEventHandlers): () => void {
     unsubPrewarm()
     unsubThumbhashProgress()
     unsubThumbhashes()
+    unsubExportProgress()
+    unsubExportCompleted()
   }
 }

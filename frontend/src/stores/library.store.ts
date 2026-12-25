@@ -23,6 +23,7 @@ import {
   batchRelocateMissingAssetsDialog,
   batchUpdateAssetTags,
   batchUpdateTriage,
+  cancelExport,
   cancelPrewarm,
   createCollection,
   createLibrary,
@@ -33,7 +34,9 @@ import {
   getAssetDetail,
   getSelectionCollections,
   getSelectionTags,
+  openExportFolder,
   openLibraryDialog,
+  pickExportDirectory,
   prewarmRootThumbs,
   purgeMissingAssets,
   purgeThumbCache,
@@ -48,6 +51,7 @@ import {
   restoreAssetsTriage,
   restoreCollectionItems,
   setCollectionCover,
+  startExport,
   subscribeFolioEvents,
   switchLibrary,
   triggerScan,
@@ -68,6 +72,8 @@ import {
   type CollectionDTO,
   type CreateCollectionRequestDTO,
   type ExifOverridePatchDTO,
+  type ExportProgressDTO,
+  type ExportSummaryDTO,
   type FolioEventHandlers,
   type FormatFacetDTO,
   type LibraryDTO,
@@ -80,6 +86,7 @@ import {
   type ScanProgressDTO,
   type SelectionCollectionStateDTO,
   type SelectionTagStateDTO,
+  type StartExportRequestDTO,
   type TagDTO,
   type TagDeltaDTO,
   type TagRestoreOpDTO,
@@ -87,19 +94,21 @@ import {
   type UpdateCollectionRequestDTO,
   type YearFacetDTO,
 } from '@/platform/bindings'
-import { isWailsRuntime } from '@/platform/runtime'
+import { detectIsMacDesktop, isWailsRuntime } from '@/platform/runtime'
 import { createAssetDetailController } from './assetDetail'
 import { patchAssetsBatch, removeAssetsByIds } from './assetMerge'
-import { subscribeLibraryEvents, type ScanOutcomeState } from './libraryEvents'
+import { subscribeLibraryEvents, type ExportOutcomeState, type ScanOutcomeState } from './libraryEvents'
 import {
   createLibrarySnapshotCoordinator,
   EMPTY_APP_STATE,
   EMPTY_COLLECTIONS,
+  EMPTY_EXPORT_PROGRESS,
   EMPTY_FORMATS,
   EMPTY_LIBRARIES,
   EMPTY_PREWARM,
   EMPTY_ROOTS,
   EMPTY_SCAN_PROGRESS,
+  EMPTY_SUPPORTED_EXPORT_FORMATS,
   EMPTY_TAGS,
   EMPTY_THUMBHASH,
   EMPTY_WARNINGS,
@@ -117,6 +126,8 @@ export interface BatchNotice {
   description?: string
   tone?: TransientNoticeTone
   duration?: number
+  actionLabel?: string
+  onAction?: () => void
   onUndo?: () => void
 }
 
@@ -164,6 +175,10 @@ export interface LibraryStoreApi {
   prewarmRootThumbs: (rootID: number) => Promise<void>
   cancelPrewarm: () => Promise<void>
   purgeThumbCache: () => Promise<void>
+  pickExportDirectory: () => Promise<string>
+  startExport: (req: StartExportRequestDTO) => Promise<ExportProgressDTO>
+  cancelExport: () => Promise<void>
+  openExportFolder: (dir: string) => Promise<void>
   subscribeFolioEvents: (handlers: FolioEventHandlers) => () => void
 }
 
@@ -204,6 +219,10 @@ const defaultApi: LibraryStoreApi = {
   prewarmRootThumbs,
   cancelPrewarm,
   purgeThumbCache,
+  pickExportDirectory,
+  startExport,
+  cancelExport,
+  openExportFolder,
   subscribeFolioEvents,
 }
 
@@ -218,6 +237,7 @@ export interface LibraryStoreDeps {
 }
 
 export type ScanOutcome = ScanOutcomeState
+export type ExportOutcome = ExportOutcomeState
 
 export interface LibraryStore {
   wailsConnected: Accessor<boolean>
@@ -225,8 +245,12 @@ export interface LibraryStore {
   scanProgress: Accessor<ScanProgressDTO>
   prewarm: Accessor<PrewarmProgressDTO>
   thumbhashProgress: Accessor<ThumbhashProgressDTO>
+  exportProgress: Accessor<ExportProgressDTO>
+  supportedExportFormats: Accessor<string[]>
   prewarmCancelSeq: Accessor<number>
+  exportCancelSeq: Accessor<number>
   lastScanOutcome: Accessor<ScanOutcome>
+  lastExportOutcome: Accessor<ExportOutcome>
   assets: Accessor<AssetDTO[]>
   thumbhashById: Readonly<Record<number, string>>
   detailById: Readonly<Record<number, AssetDetailDTO>>
@@ -295,6 +319,10 @@ export interface LibraryStore {
   prewarmRoot: (rootID: number) => void
   cancelPrewarm: () => void
   purgeCache: () => void
+  pickExportDirectory: () => Promise<string | null>
+  startExport: (req: StartExportRequestDTO) => Promise<ExportProgressDTO | null>
+  cancelExport: () => void
+  openExportFolder: (dir: string) => void
   dismissWarnings: () => void
   dismissError: () => void
   dismissBatchNotice: () => void
@@ -357,8 +385,20 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
   const [thumbhashProgress, setThumbhashProgress] = createSignal<ThumbhashProgressDTO>(EMPTY_THUMBHASH, {
     equals: (a, b) => a.active === b.active && a.completed === b.completed && a.total === b.total,
   })
+  const [exportProgress, setExportProgress] = createSignal<ExportProgressDTO>(EMPTY_EXPORT_PROGRESS, {
+    equals: (a, b) =>
+      a.libraryUuid === b.libraryUuid &&
+      a.jobId === b.jobId &&
+      a.active === b.active &&
+      a.completed === b.completed &&
+      a.total === b.total &&
+      a.queuedJobs === b.queuedJobs &&
+      a.currentFilename === b.currentFilename,
+  })
   const [prewarmCancelSeq, setPrewarmCancelSeq] = createSignal(0)
+  const [exportCancelSeq, setExportCancelSeq] = createSignal(0)
   const [lastScanOutcome, setLastScanOutcome] = createSignal<ScanOutcome>({ seq: 0, libraryUuid: '', ok: true })
+  const [lastExportOutcome, setLastExportOutcome] = createSignal<ExportOutcome>({ seq: 0, libraryUuid: '', ok: true })
   const [assets, setAssets] = createSignal<AssetDTO[]>([])
   const [thumbhashById, setThumbhashById] = createStore<Record<number, string>>({})
   const [baseScope, setBaseScope] = createSignal<BaseScope>({ kind: 'all' })
@@ -432,6 +472,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
   const yearFacets = createMemo(() => appState().years ?? EMPTY_YEARS)
   const hasRoots = createMemo(() => activeRoots().length > 0)
   const registeredLibraries = createMemo(() => appState().libraries ?? EMPTY_LIBRARIES)
+  const supportedExportFormats = createMemo(() => appState().supportedExportFormats ?? EMPTY_SUPPORTED_EXPORT_FORMATS)
   const activeWarnings = createMemo(() =>
     warningsDismissed() ? EMPTY_WARNINGS : (appState().warnings ?? EMPTY_WARNINGS),
   )
@@ -558,6 +599,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     setScanProgress,
     setPrewarm,
     setThumbhashProgress,
+    setExportProgress,
     getAssets: assets,
     setAssets,
     setQueryLoading,
@@ -646,13 +688,64 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
       setScanProgress,
       setAppState,
       setThumbhashProgress,
+      setExportProgress,
       setThumbhashById,
       setLastScanOutcome,
+      setLastExportOutcome,
       reportScanError: (notice) => {
         errorNoticeSeq += 1
         setErrorNotice({ seq: errorNoticeSeq, ...notice, persistent: true })
       },
       emitScanWarning: (notice) => emitNotice({ ...notice, tone: 'warn', duration: 5500 }),
+      onExportSummary: (summary: ExportSummaryDTO) => {
+        const openFolderLabel = detectIsMacDesktop() ? 'Show in Finder' : 'Open Folder'
+        const openFolderAction = summary.destinationDir
+          ? () => {
+              void api.openExportFolder(summary.destinationDir).catch((err) => reportError(err))
+            }
+          : undefined
+        if (summary.canceled) {
+          emitNotice({
+            title: 'Export canceled',
+            description:
+              summary.succeeded > 0
+                ? `${summary.succeeded} ${summary.succeeded === 1 ? 'photo was' : 'photos were'} exported before canceling.`
+                : undefined,
+            duration: 4500,
+          })
+          return
+        }
+        if (summary.failed > 0 && summary.succeeded === 0) {
+          errorNoticeSeq += 1
+          setErrorNotice({
+            seq: errorNoticeSeq,
+            title: 'Export failed',
+            description: summary.failures?.[0]?.reason || 'No photos could be exported.',
+            persistent: true,
+          })
+          return
+        }
+        if (summary.failed > 0) {
+          emitNotice({
+            title: `Exported ${summary.succeeded} of ${summary.total} photos`,
+            description: `${summary.failed} failed${summary.skipped > 0 ? `, ${summary.skipped} skipped` : ''}.`,
+            tone: 'warn',
+            duration: 6500,
+            actionLabel: openFolderAction ? openFolderLabel : undefined,
+            onAction: openFolderAction,
+          })
+          return
+        }
+        const totalSkipped = summary.skipped + summary.missingSkipped
+        emitNotice({
+          title: `Exported ${summary.succeeded} ${summary.succeeded === 1 ? 'photo' : 'photos'}`,
+          description: totalSkipped > 0 ? `${totalSkipped} skipped.` : undefined,
+          tone: 'success',
+          duration: 6000,
+          actionLabel: openFolderAction ? openFolderLabel : undefined,
+          onAction: openFolderAction,
+        })
+      },
       bumpRetryFailedEpoch: () => setRetryFailedEpoch((n) => n + 1),
       handleIncomingScanAssets: detail.handleIncomingScanAssets,
       snapshot,
@@ -705,8 +798,12 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     scanProgress,
     prewarm,
     thumbhashProgress,
+    exportProgress,
+    supportedExportFormats,
     prewarmCancelSeq,
+    exportCancelSeq,
     lastScanOutcome,
+    lastExportOutcome,
     assets,
     thumbhashById,
     detailById: detail.detailById,
@@ -868,6 +965,38 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         await api.purgeThumbCache()
         setThumbEpoch((n) => n + 1)
       })
+    },
+    pickExportDirectory: async () => {
+      setErrorNotice(null)
+      try {
+        const chosen = await api.pickExportDirectory()
+        return chosen || null
+      } catch (err) {
+        reportError(err)
+        return null
+      }
+    },
+    startExport: async (req: StartExportRequestDTO) => {
+      setErrorNotice(null)
+      try {
+        const progress = await api.startExport(req)
+        if (!progress.libraryUuid || progress.libraryUuid === activeLibraryUUID()) {
+          setExportProgress(progress)
+        }
+        return progress
+      } catch (err) {
+        reportError(err)
+        return null
+      }
+    },
+    cancelExport: () => {
+      setExportCancelSeq((n) => n + 1)
+      void runAction(async () => {
+        await api.cancelExport()
+      })
+    },
+    openExportFolder: (dir: string) => {
+      void api.openExportFolder(dir).catch((err) => reportError(err))
     },
     dismissWarnings: () => setWarningsDismissed(true),
     dismissError: () => setErrorNotice(null),

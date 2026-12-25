@@ -653,6 +653,113 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     },
   })
 
+  registry.register<CollectionDTO>({
+    id: 'collection.export',
+    title: 'Export Collection…',
+    category: 'export',
+    keywords: ['export', 'collection', 'jpeg', 'png', 'heic', 'webp'],
+    palette: false,
+    targetScope: 'collection',
+    transfersFocus: true,
+    enabled: (ctx, col) => Boolean(ctx.library.wailsConnected() && col && col.itemCount > 0),
+    run: (ctx, col) => {
+      if (col) {
+        ctx.workspace.openExportDialog({
+          kind: 'collection',
+          collectionId: col.id,
+          selectedAssetIds: [],
+        })
+      }
+    },
+  })
+
+  registry.register({
+    id: 'export.open',
+    title: (ctx) => {
+      const lbId = ctx.workspace.lightboxAssetId()
+      if (lbId !== null) {
+        return 'Export Photo…'
+      }
+      const selectedCount = ctx.workspace.selectedAssetIds().size
+      if (selectedCount > 0) {
+        return selectedCount === 1 ? 'Export Photo…' : `Export ${selectedCount} Photos…`
+      }
+      const activeCol = ctx.library.activeCollection()
+      if (activeCol) {
+        return `Export “${activeCol.title}”…`
+      }
+      return 'Export Photos…'
+    },
+    category: 'export',
+    keywords: ['export', 'save', 'jpeg', 'png', 'heic', 'webp', 'share', '导出'],
+    targetScope: 'photo',
+    palettePriority: 'primary',
+    transfersFocus: true,
+    hotkeyId: 'export.open',
+    scope: 'photo',
+    when: (ctx) =>
+      ctx.workspace.lightboxOpen()
+        ? ctx.workspace.lightboxAssetId() !== null
+        : ctx.library.assets().length > 0 || ctx.library.activeCollection() !== null,
+    enabled: (ctx) => {
+      if (!ctx.library.wailsConnected()) {
+        return false
+      }
+      if (ctx.workspace.lightboxOpen()) {
+        const targets = resolveTargetAssets(ctx)
+        return targets.some((a) => a.status === 'online')
+      }
+      const selected = resolveTargetAssets(ctx)
+      if (selected.length > 0) {
+        return selected.some((a) => a.status === 'online')
+      }
+      const activeCol = ctx.library.activeCollection()
+      if (activeCol) {
+        return activeCol.itemCount > 0 && ctx.library.assets().some((a) => a.status === 'online')
+      }
+      return ctx.library.assets().some((a) => a.status === 'online')
+    },
+    run: (ctx) => {
+      const lbId = ctx.workspace.lightboxAssetId()
+      if (lbId !== null) {
+        ctx.workspace.openExportDialog({ kind: 'selection', assetIds: [lbId] })
+        return
+      }
+      const selectedIds = Array.from(ctx.workspace.selectedAssetIds())
+      const activeCol = ctx.library.activeCollection()
+      if (activeCol) {
+        ctx.workspace.openExportDialog({
+          kind: 'collection',
+          collectionId: activeCol.id,
+          selectedAssetIds: selectedIds,
+        })
+        return
+      }
+      if (selectedIds.length > 0) {
+        ctx.workspace.openExportDialog({ kind: 'selection', assetIds: selectedIds })
+        return
+      }
+      ctx.workspace.openExportDialog({
+        kind: 'view',
+        assetIds: ctx.library.assets().map((a) => a.id),
+      })
+    },
+  })
+
+  registry.register({
+    id: 'export.cancel',
+    title: 'Cancel Active Export',
+    category: 'export',
+    keywords: ['export', 'cancel', 'stop', 'abort', '取消导出'],
+    tone: 'danger',
+    targetScope: 'global',
+    when: (ctx) => ctx.library.exportProgress().active,
+    enabled: (ctx) => ctx.library.exportProgress().active,
+    run: (ctx) => {
+      ctx.library.cancelExport()
+    },
+  })
+
   registry.register({
     id: 'missing.relocate',
     title: (ctx) => {

@@ -13,6 +13,7 @@ import type {
   AssetDTO,
   AssetFilterDTO,
   CollectionDTO,
+  ExportProgressDTO,
   FormatFacetDTO,
   LibraryDTO,
   PrewarmProgressDTO,
@@ -28,6 +29,21 @@ import { mergeScanBatchAssets, patchAssetThumbhashes } from './assetMerge'
 export const EMPTY_SCAN_PROGRESS: ScanProgressDTO = { active: false, scanned: 0, total: 0 }
 export const EMPTY_PREWARM: PrewarmProgressDTO = { active: false, manual: false, completed: 0, total: 0 }
 export const EMPTY_THUMBHASH: ThumbhashProgressDTO = { active: false, completed: 0, total: 0 }
+export const EMPTY_EXPORT_PROGRESS: ExportProgressDTO = {
+  libraryUuid: '',
+  jobId: '',
+  active: false,
+  label: '',
+  destinationDir: '',
+  completed: 0,
+  succeeded: 0,
+  skipped: 0,
+  failed: 0,
+  total: 0,
+  queuedJobs: 0,
+  currentFilename: '',
+}
+export const EMPTY_SUPPORTED_EXPORT_FORMATS: string[] = ['jpeg', 'png', 'webp']
 export const EMPTY_LIBRARIES: LibraryDTO[] = []
 export const EMPTY_ROOTS: RootDTO[] = []
 export const EMPTY_TAGS: TagDTO[] = []
@@ -51,6 +67,8 @@ export const EMPTY_APP_STATE: AppStateDTO = {
   scanProgress: EMPTY_SCAN_PROGRESS,
   prewarm: EMPTY_PREWARM,
   thumbhash: EMPTY_THUMBHASH,
+  export: EMPTY_EXPORT_PROGRESS,
+  supportedExportFormats: EMPTY_SUPPORTED_EXPORT_FORMATS,
 }
 
 export type QueryAssetsPromise = Promise<AssetDTO[]> & { cancel?: (cause?: unknown) => void }
@@ -66,6 +84,7 @@ export interface SnapshotCoordinatorDeps {
   setScanProgress: (progress: ScanProgressDTO) => void
   setPrewarm: (progress: PrewarmProgressDTO) => void
   setThumbhashProgress: (progress: ThumbhashProgressDTO) => void
+  setExportProgress: (progress: ExportProgressDTO) => void
   getAssets: () => AssetDTO[]
   setAssets: (assets: AssetDTO[]) => void
   setQueryLoading: (loading: boolean) => void
@@ -130,6 +149,7 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
   let bufferedThumbhashes: BufferedThumbhashBatch[] = []
   let bufferedPrewarm: BufferedPrewarm | null = null
   let bufferedThumbhashProgress: BufferedThumbhashProgress | null = null
+  let bufferedExportProgress: ExportProgressDTO | null = null
 
   const shouldBufferFor = (libUUID: string) => !pendingSnapshotLibUUID || !libUUID || libUUID === pendingSnapshotLibUUID
 
@@ -148,6 +168,7 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
     bufferedThumbhashes = []
     bufferedPrewarm = null
     bufferedThumbhashProgress = null
+    bufferedExportProgress = null
     return seq
   }
 
@@ -159,6 +180,7 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
       bufferedThumbhashes = []
       bufferedPrewarm = null
       bufferedThumbhashProgress = null
+      bufferedExportProgress = null
     }
   }
 
@@ -273,10 +295,24 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
         thumbhash: resolvedThumbhash,
       }
     }
+    let resolvedExport = next.export ?? EMPTY_EXPORT_PROGRESS
+    if (
+      bufferedExportProgress &&
+      (!next.activeLibrary.uuid ||
+        !bufferedExportProgress.libraryUuid ||
+        bufferedExportProgress.libraryUuid === next.activeLibrary.uuid)
+    ) {
+      resolvedExport = bufferedExportProgress
+      resolvedState = {
+        ...resolvedState,
+        export: resolvedExport,
+      }
+    }
     deps.setAppState(resolvedState)
     deps.setScanProgress(resolvedState.scanProgress ?? EMPTY_SCAN_PROGRESS)
     deps.setPrewarm(resolvedPrewarm)
     deps.setThumbhashProgress(resolvedThumbhash)
+    deps.setExportProgress(resolvedExport)
     deps.onSyncAppState?.(resolvedState)
   }
 
@@ -627,6 +663,11 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
     bufferThumbhashProgress: (state: BufferedThumbhashProgress) => {
       if (shouldBufferFor(state.libraryUuid)) {
         bufferedThumbhashProgress = state
+      }
+    },
+    bufferExportProgress: (state: ExportProgressDTO) => {
+      if (shouldBufferFor(state.libraryUuid)) {
+        bufferedExportProgress = state
       }
     },
     bufferThumbhashes: (batch: BufferedThumbhashBatch) => {

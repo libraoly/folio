@@ -1,4 +1,4 @@
-import { Ellipsis, Layers, Pencil, RotateCcw, Target, Trash2 } from '@lucide/solid'
+import { Ellipsis, Layers, Pencil, RotateCcw, Share, Target, Trash2 } from '@lucide/solid'
 import { createMemo, createSignal, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { CommandMenuItem, ShortcutTooltip, useCommands } from '@/features/commands'
@@ -216,6 +216,16 @@ export function CollectionHeader(props: CollectionHeaderProps) {
             <span>Quick-add</span>
           </Button>
         </ShortcutTooltip>
+
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={!commands.isEnabled('collection.export', props.collection)}
+          onClick={() => commands.execute('collection.export', props.collection, 'menu')}
+        >
+          <Share size={12} />
+          <span>Export</span>
+        </Button>
 
         <Button
           variant="secondary"

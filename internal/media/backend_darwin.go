@@ -19,7 +19,7 @@ func NewBackend() Backend {
 }
 
 func (darwinBackend) SupportedFormats() []Format {
-	return []Format{FormatJPEG, FormatPNG, FormatHEIC}
+	return []Format{FormatJPEG, FormatPNG, FormatHEIC, FormatWebP}
 }
 
 func (darwinBackend) Decode(ctx context.Context, path string, opts DecodeOptions) (DecodedImage, error) {
@@ -92,7 +92,10 @@ func (darwinBackend) Decode(ctx context.Context, path string, opts DecodeOptions
 		defer api.releaseCF(thumbOpts)
 	}
 
-	cgImg := api.cgImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts)
+	var cgImg uintptr
+	if targetMax > 0 {
+		cgImg = api.cgImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts)
+	}
 	if cgImg == 0 {
 		cgImg = api.cgImageSourceCreateImageAtIndex(src, 0, api.noCacheOpts)
 	}
@@ -181,6 +184,10 @@ func (darwinBackend) encodeNRGBA(nrgba *image.NRGBA, hasAlpha bool, opts EncodeO
 		return nil, fmt.Errorf("encode image with invalid dimensions %dx%d", w, h)
 	}
 
+	if opts.Format == FormatWebP {
+		return encodeWebP(nrgba, opts)
+	}
+
 	api, err := loadDarwinAPIs()
 	if err != nil {
 		return nil, err
@@ -206,10 +213,13 @@ func (darwinBackend) encodeNRGBA(nrgba *image.NRGBA, hasAlpha bool, opts EncodeO
 	var pix []byte
 	var bitmapInfo uint32 = cgImageAlphaNoneSkipLast
 	if hasAlpha {
-		pix = make([]byte, len(nrgba.Pix))
-		copy(pix, nrgba.Pix)
-		premultiplyInPlace(pix, w, h, nrgba.Stride)
-		if opts.Format == FormatPNG {
+		if opts.Format == FormatJPEG {
+			flattened := FlattenAlphaOnWhite(nrgba)
+			pix = flattened.Pix
+		} else {
+			pix = make([]byte, len(nrgba.Pix))
+			copy(pix, nrgba.Pix)
+			premultiplyInPlace(pix, w, h, nrgba.Stride)
 			bitmapInfo = cgImageAlphaPremultipliedLast
 		}
 	} else {
@@ -289,6 +299,12 @@ func (darwinBackend) encodeNRGBA(nrgba *image.NRGBA, hasAlpha bool, opts EncodeO
 	encoded := make([]byte, n)
 	copy(encoded, unsafe.Slice((*byte)(ptr), n)) // #nosec G103 -- copying CFData byte buffer returned by ImageIO.
 	runtime.KeepAlive(outData)
+	switch opts.Format {
+	case FormatJPEG:
+		encoded = stripJPEGMetadataSegments(encoded)
+	case FormatPNG:
+		encoded = stripPNGMetadataChunks(encoded)
+	}
 	return encoded, nil
 }
 

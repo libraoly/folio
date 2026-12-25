@@ -4,6 +4,7 @@ import {
   Check,
   CheckSquare,
   ChevronRight,
+  CircleX,
   Eye,
   Flag,
   FlagOff,
@@ -24,6 +25,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Share,
   SlidersHorizontal,
   Star,
   StarOff,
@@ -403,6 +405,11 @@ function renderCommandIcon(id: string, isDarkMode: boolean): JSX.Element {
     case 'collection.editActive':
     case 'collection.edit':
       return <Pencil size={14} />
+    case 'collection.export':
+    case 'export.open':
+      return <Share size={14} />
+    case 'export.cancel':
+      return <CircleX size={14} />
     case 'collection.resetActiveCover':
     case 'collection.resetCover':
       return <RotateCcw size={14} />

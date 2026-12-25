@@ -5,7 +5,9 @@ import (
 	"strconv"
 	"time"
 
+	"folio/internal/export"
 	"folio/internal/library"
+	"folio/internal/media"
 	"folio/internal/store/sqlcgen"
 )
 
@@ -231,22 +233,76 @@ type PurgeMissingResultDTO struct {
 	State     AppStateDTO `json:"state"`
 }
 
+// ExportProgressDTO describes active batch export progress.
+type ExportProgressDTO struct {
+	LibraryUUID     string `json:"libraryUuid"`
+	JobID           string `json:"jobId"`
+	Active          bool   `json:"active"`
+	Label           string `json:"label"`
+	DestinationDir  string `json:"destinationDir"`
+	Completed       int    `json:"completed"`
+	Succeeded       int    `json:"succeeded"`
+	Skipped         int    `json:"skipped"`
+	Failed          int    `json:"failed"`
+	Total           int    `json:"total"`
+	QueuedJobs      int    `json:"queuedJobs"`
+	CurrentFilename string `json:"currentFilename"`
+}
+
+// ExportFailureDTO records a single failed item inside an export summary.
+type ExportFailureDTO struct {
+	AssetID  int64  `json:"assetId"`
+	Filename string `json:"filename"`
+	Reason   string `json:"reason"`
+}
+
+// ExportSummaryDTO summarizes a finished or canceled export job.
+type ExportSummaryDTO struct {
+	LibraryUUID    string             `json:"libraryUuid"`
+	JobID          string             `json:"jobId"`
+	Label          string             `json:"label"`
+	DestinationDir string             `json:"destinationDir"`
+	Format         string             `json:"format"`
+	Total          int                `json:"total"`
+	Succeeded      int                `json:"succeeded"`
+	Skipped        int                `json:"skipped"`
+	Failed         int                `json:"failed"`
+	MissingSkipped int                `json:"missingSkipped"`
+	Canceled       bool               `json:"canceled"`
+	Failures       []ExportFailureDTO `json:"failures"`
+}
+
+// StartExportRequestDTO configures an export job from the desktop UI.
+type StartExportRequestDTO struct {
+	AssetIDs         []int64 `json:"assetIds"`
+	CollectionID     int64   `json:"collectionId"`
+	Label            string  `json:"label"`
+	Format           string  `json:"format"`
+	Quality          int     `json:"quality"`
+	MaxEdge          int     `json:"maxEdge"`
+	FilenameTemplate string  `json:"filenameTemplate"`
+	CollisionPolicy  string  `json:"collisionPolicy"`
+	DestinationDir   string  `json:"destinationDir"`
+}
+
 // AppStateDTO captures active library state, registered folders, tags, collections, facets, and warnings.
 type AppStateDTO struct {
-	ActiveLibrary LibraryDTO           `json:"activeLibrary"`
-	Libraries     []LibraryDTO         `json:"libraries"`
-	Roots         []RootDTO            `json:"roots"`
-	Tags          []TagDTO             `json:"tags"`
-	Collections   []CollectionDTO      `json:"collections"`
-	Formats       []FormatFacetDTO     `json:"formats"`
-	Years         []YearFacetDTO       `json:"years"`
-	TotalOnline   int64                `json:"totalOnline"`
-	TotalMissing  int64                `json:"totalMissing"`
-	Warnings      []string             `json:"warnings"`
-	Scanning      bool                 `json:"scanning"`
-	ScanProgress  ScanProgressDTO      `json:"scanProgress"`
-	Prewarm       PrewarmProgressDTO   `json:"prewarm"`
-	Thumbhash     ThumbhashProgressDTO `json:"thumbhash"`
+	ActiveLibrary          LibraryDTO           `json:"activeLibrary"`
+	Libraries              []LibraryDTO         `json:"libraries"`
+	Roots                  []RootDTO            `json:"roots"`
+	Tags                   []TagDTO             `json:"tags"`
+	Collections            []CollectionDTO      `json:"collections"`
+	Formats                []FormatFacetDTO     `json:"formats"`
+	Years                  []YearFacetDTO       `json:"years"`
+	TotalOnline            int64                `json:"totalOnline"`
+	TotalMissing           int64                `json:"totalMissing"`
+	Warnings               []string             `json:"warnings"`
+	Scanning               bool                 `json:"scanning"`
+	ScanProgress           ScanProgressDTO      `json:"scanProgress"`
+	Prewarm                PrewarmProgressDTO   `json:"prewarm"`
+	Thumbhash              ThumbhashProgressDTO `json:"thumbhash"`
+	Export                 ExportProgressDTO    `json:"export"`
+	SupportedExportFormats []string             `json:"supportedExportFormats"`
 }
 
 // RootCountDTO carries updated counts for a folder after a streaming scan commit.
@@ -684,4 +740,54 @@ func toScanSummaryDTO(summary library.ScanSummary) ScanSummaryDTO {
 		UnreadableSampleNames: summary.UnreadableSampleNames,
 		Errors:                formatScanSummaryErrorsOrEmpty(summary.Errors),
 	}
+}
+
+func toExportProgressDTO(p export.Progress) ExportProgressDTO {
+	return ExportProgressDTO{
+		LibraryUUID:     p.LibraryUUID,
+		JobID:           p.JobID,
+		Active:          p.Active,
+		Label:           p.Label,
+		DestinationDir:  p.DestinationDir,
+		Completed:       p.Completed,
+		Succeeded:       p.Succeeded,
+		Skipped:         p.Skipped,
+		Failed:          p.Failed,
+		Total:           p.Total,
+		QueuedJobs:      p.QueuedJobs,
+		CurrentFilename: p.CurrentFilename,
+	}
+}
+
+func toExportSummaryDTO(s export.Summary) ExportSummaryDTO {
+	failures := make([]ExportFailureDTO, 0, len(s.Failures))
+	for _, f := range s.Failures {
+		failures = append(failures, ExportFailureDTO{
+			AssetID:  f.AssetID,
+			Filename: f.Filename,
+			Reason:   f.Reason,
+		})
+	}
+	return ExportSummaryDTO{
+		LibraryUUID:    s.LibraryUUID,
+		JobID:          s.JobID,
+		Label:          s.Label,
+		DestinationDir: s.DestinationDir,
+		Format:         string(s.Format),
+		Total:          s.Total,
+		Succeeded:      s.Succeeded,
+		Skipped:        s.Skipped,
+		Failed:         s.Failed,
+		MissingSkipped: s.MissingSkipped,
+		Canceled:       s.Canceled,
+		Failures:       failures,
+	}
+}
+
+func toFormatStrings(formats []media.Format) []string {
+	out := make([]string, 0, len(formats))
+	for _, f := range formats {
+		out = append(out, string(f))
+	}
+	return out
 }
