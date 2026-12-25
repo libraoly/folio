@@ -500,6 +500,228 @@ func TestValidateCompositeOptionsValidationAndLogoExportRoundTrip(t *testing.T) 
 	}
 }
 
+func countDifferentPixels(a, b *image.NRGBA, rect image.Rectangle) int {
+	if a == nil || b == nil {
+		return 0
+	}
+	inter := rect.Intersect(a.Bounds()).Intersect(b.Bounds())
+	diff := 0
+	for y := inter.Min.Y; y < inter.Max.Y; y++ {
+		for x := inter.Min.X; x < inter.Max.X; x++ {
+			ca := a.NRGBAAt(x, y)
+			cb := b.NRGBAAt(x, y)
+			if absDiff(ca.R, cb.R) > 3 || absDiff(ca.G, cb.G) > 3 || absDiff(ca.B, cb.B) > 3 {
+				diff++
+			}
+		}
+	}
+	return diff
+}
+
+func TestFramedWatermarkRendersInsideFrameBorderOnly(t *testing.T) {
+	ctx := context.Background()
+	fl := 35.0
+	ap := 2.0
+	iso := int64(200)
+	ts := time.Date(2026, 12, 25, 11, 0, 0, 0, time.Local)
+	richItem := export.Item{
+		Title: "冬日街景 · Winter",
+		Exif: export.ExifMetadata{
+			Make:          "LEICA",
+			Model:         "LEICA Q3",
+			LensModel:     "SUMMILUX 1:1.7/28 ASPH.",
+			FocalLengthMM: &fl,
+			Aperture:      &ap,
+			ShutterSpeed:  "1/500",
+			ISO:           &iso,
+			CapturedAt:    &ts,
+		},
+	}
+	emptyItem := export.Item{}
+	logo := makeWhiteCircleLogo(160)
+	// Color logo red so white-on-white frame tests detect contrast against paper background.
+	redLogo := image.NewNRGBA(logo.Bounds())
+	for y := range logo.Bounds().Dy() {
+		for x := range logo.Bounds().Dx() {
+			a := logo.NRGBAAt(x, y).A
+			if a > 0 {
+				redLogo.SetNRGBA(x, y, color.NRGBA{R: 185, G: 43, B: 39, A: a})
+			}
+		}
+	}
+
+	templates := []export.FrameTemplate{
+		export.FrameClassic,
+		export.FrameGallery,
+		export.FrameDarkroom,
+		export.FrameInstant,
+	}
+	tones := []export.FrameTone{
+		export.FrameTonePaper,
+		export.FrameToneWarm,
+		export.FrameToneDarkroom,
+	}
+	sizes := [][2]int{{900, 600}, {600, 900}, {1200, 450}, {320, 640}}
+	items := []struct {
+		name   string
+		item   export.Item
+		fields export.FrameFields
+	}{
+		{
+			name: "full-exif",
+			item: richItem,
+			fields: export.FrameFields{
+				Camera:   true,
+				Lens:     true,
+				Settings: true,
+				Date:     true,
+				Title:    true,
+			},
+		},
+		{
+			name:   "no-exif",
+			item:   emptyItem,
+			fields: export.FrameFields{},
+		},
+	}
+	marks := []struct {
+		name string
+		wm   export.WatermarkOptions
+	}{
+		{
+			name: "text-cjk",
+			wm: export.WatermarkOptions{
+				Mode:        export.WatermarkText,
+				Text:        "© Folio · 廖宇",
+				Font:        export.WatermarkFontSans,
+				Color:       export.WatermarkColorBlack,
+				SizePercent: 4.5,
+				Opacity:     85,
+			},
+		},
+		{
+			name: "logo",
+			wm: export.WatermarkOptions{
+				Mode:        export.WatermarkLogo,
+				LogoPath:    "/tmp/logo.png",
+				SizePercent: 10.0,
+				Opacity:     90,
+			},
+		},
+	}
+
+	for _, sz := range sizes {
+		solidPhoto := image.NewNRGBA(image.Rect(0, 0, sz[0], sz[1]))
+		photoBg := color.NRGBA{R: 70, G: 95, B: 120, A: 255}
+		for y := range sz[1] {
+			for x := range sz[0] {
+				solidPhoto.SetNRGBA(x, y, photoBg)
+			}
+		}
+		decoded := media.DecodedImage{Image: solidPhoto}
+
+		for _, tpl := range templates {
+			for _, tone := range tones {
+				for _, it := range items {
+					frameOpts := export.FrameOptions{
+						Template: tpl,
+						Tone:     tone,
+						Fields:   it.fields,
+					}
+					geom := export.ComputeFrameGeometry(sz[0], sz[1], frameOpts)
+					photoInterior := image.Rect(
+						geom.Left+2,
+						geom.Top+2,
+						geom.Left+sz[0]-2,
+						geom.Top+sz[1]-2,
+					)
+					bottomBorder := image.Rect(
+						0,
+						geom.Top+sz[1],
+						geom.Left+sz[0]+geom.Right,
+						geom.Top+sz[1]+geom.Bottom,
+					)
+
+					baseRes, baseErr := export.Composite(ctx, export.CompositeInput{
+						Decoded: decoded,
+						Item:    it.item,
+						Options: export.Options{Frame: frameOpts},
+					})
+					if baseErr != nil {
+						t.Fatalf("base Composite %dx%d %s/%s/%s: %v", sz[0], sz[1], tpl, tone, it.name, baseErr)
+					}
+
+					for _, mk := range marks {
+						res, err := export.Composite(ctx, export.CompositeInput{
+							Decoded: decoded,
+							Item:    it.item,
+							Options: export.Options{
+								Watermark: mk.wm,
+								Frame:     frameOpts,
+							},
+							Logo: redLogo,
+						})
+						if err != nil {
+							t.Fatalf("Composite %dx%d %s/%s/%s/%s: %v", sz[0], sz[1], tpl, tone, it.name, mk.name, err)
+						}
+						if res.HasAlpha {
+							t.Fatalf("expected HasAlpha=false for %s", tpl)
+						}
+						if interiorDiff := countDifferentPixels(baseRes.Image, res.Image, photoInterior); interiorDiff != 0 {
+							t.Fatalf("%dx%d %s/%s/%s/%s painted %d pixels inside photo interior",
+								sz[0], sz[1], tpl, tone, it.name, mk.name, interiorDiff)
+						}
+						if borderDiff := countDifferentPixels(baseRes.Image, res.Image, bottomBorder); borderDiff == 0 {
+							t.Fatalf("%dx%d %s/%s/%s/%s drew zero pixels in frame bottom border",
+								sz[0], sz[1], tpl, tone, it.name, mk.name)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// Verify darkroom frame tone automatically uses light ink even when WatermarkColorBlack is set.
+	darkBase := makeGradientImage(900, 600, false)
+	resDark, err := export.Composite(ctx, export.CompositeInput{
+		Decoded: darkBase,
+		Options: export.Options{
+			Watermark: export.WatermarkOptions{
+				Mode:        export.WatermarkText,
+				Text:        "STUDIO FOLIO",
+				Font:        export.WatermarkFontSans,
+				Color:       export.WatermarkColorBlack,
+				SizePercent: 6.0,
+				Opacity:     100,
+			},
+			Frame: export.FrameOptions{
+				Template: export.FrameDarkroom,
+				Tone:     export.FrameToneDarkroom,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("darkroom tone ink check: %v", err)
+	}
+	geom := export.ComputeFrameGeometry(900, 600, export.FrameOptions{Template: export.FrameDarkroom})
+	foundLightInk := false
+	for y := geom.Top + 600; y < resDark.Image.Bounds().Max.Y; y++ {
+		for x := geom.Left; x < geom.Left+900; x++ {
+			c := resDark.Image.NRGBAAt(x, y)
+			if c.R > 180 && c.G > 180 && c.B > 180 {
+				foundLightInk = true
+				break
+			}
+		}
+		if foundLightInk {
+			break
+		}
+	}
+	if !foundLightInk {
+		t.Fatal("expected darkroom frame watermark text to render light ink against dark backdrop")
+	}
+}
+
 func TestCompositeConcurrentRaceSafety(t *testing.T) {
 	ctx := context.Background()
 	base := makeGradientImage(640, 420, false)

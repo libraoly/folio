@@ -1,5 +1,5 @@
 import * as KobalteNumberField from '@kobalte/core/number-field'
-import { createMemo, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, Show, untrack } from 'solid-js'
 import { cx } from 'styled-system/css'
 import { numberField } from 'styled-system/recipes'
 
@@ -23,24 +23,38 @@ export function NumberField(props: NumberFieldProps) {
     useGrouping: false,
   }))
 
-  let lastRaw: number | undefined
+  const [draft, setDraft] = createSignal(String(untrack(() => props.value)))
+
+  createEffect(
+    () => props.value,
+    (val) => {
+      const cur = untrack(draft).trim().replace(',', '.')
+      if (cur === '' || Number(cur) !== val) {
+        setDraft(String(val))
+      }
+    },
+  )
 
   return (
     <KobalteNumberField.Root
-      rawValue={props.value}
+      value={draft()}
       minValue={props.minValue}
       maxValue={props.maxValue}
       step={step()}
       disabled={props.disabled}
       formatOptions={formatOptions()}
-      onRawValueChange={(next) => {
-        lastRaw = next
-        if (
-          Number.isFinite(next) &&
-          next >= props.minValue &&
-          next <= props.maxValue &&
-          next !== untrack(() => props.value)
-        ) {
+      onChange={(nextVal) => {
+        const str = String(nextVal)
+        setDraft(str)
+        const trimmed = str.trim().replace(',', '.')
+        if (trimmed === '') {
+          return
+        }
+        const next = Number(trimmed)
+        const minVal = untrack(() => props.minValue)
+        const maxVal = untrack(() => props.maxValue)
+        const curVal = untrack(() => props.value)
+        if (Number.isFinite(next) && next >= minVal && next <= maxVal && next !== curVal) {
           props.onChange(next)
         }
       }}
@@ -50,10 +64,20 @@ export function NumberField(props: NumberFieldProps) {
         <KobalteNumberField.Input
           class={styles.input}
           aria-label={props['aria-label']}
-          onBlur={(e) => {
-            if ((lastRaw !== undefined && !Number.isFinite(lastRaw)) || e.currentTarget.value.trim() === '') {
-              e.currentTarget.value = String(props.value)
-              e.currentTarget.dispatchEvent(new Event('input', { bubbles: true }))
+          onBlur={() => {
+            const cur = untrack(draft).trim().replace(',', '.')
+            const parsed = Number(cur)
+            const minVal = untrack(() => props.minValue)
+            const maxVal = untrack(() => props.maxValue)
+            const curVal = untrack(() => props.value)
+            if (cur === '' || !Number.isFinite(parsed)) {
+              setDraft(String(curVal))
+              return
+            }
+            const clamped = Math.min(maxVal, Math.max(minVal, parsed))
+            setDraft(String(clamped))
+            if (clamped !== curVal) {
+              props.onChange(clamped)
             }
           }}
         />

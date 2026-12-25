@@ -502,26 +502,31 @@ export function buildExportPreviewUrl(params: {
   if (params.scalePercent > 0 && params.scalePercent < 100) {
     qs.set('scale', String(Math.round(params.scalePercent)))
   }
+  const framed = params.frame.template !== 'none'
   qs.set('wmMode', params.watermark.mode)
   if (params.watermark.mode === 'text') {
     qs.set('wmText', params.watermark.text)
     qs.set('wmFont', params.watermark.font)
-    qs.set('wmColor', params.watermark.color)
-    qs.set('wmShadow', params.watermark.shadow ? '1' : '0')
     qs.set('wmSize', String(params.watermark.sizePercent))
-    qs.set('wmAnchor', params.watermark.anchor)
-    qs.set('wmMargin', String(params.watermark.marginPercent))
     qs.set('wmOpacity', String(params.watermark.opacity))
+    if (!framed) {
+      qs.set('wmColor', params.watermark.color)
+      qs.set('wmShadow', params.watermark.shadow ? '1' : '0')
+      qs.set('wmAnchor', params.watermark.anchor)
+      qs.set('wmMargin', String(params.watermark.marginPercent))
+    }
   } else if (params.watermark.mode === 'logo' && params.logoId) {
     qs.set('wmLogoId', params.logoId)
     qs.set('wmSize', String(params.watermark.sizePercent))
-    qs.set('wmAnchor', params.watermark.anchor)
-    qs.set('wmMargin', String(params.watermark.marginPercent))
     qs.set('wmOpacity', String(params.watermark.opacity))
+    if (!framed) {
+      qs.set('wmAnchor', params.watermark.anchor)
+      qs.set('wmMargin', String(params.watermark.marginPercent))
+    }
   }
 
   qs.set('frame', params.frame.template)
-  if (params.frame.template !== 'none') {
+  if (framed) {
     qs.set('frameTone', params.frame.tone)
     const activeFields: string[] = []
     if (params.frame.fields.camera) activeFields.push('camera')

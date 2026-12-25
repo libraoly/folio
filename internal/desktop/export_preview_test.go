@@ -129,6 +129,17 @@ func TestExportPreviewEndpointHeadersContentTypesLogoAndCacheInvalidation(t *tes
 		t.Fatal("expected EXIF override change to produce updated live preview bytes")
 	}
 
+	// 4b. Framed preview with text watermark omits photo-only wmColor/wmShadow/wmAnchor/wmMargin and differs from wmMode=none.
+	framedWMURL := "/export-preview/" + sess.Meta.UUID + "/" + uuidByName["opaque.png"] + "/1?frame=classic&frameTone=paper&frameFields=camera,settings&wmMode=text&wmText=Studio&wmSize=4&wmOpacity=80"
+	recFramedWM := httptest.NewRecorder()
+	mux.ServeHTTP(recFramedWM, httptest.NewRequest(http.MethodGet, framedWMURL, nil))
+	if recFramedWM.Code != http.StatusOK || recFramedWM.Header().Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("expected 200 image/jpeg for framed watermark preview, got %d ct=%q", recFramedWM.Code, recFramedWM.Header().Get("Content-Type"))
+	}
+	if bytes.Equal(recFramedWM.Body.Bytes(), recFrame2.Body.Bytes()) {
+		t.Fatal("expected framed watermark preview bytes to differ from frame-only preview")
+	}
+
 	// 5. GetExportExifSummary returns updated camera name.
 	summary, err := svc.GetExportExifSummary(ctx, byName["opaque.png"])
 	if err != nil || !summary.HasAny || summary.Camera != "LEICA Q3" {

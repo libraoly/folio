@@ -248,7 +248,7 @@ func joinNonEmpty(sep string, items ...string) string {
 	return strings.Join(out, sep)
 }
 
-func applyEXIFFrame(photo *image.NRGBA, item Item, opts FrameOptions) *image.NRGBA {
+func applyEXIFFrame(photo *image.NRGBA, item Item, opts FrameOptions, wm WatermarkOptions, logo *image.NRGBA) *image.NRGBA {
 	if photo == nil || opts.Template == "" || opts.Template == FrameNone {
 		return photo
 	}
@@ -272,17 +272,244 @@ func applyEXIFFrame(photo *image.NRGBA, item Item, opts FrameOptions) *image.NRG
 	blendOverNRGBA(canvas, photoRect.Min, photo, 1.0)
 
 	meta := FormatExifForFrame(item.Exif, item.Title, opts.Fields)
+	mark := buildFrameMark(wm, logo, pal)
 	switch opts.Template {
 	case FrameClassic:
-		renderClassicFrame(canvas, photoRect, geom, pal, meta)
+		renderClassicFrame(canvas, photoRect, geom, pal, meta, mark)
 	case FrameGallery:
-		renderGalleryFrame(canvas, photoRect, geom, pal, meta)
+		renderGalleryFrame(canvas, photoRect, geom, pal, meta, mark)
 	case FrameDarkroom:
-		renderDarkroomFrame(canvas, photoRect, geom, pal, meta)
+		renderDarkroomFrame(canvas, photoRect, geom, pal, meta, mark)
 	case FrameInstant:
-		renderInstantFrame(canvas, photoRect, geom, pal, meta)
+		renderInstantFrame(canvas, photoRect, geom, pal, meta, mark)
 	}
 	return canvas
+}
+
+type frameMark struct {
+	mode      WatermarkMode
+	text      string
+	font      *sfnt.Font
+	col       color.NRGBA
+	logo      *image.NRGBA
+	opacity   float64
+	sizeScale float64
+}
+
+func (m frameMark) active() bool {
+	return m.mode == WatermarkText || m.mode == WatermarkLogo
+}
+
+func buildFrameMark(wm WatermarkOptions, logo *image.NRGBA, pal framePalette) frameMark {
+	if wm.Opacity <= 0 || wm.Mode == "" || wm.Mode == WatermarkNone {
+		return frameMark{}
+	}
+	opacity := min(100, max(0, wm.Opacity))
+	switch wm.Mode {
+	case WatermarkText:
+		lines := splitWatermarkLines(wm.Text)
+		if len(lines) == 0 {
+			return frameMark{}
+		}
+		sizePct := wm.SizePercent
+		if sizePct <= 0 {
+			sizePct = 3.5
+		}
+		var sizeScale float64
+		if sizePct <= 3.5 {
+			sizeScale = 0.60 + 0.40*((sizePct-1.0)/2.5)
+		} else {
+			sizeScale = 1.0 + 0.85*((sizePct-3.5)/11.5)
+		}
+		sizeScale = max(0.50, min(2.0, sizeScale))
+		return frameMark{
+			mode:      WatermarkText,
+			text:      strings.Join(lines, " · "),
+			font:      watermarkPrimaryFont(wm.Font),
+			col:       color.NRGBA{R: pal.primary.R, G: pal.primary.G, B: pal.primary.B, A: clampUint8((opacity*255 + 50) / 100)},
+			sizeScale: sizeScale,
+		}
+	case WatermarkLogo:
+		if logo == nil || logo.Bounds().Empty() {
+			return frameMark{}
+		}
+		sizePct := wm.SizePercent
+		if sizePct <= 0 {
+			sizePct = 8.0
+		}
+		var sizeScale float64
+		if sizePct <= 8.0 {
+			sizeScale = 0.55 + 0.45*((sizePct-2.0)/6.0)
+		} else {
+			sizeScale = 1.0 + 0.85*((sizePct-8.0)/32.0)
+		}
+		sizeScale = max(0.45, min(2.0, sizeScale))
+		return frameMark{
+			mode:      WatermarkLogo,
+			logo:      logo,
+			opacity:   float64(opacity) / 100.0,
+			sizeScale: sizeScale,
+		}
+	default:
+		return frameMark{}
+	}
+}
+
+type fittedLine struct {
+	text    string
+	sizePx  float64
+	metrics textLineMetrics
+}
+
+func fitSingleLine(r *textRenderer, font *sfnt.Font, sizePx, minSizePx, trackingEm float64, text string, maxWidth float64) fittedLine {
+	if text == "" || font == nil || maxWidth <= 0 || sizePx <= 0 {
+		return fittedLine{}
+	}
+	m := r.measureLine(font, sizePx, trackingEm, text)
+	curSize := sizePx
+	if m.width > maxWidth && m.width > 0 {
+		curSize = max(minSizePx, sizePx*(maxWidth/m.width))
+		m = r.measureLine(font, curSize, trackingEm, text)
+	}
+	fitted := text
+	if m.width > maxWidth {
+		fitted, m = r.fitTextWithEllipsis(font, curSize, trackingEm, text, maxWidth)
+	}
+	if fitted == "" {
+		return fittedLine{}
+	}
+	return fittedLine{text: fitted, sizePx: curSize, metrics: m}
+}
+
+func fitFrameLogo(logo *image.NRGBA, targetH, maxW, maxH float64) (outW, outH int) {
+	if logo == nil || logo.Bounds().Empty() || maxW <= 0 || maxH <= 0 {
+		return 0, 0
+	}
+	lb := logo.Bounds()
+	lw := float64(lb.Dx())
+	lh := float64(lb.Dy())
+	if lw <= 0 || lh <= 0 {
+		return 0, 0
+	}
+	h := min(max(4.0, targetH), maxH)
+	w := h * lw / lh
+	if w > maxW {
+		scale := maxW / w
+		w *= scale
+		h *= scale
+	}
+	outW = int(math.Round(w))
+	outH = int(math.Round(h))
+	if outW < 1 || outH < 1 {
+		return 0, 0
+	}
+	return outW, outH
+}
+
+type preparedFrameMark struct {
+	mode       WatermarkMode
+	line       fittedLine
+	font       *sfnt.Font
+	col        color.NRGBA
+	trackingEm float64
+	logo       *image.NRGBA
+	opacity    float64
+	logoW      int
+	logoH      int
+	width      float64
+	height     float64
+}
+
+func (p preparedFrameMark) valid() bool {
+	return (p.mode == WatermarkText || p.mode == WatermarkLogo) && p.width > 0 && p.height > 0
+}
+
+func prepareFrameMark(
+	r *textRenderer,
+	mark frameMark,
+	baseTextSize float64,
+	minTextSize float64,
+	maxTextSize float64,
+	baseLogoH float64,
+	maxLogoH float64,
+	maxW float64,
+) preparedFrameMark {
+	if !mark.active() || maxW <= 0 {
+		return preparedFrameMark{}
+	}
+	switch mark.mode {
+	case WatermarkText:
+		targetSize := min(maxTextSize, max(minTextSize, baseTextSize*mark.sizeScale))
+		line := fitSingleLine(r, mark.font, targetSize, minTextSize, 0.01, mark.text, maxW)
+		if line.text == "" {
+			return preparedFrameMark{}
+		}
+		h := line.metrics.ascent + line.metrics.descent
+		if h <= 0 {
+			h = line.sizePx
+		}
+		return preparedFrameMark{
+			mode:       WatermarkText,
+			line:       line,
+			font:       mark.font,
+			col:        mark.col,
+			trackingEm: 0.01,
+			width:      line.metrics.width,
+			height:     h,
+		}
+	case WatermarkLogo:
+		targetH := min(maxLogoH, max(4.0, baseLogoH*mark.sizeScale))
+		outW, outH := fitFrameLogo(mark.logo, targetH, maxW, maxLogoH)
+		if outW <= 0 || outH <= 0 {
+			return preparedFrameMark{}
+		}
+		return preparedFrameMark{
+			mode:    WatermarkLogo,
+			logo:    mark.logo,
+			opacity: mark.opacity,
+			logoW:   outW,
+			logoH:   outH,
+			width:   float64(outW),
+			height:  float64(outH),
+		}
+	default:
+		return preparedFrameMark{}
+	}
+}
+
+func (p preparedFrameMark) draw(r *textRenderer, canvas *image.NRGBA, align int, anchorX, centerY float64) {
+	if !p.valid() {
+		return
+	}
+	switch p.mode {
+	case WatermarkText:
+		x := anchorX
+		switch align {
+		case 1:
+			x = anchorX - p.width/2.0
+		case 2:
+			x = anchorX - p.width
+		}
+		baselineY := centerY + (p.line.metrics.ascent-p.line.metrics.descent)/2.0
+		if p.line.metrics.ascent <= 0 {
+			baselineY = centerY + p.line.sizePx*0.34
+		}
+		r.drawLine(canvas, p.font, p.line.sizePx, p.trackingEm, x, baselineY, p.line.text, p.col)
+	case WatermarkLogo:
+		scaled := scaleNRGBA(p.logo, p.logoW, p.logoH)
+		if scaled == nil {
+			return
+		}
+		px := anchorX
+		switch align {
+		case 1:
+			px = anchorX - float64(p.logoW)/2.0
+		case 2:
+			px = anchorX - float64(p.logoW)
+		}
+		py := int(math.Round(centerY - float64(p.logoH)/2.0))
+		blendOverNRGBA(canvas, image.Pt(int(math.Round(px)), py), scaled, p.opacity)
+	}
 }
 
 func drawFittedText(
@@ -299,28 +526,15 @@ func drawFittedText(
 	baselineY float64,
 	col color.NRGBA,
 ) {
-	if text == "" || maxWidth <= 0 || sizePx <= 0 {
-		return
-	}
-	m := r.measureLine(font, sizePx, trackingEm, text)
-	curSize := sizePx
-	if m.width > maxWidth && m.width > 0 {
-		scaled := max(minSizePx, sizePx*(maxWidth/m.width))
-		curSize = scaled
-		m = r.measureLine(font, curSize, trackingEm, text)
-	}
-	fitted := text
-	if m.width > maxWidth {
-		fitted, m = r.fitTextWithEllipsis(font, curSize, trackingEm, text, maxWidth)
-	}
-	if fitted == "" {
+	fl := fitSingleLine(r, font, sizePx, minSizePx, trackingEm, text, maxWidth)
+	if fl.text == "" {
 		return
 	}
 	x := anchorX
 	if alignRight {
-		x = anchorX - m.width
+		x = anchorX - fl.metrics.width
 	}
-	r.drawLine(canvas, font, curSize, trackingEm, x, baselineY, fitted, col)
+	r.drawLine(canvas, font, fl.sizePx, trackingEm, x, baselineY, fl.text, col)
 }
 
 func drawCenteredFittedText(
@@ -336,32 +550,63 @@ func drawCenteredFittedText(
 	baselineY float64,
 	col color.NRGBA,
 ) {
-	if text == "" || maxWidth <= 0 || sizePx <= 0 {
+	fl := fitSingleLine(r, font, sizePx, minSizePx, trackingEm, text, maxWidth)
+	if fl.text == "" {
 		return
 	}
-	m := r.measureLine(font, sizePx, trackingEm, text)
-	curSize := sizePx
-	if m.width > maxWidth && m.width > 0 {
-		curSize = max(minSizePx, sizePx*(maxWidth/m.width))
-		m = r.measureLine(font, curSize, trackingEm, text)
-	}
-	fitted := text
-	if m.width > maxWidth {
-		fitted, m = r.fitTextWithEllipsis(font, curSize, trackingEm, text, maxWidth)
-	}
-	if fitted == "" {
-		return
-	}
-	r.drawLine(canvas, font, curSize, trackingEm, centerX-m.width/2.0, baselineY, fitted, col)
+	r.drawLine(canvas, font, fl.sizePx, trackingEm, centerX-fl.metrics.width/2.0, baselineY, fl.text, col)
 }
 
-func renderClassicFrame(canvas *image.NRGBA, photoRect image.Rectangle, geom FrameGeometry, pal framePalette, meta FormattedExif) {
+func measureTwoLineStackWidth(
+	r *textRenderer,
+	topText, botText string,
+	topFont, botFont *sfnt.Font,
+	topSize, botSize, minTop, minBot, topTracking, botTracking, budget float64,
+) float64 {
+	var w float64
+	if topText != "" {
+		w = max(w, fitSingleLine(r, topFont, topSize, minTop, topTracking, topText, budget).metrics.width)
+	}
+	if botText != "" {
+		w = max(w, fitSingleLine(r, botFont, botSize, minBot, botTracking, botText, budget).metrics.width)
+	}
+	return w
+}
+
+func drawTwoLineStack(
+	r *textRenderer,
+	canvas *image.NRGBA,
+	barTop, barH float64,
+	pal framePalette,
+	topText, botText string,
+	topFont, botFont *sfnt.Font,
+	topSize, botSize, minTop, minBot, topTracking, botTracking, budget, anchorX float64,
+	alignRight bool,
+) {
+	switch {
+	case topText != "" && botText != "":
+		gap := topSize * 0.42
+		topY := barTop + barH/2.0 - gap*0.32
+		botY := topY + botSize + gap*0.70
+		drawFittedText(r, canvas, topFont, topSize, minTop, topTracking, topText, budget, alignRight, anchorX, topY, pal.primary)
+		drawFittedText(r, canvas, botFont, botSize, minBot, botTracking, botText, budget, alignRight, anchorX, botY, pal.secondary)
+	case topText != "":
+		baselineY := barTop + barH/2.0 + topSize*0.35
+		drawFittedText(r, canvas, topFont, topSize, minTop, topTracking, topText, budget, alignRight, anchorX, baselineY, pal.primary)
+	case botText != "":
+		baselineY := barTop + barH/2.0 + botSize*0.35
+		drawFittedText(r, canvas, botFont, botSize, minBot, botTracking, botText, budget, alignRight, anchorX, baselineY, pal.secondary)
+	}
+}
+
+func renderClassicFrame(canvas *image.NRGBA, photoRect image.Rectangle, geom FrameGeometry, pal framePalette, meta FormattedExif, mark frameMark) {
 	fonts := loadEmbeddedFonts()
 	r := acquireTextRenderer()
 	defer releaseTextRenderer(r)
 
 	barH := float64(geom.Bottom)
 	barTop := float64(photoRect.Max.Y)
+	barCenterY := barTop + barH/2.0
 	padX := max(14.0, math.Round(barH*0.28))
 	availTotalW := max(1.0, float64(canvas.Bounds().Dx())-2*padX)
 
@@ -378,8 +623,78 @@ func renderClassicFrame(canvas *image.NRGBA, photoRect image.Rectangle, geom Fra
 
 	hasLeft := leftTop != "" || leftBot != ""
 	hasRight := rightTop != "" || rightBot != ""
-	if !hasLeft && !hasRight {
+	hasMark := mark.active()
+	if !hasLeft && !hasRight && !hasMark {
 		return
+	}
+
+	primarySize := max(7.0, barH*0.185)
+	secondarySize := max(6.0, barH*0.145)
+	minPrimary := max(5.5, primarySize*0.65)
+	minSecondary := max(5.0, secondarySize*0.65)
+	leftX := padX
+	rightX := float64(canvas.Bounds().Dx()) - padX
+
+	markTextBase := max(6.5, barH*0.175)
+	markTextMin := max(5.0, markTextBase*0.60)
+	markTextMax := max(8.0, barH*0.32)
+	markLogoBase := max(8.0, barH*0.38)
+	markLogoMax := max(10.0, barH*0.60)
+
+	if hasMark {
+		switch {
+		case !hasLeft && !hasRight:
+			pm := prepareFrameMark(
+				r, mark,
+				markTextBase*1.08, markTextMin, markTextMax*1.08,
+				markLogoBase*1.12, markLogoMax*1.12,
+				availTotalW*0.72,
+			)
+			pm.draw(r, canvas, 1, float64(canvas.Bounds().Dx())/2.0, barCenterY)
+			return
+		case hasLeft && !hasRight:
+			gap := max(12.0, barH*0.18)
+			leftBudget := (availTotalW - gap) * 0.56
+			leftW := measureTwoLineStackWidth(r, leftTop, leftBot, fonts.bold, fonts.regular, primarySize, secondarySize, minPrimary, minSecondary, 0.01, 0.01, leftBudget)
+			drawTwoLineStack(r, canvas, barTop, barH, pal, leftTop, leftBot, fonts.bold, fonts.regular, primarySize, secondarySize, minPrimary, minSecondary, 0.01, 0.01, leftBudget, leftX, false)
+			markMaxW := min(availTotalW*0.44, max(0, availTotalW-leftW-gap))
+			pm := prepareFrameMark(r, mark, markTextBase, markTextMin, markTextMax, markLogoBase, markLogoMax, markMaxW)
+			pm.draw(r, canvas, 2, rightX, barCenterY)
+			return
+		case !hasLeft && hasRight:
+			gap := max(12.0, barH*0.18)
+			rightBudget := (availTotalW - gap) * 0.56
+			rightW := measureTwoLineStackWidth(r, rightTop, rightBot, fonts.monoBold, fonts.mono, primarySize*0.94, secondarySize*0.96, minPrimary, minSecondary, 0.01, 0.01, rightBudget)
+			drawTwoLineStack(r, canvas, barTop, barH, pal, rightTop, rightBot, fonts.monoBold, fonts.mono, primarySize*0.94, secondarySize*0.96, minPrimary, minSecondary, 0.01, 0.01, rightBudget, rightX, true)
+			markMaxW := min(availTotalW*0.44, max(0, availTotalW-rightW-gap))
+			pm := prepareFrameMark(r, mark, markTextBase, markTextMin, markTextMax, markLogoBase, markLogoMax, markMaxW)
+			pm.draw(r, canvas, 0, leftX, barCenterY)
+			return
+		default:
+			gap := max(10.0, barH*0.16)
+			divGap := max(8.0, math.Round(barH*0.14))
+			divW := max(1, int(math.Round(barH*0.015)))
+			usable := max(1.0, availTotalW-gap-2*divGap-float64(divW))
+			leftBudget := usable * 0.38
+			rightBudget := usable * 0.42
+			leftW := measureTwoLineStackWidth(r, leftTop, leftBot, fonts.bold, fonts.regular, primarySize, secondarySize, minPrimary, minSecondary, 0.01, 0.01, leftBudget)
+			rightW := measureTwoLineStackWidth(r, rightTop, rightBot, fonts.monoBold, fonts.mono, primarySize*0.94, secondarySize*0.96, minPrimary, minSecondary, 0.01, 0.01, rightBudget)
+
+			drawTwoLineStack(r, canvas, barTop, barH, pal, leftTop, leftBot, fonts.bold, fonts.regular, primarySize, secondarySize, minPrimary, minSecondary, 0.01, 0.01, leftBudget, leftX, false)
+			drawTwoLineStack(r, canvas, barTop, barH, pal, rightTop, rightBot, fonts.monoBold, fonts.mono, primarySize*0.94, secondarySize*0.96, minPrimary, minSecondary, 0.01, 0.01, rightBudget, rightX, true)
+
+			remaining := availTotalW - leftW - rightW - gap - 2*divGap - float64(divW)
+			markMaxW := min(usable*0.32, remaining)
+			pm := prepareFrameMark(r, mark, markTextBase, markTextMin, markTextMax, markLogoBase, markLogoMax, markMaxW)
+			if pm.valid() {
+				divH := max(6, int(math.Round(barH*0.42)))
+				divY := photoRect.Max.Y + (geom.Bottom-divH)/2
+				divX := int(math.Round(rightX-rightW-divGap)) - divW
+				drawSolidRect(canvas, image.Rect(divX, divY, divX+divW, divY+divH), pal.hairline)
+				pm.draw(r, canvas, 2, float64(divX)-divGap, barCenterY)
+			}
+			return
+		}
 	}
 
 	leftBudget := availTotalW
@@ -390,35 +705,11 @@ func renderClassicFrame(canvas *image.NRGBA, photoRect image.Rectangle, geom Fra
 		rightBudget = (availTotalW - gap) * 0.52
 	}
 
-	primarySize := max(7.0, barH*0.185)
-	secondarySize := max(6.0, barH*0.145)
-	minPrimary := max(5.5, primarySize*0.65)
-	minSecondary := max(5.0, secondarySize*0.65)
-	leftX := padX
-	rightX := float64(canvas.Bounds().Dx()) - padX
-
-	drawStack := func(topText, botText string, topFont, botFont *sfnt.Font, topSize, botSize, budget, anchorX float64, alignRight bool) {
-		switch {
-		case topText != "" && botText != "":
-			gap := topSize * 0.42
-			topY := barTop + barH/2.0 - gap*0.35
-			botY := topY + botSize + gap*0.70
-			drawFittedText(r, canvas, topFont, topSize, minPrimary, 0.01, topText, budget, alignRight, anchorX, topY, pal.primary)
-			drawFittedText(r, canvas, botFont, botSize, minSecondary, 0.01, botText, budget, alignRight, anchorX, botY, pal.secondary)
-		case topText != "":
-			baselineY := barTop + barH/2.0 + topSize*0.35
-			drawFittedText(r, canvas, topFont, topSize, minPrimary, 0.01, topText, budget, alignRight, anchorX, baselineY, pal.primary)
-		case botText != "":
-			baselineY := barTop + barH/2.0 + botSize*0.35
-			drawFittedText(r, canvas, botFont, botSize, minSecondary, 0.01, botText, budget, alignRight, anchorX, baselineY, pal.secondary)
-		}
-	}
-
-	drawStack(leftTop, leftBot, fonts.bold, fonts.regular, primarySize, secondarySize, leftBudget, leftX, false)
-	drawStack(rightTop, rightBot, fonts.monoBold, fonts.mono, primarySize*0.94, secondarySize*0.96, rightBudget, rightX, true)
+	drawTwoLineStack(r, canvas, barTop, barH, pal, leftTop, leftBot, fonts.bold, fonts.regular, primarySize, secondarySize, minPrimary, minSecondary, 0.01, 0.01, leftBudget, leftX, false)
+	drawTwoLineStack(r, canvas, barTop, barH, pal, rightTop, rightBot, fonts.monoBold, fonts.mono, primarySize*0.94, secondarySize*0.96, minPrimary, minSecondary, 0.01, 0.01, rightBudget, rightX, true)
 }
 
-func renderGalleryFrame(canvas *image.NRGBA, photoRect image.Rectangle, geom FrameGeometry, pal framePalette, meta FormattedExif) {
+func renderGalleryFrame(canvas *image.NRGBA, photoRect image.Rectangle, geom FrameGeometry, pal framePalette, meta FormattedExif, mark frameMark) {
 	drawHairlineRect(canvas, photoRect, max(1, geom.Left/40), pal.hairline)
 
 	fonts := loadEmbeddedFonts()
@@ -442,7 +733,135 @@ func renderGalleryFrame(canvas *image.NRGBA, photoRect image.Rectangle, geom Fra
 		line2 = joinNonEmpty(" · ", meta.Lens, meta.Settings, meta.Date)
 	}
 
-	if line1 == "" && line2 == "" {
+	hasExif := line1 != "" || line2 != ""
+	hasMark := mark.active()
+	if !hasExif && !hasMark {
+		return
+	}
+
+	if hasMark {
+		if !hasExif {
+			pm := prepareFrameMark(
+				r, mark,
+				max(7.0, barH*0.18), max(5.5, barH*0.11), max(9.0, barH*0.34),
+				max(10.0, barH*0.34), max(12.0, barH*0.56),
+				maxW*0.72,
+			)
+			pm.draw(r, canvas, 1, centerX, barTop+barH/2.0)
+			return
+		}
+
+		line1Size := max(6.5, barH*0.15)
+		line2Size := max(5.5, barH*0.115)
+		min1 := max(5.0, line1Size*0.65)
+		min2 := max(4.5, line2Size*0.65)
+		fLine1 := fitSingleLine(r, fonts.medium, line1Size, min1, line1Tracking, line1, maxW)
+		fLine2 := fitSingleLine(r, fonts.mono, line2Size, min2, 0.02, line2, maxW)
+		exifLines := 0
+		if fLine1.text != "" {
+			exifLines++
+		}
+		if fLine2.text != "" {
+			exifLines++
+		}
+
+		var pm preparedFrameMark
+		switch mark.mode {
+		case WatermarkLogo:
+			baseLogo := barH * 0.30
+			maxLogo := barH * 0.44
+			if exifLines == 2 {
+				baseLogo = barH * 0.24
+				maxLogo = barH * 0.34
+			}
+			pm = prepareFrameMark(r, mark, 0, 0, 0, max(7.0, baseLogo), max(9.0, maxLogo), maxW*0.52)
+		case WatermarkText:
+			baseText := barH * 0.16
+			maxText := barH * 0.27
+			if exifLines == 2 {
+				baseText = barH * 0.135
+				maxText = barH * 0.21
+			}
+			pm = prepareFrameMark(r, mark, max(5.5, baseText), max(4.5, baseText*0.65), max(7.5, maxText), 0, 0, maxW*0.78)
+		}
+
+		type stackItem struct {
+			kind string
+			h    float64
+		}
+		var items []stackItem
+		addExif := func() {
+			if fLine1.text != "" {
+				h := fLine1.metrics.ascent + fLine1.metrics.descent
+				if h <= 0 {
+					h = fLine1.sizePx
+				}
+				items = append(items, stackItem{kind: "line1", h: h})
+			}
+			if fLine2.text != "" {
+				h := fLine2.metrics.ascent + fLine2.metrics.descent
+				if h <= 0 {
+					h = fLine2.sizePx
+				}
+				items = append(items, stackItem{kind: "line2", h: h})
+			}
+		}
+
+		if pm.valid() && pm.mode == WatermarkLogo {
+			items = append(items, stackItem{kind: "mark", h: pm.height})
+			addExif()
+		} else {
+			addExif()
+			if pm.valid() {
+				items = append(items, stackItem{kind: "mark", h: pm.height})
+			}
+		}
+
+		totalH := 0.0
+		gaps := make([]float64, max(0, len(items)-1))
+		for i, it := range items {
+			totalH += it.h
+			if i+1 < len(items) {
+				next := items[i+1]
+				var g float64
+				switch {
+				case it.kind == "mark":
+					g = barH * 0.085
+				case next.kind == "mark":
+					g = barH * 0.10
+				default:
+					g = fLine1.sizePx * 0.45
+				}
+				gaps[i] = g
+				totalH += g
+			}
+		}
+
+		startY := max(barTop+barH*0.06, barTop+(barH-totalH)/2.0)
+		curY := startY
+		for i, it := range items {
+			centerY := curY + it.h/2.0
+			switch it.kind {
+			case "mark":
+				pm.draw(r, canvas, 1, centerX, centerY)
+			case "line1":
+				by := curY + fLine1.metrics.ascent
+				if fLine1.metrics.ascent <= 0 {
+					by = centerY + fLine1.sizePx*0.34
+				}
+				r.drawLine(canvas, fonts.medium, fLine1.sizePx, line1Tracking, centerX-fLine1.metrics.width/2.0, by, fLine1.text, pal.primary)
+			case "line2":
+				by := curY + fLine2.metrics.ascent
+				if fLine2.metrics.ascent <= 0 {
+					by = centerY + fLine2.sizePx*0.34
+				}
+				r.drawLine(canvas, fonts.mono, fLine2.sizePx, 0.02, centerX-fLine2.metrics.width/2.0, by, fLine2.text, pal.secondary)
+			}
+			curY += it.h
+			if i < len(gaps) {
+				curY += gaps[i]
+			}
+		}
 		return
 	}
 
@@ -467,7 +886,7 @@ func renderGalleryFrame(canvas *image.NRGBA, photoRect image.Rectangle, geom Fra
 	}
 }
 
-func renderDarkroomFrame(canvas *image.NRGBA, photoRect image.Rectangle, geom FrameGeometry, pal framePalette, meta FormattedExif) {
+func renderDarkroomFrame(canvas *image.NRGBA, photoRect image.Rectangle, geom FrameGeometry, pal framePalette, meta FormattedExif, mark frameMark) {
 	drawHairlineRect(canvas, photoRect, max(1, geom.Left/36), pal.hairline)
 
 	fonts := loadEmbeddedFonts()
@@ -476,6 +895,7 @@ func renderDarkroomFrame(canvas *image.NRGBA, photoRect image.Rectangle, geom Fr
 
 	barH := float64(geom.Bottom)
 	barTop := float64(photoRect.Max.Y)
+	barCenterY := barTop + barH/2.0
 	leftEdge := float64(photoRect.Min.X)
 	rightEdge := float64(photoRect.Max.X)
 	availW := max(1.0, float64(photoRect.Dx()))
@@ -487,18 +907,86 @@ func renderDarkroomFrame(canvas *image.NRGBA, photoRect image.Rectangle, geom Fr
 
 	hasLeft := leftTop != "" || leftBot != ""
 	hasRight := rightTop != "" || rightBot != ""
-	if !hasLeft && !hasRight {
+	hasMark := mark.active()
+	if !hasLeft && !hasRight && !hasMark {
 		return
 	}
 
 	// Vermilion vertical darkroom index bar aligned to left photo border.
-	barW := max(2, int(math.Round(barH*0.032)))
-	indexH := max(8, int(math.Round(barH*0.36)))
-	indexY := photoRect.Max.Y + (geom.Bottom-indexH)/2
-	if hasLeft {
+	if hasLeft || (!hasLeft && hasRight && hasMark) {
+		barW := max(2, int(math.Round(barH*0.032)))
+		indexH := max(8, int(math.Round(barH*0.36)))
+		indexY := photoRect.Max.Y + (geom.Bottom-indexH)/2
 		drawSolidRect(canvas, image.Rect(photoRect.Min.X, indexY, photoRect.Min.X+barW, indexY+indexH), pal.accent)
 		leftEdge += float64(barW) + max(8.0, math.Round(barH*0.14))
 		availW = max(1.0, rightEdge-leftEdge)
+	}
+
+	primarySize := max(6.5, barH*0.17)
+	secondarySize := max(5.5, barH*0.14)
+	min1 := max(5.0, primarySize*0.65)
+	min2 := max(5.0, secondarySize*0.65)
+
+	markTextBase := max(6.0, barH*0.165)
+	markTextMin := max(4.5, markTextBase*0.60)
+	markTextMax := max(7.5, barH*0.30)
+	markLogoBase := max(8.0, barH*0.36)
+	markLogoMax := max(10.0, barH*0.58)
+
+	if hasMark {
+		switch {
+		case !hasLeft && !hasRight:
+			pm := prepareFrameMark(
+				r, mark,
+				markTextBase*1.08, markTextMin, markTextMax*1.08,
+				markLogoBase*1.12, markLogoMax*1.12,
+				availW*0.72,
+			)
+			pm.draw(r, canvas, 1, float64(photoRect.Min.X)+float64(photoRect.Dx())/2.0, barCenterY)
+			return
+		case hasLeft && !hasRight:
+			gap := max(12.0, barH*0.18)
+			leftBudget := (availW - gap) * 0.56
+			leftW := measureTwoLineStackWidth(r, leftTop, leftBot, fonts.bold, fonts.mono, primarySize, secondarySize, min1, min2, 0.06, 0.01, leftBudget)
+			drawTwoLineStack(r, canvas, barTop, barH, pal, leftTop, leftBot, fonts.bold, fonts.mono, primarySize, secondarySize, min1, min2, 0.06, 0.01, leftBudget, leftEdge, false)
+			markMaxW := min(availW*0.44, max(0, availW-leftW-gap))
+			pm := prepareFrameMark(r, mark, markTextBase, markTextMin, markTextMax, markLogoBase, markLogoMax, markMaxW)
+			pm.draw(r, canvas, 2, rightEdge, barCenterY)
+			return
+		case !hasLeft && hasRight:
+			gap := max(12.0, barH*0.18)
+			rightBudget := (availW - gap) * 0.56
+			rightW := measureTwoLineStackWidth(r, rightTop, rightBot, fonts.monoBold, fonts.mono, primarySize*0.95, secondarySize, min1, min2, 0.01, 0.02, rightBudget)
+			drawTwoLineStack(r, canvas, barTop, barH, pal, rightTop, rightBot, fonts.monoBold, fonts.mono, primarySize*0.95, secondarySize, min1, min2, 0.01, 0.02, rightBudget, rightEdge, true)
+			markMaxW := min(availW*0.44, max(0, availW-rightW-gap))
+			pm := prepareFrameMark(r, mark, markTextBase, markTextMin, markTextMax, markLogoBase, markLogoMax, markMaxW)
+			pm.draw(r, canvas, 0, leftEdge, barCenterY)
+			return
+		default:
+			gap := max(10.0, barH*0.16)
+			divGap := max(8.0, math.Round(barH*0.14))
+			divW := max(1, int(math.Round(barH*0.015)))
+			usable := max(1.0, availW-gap-2*divGap-float64(divW))
+			leftBudget := usable * 0.38
+			rightBudget := usable * 0.42
+			leftW := measureTwoLineStackWidth(r, leftTop, leftBot, fonts.bold, fonts.mono, primarySize, secondarySize, min1, min2, 0.06, 0.01, leftBudget)
+			rightW := measureTwoLineStackWidth(r, rightTop, rightBot, fonts.monoBold, fonts.mono, primarySize*0.95, secondarySize, min1, min2, 0.01, 0.02, rightBudget)
+
+			drawTwoLineStack(r, canvas, barTop, barH, pal, leftTop, leftBot, fonts.bold, fonts.mono, primarySize, secondarySize, min1, min2, 0.06, 0.01, leftBudget, leftEdge, false)
+			drawTwoLineStack(r, canvas, barTop, barH, pal, rightTop, rightBot, fonts.monoBold, fonts.mono, primarySize*0.95, secondarySize, min1, min2, 0.01, 0.02, rightBudget, rightEdge, true)
+
+			remaining := availW - leftW - rightW - gap - 2*divGap - float64(divW)
+			markMaxW := min(usable*0.32, remaining)
+			pm := prepareFrameMark(r, mark, markTextBase, markTextMin, markTextMax, markLogoBase, markLogoMax, markMaxW)
+			if pm.valid() {
+				divH := max(6, int(math.Round(barH*0.42)))
+				divY := photoRect.Max.Y + (geom.Bottom-divH)/2
+				divX := int(math.Round(rightEdge-rightW-divGap)) - divW
+				drawSolidRect(canvas, image.Rect(divX, divY, divX+divW, divY+divH), pal.hairline)
+				pm.draw(r, canvas, 2, float64(divX)-divGap, barCenterY)
+			}
+			return
+		}
 	}
 
 	leftBudget := availW
@@ -509,43 +997,11 @@ func renderDarkroomFrame(canvas *image.NRGBA, photoRect image.Rectangle, geom Fr
 		rightBudget = (availW - gap) * 0.50
 	}
 
-	primarySize := max(6.5, barH*0.17)
-	secondarySize := max(5.5, barH*0.14)
-	min1 := max(5.0, primarySize*0.65)
-	min2 := max(5.0, secondarySize*0.65)
-
-	switch {
-	case leftTop != "" && leftBot != "":
-		gap := primarySize * 0.42
-		y1 := barTop + barH/2.0 - gap*0.30
-		y2 := y1 + secondarySize + gap*0.72
-		drawFittedText(r, canvas, fonts.bold, primarySize, min1, 0.06, leftTop, leftBudget, false, leftEdge, y1, pal.primary)
-		drawFittedText(r, canvas, fonts.mono, secondarySize, min2, 0.01, leftBot, leftBudget, false, leftEdge, y2, pal.secondary)
-	case leftTop != "":
-		y := barTop + barH/2.0 + primarySize*0.35
-		drawFittedText(r, canvas, fonts.bold, primarySize, min1, 0.06, leftTop, leftBudget, false, leftEdge, y, pal.primary)
-	case leftBot != "":
-		y := barTop + barH/2.0 + secondarySize*0.35
-		drawFittedText(r, canvas, fonts.mono, secondarySize, min2, 0.01, leftBot, leftBudget, false, leftEdge, y, pal.secondary)
-	}
-
-	switch {
-	case rightTop != "" && rightBot != "":
-		gap := primarySize * 0.42
-		y1 := barTop + barH/2.0 - gap*0.30
-		y2 := y1 + secondarySize + gap*0.72
-		drawFittedText(r, canvas, fonts.monoBold, primarySize*0.95, min1, 0.01, rightTop, rightBudget, true, rightEdge, y1, pal.primary)
-		drawFittedText(r, canvas, fonts.mono, secondarySize, min2, 0.02, rightBot, rightBudget, true, rightEdge, y2, pal.secondary)
-	case rightTop != "":
-		y := barTop + barH/2.0 + primarySize*0.35
-		drawFittedText(r, canvas, fonts.monoBold, primarySize*0.95, min1, 0.01, rightTop, rightBudget, true, rightEdge, y, pal.primary)
-	case rightBot != "":
-		y := barTop + barH/2.0 + secondarySize*0.35
-		drawFittedText(r, canvas, fonts.mono, secondarySize, min2, 0.02, rightBot, rightBudget, true, rightEdge, y, pal.secondary)
-	}
+	drawTwoLineStack(r, canvas, barTop, barH, pal, leftTop, leftBot, fonts.bold, fonts.mono, primarySize, secondarySize, min1, min2, 0.06, 0.01, leftBudget, leftEdge, false)
+	drawTwoLineStack(r, canvas, barTop, barH, pal, rightTop, rightBot, fonts.monoBold, fonts.mono, primarySize*0.95, secondarySize, min1, min2, 0.01, 0.02, rightBudget, rightEdge, true)
 }
 
-func renderInstantFrame(canvas *image.NRGBA, photoRect image.Rectangle, geom FrameGeometry, pal framePalette, meta FormattedExif) {
+func renderInstantFrame(canvas *image.NRGBA, photoRect image.Rectangle, geom FrameGeometry, pal framePalette, meta FormattedExif, mark frameMark) {
 	drawHairlineRect(canvas, photoRect, max(1, geom.Left/36), pal.hairline)
 
 	fonts := loadEmbeddedFonts()
@@ -556,6 +1012,62 @@ func renderInstantFrame(canvas *image.NRGBA, photoRect image.Rectangle, geom Fra
 	barTop := float64(photoRect.Max.Y)
 	centerX := float64(canvas.Bounds().Dx()) / 2.0
 	maxW := max(1.0, float64(photoRect.Dx()))
+
+	if mark.active() {
+		exifLine := joinNonEmpty(" · ", meta.Title, meta.Camera, meta.Lens, meta.Settings, meta.Date)
+		if exifLine == "" {
+			pm := prepareFrameMark(
+				r, mark,
+				max(7.5, barH*0.185), max(5.5, barH*0.115), max(10.0, barH*0.34),
+				max(12.0, barH*0.34), max(14.0, barH*0.56),
+				maxW*0.78,
+			)
+			pm.draw(r, canvas, 1, centerX, barTop+barH*0.49)
+			return
+		}
+
+		pm := prepareFrameMark(
+			r, mark,
+			max(7.5, barH*0.17), max(5.0, barH*0.11), max(10.0, barH*0.28),
+			max(10.0, barH*0.28), max(12.0, barH*0.44),
+			maxW*0.78,
+		)
+		exifSize := max(5.5, barH*0.098)
+		exifMin := max(4.5, exifSize*0.65)
+		fExif := fitSingleLine(r, fonts.mono, exifSize, exifMin, 0.02, exifLine, maxW)
+		exifH := 0.0
+		if fExif.text != "" {
+			exifH = fExif.metrics.ascent + fExif.metrics.descent
+			if exifH <= 0 {
+				exifH = fExif.sizePx
+			}
+		}
+
+		if !pm.valid() {
+			if fExif.text != "" {
+				y := barTop + barH*0.49 + fExif.sizePx*0.35
+				r.drawLine(canvas, fonts.mono, fExif.sizePx, 0.02, centerX-fExif.metrics.width/2.0, y, fExif.text, pal.secondary)
+			}
+			return
+		}
+
+		gap := 0.0
+		if fExif.text != "" {
+			gap = barH * 0.10
+		}
+		totalH := pm.height + gap + exifH
+		startY := max(barTop+barH*0.06, barTop+barH*0.49-totalH/2.0)
+		pm.draw(r, canvas, 1, centerX, startY+pm.height/2.0)
+		if fExif.text != "" {
+			exifTop := startY + pm.height + gap
+			by := exifTop + fExif.metrics.ascent
+			if fExif.metrics.ascent <= 0 {
+				by = exifTop + exifH/2.0 + fExif.sizePx*0.34
+			}
+			r.drawLine(canvas, fonts.mono, fExif.sizePx, 0.02, centerX-fExif.metrics.width/2.0, by, fExif.text, pal.secondary)
+		}
+		return
+	}
 
 	var primaryText, secondaryText string
 	var primaryFont *sfnt.Font

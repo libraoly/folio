@@ -38,7 +38,8 @@ func isFrameActive(frame FrameOptions) bool {
 	return frame.Template != "" && frame.Template != FrameNone
 }
 
-// Composite applies text/logo watermarking followed by optional EXIF border framing.
+// Composite applies EXIF border framing (with any configured watermark placed inside the frame)
+// or on-photo text/logo watermarking when no frame is selected.
 func Composite(ctx context.Context, in CompositeInput) (CompositeResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -62,20 +63,18 @@ func Composite(ctx context.Context, in CompositeInput) (CompositeResult, error) 
 	cur := in.Decoded.Image
 	hasAlpha := in.Decoded.HasAlpha
 
-	if wmActive {
+	if frameActive {
+		cur = applyEXIFFrame(cur, in.Item, in.Options.Frame, in.Options.Watermark, in.Logo)
+		// Frame canvases are opaque matte surfaces (paper, warm, darkroom).
+		hasAlpha = false
+		if err := ctx.Err(); err != nil {
+			return CompositeResult{}, err
+		}
+	} else if wmActive {
 		if !in.InPlace {
 			cur = cloneNRGBA(cur)
 		}
 		applyWatermark(cur, in.Options.Watermark, in.Logo)
-		if err := ctx.Err(); err != nil {
-			return CompositeResult{}, err
-		}
-	}
-
-	if frameActive {
-		cur = applyEXIFFrame(cur, in.Item, in.Options.Frame)
-		// Frame canvases are opaque matte surfaces (paper, warm, darkroom).
-		hasAlpha = false
 		if err := ctx.Err(); err != nil {
 			return CompositeResult{}, err
 		}

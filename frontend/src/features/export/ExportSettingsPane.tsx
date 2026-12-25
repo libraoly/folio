@@ -24,10 +24,9 @@ import {
   type SelectOption,
 } from '@/ui'
 import { ExportFieldRow, ExportSliderRow } from './exportForm'
-import { ExportFrameTab } from './ExportFrameTab'
-import { ExportWatermarkTab } from './ExportWatermarkTab'
+import { ExportPresentationTab } from './ExportPresentationTab'
 
-export type ExportSettingsTab = 'output' | 'watermark' | 'frame'
+export type ExportSettingsTab = 'output' | 'presentation'
 
 const COLLISION_POLICY_OPTIONS: readonly SelectOption<ExportCollisionPolicy>[] = [
   { value: 'ask', label: 'Ask' },
@@ -176,10 +175,11 @@ export function ExportSettingsPane(props: ExportSettingsPaneProps) {
 
   const frameActive = createMemo(() => props.frame.template !== 'none')
 
+  const presentationActive = createMemo(() => watermarkActive() || frameActive())
+
   const tabOptions = createMemo(() => [
     { value: 'output' as const, label: 'Output' },
-    { value: 'watermark' as const, label: 'Watermark', indicator: watermarkActive() },
-    { value: 'frame' as const, label: 'EXIF Frame', indicator: frameActive() },
+    { value: 'presentation' as const, label: 'Frame & Watermark', indicator: presentationActive() },
   ])
 
   const insertToken = (token: string) => {
@@ -359,25 +359,20 @@ export function ExportSettingsPane(props: ExportSettingsPaneProps) {
             </ExportFieldRow>
           </Match>
 
-          <Match when={props.activeTab === 'watermark'}>
-            <ExportWatermarkTab
+          <Match when={props.activeTab === 'presentation'}>
+            <ExportPresentationTab
+              frame={props.frame}
+              onFrameChange={props.onFrameChange}
+              exifSummary={props.exifSummary}
+              hasPreviewPhoto={props.hasPreviewPhoto}
               watermark={props.watermark}
-              onChange={props.onWatermarkChange}
+              onWatermarkChange={props.onWatermarkChange}
               systemFonts={props.systemFonts}
               logoMeta={props.logoMeta}
               logoError={props.logoError}
               pickingLogo={props.pickingLogo}
               onPickLogo={props.onPickLogo}
               onClearLogo={props.onClearLogo}
-            />
-          </Match>
-
-          <Match when={props.activeTab === 'frame'}>
-            <ExportFrameTab
-              frame={props.frame}
-              onChange={props.onFrameChange}
-              exifSummary={props.exifSummary}
-              hasPreviewPhoto={props.hasPreviewPhoto}
             />
           </Match>
         </SolidSwitch>

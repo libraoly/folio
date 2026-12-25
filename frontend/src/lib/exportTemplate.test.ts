@@ -114,7 +114,26 @@ describe('exportTemplate', () => {
     expect(isCompositeActive(defaultWatermarkOptions(), defaultFrameOptions(), false)).toBe(false)
     expect(isCompositeActive(wm, defaultFrameOptions(), false)).toBe(true)
 
-    const url = buildExportPreviewUrl({
+    const unframedUrl = buildExportPreviewUrl({
+      libraryUuid: 'lib-1',
+      assetUuid: 'asset-1',
+      rev: 2,
+      scalePercent: 50,
+      watermark: wm,
+      frame: defaultFrameOptions(),
+      exifFingerprint: 'fp-1',
+    })
+    expect(unframedUrl).toContain('/export-preview/lib-1/asset-1/2?')
+    expect(unframedUrl).toContain('scale=50')
+    expect(unframedUrl).toContain('wmMode=text')
+    expect(unframedUrl).toContain('wmFont=sys%3Adeadbeef01020304')
+    expect(unframedUrl).toContain('wmAnchor=bottom-left')
+    expect(unframedUrl).toContain('wmColor=white')
+    expect(unframedUrl).toContain('wmShadow=1')
+    expect(unframedUrl).toContain('wmMargin=4')
+    expect(unframedUrl).toContain('frame=none')
+
+    const framedUrl = buildExportPreviewUrl({
       libraryUuid: 'lib-1',
       assetUuid: 'asset-1',
       rev: 2,
@@ -123,13 +142,18 @@ describe('exportTemplate', () => {
       frame,
       exifFingerprint: 'fp-1',
     })
-    expect(url).toContain('/export-preview/lib-1/asset-1/2?')
-    expect(url).toContain('scale=50')
-    expect(url).toContain('wmMode=text')
-    expect(url).toContain('wmFont=sys%3Adeadbeef01020304')
-    expect(url).toContain('wmAnchor=bottom-left')
-    expect(url).toContain('frame=classic')
-    expect(url).toContain('frameTone=warm')
+    expect(framedUrl).toContain('/export-preview/lib-1/asset-1/2?')
+    expect(framedUrl).toContain('scale=50')
+    expect(framedUrl).toContain('wmMode=text')
+    expect(framedUrl).toContain('wmFont=sys%3Adeadbeef01020304')
+    expect(framedUrl).toContain('wmSize=3.5')
+    expect(framedUrl).toContain('wmOpacity=75')
+    expect(framedUrl).toContain('frame=classic')
+    expect(framedUrl).toContain('frameTone=warm')
+    expect(framedUrl).not.toContain('wmAnchor=')
+    expect(framedUrl).not.toContain('wmMargin=')
+    expect(framedUrl).not.toContain('wmColor=')
+    expect(framedUrl).not.toContain('wmShadow=')
 
     expect(defaultExportPreferences(['jpeg', 'png', 'webp']).collisionPolicy).toBe('ask')
 

@@ -578,7 +578,7 @@ describe('ExportDialog', () => {
     expect(previewPane.querySelector('img[aria-hidden="true"]')).toBeNull()
   })
 
-  it('supports Watermark system font Combobox, EXIF Frame Tone Select without summary card, and live Compare preview', async () => {
+  it('merges Frame & Watermark tab, hides on-photo watermark controls when framed, and updates live Compare preview', async () => {
     const origFetch = globalThis.fetch
     const createSpy = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:preview-${fetchCalls}`)
     const revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
@@ -628,18 +628,30 @@ describe('ExportDialog', () => {
       const settingsPane = screen.getByLabelText('Export settings')
       const previewPane = screen.getByLabelText('Export preview')
 
-      // Switch to Watermark tab -> quiet Off message without dashed CTA buttons.
-      fireEvent.click(within(settingsPane).getByRole('radio', { name: 'Watermark' }))
-      flush()
-      expect(within(settingsPane).getByText('No watermark applied.')).toBeTruthy()
-      expect(within(settingsPane).queryByRole('button', { name: 'Add Text Watermark' })).toBeNull()
+      // Only 2 tabs exist: Output and Frame & Watermark.
+      const tabsGroup = within(settingsPane).getByRole('radiogroup', { name: 'Export settings sections' })
+      expect(within(tabsGroup).getAllByRole('radio')).toHaveLength(2)
+      expect(within(tabsGroup).getByRole('radio', { name: 'Output' })).toBeTruthy()
+      expect(within(tabsGroup).getByRole('radio', { name: 'Frame & Watermark' })).toBeTruthy()
+      expect(within(tabsGroup).queryByRole('radio', { name: 'Watermark' })).toBeNull()
+      expect(within(tabsGroup).queryByRole('radio', { name: 'EXIF Frame' })).toBeNull()
 
+      fireEvent.click(within(tabsGroup).getByRole('radio', { name: 'Frame & Watermark' }))
+      flush()
+      expect(within(settingsPane).queryByText('No watermark applied.')).toBeNull()
+
+      // With Frame = Off, all on-photo watermark controls (Color, Shadow, Position, Margin) are visible.
       const modeTrigger = within(settingsPane).getByRole('button', { name: /Watermark mode/i })
       await selectDropdownOption(modeTrigger, 'Text')
 
       const textInput = within(settingsPane).getByLabelText('Watermark text') as HTMLTextAreaElement
       fireEvent.input(textInput, { target: { value: '© Folio Studio' } })
       flush()
+
+      expect(within(settingsPane).getByRole('radiogroup', { name: 'Watermark color' })).toBeTruthy()
+      expect(within(settingsPane).getByRole('switch', { name: 'Shadow' })).toBeTruthy()
+      expect(within(settingsPane).getByRole('radiogroup', { name: 'Watermark position' })).toBeTruthy()
+      expect(within(settingsPane).getByLabelText('Watermark margin value')).toBeTruthy()
 
       // Choose system font via searchable Combobox.
       const fontTrigger = within(settingsPane).getByRole('button', { name: /Watermark font options/i })
@@ -649,6 +661,8 @@ describe('ExportDialog', () => {
 
       await vi.waitFor(() => {
         expect(lastRequestedUrl).toContain('wmFont=sys%3Aaabbccdd11223344')
+        expect(lastRequestedUrl).toContain('wmAnchor=bottom-right')
+        expect(lastRequestedUrl).toContain('wmMargin=4')
       })
 
       // 9-grid anchor keyboard navigation.
@@ -670,22 +684,44 @@ describe('ExportDialog', () => {
         expect((screen.getByRole('button', { name: 'Export 1 Photo' }) as HTMLButtonElement).disabled).toBe(false)
       })
 
-      // Switch to EXIF Frame tab: no Preview Photo EXIF card; pick Classic frame & Warm tone.
-      fireEvent.click(within(settingsPane).getByRole('radio', { name: 'EXIF Frame' }))
-      flush()
+      // Select Classic frame & Warm tone on the same unified tab.
       fireEvent.click(within(settingsPane).getByRole('radio', { name: /Classic/ }))
       flush()
 
       expect(within(settingsPane).queryByText('Preview Photo EXIF')).toBeNull()
+      // On-photo watermark controls disappear once framed; Size and Opacity stay visible.
+      expect(within(settingsPane).queryByRole('radiogroup', { name: 'Watermark color' })).toBeNull()
+      expect(within(settingsPane).queryByRole('switch', { name: 'Shadow' })).toBeNull()
+      expect(within(settingsPane).queryByRole('radiogroup', { name: 'Watermark position' })).toBeNull()
+      expect(within(settingsPane).queryByLabelText('Watermark margin value')).toBeNull()
+      expect(within(settingsPane).getByLabelText('Watermark size value')).toBeTruthy()
+      expect(within(settingsPane).getByLabelText('Watermark opacity value')).toBeTruthy()
+
       const toneTrigger = within(settingsPane).getByRole('button', { name: /Frame tone/i })
       await selectDropdownOption(toneTrigger, 'Warm')
       fireEvent.click(within(settingsPane).getByRole('button', { name: 'Title' }))
       flush()
 
       await vi.waitFor(() => {
-        expect(fetchCalls).toBeGreaterThan(0)
+        expect(lastRequestedUrl).toContain('frame=classic')
+        expect(lastRequestedUrl).toContain('frameTone=warm')
+        expect(lastRequestedUrl).toContain('wmMode=logo')
+        expect(lastRequestedUrl).toContain('wmLogoId=logo-123')
+        expect(lastRequestedUrl).not.toContain('wmAnchor=')
+        expect(lastRequestedUrl).not.toContain('wmMargin=')
+        expect(lastRequestedUrl).not.toContain('wmColor=')
+        expect(lastRequestedUrl).not.toContain('wmShadow=')
         expect(within(previewPane).getByText(/1200 × 800 → 1200 × 900/)).toBeTruthy()
       })
+
+      // Switching back to Text while framed keeps Color/Shadow/Position/Margin hidden.
+      await selectDropdownOption(modeTrigger, 'Text')
+      expect(within(settingsPane).getByLabelText('Watermark text')).toBeTruthy()
+      expect(within(settingsPane).queryByRole('radiogroup', { name: 'Watermark color' })).toBeNull()
+      expect(within(settingsPane).queryByRole('switch', { name: 'Shadow' })).toBeNull()
+
+      // Switch back to Logo before submitting to verify logo + frame submission payload.
+      await selectDropdownOption(modeTrigger, 'Logo')
 
       // Compare toggle switches preview back to Original.
       const compareBtn = within(previewPane).getByRole('button', { name: 'Compare' })
