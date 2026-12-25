@@ -27,5 +27,6 @@ export {
   type FolioCommandRegistry,
 } from './folioCommands'
 export { ShortcutKbd, type ShortcutKbdProps } from './ShortcutKbd'
+export { ShortcutReferenceList, type ShortcutReferenceListProps } from './ShortcutReferenceList'
 export { ShortcutsDialog } from './ShortcutsDialog'
 export { ShortcutTooltip, useHotkeyAria, type ShortcutTooltipProps } from './ShortcutTooltip'

@@ -14,7 +14,9 @@ Folio supports multiple independent libraries (similar to Lightroom Catalogs or 
 
 ```text
 ~/.folio/
-  config.json             # global settings, registered/recent libraries list, active library path
+  config.json             # global settings (appearance, watermark_identity, export_presets), registered/recent libraries, active library path
+  logs/
+    folio.log             # application log (rotated to folio.1.log on startup when > 5 MiB)
   libraries/
     default/              # auto-created default library on first launch
 ```
@@ -24,11 +26,17 @@ Users may create or open libraries under `~/.folio/libraries/` or at any chosen 
 
 ```text
 <libraryDir>/
-  library.json            # library metadata (uuid, display name, format version)
+  library.json            # library metadata & per-library settings (uuid, name, format_version, thumb_cap_bytes, default_export_dir)
   library.db              # SQLite database (+ library.db-wal, library.db-shm)
   thumbs/                 # local HiDPI grid thumbnails and cached Lightbox sRGB previews
   derivatives/            # [Deferred S7+] public metadata-stripped sRGB WebP files
 ```
+
+### Settings Scope & Ownership
+Each setting lives in a single ownership scope without global-default/library-override inheritance:
+- **Global (`~/.folio/config.json` `settings`)**: `appearance` (`system` | `light` | `dark`), `watermark_identity` (`text`, `font`, `logo_path`), and `export_presets` (named reusable export configurations without destination directory).
+- **Per-library (`<libraryDir>/library.json`)**: `name`, `thumb_cap_bytes` (`-1` for unlimited, `0` legacy fallback to 2 GiB), and `default_export_dir` (falls back to OS `Downloads` when empty). Readable before SQLite opens and portable with the library directory without database migrations.
+- **Implicit UI state (`localStorage`)**: grid density (`targetRowHeight`), corner badge visibility (`J`), sidebar collapse (`⌘\`), quick-add target collection (`B`), command palette ranking, and last-used per-library export form values.
 
 ### Switching Libraries & Filesystem Policy
 - **Switching**: Background jobs (catalog scan, media/thumbnail scheduler, export) operate at the application level alongside library sessions rather than being tied to the active UI view. Switching the UI to another library opens the target `<libraryDir>` without cancelling in-flight or follow-on background jobs on the previous library; each library session owns its own SQLite pool, decoupled catalog scan queue, and unified media/thumbnail scheduler, stays open until queued scans, post-scan prewarm, ThumbHash backfill, cap eviction, and async cleanup finish, and closes when idle or on application shutdown. Retiring sessions continue serving already-cached thumbnails over HTTP while skipping new on-demand decodes for backgrounded views. Switching back to a still-retiring library reuses its open session, resumes any unfinished background work, and wakes media workers; opening a library resumes unfinished scans (`last_scan_at IS NULL` or partial scan watermarks), uninitialized newest-200 auto-prewarm (`thumbhash = ''` with no cached grid thumbnail, avoiding refilling manually purged caches), and idle ThumbHash backfill. Application shutdown cancels in-flight jobs before closing sessions.

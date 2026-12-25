@@ -53,7 +53,7 @@ export const EMPTY_YEARS: YearFacetDTO[] = []
 export const EMPTY_WARNINGS: string[] = []
 
 export const EMPTY_APP_STATE: AppStateDTO = {
-  activeLibrary: { uuid: '', name: 'Folio', dir: '', lastOpened: 0, active: true },
+  activeLibrary: { uuid: '', name: 'Folio', dir: '', lastOpened: 0, active: true, exists: true },
   libraries: EMPTY_LIBRARIES,
   roots: EMPTY_ROOTS,
   tags: EMPTY_TAGS,
@@ -70,6 +70,7 @@ export const EMPTY_APP_STATE: AppStateDTO = {
   export: EMPTY_EXPORT_PROGRESS,
   supportedExportFormats: EMPTY_SUPPORTED_EXPORT_FORMATS,
   defaultExportDir: '',
+  appearance: 'system',
 }
 
 export type QueryAssetsPromise = Promise<AssetDTO[]> & { cancel?: (cause?: unknown) => void }

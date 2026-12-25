@@ -13,7 +13,7 @@ import type {
 import { createLibraryStore, EMPTY_APP_STATE } from './library.store'
 
 function makeLib(uuid: string, name: string, dir: string, active = true): LibraryDTO {
-  return { uuid, name, dir, lastOpened: 100, active }
+  return { uuid, name, dir, lastOpened: 100, active, exists: true }
 }
 
 function makeRoot(id: number, label = 'Photos'): RootDTO {

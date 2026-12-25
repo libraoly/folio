@@ -12,7 +12,16 @@ import {
 } from '@/features/commands'
 import { setPredecodeTargets } from '@/features/grid/thumbCache'
 import { errorMessage } from '@/lib/error'
-import { createLibraryStore, createWorkspaceStore, LibraryContext, WorkspaceContext } from '@/stores'
+import {
+  createLibraryStore,
+  createSettingsStore,
+  createWorkspaceStore,
+  LibraryContext,
+  SettingsContext,
+  WorkspaceContext,
+  type LibraryStore,
+  type SettingsStore,
+} from '@/stores'
 import { Button } from '@/ui'
 import { AppShell } from './AppShell'
 
@@ -21,7 +30,14 @@ export interface AppProps {
 }
 
 export default function App(props: AppProps = {}) {
-  const workspace = createWorkspaceStore()
+  let settingsRef: SettingsStore | undefined
+  let libraryRef: LibraryStore | undefined
+
+  const workspace = createWorkspaceStore({
+    onPersistAppearance: (pref) => {
+      void settingsRef?.updateAppearance(pref)
+    },
+  })
   const commandDialogs: FolioCommandDialogs = {}
   const library = createLibraryStore({
     onViewWillChange: () => {
@@ -37,7 +53,32 @@ export default function App(props: AppProps = {}) {
     onCaptureScrollBookmark: () => workspace.captureGridScrollBookmark(),
     onPrepareFilterTransition: (mode, restoreBookmark) => workspace.prepareGridFilterTransition(mode, restoreBookmark),
     onScheduleMountScrollRestore: (bookmark) => workspace.setPendingMountScrollRestore(bookmark),
+    onAppearanceSynced: (pref) => {
+      workspace.setAppearancePreference(pref)
+    },
+    onOpenSettings: (section) => {
+      workspace.openSettings(section)
+    },
   })
+  libraryRef = library
+
+  const settings = createSettingsStore({
+    onAppearanceSynced: (pref) => {
+      workspace.setAppearancePreference(pref, { animate: true })
+    },
+    onError: (err) => {
+      libraryRef?.reportError(err)
+    },
+    onNotice: (notice) => {
+      libraryRef?.emitNotice(notice)
+    },
+    onApplyAppState: (state) => {
+      libraryRef?.applyExternalAppState(state)
+    },
+    onRefreshLibrary: () => libraryRef?.refreshData() ?? Promise.resolve(),
+  })
+  settingsRef = settings
+
   const commands = createFolioCommandRegistry(() => ({
     workspace,
     library,
@@ -47,8 +88,10 @@ export default function App(props: AppProps = {}) {
   onSettled(() => {
     const stopWorkspace = workspace.start()
     const stopLibrary = library.start()
+    const stopSettings = settings.start()
 
     return () => {
+      stopSettings()
       stopLibrary()
       stopWorkspace()
     }
@@ -92,22 +135,24 @@ export default function App(props: AppProps = {}) {
       >
         <WorkspaceContext value={workspace}>
           <LibraryContext value={library}>
-            <CommandProvider registry={commands} dialogs={commandDialogs}>
-              <Show
-                when={!workspace.showGallery()}
-                fallback={
-                  <TokenGallery
-                    mode={workspace.mode()}
-                    onToggleMode={workspace.toggleMode}
-                    onBack={() => workspace.setShowGallery(false)}
-                  />
-                }
-              >
-                <GlobalHotkeys />
-                <PhotoHotkeys />
-                <AppShell />
-              </Show>
-            </CommandProvider>
+            <SettingsContext value={settings}>
+              <CommandProvider registry={commands} dialogs={commandDialogs}>
+                <Show
+                  when={!workspace.showGallery()}
+                  fallback={
+                    <TokenGallery
+                      mode={workspace.mode()}
+                      onToggleMode={workspace.toggleMode}
+                      onBack={() => workspace.setShowGallery(false)}
+                    />
+                  }
+                >
+                  <GlobalHotkeys />
+                  <PhotoHotkeys />
+                  <AppShell />
+                </Show>
+              </CommandProvider>
+            </SettingsContext>
           </LibraryContext>
         </WorkspaceContext>
       </HotkeysProvider>

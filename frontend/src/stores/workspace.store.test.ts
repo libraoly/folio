@@ -1,62 +1,130 @@
 import { createRoot, flush } from 'solid-js'
-import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { createWorkspaceStore } from './workspace.store'
 
 describe('createWorkspaceStore', () => {
   const disposers: Array<() => void> = []
+
+  beforeEach(() => {
+    window.localStorage.clear()
+  })
 
   afterEach(() => {
     while (disposers.length > 0) {
       disposers.pop()?.()
     }
     delete document.documentElement.dataset.theme
+    window.localStorage.clear()
   })
 
   it('clamps targetRowHeight, delegates stepDensity to registered stepper, and toggles theme and badges', () => {
+    const onPersistAppearance = vi.fn()
+    const origMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn((query: string) => ({
+      matches: query === '(prefers-color-scheme: dark)',
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia
+
+    try {
+      const { store, cleanup } = createRoot((dispose) => {
+        const s = createWorkspaceStore({ onPersistAppearance })
+        return { store: s, cleanup: dispose }
+      })
+      disposers.push(cleanup)
+
+      expect(store.targetRowHeight()).toBe(220)
+      store.setTargetRowHeight(20)
+      flush()
+      expect(store.targetRowHeight()).toBe(100)
+      store.setTargetRowHeight(900)
+      flush()
+      expect(store.targetRowHeight()).toBe(420)
+
+      store.setTargetRowHeight(220)
+      store.stepDensity(1)
+      flush()
+      expect(store.targetRowHeight()).toBe(264)
+
+      store.stepDensity(-1)
+      flush()
+      expect(store.targetRowHeight()).toBe(220)
+
+      const customStepper = vi.fn()
+      store.registerDensityStepper(customStepper)
+      store.stepDensity(1)
+      expect(customStepper).toHaveBeenCalledWith(1)
+      expect(store.targetRowHeight()).toBe(220)
+
+      store.registerDensityStepper(null)
+      store.stepDensity(-1)
+      flush()
+      expect(store.targetRowHeight()).toBe(183)
+
+      expect(store.appearancePreference()).toBe('system')
+      expect(store.mode()).toBe('dark')
+      store.toggleMode()
+      flush()
+      expect(store.appearancePreference()).toBe('light')
+      expect(store.mode()).toBe('light')
+      expect(document.documentElement.dataset.theme).toBe('light')
+      expect(onPersistAppearance).toHaveBeenCalledWith('light')
+
+      expect(store.showBadges()).toBe(false)
+      store.toggleBadges()
+      flush()
+      expect(store.showBadges()).toBe(true)
+
+      // View preferences and appearance cache persist across store re-creation.
+      const { store: reopened, cleanup: cleanupReopened } = createRoot((dispose) => {
+        const s = createWorkspaceStore()
+        return { store: s, cleanup: dispose }
+      })
+      disposers.push(cleanupReopened)
+      expect(reopened.targetRowHeight()).toBe(183)
+      expect(reopened.showBadges()).toBe(true)
+      expect(reopened.appearancePreference()).toBe('light')
+      expect(reopened.mode()).toBe('light')
+    } finally {
+      window.matchMedia = origMatchMedia
+    }
+  })
+
+  it('tracks settings section state and purge confirmation cleanly', () => {
     const { store, cleanup } = createRoot((dispose) => {
       const s = createWorkspaceStore()
       return { store: s, cleanup: dispose }
     })
     disposers.push(cleanup)
 
-    expect(store.targetRowHeight()).toBe(220)
-    store.setTargetRowHeight(20)
+    expect(store.settingsOpen()).toBe(false)
+    store.openSettings('about')
     flush()
-    expect(store.targetRowHeight()).toBe(100)
-    store.setTargetRowHeight(900)
-    flush()
-    expect(store.targetRowHeight()).toBe(420)
+    expect(store.settingsOpen()).toBe(true)
+    expect(store.settingsSection()).toBe('about')
 
-    store.setTargetRowHeight(220)
-    store.stepDensity(1)
+    // Re-opening without section preserves current section.
+    store.openSettings()
     flush()
-    expect(store.targetRowHeight()).toBe(264)
+    expect(store.settingsOpen()).toBe(true)
+    expect(store.settingsSection()).toBe('about')
 
-    store.stepDensity(-1)
+    store.openSettings('storage')
     flush()
-    expect(store.targetRowHeight()).toBe(220)
+    expect(store.settingsSection()).toBe('storage')
 
-    const customStepper = vi.fn()
-    store.registerDensityStepper(customStepper)
-    store.stepDensity(1)
-    expect(customStepper).toHaveBeenCalledWith(1)
-    expect(store.targetRowHeight()).toBe(220)
-
-    store.registerDensityStepper(null)
-    store.stepDensity(-1)
+    store.closeSettings()
     flush()
-    expect(store.targetRowHeight()).toBe(183)
+    expect(store.settingsOpen()).toBe(false)
 
-    expect(store.mode()).toBe('dark')
-    store.toggleMode()
+    store.setPurgeCacheConfirmOpen(true)
     flush()
-    expect(store.mode()).toBe('light')
-    expect(document.documentElement.dataset.theme).toBe('light')
-
-    expect(store.showBadges()).toBe(false)
-    store.toggleBadges()
-    flush()
-    expect(store.showBadges()).toBe(true)
+    expect(store.purgeCacheConfirmOpen()).toBe(true)
   })
 
   it('toggles desktop collapse and compact drawer consistently', () => {

@@ -75,6 +75,33 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
   })
 
   registry.register({
+    id: 'settings.open',
+    title: 'Settings…',
+    category: 'view',
+    keywords: [
+      'settings',
+      'preferences',
+      'config',
+      'appearance',
+      'theme',
+      'cache',
+      'storage',
+      'library',
+      'export',
+      'watermark',
+      'presets',
+      'about',
+      '设置',
+      '偏好',
+    ],
+    targetScope: 'global',
+    transfersFocus: true,
+    hotkeyId: 'settings.open',
+    scope: 'global',
+    run: (ctx) => ctx.workspace.openSettings(),
+  })
+
+  registry.register({
     id: 'edit.undo',
     title: (ctx) => {
       const notice = ctx.library.batchNotice()
@@ -947,13 +974,15 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'library.purgeCache',
-    title: 'Clear Local Thumbnail Cache',
+    title: 'Clear Local Thumbnail Cache…',
     category: 'library',
     keywords: ['cache', 'thumbs', 'clear', 'purge'],
+    tone: 'danger',
     targetScope: 'global',
     palettePriority: 'low',
+    transfersFocus: true,
     enabled: (ctx) => ctx.library.wailsConnected() && !ctx.library.busy(),
-    run: (ctx) => ctx.library.purgeCache(),
+    run: (ctx) => ctx.workspace.setPurgeCacheConfirmOpen(true),
   })
 
   return registry

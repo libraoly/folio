@@ -29,11 +29,14 @@ type Runtime struct {
 	logger        *slog.Logger
 	exportPreview *exportPreviewService
 
-	mu        sync.RWMutex
-	app       *application.App
-	picker    native.DirectoryPicker
-	runCtx    context.Context
-	closeOnce sync.Once
+	mu           sync.RWMutex
+	app          *application.App
+	picker       native.DirectoryPicker
+	runCtx       context.Context
+	appDirSource library.AppDirSource
+	logDir       string
+	closeLog     func()
+	closeOnce    sync.Once
 }
 
 // NewRuntime creates a desktop runtime wired to mgr and installs session hooks.
@@ -107,24 +110,48 @@ func (rt *Runtime) SetRunContext(ctx context.Context) {
 	rt.mu.Unlock()
 }
 
+// SetDiagnostics records app-dir override metadata, log directory, and log cleanup callback.
+func (rt *Runtime) SetDiagnostics(source library.AppDirSource, logDir string, closeLog func()) {
+	rt.mu.Lock()
+	rt.appDirSource = source
+	rt.logDir = logDir
+	rt.closeLog = closeLog
+	rt.mu.Unlock()
+}
+
+// Diagnostics returns the recorded app-dir source and log directory.
+func (rt *Runtime) Diagnostics() (library.AppDirSource, string) {
+	rt.mu.RLock()
+	defer rt.mu.RUnlock()
+	src := rt.appDirSource
+	if src == "" {
+		src = library.AppDirSourceDefault
+	}
+	return src, rt.logDir
+}
+
 // Shutdown closes the native directory picker and library manager at most once.
 func (rt *Runtime) Shutdown() {
 	rt.closeOnce.Do(func() {
 		rt.mu.Lock()
 		picker := rt.picker
 		rt.picker = nil
+		closeLog := rt.closeLog
+		rt.closeLog = nil
 		rt.mu.Unlock()
 
 		if picker != nil {
 			picker.Close()
 		}
-		if rt.mgr == nil {
-			return
+		if rt.mgr != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), shutdownWaitTimeout)
+			defer cancel()
+			if err := rt.mgr.Close(ctx); err != nil {
+				rt.logger.Error("close library manager", "err", err)
+			}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), shutdownWaitTimeout)
-		defer cancel()
-		if err := rt.mgr.Close(ctx); err != nil {
-			rt.logger.Error("close library manager", "err", err)
+		if closeLog != nil {
+			closeLog()
 		}
 	})
 }
@@ -160,7 +187,7 @@ func (rt *Runtime) ActiveLibraryUUID() string {
 		return ""
 	}
 	if sess := rt.mgr.ActiveSession(); sess != nil {
-		return sess.Meta.UUID
+		return sess.MetaSnapshot().UUID
 	}
 	return ""
 }
@@ -246,6 +273,34 @@ func (rt *Runtime) OpenDirectory(dir string) error {
 	return app.Browser.OpenFile(clean)
 }
 
+// RevealPath opens path in the OS file manager (Finder / Explorer / file manager).
+func (rt *Runtime) RevealPath(path string) error {
+	clean := filepath.Clean(strings.TrimSpace(path))
+	if clean == "" || !filepath.IsAbs(clean) {
+		return export.ErrInvalidDestination
+	}
+	info, err := os.Stat(clean)
+	if err != nil {
+		return err
+	}
+
+	rt.mu.RLock()
+	app := rt.app
+	rt.mu.RUnlock()
+	if app == nil {
+		return errors.New("file browser unavailable")
+	}
+	if app.Env != nil {
+		if err := app.Env.OpenFileManager(clean, !info.IsDir()); err == nil {
+			return nil
+		}
+	}
+	if info.IsDir() && app.Browser != nil {
+		return app.Browser.OpenFile(clean)
+	}
+	return errors.New("file browser unavailable")
+}
+
 // EmitEvent dispatches a named Wails custom event when an application is attached.
 func (rt *Runtime) EmitEvent(name string, payload any) {
 	rt.mu.RLock()
@@ -269,29 +324,39 @@ func (rt *Runtime) AppState(ctx context.Context) (AppStateDTO, error) {
 		return AppStateDTO{}, err
 	}
 
+	meta := sess.MetaSnapshot()
 	rawLibs := rt.mgr.ListLibraries()
 	libs := make([]LibraryDTO, 0, len(rawLibs))
 	var activeLib LibraryDTO
 	for _, entry := range rawLibs {
 		isActive := entry.Dir == sess.Dir
+		exists := isActive
+		if !exists {
+			if info, statErr := os.Stat(entry.Dir); statErr == nil && info.IsDir() {
+				exists = true
+			}
+		}
 		dto := LibraryDTO{
 			UUID:       entry.UUID,
 			Name:       entry.Name,
 			Dir:        entry.Dir,
 			LastOpened: unixNanoToMilli(entry.LastOpened),
 			Active:     isActive,
+			Exists:     exists,
 		}
 		if isActive {
+			dto.Name = meta.Name
 			activeLib = dto
 		}
 		libs = append(libs, dto)
 	}
 	if activeLib.UUID == "" {
 		activeLib = LibraryDTO{
-			UUID:   sess.Meta.UUID,
-			Name:   sess.Meta.Name,
+			UUID:   meta.UUID,
+			Name:   meta.Name,
 			Dir:    sess.Dir,
 			Active: true,
+			Exists: true,
 		}
 	}
 
@@ -300,6 +365,10 @@ func (rt *Runtime) AppState(ctx context.Context) (AppStateDTO, error) {
 	thumbhashState := sess.ThumbhashState()
 	exportState := sess.ExportState()
 	supportedFormats := toFormatStrings(sess.SupportedExportFormats())
+	defaultExportDir := meta.DefaultExportDir
+	if defaultExportDir == "" {
+		defaultExportDir = export.DefaultDestinationDir()
+	}
 
 	roots := make([]RootDTO, 0, len(snap.Roots))
 	for _, row := range snap.Roots {
@@ -327,7 +396,7 @@ func (rt *Runtime) AppState(ctx context.Context) (AppStateDTO, error) {
 		})
 	}
 
-	collections := collectionsToDTO(sess.Meta.UUID, snap.Collections)
+	collections := collectionsToDTO(meta.UUID, snap.Collections)
 
 	formats := make([]FormatFacetDTO, 0, len(snap.Formats))
 	for _, row := range snap.Formats {
@@ -375,7 +444,8 @@ func (rt *Runtime) AppState(ctx context.Context) (AppStateDTO, error) {
 		},
 		Export:                 toExportProgressDTO(exportState),
 		SupportedExportFormats: supportedFormats,
-		DefaultExportDir:       export.DefaultDestinationDir(),
+		DefaultExportDir:       defaultExportDir,
+		Appearance:             string(rt.mgr.GlobalSettings().Appearance),
 	}, nil
 }
 

@@ -1,5 +1,5 @@
 import { createContext, createEffect, createMemo, createSignal, useContext, type Accessor } from 'solid-js'
-import { clampTargetRowHeight, DEFAULT_TARGET_ROW_HEIGHT, stepTargetRowHeightFallback } from '@/lib/density'
+import { clampTargetRowHeight, stepTargetRowHeightFallback } from '@/lib/density'
 import type { GridFilterTransitionRequest, GridScrollBookmark } from '@/lib/filter'
 import {
   clearSelection,
@@ -12,12 +12,42 @@ import {
   toggleSelect,
   type SelectionState,
 } from '@/lib/selection'
-import { triggerThemeTransition, type AppearanceMode } from '@/lib/theme'
+import {
+  detectSystemDarkMode,
+  readCachedAppearancePreference,
+  resolveAppearance,
+  triggerThemeTransition,
+  writeCachedAppearancePreference,
+  type AppearanceMode,
+  type AppearancePreference,
+} from '@/lib/theme'
+import { readViewPrefs, writeViewPrefs } from '@/lib/viewPrefs'
 import { detectIsMacDesktop } from '@/platform/runtime'
 import { shouldReserveTrafficLights, subscribeWindowChrome, syncWindowBackground } from '@/platform/window'
 
 const COMPACT_SIDEBAR_QUERY = '(max-width: 860px)'
 const COMPACT_INSPECTOR_QUERY = '(max-width: 1023px)'
+
+export type SettingsSectionId = 'general' | 'library' | 'storage' | 'export' | 'keyboard' | 'about'
+
+const VALID_SETTINGS_SECTIONS = new Set<SettingsSectionId>([
+  'general',
+  'library',
+  'storage',
+  'export',
+  'keyboard',
+  'about',
+])
+
+export function normalizeSettingsSection(raw: unknown): SettingsSectionId {
+  if (typeof raw === 'string') {
+    const lower = raw.trim().toLowerCase() as SettingsSectionId
+    if (VALID_SETTINGS_SECTIONS.has(lower)) {
+      return lower
+    }
+  }
+  return 'general'
+}
 
 export interface ViewSwapHooks {
   prepare: () => void
@@ -36,8 +66,15 @@ export type ExportDialogTarget =
   | { kind: 'collection'; collectionId: number; selectedAssetIds: number[] }
   | { kind: 'view'; assetIds: number[] }
 
+export interface WorkspaceStoreDeps {
+  onPersistAppearance?: (pref: AppearancePreference) => void
+}
+
 export interface WorkspaceStore {
+  appearancePreference: Accessor<AppearancePreference>
+  systemDark: Accessor<boolean>
   mode: Accessor<AppearanceMode>
+  setAppearancePreference: (pref: AppearancePreference, options?: { animate?: boolean; persist?: boolean }) => void
   toggleMode: () => void
   showGallery: Accessor<boolean>
   setShowGallery: (show: boolean) => void
@@ -116,6 +153,13 @@ export interface WorkspaceStore {
   shortcutsHelpOpen: Accessor<boolean>
   setShortcutsHelpOpen: (open: boolean) => void
   toggleShortcutsHelp: () => void
+  settingsOpen: Accessor<boolean>
+  settingsSection: Accessor<SettingsSectionId>
+  setSettingsSection: (section: SettingsSectionId) => void
+  openSettings: (section?: SettingsSectionId | (string & {})) => void
+  closeSettings: () => void
+  purgeCacheConfirmOpen: Accessor<boolean>
+  setPurgeCacheConfirmOpen: (open: boolean) => void
   collectionPickerOpen: Accessor<boolean>
   collectionPickerForQuickAdd: Accessor<boolean>
   openCollectionPicker: (options?: { forQuickAdd?: boolean }) => void
@@ -135,8 +179,14 @@ export interface WorkspaceStore {
   start: () => () => void
 }
 
-export function createWorkspaceStore(): WorkspaceStore {
-  const [mode, setMode] = createSignal<AppearanceMode>('dark')
+export function createWorkspaceStore(deps: WorkspaceStoreDeps = {}): WorkspaceStore {
+  const initialViewPrefs = readViewPrefs()
+  const [appearancePreference, setAppearancePrefSignal] = createSignal<AppearancePreference>(
+    readCachedAppearancePreference(),
+  )
+  const [systemDark, setSystemDark] = createSignal<boolean>(detectSystemDarkMode())
+  const mode = createMemo<AppearanceMode>(() => resolveAppearance(appearancePreference(), systemDark()))
+
   const [showGallery, setShowGallery] = createSignal(
     typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('gallery') === '1',
   )
@@ -144,15 +194,15 @@ export function createWorkspaceStore(): WorkspaceStore {
   const [lightboxAssetId, setLightboxAssetId] = createSignal<number | null>(null)
   const [lightboxChromeHidden, setLightboxChromeHidden] = createSignal(false)
   const [lightboxInspectorOpen, setLightboxInspectorOpen] = createSignal(false)
-  const [targetRowHeight, setTargetRowHeightSignal] = createSignal(DEFAULT_TARGET_ROW_HEIGHT)
+  const [targetRowHeight, setTargetRowHeightSignal] = createSignal(initialViewPrefs.targetRowHeight)
   let densityStepper: ((direction: -1 | 1) => void) | null = null
   let viewSwapHooks: ViewSwapHooks | null = null
   let gridBridgeHooks: GridBridgeHooks | null = null
   let searchInputFocusFn: (() => void) | null = null
   let pendingMountScrollRestore: GridScrollBookmark | null = null
   const [filterBarOpen, setFilterBarOpen] = createSignal(false)
-  const [showBadges, setShowBadges] = createSignal(false)
-  const [sidebarCollapsed, setSidebarCollapsed] = createSignal(false)
+  const [showBadges, setShowBadges] = createSignal(initialViewPrefs.showBadges)
+  const [sidebarCollapsed, setSidebarCollapsedSignal] = createSignal(initialViewPrefs.sidebarCollapsed)
   const [drawerOpen, setDrawerOpen] = createSignal(false)
   const [isCompact, setIsCompact] = createSignal(
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -172,6 +222,9 @@ export function createWorkspaceStore(): WorkspaceStore {
   const [tagEditorOpen, setTagEditorOpen] = createSignal(false)
   const [commandPaletteOpen, setCommandPaletteOpen] = createSignal(false)
   const [shortcutsHelpOpen, setShortcutsHelpOpen] = createSignal(false)
+  const [settingsOpen, setSettingsOpen] = createSignal(false)
+  const [settingsSection, setSettingsSection] = createSignal<SettingsSectionId>('general')
+  const [purgeCacheConfirmOpen, setPurgeCacheConfirmOpen] = createSignal(false)
   let pendingCommandPaletteQuery = ''
   const [collectionPickerState, setCollectionPickerState] = createSignal<{ open: boolean; forQuickAdd: boolean }>({
     open: false,
@@ -192,6 +245,33 @@ export function createWorkspaceStore(): WorkspaceStore {
       syncWindowBackground(current)
     },
   )
+
+  const setAppearancePreference = (
+    pref: AppearancePreference,
+    options: { animate?: boolean; persist?: boolean } = {},
+  ) => {
+    const prevResolved = mode()
+    const nextResolved = resolveAppearance(pref, systemDark())
+    if (options.animate && prevResolved !== nextResolved) {
+      triggerThemeTransition()
+    }
+    setAppearancePrefSignal(pref)
+    writeCachedAppearancePreference(pref)
+    if (options.persist) {
+      deps.onPersistAppearance?.(pref)
+    }
+  }
+
+  const updateTargetRowHeight = (height: number) => {
+    const clamped = clampTargetRowHeight(height)
+    setTargetRowHeightSignal(clamped)
+    writeViewPrefs({ targetRowHeight: clamped })
+  }
+
+  const updateSidebarCollapsed = (next: boolean) => {
+    setSidebarCollapsedSignal(next)
+    writeViewPrefs({ sidebarCollapsed: next })
+  }
 
   const selectedAssetIds = createMemo(() => selection().ids)
   const selectedCount = createMemo(() => selection().ids.size)
@@ -240,6 +320,7 @@ export function createWorkspaceStore(): WorkspaceStore {
       onMacChange: setIsMac,
       onFullscreenChange: setIsFullscreen,
       onFocusChange: setWindowFocused,
+      onSystemThemeChange: setSystemDark,
     })
 
     return () => {
@@ -250,10 +331,13 @@ export function createWorkspaceStore(): WorkspaceStore {
   }
 
   return {
+    appearancePreference,
+    systemDark,
     mode,
+    setAppearancePreference,
     toggleMode: () => {
-      triggerThemeTransition()
-      setMode((current) => (current === 'dark' ? 'light' : 'dark'))
+      const next: AppearancePreference = mode() === 'dark' ? 'light' : 'dark'
+      setAppearancePreference(next, { animate: true, persist: true })
     },
     showGallery,
     setShowGallery,
@@ -315,15 +399,17 @@ export function createWorkspaceStore(): WorkspaceStore {
       setLightboxChromeHidden((prev) => !prev)
     },
     targetRowHeight,
-    setTargetRowHeight: (height: number) => {
-      setTargetRowHeightSignal(clampTargetRowHeight(height))
-    },
+    setTargetRowHeight: updateTargetRowHeight,
     stepDensity: (direction: -1 | 1) => {
       if (densityStepper) {
         densityStepper(direction)
         return
       }
-      setTargetRowHeightSignal((prev) => stepTargetRowHeightFallback(prev, direction))
+      setTargetRowHeightSignal((prev) => {
+        const next = clampTargetRowHeight(stepTargetRowHeightFallback(prev, direction))
+        writeViewPrefs({ targetRowHeight: next })
+        return next
+      })
     },
     registerDensityStepper: (stepper: ((direction: -1 | 1) => void) | null) => {
       densityStepper = stepper
@@ -371,10 +457,18 @@ export function createWorkspaceStore(): WorkspaceStore {
       searchInputFocusFn?.()
     },
     showBadges,
-    toggleBadges: () => setShowBadges((prev) => !prev),
+    toggleBadges: () => {
+      setShowBadges((prev) => {
+        const next = !prev
+        writeViewPrefs({ showBadges: next })
+        return next
+      })
+    },
     sidebarCollapsed,
-    setSidebarCollapsed,
-    toggleSidebarCollapse: () => setSidebarCollapsed((prev) => !prev),
+    setSidebarCollapsed: updateSidebarCollapsed,
+    toggleSidebarCollapse: () => {
+      updateSidebarCollapsed(!sidebarCollapsed())
+    },
     drawerOpen,
     setDrawerOpen,
     closeDrawer: () => setDrawerOpen(false),
@@ -382,7 +476,7 @@ export function createWorkspaceStore(): WorkspaceStore {
       if (isCompact()) {
         setDrawerOpen((prev) => !prev)
       } else {
-        setSidebarCollapsed((prev) => !prev)
+        updateSidebarCollapsed(!sidebarCollapsed())
       }
     },
     isCompact,
@@ -436,6 +530,18 @@ export function createWorkspaceStore(): WorkspaceStore {
     shortcutsHelpOpen,
     setShortcutsHelpOpen,
     toggleShortcutsHelp: () => setShortcutsHelpOpen((prev) => !prev),
+    settingsOpen,
+    settingsSection,
+    setSettingsSection,
+    openSettings: (section?: SettingsSectionId | (string & {})) => {
+      if (section !== undefined && section !== '') {
+        setSettingsSection(normalizeSettingsSection(section))
+      }
+      setSettingsOpen(true)
+    },
+    closeSettings: () => setSettingsOpen(false),
+    purgeCacheConfirmOpen,
+    setPurgeCacheConfirmOpen,
     collectionPickerOpen: () => collectionPickerState().open,
     collectionPickerForQuickAdd: () => collectionPickerState().forQuickAdd,
     openCollectionPicker: (options?: { forQuickAdd?: boolean }) => {

@@ -4,6 +4,7 @@ package native
 
 import (
 	"runtime"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -97,4 +98,15 @@ func RegisterAccentColorDefault() {
 		dict := objcClass("NSDictionary").Send(objcSel("dictionaryWithObject:forKey:"), val, key)
 		objcClass("NSUserDefaults").Send(objcSel("standardUserDefaults")).Send(objcSel("registerDefaults:"), dict)
 	})
+}
+
+// IsSystemDarkMode reports whether macOS currently uses Dark Appearance.
+func IsSystemDarkMode() bool {
+	dark := false
+	withAutoreleasePool(func() {
+		defaults := objcClass("NSUserDefaults").Send(objcSel("standardUserDefaults"))
+		style := defaults.Send(objcSel("stringForKey:"), nsString("AppleInterfaceStyle"))
+		dark = strings.EqualFold(strings.TrimSpace(nsStringToGo(style)), "dark")
+	})
+	return dark
 }

@@ -158,6 +158,38 @@ func formatDesktopError(op string, err error) (string, bool) {
 		}
 		return "Invalid EXIF frame settings\n" + ensureSentence(detail), false
 	}
+	if errors.Is(err, library.ErrInvalidAppearance) {
+		return "Invalid appearance\nChoose System, Paper Light, or Darkroom.", false
+	}
+	if errors.Is(err, library.ErrInvalidLibraryName) {
+		return "Invalid library name\nLibrary names must be between 1 and 120 characters.", false
+	}
+	if errors.Is(err, library.ErrInvalidThumbCap) {
+		return "Invalid cache limit\nChoose a supported thumbnail cache size limit.", false
+	}
+	if errors.Is(err, library.ErrInvalidWatermarkIdentity) {
+		detail := strings.TrimSpace(strings.TrimPrefix(err.Error(), library.ErrInvalidWatermarkIdentity.Error()+":"))
+		if detail == "" {
+			return "Invalid watermark identity\nCheck signature text length and font settings.", false
+		}
+		return "Invalid watermark identity\n" + ensureSentence(detail), false
+	}
+	if errors.Is(err, library.ErrInvalidExportPreset) {
+		detail := strings.TrimSpace(strings.TrimPrefix(err.Error(), library.ErrInvalidExportPreset.Error()+":"))
+		if detail == "" {
+			return "Invalid export preset\nCheck the preset name and export settings.", false
+		}
+		return "Invalid export preset\n" + ensureSentence(detail), false
+	}
+	if errors.Is(err, library.ErrPresetNotFound) {
+		return "Export preset no longer exists\nRefresh settings and try again.", false
+	}
+	if errors.Is(err, library.ErrCannotRemoveActiveLibrary) {
+		return "Cannot remove active library\nSwitch to another library before removing this one from the list.", false
+	}
+	if errors.Is(err, library.ErrLibraryNotRegistered) {
+		return "Library not in list\nRefresh settings and try again.", false
+	}
 	if errors.Is(err, errNoActiveSession) {
 		return "Library unavailable\nReopen the library and try again.", false
 	}
@@ -264,6 +296,28 @@ func fallbackErrorTitle(op string) string {
 		return "Could not check existing files"
 	case "list system fonts":
 		return "Could not load system fonts"
+	case "load settings":
+		return "Could not load settings"
+	case "load storage stats":
+		return "Could not measure thumbnail cache"
+	case "update appearance":
+		return "Could not update appearance"
+	case "update watermark identity":
+		return "Could not save watermark identity"
+	case "save export preset":
+		return "Could not save export preset"
+	case "delete export preset":
+		return "Could not delete export preset"
+	case "update library settings":
+		return "Could not save library settings"
+	case "remove registered library":
+		return "Could not remove library from list"
+	case "pick default export folder":
+		return "Could not choose default export folder"
+	case "reveal path":
+		return "Could not open folder in file manager"
+	case "open log directory":
+		return "Could not open log folder"
 	default:
 		return "Could not complete action"
 	}

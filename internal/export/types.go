@@ -85,16 +85,16 @@ const (
 
 // WatermarkOptions configures text or PNG logo watermark compositing.
 type WatermarkOptions struct {
-	Mode          WatermarkMode
-	Text          string
-	Font          WatermarkFont
-	Color         WatermarkColor
-	Shadow        bool
-	LogoPath      string
-	SizePercent   float64
-	Anchor        WatermarkAnchor
-	MarginPercent float64
-	Opacity       int
+	Mode          WatermarkMode   `json:"mode"`
+	Text          string          `json:"text,omitempty"`
+	Font          WatermarkFont   `json:"font,omitempty"`
+	Color         WatermarkColor  `json:"color,omitempty"`
+	Shadow        bool            `json:"shadow,omitempty"`
+	LogoPath      string          `json:"logo_path,omitempty"`
+	SizePercent   float64         `json:"size_percent,omitempty"`
+	Anchor        WatermarkAnchor `json:"anchor,omitempty"`
+	MarginPercent float64         `json:"margin_percent,omitempty"`
+	Opacity       int             `json:"opacity,omitempty"`
 }
 
 // FrameTemplate selects a built-in EXIF border frame style.
@@ -119,11 +119,11 @@ const (
 
 // FrameFields toggles which resolved shooting metadata items appear in EXIF frames.
 type FrameFields struct {
-	Camera   bool
-	Lens     bool
-	Settings bool
-	Date     bool
-	Title    bool
+	Camera   bool `json:"camera"`
+	Lens     bool `json:"lens"`
+	Settings bool `json:"settings"`
+	Date     bool `json:"date"`
+	Title    bool `json:"title"`
 }
 
 // DefaultFrameFields returns the default field visibility for EXIF photo frames.
@@ -139,9 +139,9 @@ func DefaultFrameFields() FrameFields {
 
 // FrameOptions configures EXIF border frame compositing.
 type FrameOptions struct {
-	Template FrameTemplate
-	Tone     FrameTone
-	Fields   FrameFields
+	Template FrameTemplate `json:"template"`
+	Tone     FrameTone     `json:"tone,omitempty"`
+	Fields   FrameFields   `json:"fields"`
 }
 
 // ExifMetadata holds effective shooting metadata resolved strictly from

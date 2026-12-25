@@ -25,6 +25,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Settings,
   Share,
   SlidersHorizontal,
   Star,
@@ -359,6 +360,8 @@ function renderCommandIcon(id: string, isDarkMode: boolean): JSX.Element {
       return <PanelRight size={14} />
     case 'view.toggleTheme':
       return isDarkMode ? <Sun size={14} /> : <Moon size={14} />
+    case 'settings.open':
+      return <Settings size={14} />
     case 'palette.resetRanking':
       return <RotateCcw size={14} />
     case 'filter.focusSearch':

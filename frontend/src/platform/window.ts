@@ -36,10 +36,26 @@ export function subscribeWindowChrome(handlers: {
   onMacChange?: (isMac: boolean) => void
   onFullscreenChange: (fullscreen: boolean) => void
   onFocusChange: (focused: boolean) => void
+  onSystemThemeChange?: (isDark: boolean) => void
 }): () => void {
   const unsubs: Array<() => void> = []
 
   handlers.onMacChange?.(detectIsMacDesktop())
+
+  const colorSchemeQuery =
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)')
+      : null
+  if (colorSchemeQuery) {
+    handlers.onSystemThemeChange?.(colorSchemeQuery.matches)
+    const handleColorSchemeChange = (e: MediaQueryListEvent) => {
+      handlers.onSystemThemeChange?.(e.matches)
+    }
+    colorSchemeQuery.addEventListener('change', handleColorSchemeChange)
+    unsubs.push(() => {
+      colorSchemeQuery.removeEventListener('change', handleColorSchemeChange)
+    })
+  }
 
   const queryNativeWindowState = () => {
     if (!hasNativeWailsBridge()) {
@@ -49,6 +65,11 @@ export function subscribeWindowChrome(handlers: {
       .then((env) => handlers.onMacChange?.(env?.OS === 'darwin'))
       .catch((err: unknown) => {
         console.warn('System.Environment failed', err)
+      })
+    void System.IsDarkMode()
+      .then((dark) => handlers.onSystemThemeChange?.(Boolean(dark)))
+      .catch((err: unknown) => {
+        console.warn('System.IsDarkMode failed', err)
       })
     void Window.IsFullscreen()
       .then((fs) => handlers.onFullscreenChange(Boolean(fs)))
@@ -101,6 +122,16 @@ export function subscribeWindowChrome(handlers: {
     for (const evName of blurEvents) {
       unsubs.push(Events.On(evName, () => handlers.onFocusChange(false)))
     }
+
+    unsubs.push(
+      Events.On(Events.Types.Mac.ApplicationDidChangeTheme, () => {
+        void System.IsDarkMode()
+          .then((dark) => handlers.onSystemThemeChange?.(Boolean(dark)))
+          .catch((err: unknown) => {
+            console.warn('System.IsDarkMode failed', err)
+          })
+      }),
+    )
   }
 
   const handleFocus = () => handlers.onFocusChange(true)

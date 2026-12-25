@@ -4,8 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"log/slog"
-	"os"
 	"path/filepath"
 	"sync"
 
@@ -27,20 +25,23 @@ type Config struct {
 func Run(cfg Config) error {
 	native.RegisterAccentColorDefault()
 
-	appDir, err := library.ResolveAppDir(cfg.DataDir)
+	appDir, appDirSource, err := library.ResolveAppDirWithSource(cfg.DataDir)
 	if err != nil {
 		return err
 	}
+
+	logger, logDir, closeLog := openAppLogger(appDir)
 
 	ctx := context.Background()
 	backend := media.NewBackend()
 	mgr, err := library.NewManager(ctx, appDir, library.WithMediaBackend(backend))
 	if err != nil {
+		closeLog()
 		return err
 	}
 
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	rt := NewRuntime(mgr, logger)
+	rt.SetDiagnostics(appDirSource, logDir, closeLog)
 	defer rt.Shutdown()
 
 	var mainWinMu sync.RWMutex
@@ -59,6 +60,7 @@ func Run(cfg Config) error {
 			application.NewService(NewTagService(rt)),
 			application.NewService(NewCollectionService(rt)),
 			application.NewService(NewExportService(rt)),
+			application.NewService(NewSettingsService(rt)),
 		},
 		Assets: application.AssetOptions{
 			Handler:    application.AssetFileServerFS(frontend.FS()),
@@ -86,7 +88,10 @@ func Run(cfg Config) error {
 		OnShutdown: rt.Shutdown,
 	})
 
-	win := app.Window.NewWithOptions(mainWindowOptions())
+	app.Menu.SetApplicationMenu(buildApplicationMenu(rt))
+
+	startDark := resolveStartupDarkMode(mgr.GlobalSettings().Appearance)
+	win := app.Window.NewWithOptions(mainWindowOptionsForTheme(startDark))
 	mainWinMu.Lock()
 	mainWin = win
 	mainWinMu.Unlock()
@@ -95,9 +100,29 @@ func Run(cfg Config) error {
 	return app.Run()
 }
 
+func resolveStartupDarkMode(pref library.AppearancePreference) bool {
+	switch pref {
+	case library.AppearanceLight:
+		return false
+	case library.AppearanceDark:
+		return true
+	default:
+		return native.IsSystemDarkMode()
+	}
+}
+
 func mainWindowOptions() application.WebviewWindowOptions {
+	return mainWindowOptionsForTheme(true)
+}
+
+func mainWindowOptionsForTheme(dark bool) application.WebviewWindowOptions {
 	titleBar := application.MacTitleBarHiddenInset
 	titleBar.ToolbarStyle = application.MacToolbarStyleUnifiedCompact
+
+	bg := application.NewRGB(17, 17, 17)
+	if !dark {
+		bg = application.NewRGB(245, 245, 245)
+	}
 
 	return application.WebviewWindowOptions{
 		Title:     "Folio",
@@ -109,7 +134,7 @@ func mainWindowOptions() application.WebviewWindowOptions {
 			Backdrop: application.MacBackdropNormal,
 			TitleBar: titleBar,
 		},
-		BackgroundColour: application.NewRGB(17, 17, 17),
+		BackgroundColour: bg,
 		URL:              "/",
 	}
 }

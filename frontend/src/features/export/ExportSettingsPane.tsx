@@ -9,7 +9,13 @@ import {
   type FrameOptions,
   type WatermarkOptions,
 } from '@/lib/exportTemplate'
-import type { ExportExifSummaryDTO, ExportProgressDTO, SystemFontDTO, WatermarkLogoDTO } from '@/platform/bindings'
+import type {
+  ExportExifSummaryDTO,
+  ExportPresetDTO,
+  ExportProgressDTO,
+  SystemFontDTO,
+  WatermarkLogoDTO,
+} from '@/platform/bindings'
 import {
   Button,
   DropdownMenu,
@@ -69,6 +75,11 @@ export interface ExportSettingsPaneProps {
   onFrameChange: (next: FrameOptions) => void
   exifSummary: ExportExifSummaryDTO | null
   hasPreviewPhoto: boolean
+  presets?: readonly ExportPresetDTO[]
+  selectedPresetId?: string
+  onApplyPreset?: (presetId: string) => void
+  onSavePreset?: (name: string) => Promise<boolean>
+  canSavePreset?: boolean
 }
 
 const paneClass = css({
@@ -147,7 +158,31 @@ const errorTextClass = css({
 
 export function ExportSettingsPane(props: ExportSettingsPaneProps) {
   const [templateDraft, setTemplateDraft] = createSignal(untrack(() => props.filenameTemplate))
+  const [savingPresetMode, setSavingPresetMode] = createSignal(false)
+  const [presetNameDraft, setPresetNameDraft] = createSignal('')
+  const [savingPreset, setSavingPreset] = createSignal(false)
   let templateInputEl: HTMLInputElement | undefined
+
+  const presetOptions = createMemo<readonly SelectOption<string>[]>(() =>
+    (props.presets ?? []).map((p) => ({ value: p.id, label: p.name })),
+  )
+
+  const handleSavePresetSubmit = async () => {
+    const name = presetNameDraft().trim()
+    if (!name || !props.onSavePreset || savingPreset()) {
+      return
+    }
+    setSavingPreset(true)
+    try {
+      const ok = await props.onSavePreset(name)
+      if (ok) {
+        setPresetNameDraft('')
+        setSavingPresetMode(false)
+      }
+    } finally {
+      setSavingPreset(false)
+    }
+  }
 
   createEffect(
     () => props.filenameTemplate,
@@ -247,6 +282,88 @@ export function ExportSettingsPane(props: ExportSettingsPaneProps) {
               indeterminate={props.activeExport.total <= 0}
               aria-label="Active export progress"
             />
+          </div>
+        </Show>
+
+        <Show when={props.onApplyPreset || props.onSavePreset}>
+          <div
+            class={css({
+              display: 'flex',
+              alignItems: 'center',
+              gap: '1.5',
+              pb: '2',
+              borderBottom: 'hairline',
+            })}
+          >
+            <Show
+              when={!savingPresetMode()}
+              fallback={
+                <>
+                  <TextField size="sm" value={presetNameDraft()} class={css({ flex: '1', minW: '0' })}>
+                    <TextFieldInput
+                      autofocus
+                      type="text"
+                      aria-label="New export preset name"
+                      placeholder="Preset name…"
+                      maxlength={80}
+                      value={presetNameDraft()}
+                      onInput={(e) => setPresetNameDraft(e.currentTarget.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          void handleSavePresetSubmit()
+                        } else if (e.key === 'Escape') {
+                          e.stopPropagation()
+                          setSavingPresetMode(false)
+                          setPresetNameDraft('')
+                        }
+                      }}
+                    />
+                  </TextField>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={!presetNameDraft().trim() || savingPreset()}
+                    onClick={() => void handleSavePresetSubmit()}
+                  >
+                    Save
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={savingPreset()}
+                    onClick={() => {
+                      setSavingPresetMode(false)
+                      setPresetNameDraft('')
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                </>
+              }
+            >
+              <Show when={presetOptions().length > 0}>
+                <Select<string>
+                  aria-label="Apply export preset"
+                  size="sm"
+                  placeholder="Apply preset…"
+                  value={props.selectedPresetId ?? ''}
+                  options={presetOptions()}
+                  class={css({ flex: '1', minW: '0' })}
+                  onChange={(id) => props.onApplyPreset?.(id)}
+                />
+              </Show>
+              <Show when={props.canSavePreset}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  class={presetOptions().length === 0 ? css({ ml: 'auto' }) : undefined}
+                  onClick={() => setSavingPresetMode(true)}
+                >
+                  Save Preset…
+                </Button>
+              </Show>
+            </Show>
           </div>
         </Show>
 

@@ -10,18 +10,22 @@ import type {
   ExportCollectionPreviewDTO,
   ExportConflictCheckResultDTO,
   ExportExifSummaryDTO,
+  ExportPresetDTO,
   SystemFontDTO,
+  WatermarkIdentityDTO,
   WatermarkLogoDTO,
 } from '@/platform/bindings'
 import {
   EMPTY_APP_STATE,
   LibraryContext,
+  SettingsContext,
   WorkspaceContext,
   type AssetDTO,
   type CollectionDTO,
   type ExportDialogTarget,
   type ExportProgressDTO,
   type LibraryStore,
+  type SettingsStore,
   type WorkspaceStore,
 } from '@/stores'
 import { ExportDialog } from './ExportDialog'
@@ -94,6 +98,9 @@ function mountExportDialog(opts?: {
   getExportExifSummary?: (assetID: number) => Promise<ExportExifSummaryDTO | null>
   startExport?: LibraryStore['startExport']
   cancelExport?: () => void
+  watermarkIdentity?: WatermarkIdentityDTO
+  exportPresets?: ExportPresetDTO[]
+  saveExportPreset?: (preset: ExportPresetDTO) => Promise<ExportPresetDTO | null>
 }) {
   const [open, setOpen] = createSignal(true)
   const [target, setTarget] = createSignal<ExportDialogTarget | null>(
@@ -231,11 +238,24 @@ function mountExportDialog(opts?: {
     closeExportDialog,
   } as unknown as WorkspaceStore
 
+  const settingsStore =
+    opts?.watermarkIdentity || opts?.exportPresets || opts?.saveExportPreset
+      ? ({
+          watermarkIdentity: () => opts.watermarkIdentity ?? { text: '', font: 'sans', logoPath: '' },
+          exportPresets: () => opts.exportPresets ?? [],
+          saveExportPreset:
+            opts.saveExportPreset ??
+            vi.fn(async (preset: ExportPresetDTO) => ({ ...preset, id: preset.id || 'preset-saved' })),
+        } as unknown as SettingsStore)
+      : null
+
   render(() => (
     <HotkeysProvider appHotkeys={folioAppHotkeys}>
       <WorkspaceContext value={workspaceStore}>
         <LibraryContext value={libraryStore}>
-          <ExportDialog />
+          <SettingsContext value={settingsStore}>
+            <ExportDialog />
+          </SettingsContext>
         </LibraryContext>
       </WorkspaceContext>
     </HotkeysProvider>
@@ -752,5 +772,91 @@ describe('ExportDialog', () => {
       createSpy.mockRestore()
       revokeSpy.mockRestore()
     }
+  })
+
+  it('pre-fills global watermark identity, applies saved export presets, and saves new presets', async () => {
+    const saveExportPreset = vi.fn(async (preset: ExportPresetDTO) => ({ ...preset, id: 'preset-saved' }))
+    mountExportDialog({
+      supportedFormats: ['jpeg', 'png', 'webp'],
+      assets: [makeAsset(1, { format: 'raw', width: 2400, height: 1600, filename: 'L1040891.DNG' })],
+      watermarkIdentity: {
+        text: '© Default Signature',
+        font: 'mono',
+        logoPath: '',
+      },
+      exportPresets: [
+        {
+          id: 'preset-web',
+          name: 'Web Gallery',
+          format: 'webp',
+          quality: 82,
+          scalePercent: 50,
+          filenameTemplate: '{seq}_{name}',
+          collisionPolicy: 'suffix',
+          watermark: {
+            mode: 'text',
+            text: '© Web Mark',
+            font: 'italic',
+            color: 'warm',
+            shadow: false,
+            logoPath: '',
+            sizePercent: 4,
+            anchor: 'bottom-left',
+            marginPercent: 5,
+            opacity: 60,
+          },
+          frame: {
+            template: 'gallery',
+            tone: 'warm',
+            fields: { camera: true, lens: false, settings: true, date: false, title: true },
+          },
+        },
+      ],
+      saveExportPreset,
+    })
+
+    const settingsPane = screen.getByLabelText('Export settings')
+
+    // Pre-fill global watermark identity when switching Watermark mode to Text with empty text.
+    fireEvent.click(within(settingsPane).getByRole('radio', { name: 'Frame & Watermark' }))
+    flush()
+    const modeTrigger = within(settingsPane).getByRole('button', { name: /Watermark mode/i })
+    await selectDropdownOption(modeTrigger, 'Text')
+    expect((within(settingsPane).getByLabelText('Watermark text') as HTMLTextAreaElement).value).toBe(
+      '© Default Signature',
+    )
+
+    // Switch back to Output, apply saved preset, and verify format/dimensions/frame updated.
+    fireEvent.click(within(settingsPane).getByRole('radio', { name: 'Output' }))
+    flush()
+    const presetTrigger = within(settingsPane).getByRole('button', { name: /Apply export preset/i })
+    await selectDropdownOption(presetTrigger, 'Web Gallery')
+    expect((within(settingsPane).getByLabelText('Export dimensions scale value') as HTMLInputElement).value).toBe('50')
+
+    fireEvent.click(within(settingsPane).getByRole('radio', { name: 'Frame & Watermark' }))
+    flush()
+    expect((within(settingsPane).getByLabelText('Watermark text') as HTMLTextAreaElement).value).toBe('© Web Mark')
+
+    // Save current options as a new named preset.
+    fireEvent.click(within(settingsPane).getByRole('button', { name: 'Save Preset…' }))
+    flush()
+    const presetInput = within(settingsPane).getByLabelText('New export preset name') as HTMLInputElement
+    fireEvent.input(presetInput, { target: { value: 'My Studio Preset' } })
+    flush()
+    fireEvent.click(within(settingsPane).getByRole('button', { name: 'Save' }))
+
+    await vi.waitFor(() => {
+      expect(saveExportPreset).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'My Studio Preset',
+          format: 'webp',
+          scalePercent: 50,
+          watermark: expect.objectContaining({
+            text: '© Web Mark',
+            font: 'italic',
+          }),
+        }),
+      )
+    })
   })
 })

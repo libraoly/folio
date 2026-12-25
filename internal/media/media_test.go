@@ -153,6 +153,21 @@ func TestThumbCacheGenerateLRUAndPurge(t *testing.T) {
 		t.Fatalf("expected translucent source to cache as PNG, got %s", resB.Format)
 	}
 
+	stats, err := cache.Stats(ctx)
+	if err != nil {
+		t.Fatalf("Stats: %v", err)
+	}
+	if stats.FileCount != 2 || stats.TotalBytes != resA.SizeBytes+resB.SizeBytes {
+		t.Fatalf("unexpected Stats %+v, want count=2 bytes=%d", stats, resA.SizeBytes+resB.SizeBytes)
+	}
+
+	// Temporary files in shard directories must not be counted by Stats.
+	tmpFile := filepath.Join(filepath.Dir(resA.Path), ".tmp-ignored")
+	if err := os.WriteFile(tmpFile, []byte("ignore"), 0o600); err != nil {
+		t.Fatalf("WriteFile tmp: %v", err)
+	}
+	defer func() { _ = os.Remove(tmpFile) }()
+
 	totalSize, err := cache.TotalSize(ctx)
 	if err != nil {
 		t.Fatalf("TotalSize: %v", err)

@@ -25,6 +25,7 @@ type Session struct {
 	Warnings  []string
 
 	backend        media.Backend
+	metaMu         sync.RWMutex
 	rootOpMu       sync.Mutex
 	scanRunMu      sync.Mutex
 	scanCommitMu   sync.Mutex
@@ -48,6 +49,45 @@ type Session struct {
 // Backend returns the media backend bound to this library session.
 func (s *Session) Backend() media.Backend {
 	return s.backend
+}
+
+// MetaSnapshot returns a consistent snapshot of the session's library metadata.
+func (s *Session) MetaSnapshot() LibraryMeta {
+	s.metaMu.RLock()
+	defer s.metaMu.RUnlock()
+	return s.Meta
+}
+
+func (s *Session) setMeta(meta LibraryMeta) {
+	s.metaMu.Lock()
+	s.Meta = meta
+	s.metaMu.Unlock()
+}
+
+// SchemaVersion returns the library SQLite PRAGMA user_version.
+func (s *Session) SchemaVersion(ctx context.Context) (int, error) {
+	if s.ReadStore != nil {
+		return s.ReadStore.SchemaVersion(ctx)
+	}
+	if s.Store != nil {
+		return s.Store.SchemaVersion(ctx)
+	}
+	return 0, errors.New("library store unavailable")
+}
+
+// ThumbCacheStats returns total disk usage and file count of <libraryDir>/thumbs/.
+func (s *Session) ThumbCacheStats(ctx context.Context) (media.CacheStats, error) {
+	if s.media != nil && s.media.cache != nil {
+		return s.media.cache.Stats(ctx)
+	}
+	return media.NewThumbCache(s.ThumbsDir).Stats(ctx)
+}
+
+// SetThumbCapBytes updates the active cache disk cap and enforces it asynchronously if needed.
+func (s *Session) SetThumbCapBytes(capBytes int64) {
+	if s.media != nil {
+		s.media.setThumbCapBytes(capBytes)
+	}
 }
 
 func (s *Session) readQueries() *sqlcgen.Queries {

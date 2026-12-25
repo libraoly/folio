@@ -17,6 +17,7 @@ import {
   type PickStatusValue,
 } from '@/lib/filter'
 import { readTargetCollectionId, writeTargetCollectionId } from '@/lib/targetCollection'
+import { normalizeAppearancePreference, type AppearancePreference } from '@/lib/theme'
 import {
   addAssetsToCollection,
   addRootDialog,
@@ -258,6 +259,8 @@ export interface LibraryStoreDeps {
   onCaptureScrollBookmark?: () => GridScrollBookmark | null
   onPrepareFilterTransition?: (mode: 'anchor' | 'restore', restoreBookmark?: GridScrollBookmark | null) => void
   onScheduleMountScrollRestore?: (bookmark: GridScrollBookmark | null) => void
+  onAppearanceSynced?: (pref: AppearancePreference) => void
+  onOpenSettings?: (section?: string) => void
 }
 
 export type ScanOutcome = ScanOutcomeState
@@ -343,7 +346,7 @@ export interface LibraryStore {
   rescan: (rootIDs?: number[]) => void
   prewarmRoot: (rootID: number) => void
   cancelPrewarm: () => void
-  purgeCache: () => void
+  purgeCache: () => Promise<boolean>
   pickExportDirectory: () => Promise<string | null>
   pickWatermarkLogo: () => Promise<WatermarkLogoDTO | null>
   inspectWatermarkLogo: (path: string) => Promise<WatermarkLogoDTO | null>
@@ -358,6 +361,9 @@ export interface LibraryStore {
   dismissError: () => void
   dismissBatchNotice: () => void
   undoBatchNotice: () => boolean
+  emitNotice: (notice: Omit<BatchNotice, 'seq'>) => void
+  reportError: (err: unknown, options?: { persistent?: boolean }) => void
+  applyExternalAppState: (nextState: AppStateDTO) => void
   loadAssetDetail: (assetID: number, options?: { force?: boolean }) => Promise<AssetDetailDTO | null>
   setAssetRating: (assetID: number, rating: number) => void
   setAssetPickStatus: (assetID: number, pickStatus: 'none' | 'pick' | 'reject') => void
@@ -564,6 +570,10 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
   let confirmedCollectionOrder: { collectionId: number; assets: AssetDTO[] } | null = null
 
   const syncTargetCollectionFromState = (nextState: AppStateDTO) => {
+    const syncedAppearance = normalizeAppearancePreference(nextState.appearance)
+    if (syncedAppearance) {
+      deps.onAppearanceSynced?.(syncedAppearance)
+    }
     const libUUID = nextState.activeLibrary.uuid
     const validCols = nextState.collections ?? EMPTY_COLLECTIONS
     const storedId = readTargetCollectionId(libUUID)
@@ -730,6 +740,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         setErrorNotice({ seq: errorNoticeSeq, ...notice, persistent: true })
       },
       emitScanWarning: (notice) => emitNotice({ ...notice, tone: 'warn', duration: 5500 }),
+      onOpenSettings: deps.onOpenSettings,
       onExportSummary: (summary: ExportSummaryDTO) => {
         const openFolderLabel = detectIsMacDesktop() ? 'Show in Finder' : 'Open Folder'
         const openFolderAction = summary.destinationDir
@@ -994,10 +1005,11 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         await api.cancelPrewarm()
       })
     },
-    purgeCache: () => {
-      void runAction(async () => {
+    purgeCache: async () => {
+      return await runAction(async () => {
         await api.purgeThumbCache()
         setThumbEpoch((n) => n + 1)
+        emitNotice({ title: 'Thumbnail cache purged', tone: 'success', duration: 3500 })
       })
     },
     pickExportDirectory: async () => {
@@ -1101,6 +1113,12 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     dismissWarnings: () => setWarningsDismissed(true),
     dismissError: () => setErrorNotice(null),
     dismissBatchNotice: () => setBatchNotice(null),
+    emitNotice,
+    reportError,
+    applyExternalAppState: (nextState: AppStateDTO) => {
+      setAppState(nextState)
+      syncTargetCollectionFromState(nextState)
+    },
     undoBatchNotice: () => {
       const notice = batchNotice()
       if (!notice?.onUndo) {

@@ -1,5 +1,7 @@
 export type {
+  AboutInfoDTO,
   AddCollectionItemsResultDTO,
+  AppDataInfoDTO,
   AppStateDTO,
   AssetDTO,
   AssetDetailDTO,
@@ -20,10 +22,13 @@ export type {
   ExportConflictCheckRequestDTO,
   ExportConflictCheckResultDTO,
   ExportFailureDTO,
+  ExportPresetDTO,
   ExportProgressDTO,
   ExportSummaryDTO,
   FormatFacetDTO,
+  GlobalSettingsDTO,
   LibraryDTO,
+  LibrarySettingsDTO,
   PrewarmProgressDTO,
   PrewarmStateDTO,
   PurgeMissingResultDTO,
@@ -38,7 +43,9 @@ export type {
   ScanSummaryDTO,
   SelectionCollectionStateDTO,
   SelectionTagStateDTO,
+  SettingsSnapshotDTO,
   StartExportRequestDTO,
+  StorageStatsDTO,
   SystemFontDTO,
   TagDTO,
   TagDeltaDTO,
@@ -49,6 +56,8 @@ export type {
   ThumbhashStateDTO,
   ThumbhashUpdateDTO,
   UpdateCollectionRequestDTO,
+  UpdateLibrarySettingsRequestDTO,
+  WatermarkIdentityDTO,
   YearFacetDTO,
 } from '@/platform/bindings'
 export {
@@ -66,11 +75,22 @@ export {
   type TransientNoticeTone,
 } from './library.store'
 export {
+  createSettingsStore,
+  SettingsContext,
+  useSettingsStore,
+  type SettingsStore,
+  type SettingsStoreApi,
+  type SettingsStoreDeps,
+} from './settings.store'
+export {
   createWorkspaceStore,
+  normalizeSettingsSection,
   useWorkspaceStore,
   WorkspaceContext,
   type ExportDialogTarget,
   type GridBridgeHooks,
+  type SettingsSectionId,
   type ViewSwapHooks,
   type WorkspaceStore,
+  type WorkspaceStoreDeps,
 } from './workspace.store'

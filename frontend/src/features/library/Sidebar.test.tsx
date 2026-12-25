@@ -31,6 +31,7 @@ const LIBRARIES: readonly LibraryDTO[] = [
     dir: '/Users/test/.folio/libraries/default',
     lastOpened: 100,
     active: true,
+    exists: true,
   },
   {
     uuid: 'lib-2026',
@@ -38,6 +39,7 @@ const LIBRARIES: readonly LibraryDTO[] = [
     dir: '/Volumes/SSD/Folio',
     lastOpened: 90,
     active: false,
+    exists: true,
   },
 ]
 
@@ -224,10 +226,16 @@ function renderWithStores(ui: () => ReturnType<typeof Sidebar>, overrides: Store
     startExport: vi.fn(async () => null),
     cancelExport: vi.fn(),
     openExportFolder: vi.fn(),
+    emitNotice: vi.fn(),
+    reportError: vi.fn(),
+    applyExternalAppState: vi.fn(),
   }
 
   const workspaceStore: WorkspaceStore = {
+    appearancePreference: () => 'dark',
+    systemDark: () => true,
     mode: () => 'dark',
+    setAppearancePreference: vi.fn(),
     toggleMode: vi.fn(),
     showGallery: () => false,
     setShowGallery: vi.fn(),
@@ -306,6 +314,13 @@ function renderWithStores(ui: () => ReturnType<typeof Sidebar>, overrides: Store
     shortcutsHelpOpen: () => false,
     setShortcutsHelpOpen: vi.fn(),
     toggleShortcutsHelp: vi.fn(),
+    settingsOpen: () => false,
+    settingsSection: () => 'general',
+    setSettingsSection: vi.fn(),
+    openSettings: vi.fn(),
+    closeSettings: vi.fn(),
+    purgeCacheConfirmOpen: () => false,
+    setPurgeCacheConfirmOpen: vi.fn(),
     collectionPickerOpen: () => false,
     collectionPickerForQuickAdd: () => false,
     openCollectionPicker: vi.fn(),
@@ -377,9 +392,8 @@ describe('Sidebar split header and bottom library switcher', () => {
       expect(screen.getByText('2026 Archive')).toBeTruthy()
       expect(screen.getByText('New Library…')).toBeTruthy()
       expect(screen.getByText('Open Library Folder…')).toBeTruthy()
-      const purgeItem = screen.getByRole('menuitem', { name: 'Purge Thumbnail Cache' })
-      expect(purgeItem).toBeTruthy()
-      expect(purgeItem.className).toContain('folio-menu__item--tone_danger')
+      const settingsItem = screen.getByRole('menuitem', { name: /Settings…/ })
+      expect(settingsItem).toBeTruthy()
     })
 
     const targetItem = screen.getByRole('menuitem', { name: '2026 Archive' })

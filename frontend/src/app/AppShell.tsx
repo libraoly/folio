@@ -14,6 +14,7 @@ import { CreateLibraryDialog } from '@/features/library/CreateLibraryDialog'
 import { EmptyLibraryState } from '@/features/library/EmptyLibraryState'
 import { Sidebar } from '@/features/library/Sidebar'
 import { clearPreviewCache, LightboxView } from '@/features/lightbox'
+import { PurgeCacheDialog, SettingsDialog } from '@/features/settings'
 import { PurgeMissingDialog, TagEditorDialog } from '@/features/tags'
 import { useLibraryStore, useWorkspaceStore } from '@/stores'
 import { Banner, Button, Toast, ToastRegion } from '@/ui'
@@ -414,6 +415,8 @@ export function AppShell() {
       <ExportDialog />
       <CommandPalette />
       <ShortcutsDialog />
+      <SettingsDialog />
+      <PurgeCacheDialog />
       <PurgeMissingDialog />
 
       <ToastRegion topInset={workspace.topChromeHeight()} />

@@ -10,7 +10,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
+	"folio/internal/export"
 	"folio/internal/media"
 	"folio/internal/store"
 
@@ -39,8 +41,9 @@ func WithMediaBackend(backend media.Backend) ManagerOption {
 // WithThumbCapBytes overrides the local thumbnail cache disk cap per library.
 func WithThumbCapBytes(capBytes int64) ManagerOption {
 	return func(m *Manager) {
-		if capBytes >= 0 {
+		if capBytes >= ThumbCapUnlimited {
 			m.thumbCapBytes = capBytes
+			m.thumbCapOverridden = true
 		}
 	}
 }
@@ -64,22 +67,23 @@ func WithAutoPrewarmBudget(budget int) ManagerOption {
 
 // Manager coordinates ~/.folio/config.json and open library sessions.
 type Manager struct {
-	mu                sync.Mutex
-	closed            bool
-	appDir            string
-	appWarnings       []string
-	config            Config
-	sessions          map[string]*Session
-	retiring          map[*Session]struct{}
-	opening           map[string]chan struct{}
-	uuidMu            sync.RWMutex
-	byUUID            map[string]*Session
-	activeDir         string
-	backend           media.Backend
-	thumbCapBytes     int64
-	autoPrewarmBudget int
-	hooksMu           sync.RWMutex
-	hooks             SessionHooks
+	mu                 sync.Mutex
+	closed             bool
+	appDir             string
+	appWarnings        []string
+	config             Config
+	sessions           map[string]*Session
+	retiring           map[*Session]struct{}
+	opening            map[string]chan struct{}
+	uuidMu             sync.RWMutex
+	byUUID             map[string]*Session
+	activeDir          string
+	backend            media.Backend
+	thumbCapBytes      int64
+	thumbCapOverridden bool
+	autoPrewarmBudget  int
+	hooksMu            sync.RWMutex
+	hooks              SessionHooks
 }
 
 // NewManager initializes the global Folio app directory, loads config.json, and
@@ -99,11 +103,15 @@ func NewManager(ctx context.Context, appDir string, opts ...ManagerOption) (*Man
 		return nil, err
 	}
 	if !found {
-		cfg = Config{Version: currentConfigVersion}
+		cfg = Config{
+			Version:  currentConfigVersion,
+			Settings: DefaultGlobalSettings(),
+		}
 	}
 	if cfg.Version == 0 {
 		cfg.Version = currentConfigVersion
 	}
+	cfg.Settings = normalizeGlobalSettings(cfg.Settings)
 
 	m := &Manager{
 		appDir:            cleanAppDir,
@@ -225,6 +233,7 @@ func (m *Manager) CreateLibrary(ctx context.Context, dir string, name string) (*
 		Name:          trimmedName,
 		FormatVersion: currentLibraryFormatVersion,
 		CreatedAt:     time.Now().UnixNano(),
+		ThumbCapBytes: m.thumbCapBytes,
 	}
 	if err := writeJSONAtomic(metaPath, meta); err != nil {
 		return nil, err
@@ -478,7 +487,302 @@ func (m *Manager) Close(ctx context.Context) error {
 
 func cloneConfig(cfg Config) Config {
 	cfg.Libraries = slices.Clone(cfg.Libraries)
+	cfg.Settings.ExportPresets = slices.Clone(cfg.Settings.ExportPresets)
 	return cfg
+}
+
+// GlobalSettings returns a copy of application-wide settings stored in config.json.
+func (m *Manager) GlobalSettings() GlobalSettings {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := m.config.Settings
+	out.ExportPresets = slices.Clone(out.ExportPresets)
+	return out
+}
+
+// UpdateAppearance validates and persists the global appearance preference.
+func (m *Manager) UpdateAppearance(raw AppearancePreference) (GlobalSettings, error) {
+	mode, ok := NormalizeAppearance(string(raw))
+	if !ok {
+		return GlobalSettings{}, fmt.Errorf("%w: %q", ErrInvalidAppearance, raw)
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return GlobalSettings{}, errors.New("library manager is closed")
+	}
+	prev := cloneConfig(m.config)
+	m.config.Settings.Appearance = mode
+	if err := writeJSONAtomic(filepath.Join(m.appDir, configFileName), m.config); err != nil {
+		m.config = prev
+		return GlobalSettings{}, err
+	}
+	out := m.config.Settings
+	out.ExportPresets = slices.Clone(out.ExportPresets)
+	return out, nil
+}
+
+// UpdateWatermarkIdentity validates and persists the global default watermark identity.
+func (m *Manager) UpdateWatermarkIdentity(id WatermarkIdentity) (GlobalSettings, error) {
+	norm, err := ValidateWatermarkIdentity(id)
+	if err != nil {
+		return GlobalSettings{}, err
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return GlobalSettings{}, errors.New("library manager is closed")
+	}
+	prev := cloneConfig(m.config)
+	m.config.Settings.WatermarkIdentity = norm
+	if err := writeJSONAtomic(filepath.Join(m.appDir, configFileName), m.config); err != nil {
+		m.config = prev
+		return GlobalSettings{}, err
+	}
+	out := m.config.Settings
+	out.ExportPresets = slices.Clone(out.ExportPresets)
+	return out, nil
+}
+
+// SaveExportPreset creates or updates a global named export preset in config.json.
+func (m *Manager) SaveExportPreset(preset ExportPreset) (GlobalSettings, error) {
+	norm, err := ValidateExportPreset(preset)
+	if err != nil {
+		return GlobalSettings{}, err
+	}
+	if norm.ID == "" {
+		id, err := uuid.NewV7()
+		if err != nil {
+			return GlobalSettings{}, fmt.Errorf("generate preset uuid: %w", err)
+		}
+		norm.ID = id.String()
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return GlobalSettings{}, errors.New("library manager is closed")
+	}
+	prev := cloneConfig(m.config)
+	nextPresets := slices.Clone(m.config.Settings.ExportPresets)
+	replaced := false
+	for i := range nextPresets {
+		if nextPresets[i].ID == norm.ID {
+			nextPresets[i] = norm
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		nextPresets = append(nextPresets, norm)
+	}
+	m.config.Settings.ExportPresets = nextPresets
+	if err := writeJSONAtomic(filepath.Join(m.appDir, configFileName), m.config); err != nil {
+		m.config = prev
+		return GlobalSettings{}, err
+	}
+	out := m.config.Settings
+	out.ExportPresets = slices.Clone(out.ExportPresets)
+	return out, nil
+}
+
+// DeleteExportPreset removes a global export preset by ID from config.json.
+func (m *Manager) DeleteExportPreset(presetID string) (GlobalSettings, error) {
+	id := strings.TrimSpace(presetID)
+	if id == "" {
+		return GlobalSettings{}, ErrPresetNotFound
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return GlobalSettings{}, errors.New("library manager is closed")
+	}
+	idx := slices.IndexFunc(m.config.Settings.ExportPresets, func(p ExportPreset) bool {
+		return p.ID == id
+	})
+	if idx < 0 {
+		return GlobalSettings{}, ErrPresetNotFound
+	}
+
+	prev := cloneConfig(m.config)
+	m.config.Settings.ExportPresets = slices.Delete(slices.Clone(m.config.Settings.ExportPresets), idx, idx+1)
+	if err := writeJSONAtomic(filepath.Join(m.appDir, configFileName), m.config); err != nil {
+		m.config = prev
+		return GlobalSettings{}, err
+	}
+	out := m.config.Settings
+	out.ExportPresets = slices.Clone(out.ExportPresets)
+	return out, nil
+}
+
+// UpdateActiveLibrarySettings updates name, thumbnail cache cap, and/or default export
+// directory on the active library's library.json (and config.json when renamed).
+func (m *Manager) UpdateActiveLibrarySettings(ctx context.Context, patch LibrarySettingsPatch) (LibraryMeta, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return LibraryMeta{}, err
+	}
+
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return LibraryMeta{}, errors.New("library manager is closed")
+	}
+	sess := m.sessions[m.activeDir]
+	if sess == nil || sess.IsClosed() {
+		m.mu.Unlock()
+		return LibraryMeta{}, errors.New("no active library session")
+	}
+
+	prevMeta := sess.MetaSnapshot()
+	nextMeta := prevMeta
+	nameChanged := false
+	capChanged := false
+
+	if patch.Name != nil {
+		trimmed := strings.TrimSpace(*patch.Name)
+		if trimmed == "" || utf8.RuneCountInString(trimmed) > maxLibraryNameRunes {
+			m.mu.Unlock()
+			return LibraryMeta{}, ErrInvalidLibraryName
+		}
+		if trimmed != nextMeta.Name {
+			nextMeta.Name = trimmed
+			nameChanged = true
+		}
+	}
+
+	if patch.ThumbCapBytes != nil {
+		capBytes := *patch.ThumbCapBytes
+		if capBytes != ThumbCapUnlimited && (capBytes < MinThumbCapBytes || capBytes > MaxThumbCapBytes) {
+			m.mu.Unlock()
+			return LibraryMeta{}, ErrInvalidThumbCap
+		}
+		if capBytes != nextMeta.EffectiveThumbCapBytes() || nextMeta.ThumbCapBytes == 0 {
+			nextMeta.ThumbCapBytes = capBytes
+			capChanged = true
+		}
+	}
+
+	if patch.DefaultExportDir != nil {
+		rawDir := strings.TrimSpace(*patch.DefaultExportDir)
+		if rawDir == "" {
+			nextMeta.DefaultExportDir = ""
+		} else {
+			absDir, err := filepath.Abs(rawDir)
+			if err != nil {
+				m.mu.Unlock()
+				return LibraryMeta{}, fmt.Errorf("%w: %w", export.ErrInvalidDestination, err)
+			}
+			cleanDir := filepath.Clean(absDir)
+			if err := export.CheckDestinationWritable(cleanDir); err != nil {
+				m.mu.Unlock()
+				return LibraryMeta{}, err
+			}
+			nextMeta.DefaultExportDir = cleanDir
+		}
+	}
+
+	metaPath := filepath.Join(sess.Dir, libraryMetaFileName)
+	if err := writeJSONAtomic(metaPath, nextMeta); err != nil {
+		m.mu.Unlock()
+		return LibraryMeta{}, err
+	}
+
+	if nameChanged {
+		prevConfig := cloneConfig(m.config)
+		for i := range m.config.Libraries {
+			if m.config.Libraries[i].Dir == sess.Dir {
+				m.config.Libraries[i].Name = nextMeta.Name
+			}
+		}
+		if err := writeJSONAtomic(filepath.Join(m.appDir, configFileName), m.config); err != nil {
+			m.config = prevConfig
+			_ = writeJSONAtomic(metaPath, prevMeta)
+			m.mu.Unlock()
+			return LibraryMeta{}, err
+		}
+	}
+
+	sess.setMeta(nextMeta)
+	effectiveCap := nextMeta.EffectiveThumbCapBytes()
+	hooks := m.sessionHooks()
+	m.mu.Unlock()
+
+	if capChanged {
+		sess.SetThumbCapBytes(effectiveCap)
+	}
+	if hooks.OnStateChanged != nil {
+		hooks.OnStateChanged(nextMeta.UUID)
+	}
+	return nextMeta, nil
+}
+
+// RemoveRegisteredLibrary removes a non-active library entry from config.json
+// without deleting any files on disk.
+func (m *Manager) RemoveRegisteredLibrary(dir string) error {
+	trimmed := strings.TrimSpace(dir)
+	if trimmed == "" {
+		return ErrLibraryNotRegistered
+	}
+	cleanTarget, resolvedTarget := canonicalizeMaybeMissing(trimmed)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return errors.New("library manager is closed")
+	}
+
+	if m.activeDir != "" && (m.activeDir == cleanTarget || m.activeDir == resolvedTarget) {
+		return ErrCannotRemoveActiveLibrary
+	}
+
+	idx := slices.IndexFunc(m.config.Libraries, func(entry LibraryEntry) bool {
+		cleanEntry, resolvedEntry := canonicalizeMaybeMissing(entry.Dir)
+		return cleanEntry == cleanTarget || cleanEntry == resolvedTarget ||
+			resolvedEntry == cleanTarget || resolvedEntry == resolvedTarget
+	})
+	if idx < 0 {
+		return ErrLibraryNotRegistered
+	}
+
+	prev := cloneConfig(m.config)
+	m.config.Libraries = slices.Delete(slices.Clone(m.config.Libraries), idx, idx+1)
+	if err := writeJSONAtomic(filepath.Join(m.appDir, configFileName), m.config); err != nil {
+		m.config = prev
+		return err
+	}
+	return nil
+}
+
+func canonicalizeMaybeMissing(raw string) (string, string) {
+	clean := filepath.Clean(strings.TrimSpace(raw))
+	if abs, err := filepath.Abs(clean); err == nil {
+		clean = filepath.Clean(abs)
+	}
+	if eval, err := filepath.EvalSymlinks(clean); err == nil {
+		return clean, filepath.Clean(eval)
+	}
+	cur := clean
+	var tail []string
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if eval, err := filepath.EvalSymlinks(cur); err == nil {
+			slices.Reverse(tail)
+			parts := append([]string{eval}, tail...)
+			return clean, filepath.Clean(filepath.Join(parts...))
+		}
+	}
+	return clean, clean
 }
 
 func (m *Manager) upsertLibraryConfigLocked(meta LibraryMeta, dir string, setActive bool) {
@@ -569,9 +873,14 @@ func (m *Manager) openSession(ctx context.Context, canonDir string) (*Session, e
 		resumeDoneCh: closedResumeCh,
 		doneCh:       make(chan struct{}),
 	}
+	effectiveCap := meta.EffectiveThumbCapBytes()
+	if m.thumbCapOverridden && meta.ThumbCapBytes == 0 {
+		effectiveCap = m.thumbCapBytes
+	}
+
 	sess.scans = newScanQueue(sess, m.backend, m.sessionHooks)
 	sess.exports = newExportQueue(sess, m.backend, m.sessionHooks)
-	sess.media = newMediaScheduler(sess, m.backend, m.thumbCapBytes, m.autoPrewarmBudget, m.sessionHooks)
+	sess.media = newMediaScheduler(sess, m.backend, effectiveCap, m.autoPrewarmBudget, m.sessionHooks)
 	return sess, nil
 }
 

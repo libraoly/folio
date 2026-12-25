@@ -351,8 +351,8 @@ func newMediaScheduler(
 	if backend == nil {
 		backend = media.NewBackend()
 	}
-	if thumbCapBytes < 0 {
-		thumbCapBytes = DefaultThumbCapBytes
+	if thumbCapBytes < ThumbCapUnlimited {
+		thumbCapBytes = ThumbCapUnlimited
 	}
 	if autoPrewarmBudget < 0 {
 		autoPrewarmBudget = DefaultAutoPrewarmBudget

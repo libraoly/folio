@@ -242,4 +242,8 @@ export const LAYOUT_SIZES = [
   { key: 'sizes.batchbar', use: 'Floating bottom batch action bar height' },
   { key: 'sizes.filmstrip', use: 'Lightbox bottom filmstrip height' },
   { key: 'sizes.row', use: 'Standard sidebar row and EXIF table row height' },
+  { key: 'sizes.settingsModalW', use: 'Settings modal width' },
+  { key: 'sizes.settingsModalH', use: 'Settings modal height' },
+  { key: 'sizes.settingsNavW', use: 'Settings left section rail width' },
+  { key: 'sizes.settingsControlW', use: 'Standard right-aligned settings control width' },
 ] as const

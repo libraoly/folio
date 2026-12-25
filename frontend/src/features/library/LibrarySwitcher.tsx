@@ -1,6 +1,7 @@
-import { Check, ChevronsUpDown, FolderOpen, Plus, Trash2 } from '@lucide/solid'
+import { Check, ChevronsUpDown, FolderOpen, Plus, Settings } from '@lucide/solid'
 import { For, Show } from 'solid-js'
 import { css } from 'styled-system/css'
+import { CommandMenuItem } from '@/features/commands'
 import { middleTruncate } from '@/lib/text'
 import { useLibraryStore, useWorkspaceStore } from '@/stores'
 import {
@@ -122,10 +123,7 @@ export function LibrarySwitcher() {
 
           <MenuSeparator />
 
-          <MenuItem tone="danger" onSelect={() => library.purgeCache()}>
-            <Trash2 size={14} />
-            Purge Thumbnail Cache
-          </MenuItem>
+          <CommandMenuItem id="settings.open" icon={<Settings size={14} />} />
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

@@ -76,7 +76,7 @@ Font families: `fonts.sans` (`-apple-system, BlinkMacSystemFont, "PingFang SC", 
 - Spacing: `spacing.1` (`4px`), `spacing.1.5` (`6px` grid gutter), `spacing.2` (`8px`), `spacing.3` (`12px` canvas and panel padding), `spacing.4` (`16px`), `spacing.6` (`24px`).
 - Control and row sizes: `sizes.control` (`32px`), `sizes.controlSm` (`28px`), `sizes.chip` (`26px`), `sizes.row` (`30px`), `sizes.icon` (`15px`), `sizes.progressH` (`4px`), `sizes.progressSmH` (`2px`).
 - Shell dimensions: `sizes.topbar` (`44px`), `sizes.topbarLightbox` (`44px`), `sizes.filterbar` (`40px`), `sizes.batchbar` (`44px`), `sizes.filmstrip` (`68px`), `sizes.sidebar` (`220px`), `sizes.inspector` (`280px`), `sizes.inspectorLightbox` (`300px`), `sizes.gridMin` (`560px`).
-- Dialog and overlay dimensions: `sizes.popoverW` (`280px`), `sizes.cmdk` (`560px`), `sizes.modalSm` (`440px`), `sizes.exportModalW` (`960px`), `sizes.exportModalH` (`640px`), `sizes.exportFooter` (`56px`).
+- Dialog and overlay dimensions: `sizes.popoverW` (`280px`), `sizes.cmdk` (`560px`), `sizes.modalSm` (`440px`), `sizes.settingsModalW` (`760px`), `sizes.settingsModalH` (`540px`), `sizes.settingsNavW` (`184px`), `sizes.settingsControlW` (`220px`), `sizes.exportModalW` (`960px`), `sizes.exportModalH` (`640px`), `sizes.exportFooter` (`56px`).
 - Radii: `radii.none` (`0px`), `radii.photo` (`2px`), `radii.badge` (`3px`), `radii.control` (`6px`), `radii.panel` (`10px`), `radii.modal` (`12px`), `radii.full` (`9999px`).
 
 ### 2.7 Depth, Motion, and Z-Index

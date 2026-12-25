@@ -28,6 +28,12 @@ const (
 	PreviewDirectCopyMaxBytes int64 = 8 << 20
 )
 
+// CacheStats summarizes total size and file count inside <libraryDir>/thumbs/.
+type CacheStats struct {
+	TotalBytes int64
+	FileCount  int
+}
+
 // EvictReport summarizes LRU cache enforcement on <libraryDir>/thumbs/.
 type EvictReport struct {
 	RemovedFiles int
@@ -107,12 +113,12 @@ func (c *ThumbCache) Touch(path string) error {
 	return os.Chtimes(path, now, now)
 }
 
-// TotalSize returns the total bytes currently stored in the thumbnail cache.
-func (c *ThumbCache) TotalSize(ctx context.Context) (int64, error) {
+// Stats returns the total bytes and file count currently stored in the thumbnail cache.
+func (c *ThumbCache) Stats(ctx context.Context) (CacheStats, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	var total int64
+	var stats CacheStats
 	err := filepath.WalkDir(c.dir, func(p string, d fs.DirEntry, walkErr error) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -133,13 +139,23 @@ func (c *ThumbCache) TotalSize(ctx context.Context) (int64, error) {
 			}
 			return err
 		}
-		total += info.Size()
+		stats.TotalBytes += info.Size()
+		stats.FileCount++
 		return nil
 	})
 	if err != nil {
-		return 0, fmt.Errorf("walk thumbs cache size: %w", err)
+		return CacheStats{}, fmt.Errorf("walk thumbs cache size: %w", err)
 	}
-	return total, nil
+	return stats, nil
+}
+
+// TotalSize returns the total bytes currently stored in the thumbnail cache.
+func (c *ThumbCache) TotalSize(ctx context.Context) (int64, error) {
+	stats, err := c.Stats(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return stats.TotalBytes, nil
 }
 
 // EnforceCap evicts oldest cached thumbnails by modification time until total

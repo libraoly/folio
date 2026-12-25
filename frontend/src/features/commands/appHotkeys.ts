@@ -32,6 +32,16 @@ export const folioAppHotkeys = defineAppHotkeys({
       group: 'General',
     },
   },
+  'settings.open': {
+    hotkey: 'Mod+,',
+    scope: 'global',
+    options: { requireReset: true },
+    meta: {
+      name: 'Settings',
+      description: 'Open application and library settings',
+      group: 'General',
+    },
+  },
   'edit.undo': {
     hotkey: 'Mod+Z',
     scope: 'global',

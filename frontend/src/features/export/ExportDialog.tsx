@@ -4,6 +4,7 @@ import { createEffect, createMemo, createSignal, For, Show, untrack } from 'soli
 import { css } from 'styled-system/css'
 import {
   areAllAssetsJpeg,
+  defaultFrameFields,
   defaultFrameOptions,
   defaultQualityForFormat,
   defaultWatermarkOptions,
@@ -14,6 +15,11 @@ import {
   type ExportCollisionPolicy,
   type ExportFormatId,
   type FrameOptions,
+  type FrameTemplate,
+  type FrameTone,
+  type WatermarkAnchor,
+  type WatermarkColor,
+  type WatermarkMode,
   type WatermarkOptions,
 } from '@/lib/exportTemplate'
 import { middleTruncate } from '@/lib/text'
@@ -24,7 +30,7 @@ import type {
   SystemFontDTO,
   WatermarkLogoDTO,
 } from '@/platform/bindings'
-import { useLibraryStore, useWorkspaceStore } from '@/stores'
+import { useLibraryStore, useSettingsStore, useWorkspaceStore } from '@/stores'
 import { AlertDialog, Button, Dialog } from '@/ui'
 import { ExportPreviewPane } from './ExportPreviewPane'
 import { ExportSettingsPane, type ExportSettingsTab } from './ExportSettingsPane'
@@ -165,9 +171,11 @@ function ExportDialogHotkeys(props: { canSubmit: boolean; onSubmit: () => void }
 
 export function ExportDialog() {
   const library = useLibraryStore()
+  const settings = useSettingsStore()
   const workspace = useWorkspaceStore()
 
   const [activeTab, setActiveTab] = createSignal<ExportSettingsTab>('output')
+  const [selectedPresetId, setSelectedPresetId] = createSignal('')
   const [format, setFormat] = createSignal<ExportFormatId>('jpeg')
   const [qualityByFormat, setQualityByFormat] = createSignal<Record<ExportFormatId, number>>({
     jpeg: 90,
@@ -217,6 +225,7 @@ export function ExportDialog() {
     const curTarget = untrack(() => workspace.exportDialogTarget())
 
     setActiveTab('output')
+    setSelectedPresetId('')
     setFormat(prefs.format)
     setQualityByFormat(prefs.qualityByFormat)
     setScalePercent(prefs.scalePercent)
@@ -557,12 +566,138 @@ export function ExportDialog() {
   }
 
   const handleWatermarkChange = (next: WatermarkOptions) => {
-    if (next.mode !== 'logo') {
+    const prev = watermark()
+    let updated = next
+    const identity = settings?.watermarkIdentity()
+    if (next.mode === 'text' && prev.mode !== 'text' && !next.text.trim() && identity?.text) {
+      updated = {
+        ...next,
+        text: identity.text,
+        font: identity.font || next.font,
+      }
+    } else if (next.mode === 'logo' && prev.mode !== 'logo' && !next.logoPath && identity?.logoPath) {
+      const idPath = identity.logoPath
+      updated = {
+        ...next,
+        logoPath: idPath,
+      }
+      if (library.wailsConnected()) {
+        const seq = ++logoInspectSeq
+        void library.inspectWatermarkLogo(idPath).then((dto) => {
+          if (seq !== logoInspectSeq || !untrack(open)) {
+            return
+          }
+          if (dto) {
+            setLogoMeta(dto)
+            setLogoError(null)
+          } else {
+            setLogoMeta(null)
+            setLogoError('Default PNG watermark logo could not be loaded. Choose a PNG file.')
+          }
+        })
+      }
+    }
+
+    if (updated.mode !== 'logo') {
       setLogoError(null)
-    } else if (!logoMeta() && !next.logoPath) {
+    } else if (!logoMeta() && !updated.logoPath) {
       setLogoError('Choose a PNG file to enable logo watermarking.')
     }
-    setWatermark(next)
+    setWatermark(updated)
+  }
+
+  const handleApplyPreset = (presetId: string) => {
+    const preset = settings?.exportPresets().find((p) => p.id === presetId)
+    if (!preset) {
+      return
+    }
+    setSelectedPresetId(preset.id)
+    const avail = availableFormats()
+    const rawFmt = preset.format.toLowerCase() as ExportFormatId
+    const resolvedFmt = avail.includes(rawFmt) ? rawFmt : (avail[0] ?? 'jpeg')
+    setFormat(resolvedFmt)
+    if (resolvedFmt !== 'png' && preset.quality >= 1 && preset.quality <= 100) {
+      setQualityByFormat((prev) => ({ ...prev, [resolvedFmt]: preset.quality }))
+    }
+    if (preset.scalePercent >= 10 && preset.scalePercent <= 100) {
+      setScalePercent(preset.scalePercent)
+    }
+    setFilenameTemplate(preset.filenameTemplate ?? '')
+    const pol = preset.collisionPolicy as ExportCollisionPolicy
+    if (pol === 'ask' || pol === 'suffix' || pol === 'skip' || pol === 'overwrite') {
+      setCollisionPolicy(pol)
+    }
+    const wmMode = (preset.watermark.mode || 'none') as WatermarkMode
+    const nextWm: WatermarkOptions = {
+      mode: wmMode,
+      text: preset.watermark.text ?? '',
+      font: preset.watermark.font || 'sans',
+      color: (preset.watermark.color || 'white') as WatermarkColor,
+      shadow: Boolean(preset.watermark.shadow),
+      logoPath: preset.watermark.logoPath ?? '',
+      sizePercent: preset.watermark.sizePercent || (wmMode === 'logo' ? 8 : 3.5),
+      anchor: (preset.watermark.anchor || 'bottom-right') as WatermarkAnchor,
+      marginPercent: preset.watermark.marginPercent ?? 4,
+      opacity: preset.watermark.opacity || (wmMode === 'logo' ? 80 : 75),
+    }
+    setWatermark(nextWm)
+    if (nextWm.mode === 'logo' && nextWm.logoPath && library.wailsConnected()) {
+      const seq = ++logoInspectSeq
+      void library.inspectWatermarkLogo(nextWm.logoPath).then((dto) => {
+        if (seq !== logoInspectSeq || !untrack(open)) {
+          return
+        }
+        if (dto) {
+          setLogoMeta(dto)
+          setLogoError(null)
+        } else {
+          setLogoMeta(null)
+          setLogoError('Preset PNG watermark logo could not be loaded.')
+        }
+      })
+    } else if (nextWm.mode !== 'logo') {
+      setLogoMeta(null)
+      setLogoError(null)
+    }
+
+    const defFields = defaultFrameFields()
+    const pf = preset.frame.fields
+    const nextFrame: FrameOptions = {
+      template: (preset.frame.template || 'none') as FrameTemplate,
+      tone: (preset.frame.tone || 'paper') as FrameTone,
+      fields: pf
+        ? {
+            camera: Boolean(pf.camera),
+            lens: Boolean(pf.lens),
+            settings: Boolean(pf.settings),
+            date: Boolean(pf.date),
+            title: Boolean(pf.title),
+          }
+        : defFields,
+    }
+    setFrame(nextFrame)
+  }
+
+  const handleSavePreset = async (name: string): Promise<boolean> => {
+    if (!settings) {
+      return false
+    }
+    const saved = await settings.saveExportPreset({
+      id: '',
+      name,
+      format: format(),
+      quality: activeQuality(),
+      scalePercent: Math.min(100, Math.max(10, Math.round(scalePercent()))),
+      filenameTemplate: filenameTemplate().trim(),
+      collisionPolicy: collisionPolicy(),
+      watermark: watermark(),
+      frame: frame(),
+    })
+    if (saved) {
+      setSelectedPresetId(saved.id)
+      return true
+    }
+    return false
   }
 
   const executeExport = async (resolvedPolicy: ConcreteCollisionPolicy) => {
@@ -752,6 +887,11 @@ export function ExportDialog() {
           onFrameChange={setFrame}
           exifSummary={exifSummary()}
           hasPreviewPhoto={currentPreviewAsset() !== null}
+          presets={settings?.exportPresets()}
+          selectedPresetId={selectedPresetId()}
+          onApplyPreset={settings ? handleApplyPreset : undefined}
+          onSavePreset={settings && library.wailsConnected() ? handleSavePreset : undefined}
+          canSavePreset={Boolean(settings && library.wailsConnected() && templateError() === null)}
         />
       </div>
 

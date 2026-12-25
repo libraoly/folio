@@ -381,6 +381,18 @@ func (m *mediaScheduler) purge(ctx context.Context) error {
 	return err
 }
 
+func (m *mediaScheduler) setThumbCapBytes(capBytes int64) {
+	if capBytes < ThumbCapUnlimited {
+		capBytes = ThumbCapUnlimited
+	}
+	m.mu.Lock()
+	m.thumbCapBytes = capBytes
+	if capBytes >= 0 && !m.stopping && !m.purging && !m.capRunning && (!m.cacheSizeKnown || m.cachedBytesApprox > capBytes) {
+		m.startCapEnforceLocked()
+	}
+	m.mu.Unlock()
+}
+
 func (m *mediaScheduler) maybeEnforceCapLocked() {
 	if m.thumbCapBytes < 0 || m.capRunning || m.stopping || m.purging {
 		return
@@ -392,10 +404,18 @@ func (m *mediaScheduler) maybeEnforceCapLocked() {
 	if m.bytesWrittenSinceCap < threshold {
 		return
 	}
+	m.startCapEnforceLocked()
+}
+
+func (m *mediaScheduler) startCapEnforceLocked() {
+	if m.thumbCapBytes < 0 || m.capRunning || m.stopping || m.purging {
+		return
+	}
 	if !m.acquireActivityTokenLocked() {
 		return
 	}
 
+	capLimit := m.thumbCapBytes
 	m.capRunning = true
 	m.bytesWrittenSinceCap = 0
 	capCtx, capCancel := context.WithCancel(context.Background())
@@ -420,7 +440,7 @@ func (m *mediaScheduler) maybeEnforceCapLocked() {
 			}
 		}()
 
-		rep, err := m.cache.EnforceCap(capCtx, m.thumbCapBytes)
+		rep, err := m.cache.EnforceCap(capCtx, capLimit)
 		if err != nil {
 			return
 		}

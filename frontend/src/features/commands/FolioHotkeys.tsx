@@ -2,7 +2,7 @@ import { createHotkey, HotkeysProvider, useAppHotkeys } from '@tanstack/solid-ho
 import { folioAppHotkeys, type FolioHotkeyId } from './appHotkeys'
 import { useCommands } from './CommandContext'
 
-const GLOBAL_IDS: readonly FolioHotkeyId[] = ['command.palette', 'help.shortcuts', 'edit.undo']
+const GLOBAL_IDS: readonly FolioHotkeyId[] = ['command.palette', 'help.shortcuts', 'settings.open', 'edit.undo']
 
 const PHOTO_IDS: readonly FolioHotkeyId[] = [
   'view.toggleInspector',

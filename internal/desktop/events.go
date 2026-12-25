@@ -12,6 +12,7 @@ const (
 	EventThumbhashesUpdated = "folio:thumbhashes-updated"
 	EventExportProgress     = "folio:export-progress"
 	EventExportCompleted    = "folio:export-completed"
+	EventOpenSettings       = "folio:open-settings"
 )
 
 func init() {
@@ -23,4 +24,5 @@ func init() {
 	application.RegisterEvent[ThumbhashBatchDTO](EventThumbhashesUpdated)
 	application.RegisterEvent[ExportProgressDTO](EventExportProgress)
 	application.RegisterEvent[ExportSummaryDTO](EventExportCompleted)
+	application.RegisterEvent[string](EventOpenSettings)
 }

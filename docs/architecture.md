@@ -13,7 +13,7 @@ This document describes Folio's process boundaries, Go package topology, platfor
 cmd/folio/             thin desktop entrypoint (flag parsing + desktop.Run)
 cmd/folio-server/      [deferred S7+] read-only HTTP server (no UI, no media/write imports)
 internal/              flat domain packages (no common, util, or core packages)
-  ├── desktop/         [writer] Wails v3 runtime, multi-service bindings, typed events, thumbs HTTP
+  ├── desktop/         [writer] Wails v3 runtime, multi-service bindings (including SettingsService), native menu, typed events, thumbs HTTP, file logging
   │   └── native/      platform-isolated AppKit/Cocoa FFI and directory picker
   ├── store/           [shared] per-library SQLite access, migrations, sqlc queries, filter/search builder
   ├── library/         [writer] multi-library registry, root management, two-phase xxhash scanner
@@ -56,7 +56,7 @@ Exact schemas, SQLite connection rules, scan state transitions, ignore lists, an
 ## Frontend
 
 - Single Wails desktop frontend in `frontend/` using `pnpm`, Vite+ (Vite 8 / Rolldown, Vitest 5, Oxlint, Oxfmt), TypeScript 7.0, SolidJS 2.0 (`@solidjs/vite-plugin`), `@kobalte/core`, `@lucide/solid`, and Panda CSS (`@pandacss/vite`, `strictTokens: true`, neutral monochrome palette and recipes split under `frontend/theme/` and assembled by `frontend/panda.config.ts`).
-- `frontend/src/` enforces downward layer boundaries via `@/` and `@bindings/` path aliases and Oxlint `no-restricted-imports` overrides (`lib/` → pure utilities; `ui/` → stateless design-system primitives encapsulating `@kobalte/core`; `platform/` → Wails runtime and typed event/service bindings; `stores/` → SolidJS 2.0 context stores; `features/` → vertical slices including `commands/`, `library/`, `chrome/`, `filter/`, `grid/`, `tags/`, `batch/`, `inspector/`, and `lightbox/`; `app/` → root shell and command shortcut attachment; `devtools/` → `TokenGallery`).
+- `frontend/src/` enforces downward layer boundaries via `@/` and `@bindings/` path aliases and Oxlint `no-restricted-imports` overrides (`lib/` → pure utilities; `ui/` → stateless design-system primitives encapsulating `@kobalte/core`; `platform/` → Wails runtime and typed event/service bindings; `stores/` → SolidJS 2.0 context stores including `settings.store.ts`; `features/` → vertical slices including `commands/`, `library/`, `chrome/`, `filter/`, `grid/`, `tags/`, `batch/`, `inspector/`, `lightbox/`, `export/`, and `settings/`; `app/` → root shell and command shortcut attachment; `devtools/` → `TokenGallery`).
 - Pure-TypeScript justified virtual grid (unit-tested with Vitest) with density control and ThumbHash (`thumbhash`) placeholders; Lightbox viewer backed by cached sRGB previews; inspector panel for metadata, flat tags, and EXIF overrides; collection management with drag-and-drop ordering; export dialog with live watermark and EXIF frame preview.
 - Navigation uses a view stack (`push` / `present` / `window`) keeping background views alive while hidden. A single command registry (`lib/commandRegistry`, `lib/commandUsage`, `lib/commandRanking`) drives the context-aware `Cmd+K` palette (with sub-views, Frecency/Query Affinity ranking, and entity actions), keyboard shortcuts, and context menus.
 - State uses SolidJS 2.0 signals, stores, and `createContext` providers directly without a router or external state library.

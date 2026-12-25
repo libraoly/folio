@@ -68,6 +68,7 @@ export interface LibraryEventDeps {
   reportScanError: (notice: ScanNoticeContent) => void
   emitScanWarning: (notice: ScanNoticeContent) => void
   onExportSummary?: (summary: ExportSummaryDTO) => void
+  onOpenSettings?: (section?: string) => void
   bumpRetryFailedEpoch: () => void
   handleIncomingScanAssets: (incoming: readonly AssetDTO[]) => void
   snapshot: {
@@ -325,6 +326,9 @@ export function subscribeLibraryEvents(deps: LibraryEventDeps): () => void {
         ok: !summary.canceled && summary.failed === 0,
       }))
       deps.onExportSummary?.(summary)
+    },
+    onOpenSettings: (section) => {
+      deps.onOpenSettings?.(section)
     },
   })
 }

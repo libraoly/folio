@@ -19,6 +19,7 @@ type LibraryDTO struct {
 	Dir        string `json:"dir"`
 	LastOpened int64  `json:"lastOpened"`
 	Active     bool   `json:"active"`
+	Exists     bool   `json:"exists"`
 }
 
 // RootDTO describes a registered source folder and its online/missing counts.
@@ -387,6 +388,7 @@ type AppStateDTO struct {
 	Export                 ExportProgressDTO    `json:"export"`
 	SupportedExportFormats []string             `json:"supportedExportFormats"`
 	DefaultExportDir       string               `json:"defaultExportDir"`
+	Appearance             string               `json:"appearance"`
 }
 
 // RootCountDTO carries updated counts for a folder after a streaming scan commit.
@@ -874,4 +876,83 @@ func toFormatStrings(formats []media.Format) []string {
 		out = append(out, string(f))
 	}
 	return out
+}
+
+// WatermarkIdentityDTO carries the global default watermark text, font, and PNG logo path.
+type WatermarkIdentityDTO struct {
+	Text     string `json:"text"`
+	Font     string `json:"font"`
+	LogoPath string `json:"logoPath"`
+}
+
+// ExportPresetDTO describes a reusable named export preset stored globally.
+type ExportPresetDTO struct {
+	ID               string              `json:"id"`
+	Name             string              `json:"name"`
+	Format           string              `json:"format"`
+	Quality          int                 `json:"quality"`
+	ScalePercent     int                 `json:"scalePercent"`
+	FilenameTemplate string              `json:"filenameTemplate"`
+	CollisionPolicy  string              `json:"collisionPolicy"`
+	Watermark        WatermarkOptionsDTO `json:"watermark"`
+	Frame            FrameOptionsDTO     `json:"frame"`
+}
+
+// GlobalSettingsDTO describes application-wide preferences persisted in ~/.folio/config.json.
+type GlobalSettingsDTO struct {
+	Appearance        string               `json:"appearance"`
+	WatermarkIdentity WatermarkIdentityDTO `json:"watermarkIdentity"`
+	ExportPresets     []ExportPresetDTO    `json:"exportPresets"`
+}
+
+// LibrarySettingsDTO describes per-library settings stored in <libraryDir>/library.json.
+type LibrarySettingsDTO struct {
+	UUID             string `json:"uuid"`
+	Name             string `json:"name"`
+	Dir              string `json:"dir"`
+	FormatVersion    int    `json:"formatVersion"`
+	SchemaVersion    int    `json:"schemaVersion"`
+	ThumbCapBytes    int64  `json:"thumbCapBytes"`
+	DefaultExportDir string `json:"defaultExportDir"`
+}
+
+// UpdateLibrarySettingsRequestDTO carries partial updates to the active library's settings.
+type UpdateLibrarySettingsRequestDTO struct {
+	Name             *string `json:"name,omitempty"`
+	ThumbCapBytes    *int64  `json:"thumbCapBytes,omitempty"`
+	DefaultExportDir *string `json:"defaultExportDir,omitempty"`
+}
+
+// StorageStatsDTO summarizes local thumbnail cache usage and configured limit.
+type StorageStatsDTO struct {
+	UsedBytes int64  `json:"usedBytes"`
+	FileCount int    `json:"fileCount"`
+	CapBytes  int64  `json:"capBytes"`
+	ThumbsDir string `json:"thumbsDir"`
+}
+
+// AppDataInfoDTO describes global Folio storage paths and override source.
+type AppDataInfoDTO struct {
+	AppDir       string `json:"appDir"`
+	AppDirSource string `json:"appDirSource"`
+	LogDir       string `json:"logDir"`
+}
+
+// AboutInfoDTO captures build version, runtime, and media capabilities.
+type AboutInfoDTO struct {
+	Version                string   `json:"version"`
+	Commit                 string   `json:"commit"`
+	GoVersion              string   `json:"goVersion"`
+	OS                     string   `json:"os"`
+	Arch                   string   `json:"arch"`
+	MediaBackend           string   `json:"mediaBackend"`
+	SupportedExportFormats []string `json:"supportedExportFormats"`
+}
+
+// SettingsSnapshotDTO bundles global settings, active library settings, paths, and about metadata.
+type SettingsSnapshotDTO struct {
+	Global  GlobalSettingsDTO  `json:"global"`
+	Library LibrarySettingsDTO `json:"library"`
+	AppData AppDataInfoDTO     `json:"appData"`
+	About   AboutInfoDTO       `json:"about"`
 }

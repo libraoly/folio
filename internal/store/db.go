@@ -134,6 +134,18 @@ func (s *Store) Queries() *sqlcgen.Queries {
 	return s.queries
 }
 
+// SchemaVersion returns the current SQLite PRAGMA user_version.
+func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
+	if s == nil || s.db == nil {
+		return 0, errors.New("store is not open")
+	}
+	var version int
+	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return 0, fmt.Errorf("read user_version: %w", err)
+	}
+	return version, nil
+}
+
 // WithWriteTx executes fn inside an explicit BEGIN IMMEDIATE transaction on a
 // dedicated connection so SQLite acquires the write lock up front.
 func (s *Store) WithWriteTx(ctx context.Context, fn func(ctx context.Context, q *sqlcgen.Queries) error) error {

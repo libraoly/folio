@@ -7,18 +7,111 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
+
+	"folio/internal/export"
+	"folio/internal/media"
 )
 
 const (
 	currentConfigVersion        = 1
 	currentLibraryFormatVersion = 1
+
+	// ThumbCapUnlimited disables automatic LRU cache eviction when stored in LibraryMeta.ThumbCapBytes.
+	ThumbCapUnlimited int64 = -1
+	// MinThumbCapBytes is the smallest explicit thumbnail cache cap selectable in settings (256 MiB).
+	MinThumbCapBytes int64 = 256 << 20
+	// MaxThumbCapBytes is the largest explicit thumbnail cache cap selectable in settings (64 GiB).
+	MaxThumbCapBytes int64 = 64 << 30
+
+	maxLibraryNameRunes   = 120
+	maxPresetNameRunes    = 80
+	maxWatermarkTextRunes = 200
 )
 
-// Config stores global application library registration and active selection.
+var (
+	ErrInvalidAppearance         = errors.New("invalid appearance preference")
+	ErrInvalidLibraryName        = errors.New("library name must be between 1 and 120 characters")
+	ErrInvalidThumbCap           = errors.New("invalid thumbnail cache limit")
+	ErrInvalidExportPreset       = errors.New("invalid export preset")
+	ErrPresetNotFound            = errors.New("export preset not found")
+	ErrCannotRemoveActiveLibrary = errors.New("cannot remove the active library")
+	ErrLibraryNotRegistered      = errors.New("library is not registered")
+	ErrInvalidWatermarkIdentity  = errors.New("invalid watermark identity")
+)
+
+// AppDirSource describes where the global Folio data directory path came from.
+type AppDirSource string
+
+const (
+	AppDirSourceDefault AppDirSource = "default"
+	AppDirSourceEnv     AppDirSource = "env"
+	AppDirSourceFlag    AppDirSource = "flag"
+)
+
+// AppearancePreference controls the desktop appearance mode.
+type AppearancePreference string
+
+const (
+	AppearanceSystem AppearancePreference = "system"
+	AppearanceLight  AppearancePreference = "light"
+	AppearanceDark   AppearancePreference = "dark"
+)
+
+// NormalizeAppearance parses and normalizes an appearance preference string.
+func NormalizeAppearance(raw string) (AppearancePreference, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case string(AppearanceSystem):
+		return AppearanceSystem, true
+	case string(AppearanceLight):
+		return AppearanceLight, true
+	case string(AppearanceDark):
+		return AppearanceDark, true
+	default:
+		return "", false
+	}
+}
+
+// WatermarkIdentity holds the global default signature text, font, and PNG logo path.
+type WatermarkIdentity struct {
+	Text     string `json:"text,omitempty"`
+	Font     string `json:"font,omitempty"`
+	LogoPath string `json:"logo_path,omitempty"`
+}
+
+// ExportPreset defines a reusable named export configuration stored globally in config.json.
+type ExportPreset struct {
+	ID               string                  `json:"id"`
+	Name             string                  `json:"name"`
+	Format           media.Format            `json:"format"`
+	Quality          int                     `json:"quality"`
+	ScalePercent     int                     `json:"scale_percent"`
+	FilenameTemplate string                  `json:"filename_template,omitempty"`
+	CollisionPolicy  string                  `json:"collision_policy,omitempty"`
+	Watermark        export.WatermarkOptions `json:"watermark"`
+	Frame            export.FrameOptions     `json:"frame"`
+}
+
+// GlobalSettings stores application-wide preferences inside ~/.folio/config.json.
+type GlobalSettings struct {
+	Appearance        AppearancePreference `json:"appearance"`
+	WatermarkIdentity WatermarkIdentity    `json:"watermark_identity"`
+	ExportPresets     []ExportPreset       `json:"export_presets,omitempty"`
+}
+
+// DefaultGlobalSettings returns the default application-wide preferences.
+func DefaultGlobalSettings() GlobalSettings {
+	return GlobalSettings{
+		Appearance: AppearanceSystem,
+	}
+}
+
+// Config stores global application library registration, active selection, and global settings.
 type Config struct {
 	Version       int            `json:"version"`
 	ActiveLibrary string         `json:"active_library"`
 	Libraries     []LibraryEntry `json:"libraries"`
+	Settings      GlobalSettings `json:"settings"`
 }
 
 // LibraryEntry describes a known library in ~/.folio/config.json.
@@ -29,32 +122,188 @@ type LibraryEntry struct {
 	LastOpened int64  `json:"last_opened"`
 }
 
-// LibraryMeta is stored inside <libraryDir>/library.json.
+// LibraryMeta is stored inside <libraryDir>/library.json alongside per-library settings.
 type LibraryMeta struct {
-	UUID          string `json:"uuid"`
-	Name          string `json:"name"`
-	FormatVersion int    `json:"format_version"`
-	CreatedAt     int64  `json:"created_at"`
+	UUID             string `json:"uuid"`
+	Name             string `json:"name"`
+	FormatVersion    int    `json:"format_version"`
+	CreatedAt        int64  `json:"created_at"`
+	ThumbCapBytes    int64  `json:"thumb_cap_bytes,omitempty"`
+	DefaultExportDir string `json:"default_export_dir,omitempty"`
 }
 
-// ResolveAppDir returns the global Folio directory (--data-dir > FOLIO_DATA_DIR > ~/.folio).
-func ResolveAppDir(flagDir string) (string, error) {
+// LibrarySettingsPatch describes partial updates to active library settings in library.json.
+type LibrarySettingsPatch struct {
+	Name             *string
+	ThumbCapBytes    *int64
+	DefaultExportDir *string
+}
+
+// EffectiveThumbCapBytes resolves the active cache cap from LibraryMeta,
+// interpreting legacy zero values as DefaultThumbCapBytes.
+func (m LibraryMeta) EffectiveThumbCapBytes() int64 {
+	if m.ThumbCapBytes == 0 {
+		return DefaultThumbCapBytes
+	}
+	return m.ThumbCapBytes
+}
+
+// ResolveAppDirWithSource returns the global Folio directory and its override source
+// (--data-dir > FOLIO_DATA_DIR > ~/.folio).
+func ResolveAppDirWithSource(flagDir string) (string, AppDirSource, error) {
 	dir := strings.TrimSpace(flagDir)
+	source := AppDirSourceFlag
 	if dir == "" {
 		dir = strings.TrimSpace(os.Getenv("FOLIO_DATA_DIR"))
+		source = AppDirSourceEnv
 	}
 	if dir == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return "", fmt.Errorf("resolve user home dir: %w", err)
+			return "", "", fmt.Errorf("resolve user home dir: %w", err)
 		}
 		dir = filepath.Join(home, ".folio")
+		source = AppDirSourceDefault
 	}
 	abs, err := filepath.Abs(dir)
 	if err != nil {
-		return "", fmt.Errorf("resolve app dir: %w", err)
+		return "", "", fmt.Errorf("resolve app dir: %w", err)
 	}
-	return filepath.Clean(abs), nil
+	return filepath.Clean(abs), source, nil
+}
+
+// ResolveAppDir returns the global Folio directory (--data-dir > FOLIO_DATA_DIR > ~/.folio).
+func ResolveAppDir(flagDir string) (string, error) {
+	dir, _, err := ResolveAppDirWithSource(flagDir)
+	return dir, err
+}
+
+// ValidateWatermarkIdentity normalizes and validates global watermark identity fields.
+func ValidateWatermarkIdentity(id WatermarkIdentity) (WatermarkIdentity, error) {
+	text := strings.ReplaceAll(id.Text, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+	if utf8.RuneCountInString(text) > maxWatermarkTextRunes {
+		return WatermarkIdentity{}, fmt.Errorf("%w: signature text exceeds %d characters", ErrInvalidWatermarkIdentity, maxWatermarkTextRunes)
+	}
+
+	rawFont := strings.TrimSpace(id.Font)
+	lowerFont := strings.ToLower(rawFont)
+	var font string
+	switch lowerFont {
+	case "", string(export.WatermarkFontSans):
+		font = string(export.WatermarkFontSans)
+	case string(export.WatermarkFontMono), string(export.WatermarkFontItalic):
+		font = lowerFont
+	default:
+		if !export.IsValidWatermarkFont(export.WatermarkFont(rawFont)) {
+			font = string(export.WatermarkFontSans)
+		} else {
+			font = rawFont
+		}
+	}
+
+	logoPath := strings.TrimSpace(id.LogoPath)
+	if logoPath != "" {
+		logoPath = filepath.Clean(logoPath)
+	}
+
+	return WatermarkIdentity{
+		Text:     text,
+		Font:     font,
+		LogoPath: logoPath,
+	}, nil
+}
+
+// ValidateExportPreset normalizes and validates a global export preset.
+func ValidateExportPreset(p ExportPreset) (ExportPreset, error) {
+	name := strings.TrimSpace(p.Name)
+	if name == "" || utf8.RuneCountInString(name) > maxPresetNameRunes {
+		return ExportPreset{}, fmt.Errorf("%w: preset name must be between 1 and %d characters", ErrInvalidExportPreset, maxPresetNameRunes)
+	}
+
+	normFmt, ok := media.ParseFormat(string(p.Format))
+	if !ok {
+		return ExportPreset{}, fmt.Errorf("%w: unsupported format %q", ErrInvalidExportPreset, p.Format)
+	}
+
+	quality := p.Quality
+	if normFmt == media.FormatPNG {
+		quality = 0
+	} else {
+		if quality == 0 {
+			quality = export.DefaultQuality(normFmt)
+		}
+		if quality < 1 || quality > 100 {
+			return ExportPreset{}, fmt.Errorf("%w: quality must be between 1 and 100", ErrInvalidExportPreset)
+		}
+	}
+
+	scale := p.ScalePercent
+	if scale == 0 {
+		scale = 100
+	}
+	if scale < 10 || scale > 100 {
+		return ExportPreset{}, fmt.Errorf("%w: scale must be between 10 and 100", ErrInvalidExportPreset)
+	}
+
+	if err := export.ValidateTemplate(p.FilenameTemplate); err != nil {
+		return ExportPreset{}, fmt.Errorf("%w: %w", ErrInvalidExportPreset, err)
+	}
+	tmpl := strings.TrimSpace(p.FilenameTemplate)
+
+	policy := strings.ToLower(strings.TrimSpace(p.CollisionPolicy))
+	switch policy {
+	case "", "ask":
+		policy = "ask"
+	case string(export.CollisionSuffix), string(export.CollisionSkip), string(export.CollisionOverwrite):
+	default:
+		return ExportPreset{}, fmt.Errorf("%w: unknown collision policy %q", ErrInvalidExportPreset, p.CollisionPolicy)
+	}
+
+	wm, frame, err := export.ValidateCompositeOptions(p.Watermark, p.Frame, false)
+	if err != nil {
+		return ExportPreset{}, fmt.Errorf("%w: %w", ErrInvalidExportPreset, err)
+	}
+
+	return ExportPreset{
+		ID:               strings.TrimSpace(p.ID),
+		Name:             name,
+		Format:           normFmt,
+		Quality:          quality,
+		ScalePercent:     scale,
+		FilenameTemplate: tmpl,
+		CollisionPolicy:  policy,
+		Watermark:        wm,
+		Frame:            frame,
+	}, nil
+}
+
+func normalizeGlobalSettings(raw GlobalSettings) GlobalSettings {
+	out := DefaultGlobalSettings()
+	if app, ok := NormalizeAppearance(string(raw.Appearance)); ok {
+		out.Appearance = app
+	}
+	if id, err := ValidateWatermarkIdentity(raw.WatermarkIdentity); err == nil {
+		out.WatermarkIdentity = id
+	} else {
+		out.WatermarkIdentity = WatermarkIdentity{Font: string(export.WatermarkFontSans)}
+	}
+	if len(raw.ExportPresets) > 0 {
+		out.ExportPresets = make([]ExportPreset, 0, len(raw.ExportPresets))
+		seen := make(map[string]struct{}, len(raw.ExportPresets))
+		for _, p := range raw.ExportPresets {
+			norm, err := ValidateExportPreset(p)
+			if err != nil || norm.ID == "" {
+				continue
+			}
+			if _, dup := seen[norm.ID]; dup {
+				continue
+			}
+			seen[norm.ID] = struct{}{}
+			out.ExportPresets = append(out.ExportPresets, norm)
+		}
+	}
+	return out
 }
 
 func readJSONFile[T any](path string) (T, bool, error) {

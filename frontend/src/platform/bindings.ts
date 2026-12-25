@@ -4,7 +4,9 @@ import * as CollectionService from '@bindings/folio/internal/desktop/collections
 import * as ExportService from '@bindings/folio/internal/desktop/exportservice'
 import * as LibraryService from '@bindings/folio/internal/desktop/libraryservice'
 import type {
+  AboutInfoDTO,
   AddCollectionItemsResultDTO,
+  AppDataInfoDTO,
   AppStateDTO,
   AssetDTO,
   AssetDetailDTO,
@@ -26,12 +28,15 @@ import type {
   ExportConflictCheckResultDTO,
   ExportExifSummaryDTO,
   ExportFailureDTO,
+  ExportPresetDTO,
   ExportProgressDTO,
   ExportSummaryDTO,
   FormatFacetDTO,
   FrameFieldsDTO,
   FrameOptionsDTO,
+  GlobalSettingsDTO,
   LibraryDTO,
+  LibrarySettingsDTO,
   PrewarmProgressDTO,
   PrewarmStateDTO,
   PurgeMissingResultDTO,
@@ -46,7 +51,9 @@ import type {
   ScanSummaryDTO,
   SelectionCollectionStateDTO,
   SelectionTagStateDTO,
+  SettingsSnapshotDTO,
   StartExportRequestDTO,
+  StorageStatsDTO,
   SystemFontDTO,
   TagDTO,
   TagDeltaDTO,
@@ -57,16 +64,21 @@ import type {
   ThumbhashStateDTO,
   ThumbhashUpdateDTO,
   UpdateCollectionRequestDTO,
+  UpdateLibrarySettingsRequestDTO,
+  WatermarkIdentityDTO,
   WatermarkLogoDTO,
   WatermarkOptionsDTO,
   YearFacetDTO,
 } from '@bindings/folio/internal/desktop/models'
 import * as RootService from '@bindings/folio/internal/desktop/rootservice'
+import * as SettingsService from '@bindings/folio/internal/desktop/settingsservice'
 import * as TagService from '@bindings/folio/internal/desktop/tagservice'
 import { Events, type CancellablePromise } from '@wailsio/runtime'
 
 export type {
+  AboutInfoDTO,
   AddCollectionItemsResultDTO,
+  AppDataInfoDTO,
   AppStateDTO,
   AssetDTO,
   AssetDetailDTO,
@@ -88,12 +100,15 @@ export type {
   ExportConflictCheckResultDTO,
   ExportExifSummaryDTO,
   ExportFailureDTO,
+  ExportPresetDTO,
   ExportProgressDTO,
   ExportSummaryDTO,
   FormatFacetDTO,
   FrameFieldsDTO,
   FrameOptionsDTO,
+  GlobalSettingsDTO,
   LibraryDTO,
+  LibrarySettingsDTO,
   PrewarmProgressDTO,
   PrewarmStateDTO,
   PurgeMissingResultDTO,
@@ -108,7 +123,9 @@ export type {
   ScanSummaryDTO,
   SelectionCollectionStateDTO,
   SelectionTagStateDTO,
+  SettingsSnapshotDTO,
   StartExportRequestDTO,
+  StorageStatsDTO,
   SystemFontDTO,
   TagDTO,
   TagDeltaDTO,
@@ -119,6 +136,8 @@ export type {
   ThumbhashStateDTO,
   ThumbhashUpdateDTO,
   UpdateCollectionRequestDTO,
+  UpdateLibrarySettingsRequestDTO,
+  WatermarkIdentityDTO,
   WatermarkLogoDTO,
   WatermarkOptionsDTO,
   YearFacetDTO,
@@ -330,6 +349,50 @@ export function openExportFolder(dir: string): CancellablePromise<void> {
   return ExportService.OpenExportFolder(dir)
 }
 
+export function getSettings(): CancellablePromise<SettingsSnapshotDTO> {
+  return SettingsService.GetSettings()
+}
+
+export function getStorageStats(): CancellablePromise<StorageStatsDTO> {
+  return SettingsService.GetStorageStats()
+}
+
+export function updateAppearance(appearance: string): CancellablePromise<GlobalSettingsDTO> {
+  return SettingsService.UpdateAppearance(appearance)
+}
+
+export function updateWatermarkIdentity(identity: WatermarkIdentityDTO): CancellablePromise<GlobalSettingsDTO> {
+  return SettingsService.UpdateWatermarkIdentity(identity)
+}
+
+export function saveExportPreset(preset: ExportPresetDTO): CancellablePromise<GlobalSettingsDTO> {
+  return SettingsService.SaveExportPreset(preset)
+}
+
+export function deleteExportPreset(presetID: string): CancellablePromise<GlobalSettingsDTO> {
+  return SettingsService.DeleteExportPreset(presetID)
+}
+
+export function updateLibrarySettings(req: UpdateLibrarySettingsRequestDTO): CancellablePromise<LibrarySettingsDTO> {
+  return SettingsService.UpdateLibrarySettings(req)
+}
+
+export function removeRegisteredLibrary(dir: string): CancellablePromise<AppStateDTO> {
+  return SettingsService.RemoveRegisteredLibrary(dir)
+}
+
+export function pickDefaultExportDir(): CancellablePromise<string> {
+  return SettingsService.PickDefaultExportDir()
+}
+
+export function revealPath(path: string): CancellablePromise<void> {
+  return SettingsService.RevealPath(path)
+}
+
+export function openLogDirectory(): CancellablePromise<void> {
+  return SettingsService.OpenLogDirectory()
+}
+
 export interface FolioEventHandlers {
   onStateChanged: (libraryUUID?: string) => void
   onScanBatch: (batch?: ScanBatchDTO) => void
@@ -339,6 +402,7 @@ export interface FolioEventHandlers {
   onThumbhashesUpdated: (batch?: ThumbhashBatchDTO) => void
   onExportProgress?: (progress?: ExportProgressDTO) => void
   onExportCompleted?: (summary?: ExportSummaryDTO) => void
+  onOpenSettings?: (section?: string) => void
 }
 
 export function subscribeFolioEvents(handlers: FolioEventHandlers): () => void {
@@ -366,6 +430,9 @@ export function subscribeFolioEvents(handlers: FolioEventHandlers): () => void {
   const unsubExportCompleted = Events.On(FolioEvents.FolioExportCompleted, (ev) => {
     handlers.onExportCompleted?.(ev.data ?? undefined)
   })
+  const unsubOpenSettings = Events.On(FolioEvents.FolioOpenSettings, (ev) => {
+    handlers.onOpenSettings?.(typeof ev.data === 'string' ? ev.data : undefined)
+  })
 
   return () => {
     unsubState()
@@ -376,5 +443,6 @@ export function subscribeFolioEvents(handlers: FolioEventHandlers): () => void {
     unsubThumbhashes()
     unsubExportProgress()
     unsubExportCompleted()
+    unsubOpenSettings()
   }
 }

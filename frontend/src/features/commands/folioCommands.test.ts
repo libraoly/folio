@@ -417,4 +417,19 @@ describe('folioCommands', () => {
     expect(r2.execute('export.cancel', undefined, 'palette')).toBe(true)
     expect(s2.library.cancelExport).toHaveBeenCalledTimes(1)
   })
+
+  it('registers settings.open and routes library.purgeCache through confirmation dialog', () => {
+    const { workspace, library } = makeStubs()
+    const openSettings = vi.fn()
+    const setPurgeCacheConfirmOpen = vi.fn()
+    const ws = { ...workspace, openSettings, setPurgeCacheConfirmOpen } as unknown as WorkspaceStore
+
+    const registry = createFolioCommandRegistry(() => ({ workspace: ws, library, dialogs: {} }))
+    expect(registry.execute('settings.open', undefined, 'shortcut')).toBe(true)
+    expect(openSettings).toHaveBeenCalledTimes(1)
+
+    expect(registry.execute('library.purgeCache', undefined, 'palette')).toBe(true)
+    expect(setPurgeCacheConfirmOpen).toHaveBeenCalledWith(true)
+    expect(library.purgeCache).not.toHaveBeenCalled()
+  })
 })

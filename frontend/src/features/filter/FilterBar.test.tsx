@@ -241,11 +241,17 @@ function renderFilterUI(options: { tags?: TagDTO[]; baseScope?: BaseScope } = {}
     startExport: vi.fn(async () => null),
     cancelExport: vi.fn(),
     openExportFolder: vi.fn(),
+    emitNotice: vi.fn(),
+    reportError: vi.fn(),
+    applyExternalAppState: vi.fn(),
   }
 
   let focusFn: (() => void) | null = null
   const workspaceStore: WorkspaceStore = {
+    appearancePreference: () => 'dark',
+    systemDark: () => true,
     mode: () => 'dark',
+    setAppearancePreference: vi.fn(),
     toggleMode: vi.fn(),
     showGallery: () => false,
     setShowGallery: vi.fn(),
@@ -326,6 +332,13 @@ function renderFilterUI(options: { tags?: TagDTO[]; baseScope?: BaseScope } = {}
     shortcutsHelpOpen: () => false,
     setShortcutsHelpOpen: vi.fn(),
     toggleShortcutsHelp: vi.fn(),
+    settingsOpen: () => false,
+    settingsSection: () => 'general',
+    setSettingsSection: vi.fn(),
+    openSettings: vi.fn(),
+    closeSettings: vi.fn(),
+    purgeCacheConfirmOpen: () => false,
+    setPurgeCacheConfirmOpen: vi.fn(),
     collectionPickerOpen: () => false,
     collectionPickerForQuickAdd: () => false,
     openCollectionPicker: vi.fn(),
