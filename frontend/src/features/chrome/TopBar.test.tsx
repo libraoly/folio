@@ -1,7 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal, flush, type Accessor } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
-import { CommandProvider, createFolioCommandRegistry } from '@/features/commands'
 import { createFilterForScope } from '@/lib/filter'
 import type { AppearanceMode } from '@/lib/theme'
 import {
@@ -540,94 +539,5 @@ describe('TopBar minimal browse chrome', () => {
     expect(onToggleFilterBar).toHaveBeenCalledTimes(1)
     expect(filterBtn.getAttribute('aria-pressed')).toBe('true')
     expect(header?.getAttribute('data-scrolled')).toBe('false')
-  })
-
-  it('renders the ⌘K command palette button inside CommandProvider and executes command.palette', () => {
-    const toggleCommandPalette = vi.fn()
-    const libraryStore = {
-      wailsConnected: () => true,
-      appState: () => EMPTY_APP_STATE,
-      scanProgress: () => ({ active: false, scanned: 0, total: 0 }),
-      prewarm: () => ({ active: false, manual: false, completed: 0, total: 0 }),
-      thumbhashProgress: () => ({ active: false, completed: 0, total: 0 }),
-      prewarmCancelSeq: () => 0,
-      lastScanOutcome: () => ({ seq: 0, libraryUuid: '', ok: true }),
-      assets: () => [],
-      thumbhashById: {},
-      detailById: {},
-      detailLoadingId: () => null,
-      baseScope: () => ({ kind: 'all' }),
-      filter: () => createFilterForScope({ kind: 'all' }),
-      selectedRootId: () => 0,
-      selectedTagId: () => 0,
-      selectedCollectionId: () => 0,
-      activeCollection: () => null,
-      targetCollectionId: () => 0,
-      targetCollection: () => null,
-      canReorderActiveCollection: () => false,
-      hasActiveFilters: () => false,
-      activeFacetCount: () => 0,
-      queryLoading: () => false,
-      formatFacets: () => [],
-      yearFacets: () => [],
-      baseViewTotalCount: () => 0,
-      thumbEpoch: () => 0,
-      retryFailedEpoch: () => 0,
-      busy: () => false,
-      addingRoot: () => false,
-      errorNotice: () => null,
-      batchNotice: () => null,
-      activeLibrary: () => EMPTY_APP_STATE.activeLibrary,
-      activeLibraryUUID: () => '',
-      viewKey: () => ':0',
-      isScanning: () => false,
-      totalOnline: () => 0,
-      totalMissing: () => 0,
-      activeRoots: () => [],
-      tags: () => [],
-      collections: () => [],
-      hasRoots: () => true,
-      registeredLibraries: () => [],
-      activeWarnings: () => [],
-      currentViewTitle: () => 'All Photos',
-      currentViewScanning: () => false,
-      start: () => () => {},
-      refreshData: async () => {},
-    } as unknown as LibraryStore
-
-    const workspaceStore = {
-      mode: () => 'dark',
-      toggleMode: vi.fn(),
-      windowFocused: () => true,
-      showTopBarSidebarToggle: () => false,
-      showTrafficLightInset: () => true,
-      gridScrolled: () => false,
-      filterBarOpen: () => false,
-      browseInspectorOpen: () => false,
-      lightboxOpen: () => false,
-      isCompact: () => false,
-      registerSearchInputFocus: vi.fn(),
-      toggleCommandPalette,
-    } as unknown as WorkspaceStore
-
-    const registry = createFolioCommandRegistry(() => ({
-      workspace: workspaceStore,
-      library: libraryStore,
-      dialogs: {},
-    }))
-
-    const view = render(() => (
-      <WorkspaceContext value={workspaceStore}>
-        <LibraryContext value={libraryStore}>
-          <CommandProvider registry={registry}>
-            <TopBar />
-          </CommandProvider>
-        </LibraryContext>
-      </WorkspaceContext>
-    ))
-
-    const paletteBtn = view.getByLabelText('Command palette')
-    fireEvent.click(paletteBtn)
-    expect(toggleCommandPalette).toHaveBeenCalledTimes(1)
   })
 })

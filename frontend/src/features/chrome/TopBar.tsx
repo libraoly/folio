@@ -1,7 +1,7 @@
 import { Moon, PanelLeft, PanelRight, RefreshCw, SlidersHorizontal, Sun } from '@lucide/solid'
-import { createMemo, Show, useContext } from 'solid-js'
+import { createMemo, Show } from 'solid-js'
 import { css } from 'styled-system/css'
-import { CommandContext, ShortcutKbd, ShortcutTooltip, useHotkeyAria } from '@/features/commands'
+import { ShortcutTooltip, useHotkeyAria } from '@/features/commands'
 import { SearchInput } from '@/features/filter'
 import { useLibraryStore, useWorkspaceStore } from '@/stores'
 import { Button } from '@/ui'
@@ -10,10 +10,8 @@ import { ActivityControl } from './ActivityControl'
 export function TopBar() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
-  const commands = useContext(CommandContext)
   const sidebarAria = useHotkeyAria(() => 'view.toggleSidebar')
   const filterAria = useHotkeyAria(() => 'filter.toggleBar')
-  const paletteAria = useHotkeyAria(() => 'command.palette')
   const inspectorAria = useHotkeyAria(() => 'view.toggleInspector')
 
   const isScrolled = createMemo(
@@ -179,20 +177,6 @@ export function TopBar() {
                   {library.activeFacetCount()}
                 </span>
               </Show>
-            </Button>
-          </ShortcutTooltip>
-        </Show>
-        <Show when={commands}>
-          <ShortcutTooltip label="Command palette" hotkeyId="command.palette">
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label="Command palette"
-              aria-keyshortcuts={paletteAria()}
-              class={css({ px: '1.5' })}
-              onClick={() => commands?.execute('command.palette')}
-            >
-              <ShortcutKbd id="command.palette" />
             </Button>
           </ShortcutTooltip>
         </Show>
