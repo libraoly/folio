@@ -1,6 +1,7 @@
-import { Check, Layers, Minus, Plus } from '@lucide/solid'
+import { Check, Layers, Minus, Plus, Target } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { css } from 'styled-system/css'
+import { ShortcutTooltip } from '@/features/commands'
 import type { CollectionDTO, SelectionCollectionStateDTO } from '@/platform/bindings'
 
 export interface CollectionPickerContentProps {
@@ -140,7 +141,6 @@ const targetBtnClass = css({
   bg: 'transparent',
   color: 'fg.muted',
   textStyle: 'badge',
-  fontFamily: 'mono',
   display: 'inline-flex',
   alignItems: 'center',
   justifyContent: 'center',
@@ -430,19 +430,24 @@ export function CollectionPickerContent(props: CollectionPickerContentProps) {
                     <span class={titleSpanClass}>{col().title}</span>
                   </button>
 
-                  <button
-                    type="button"
-                    class={targetBtnClass}
-                    data-target={isTarget() ? 'true' : 'false'}
-                    aria-pressed={isTarget() ? 'true' : 'false'}
-                    title={isTarget() ? 'Clear B quick-add target' : 'Set as B quick-add target'}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      props.onSetTargetCollection(isTarget() ? 0 : col().id)
-                    }}
+                  <ShortcutTooltip
+                    label={isTarget() ? 'Clear quick-add target' : 'Set as quick-add target'}
+                    hotkeyId="collection.quickAdd"
                   >
-                    B
-                  </button>
+                    <button
+                      type="button"
+                      class={targetBtnClass}
+                      data-target={isTarget() ? 'true' : 'false'}
+                      aria-pressed={isTarget() ? 'true' : 'false'}
+                      aria-label={isTarget() ? 'Clear quick-add target' : 'Set as quick-add target'}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        props.onSetTargetCollection(isTarget() ? 0 : col().id)
+                      }}
+                    >
+                      <Target size={12} />
+                    </button>
+                  </ShortcutTooltip>
 
                   <span class={countMetaClass}>
                     {state() === 'mixed' ? `${count()}/${props.assetIds.length}` : col().itemCount}

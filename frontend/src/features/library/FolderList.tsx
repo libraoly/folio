@@ -189,7 +189,7 @@ export function FolderList() {
                             "[data-folder-row='true'][data-menu-open='true'] &": {
                               opacity: 0,
                             },
-                            "[data-folder-row='true']:focus-within &": {
+                            "[data-folder-row='true']:has(:focus-visible) &": {
                               opacity: 0,
                             },
                             _canHover: {
@@ -217,7 +217,7 @@ export function FolderList() {
                               opacity: 1,
                               pointerEvents: 'auto',
                             },
-                            "[data-folder-row='true']:focus-within &": {
+                            "[data-folder-row='true']:has(:focus-visible) &": {
                               opacity: 1,
                               pointerEvents: 'auto',
                             },

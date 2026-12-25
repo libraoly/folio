@@ -172,7 +172,7 @@ export function TagList() {
                           "[data-tag-row='true'][data-menu-open='true'] &": {
                             opacity: 0,
                           },
-                          "[data-tag-row='true']:focus-within &": {
+                          "[data-tag-row='true']:has(:focus-visible) &": {
                             opacity: 0,
                           },
                           _canHover: {
@@ -200,7 +200,7 @@ export function TagList() {
                             opacity: 1,
                             pointerEvents: 'auto',
                           },
-                          "[data-tag-row='true']:focus-within &": {
+                          "[data-tag-row='true']:has(:focus-visible) &": {
                             opacity: 1,
                             pointerEvents: 'auto',
                           },

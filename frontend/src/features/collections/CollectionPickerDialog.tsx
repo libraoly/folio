@@ -28,7 +28,7 @@ export function CollectionPickerDialog() {
   const description = createMemo(() =>
     forQuickAdd()
       ? 'Select a collection to add these photos and set it as your B quick-add target.'
-      : 'Assign or remove selected photos across collections. Click B to set the quick-add target.',
+      : 'Assign or remove selected photos across collections. Click the target icon to set the B quick-add target.',
   )
 
   return (

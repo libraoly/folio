@@ -7,6 +7,7 @@ import {
   EMPTY_APP_STATE,
   LibraryContext,
   WorkspaceContext,
+  type CollectionDTO,
   type LibraryDTO,
   type LibraryStore,
   type RootDTO,
@@ -63,6 +64,8 @@ interface StoreOverrides {
   activeLibrary?: LibraryDTO
   libraries?: LibraryDTO[]
   roots?: Accessor<RootDTO[]>
+  collections?: Accessor<CollectionDTO[]>
+  targetCollectionId?: number
   tags?: Accessor<TagDTO[]>
   totalOnline?: Accessor<number>
   totalMissing?: number
@@ -108,7 +111,7 @@ function renderWithStores(ui: () => ReturnType<typeof Sidebar>, overrides: Store
     selectedTagId: () => overrides.selectedTagId ?? 0,
     selectedCollectionId: () => 0,
     activeCollection: () => null,
-    targetCollectionId: () => 0,
+    targetCollectionId: () => overrides.targetCollectionId ?? 0,
     targetCollection: () => null,
     canReorderActiveCollection: () => false,
     hasActiveFilters: () => false,
@@ -131,7 +134,7 @@ function renderWithStores(ui: () => ReturnType<typeof Sidebar>, overrides: Store
     totalMissing: () => overrides.totalMissing ?? 0,
     activeRoots: roots,
     tags,
-    collections: () => [],
+    collections: overrides.collections ?? (() => []),
     hasRoots: () => roots().length > 0,
     registeredLibraries: () => overrides.libraries ?? [...LIBRARIES],
     activeWarnings: () => [],
@@ -741,5 +744,33 @@ describe('TagList navigation and CRUD dialogs', () => {
     expect(allPhotosBtn.getAttribute('data-active')).toBe('false')
     expect(missingBtn.getAttribute('data-active')).toBe('true')
     expect(missingBtn.getAttribute('aria-current')).toBe('page')
+  })
+
+  it('renders collection rows with itemCount and omits any B quick-add target badge in the sidebar', () => {
+    const [collections] = createSignal<CollectionDTO[]>([
+      {
+        id: 10,
+        title: 'C1',
+        description: '',
+        coverAssetId: null,
+        effectiveCoverAssetId: null,
+        coverThumbUrl: '',
+        coverThumbhash: '',
+        itemCount: 3,
+        createdAt: 100,
+        updatedAt: 200,
+      },
+    ])
+
+    const view = renderWithStores(() => <Sidebar />, {
+      collections,
+      targetCollectionId: 10,
+    })
+
+    const row = requireElement(view.container.querySelector("[data-collection-row='true']"), 'collection row')
+    expect(row.textContent).toContain('C1')
+    expect(row.textContent).toContain('3')
+    expect(row.querySelector("[title='Quick-add target (B)']")).toBeNull()
+    expect(view.queryByText('B')).toBeNull()
   })
 })

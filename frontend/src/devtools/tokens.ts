@@ -109,7 +109,7 @@ export const DESIGN_TOKENS: readonly TokenEntry[] = [
     key: 'accent.soft',
     cssVar: '--colors-accent-soft',
     group: 'accent',
-    use: '⌘K active item, B quick-add target pill, EXIF override badge bg',
+    use: '⌘K active item, quick-add target toggle, EXIF override badge bg',
   },
 
   {

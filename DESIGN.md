@@ -49,7 +49,7 @@ Application code in `frontend/src/` references semantic tokens from `styled-syst
 | Token | Light | Dark | Use |
 | --- | --- | --- | --- |
 | `accent.default` | `#B92B27` | `#E0524D` | Primary Export CTA, selection ring, EXIF override marker |
-| `accent.soft` | `rgba(185, 43, 39, 0.12)` | `rgba(224, 82, 77, 0.16)` | ⌘K active item, `B` quick-add target pill, EXIF override badge bg |
+| `accent.soft` | `rgba(185, 43, 39, 0.12)` | `rgba(224, 82, 77, 0.16)` | ⌘K active item, quick-add target toggle, EXIF override badge bg |
 | `status.pick` | `#1B7348` | `#4CC38A` | Pick flag, success toast icon, completion indicator |
 | `status.pickSoft` | `rgba(27, 115, 72, 0.14)` | `rgba(76, 195, 138, 0.16)` | Pick badge background |
 | `status.reject` | `#B92B27` | `#E55A55` | Reject flag, destructive actions, error toast icon |
@@ -122,7 +122,7 @@ All views maintain zero horizontal overflow at or below `1024px` and `860px` bre
 
 ### 4.3 Sidebar Nav Row and Filter Chips
 - Single-column `30px` rows: Library views, Roots, Collections, and flat Tags share `30px` height, `15px` icon column, sentence-case section headers (`Catalog`, `Folders`), and right-aligned `fonts.mono` (`tabular-nums`) counts (`30+` tags collapse after the top 6 with an expand control). Rows stay transparent at rest, show a subtle `bg.fill` rounded pill on hover, and show a borderless `bg.raised` rounded rectangle with a `2px × 14px` left `accent.default` index bar when selected (unchanged on hover). Folder rows reveal `...` over the right-aligned count slot on hover/focus and support right-click context menus.
-- Status pills: offline roots show muted `Offline` pill, missing items show `status.warnSoft` count pill, the `B` quick-collection target shows `accent.soft` `B` pill. Long paths truncate in the middle so right-side pills are never clipped.
+- Status pills: offline roots show muted `Offline` pill, and missing items show `status.warnSoft` count pill. Long paths truncate in the middle so right-side pills are never clipped.
 - Filter chips: `40px` filter bar chips mark active state with `1px accent.default` border and `fg.default` text without solid background fills.
 
 ### 4.4 Inspector Metadata and EXIF Override

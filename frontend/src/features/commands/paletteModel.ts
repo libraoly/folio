@@ -330,7 +330,7 @@ export function buildRootCandidates(params: {
       title: col.title,
       subtitle,
       keywords: ['collection', 'curate', col.description].filter(Boolean),
-      badgeText: isTarget ? 'B' : undefined,
+      badgeText: isTarget ? 'Quick-add' : undefined,
       badgeTone: isTarget ? 'accent' : undefined,
       active: library.selectedCollectionId() === col.id,
       pinnable: true,

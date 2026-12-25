@@ -1,5 +1,5 @@
-import { render } from '@solidjs/testing-library'
-import { createSignal, flush, Show } from 'solid-js'
+import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { createSignal, flush, Show, type Accessor } from 'solid-js'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { CommandProvider, createFolioCommandRegistry } from '@/features/commands'
 import { PhotoGrid } from '@/features/grid/PhotoGrid'
@@ -17,13 +17,18 @@ import { CollectionHeader } from './CollectionHeader'
 
 installPhotoGridTestCleanup()
 
-function makeCollection(id: number, title: string, itemCount: number): CollectionDTO {
+function makeCollection(
+  id: number,
+  title: string,
+  itemCount: number,
+  coverAssetId: number | null = null,
+): CollectionDTO {
   return {
     id,
     title,
     description: 'Selected frames',
-    coverAssetId: null,
-    effectiveCoverAssetId: null,
+    coverAssetId,
+    effectiveCoverAssetId: coverAssetId,
     coverThumbUrl: '',
     coverThumbhash: '',
     itemCount,
@@ -32,7 +37,10 @@ function makeCollection(id: number, title: string, itemCount: number): Collectio
   }
 }
 
-function createTestStores(activeCollection: () => CollectionDTO | null) {
+function createTestStores(
+  activeCollection: () => CollectionDTO | null,
+  targetCollectionId: Accessor<number> = () => 0,
+) {
   const library = {
     wailsConnected: () => true,
     busy: () => false,
@@ -54,8 +62,11 @@ function createTestStores(activeCollection: () => CollectionDTO | null) {
     selectedTagId: () => 0,
     selectedCollectionId: () => activeCollection()?.id ?? 0,
     activeCollection,
-    targetCollectionId: () => 0,
-    targetCollection: () => null,
+    targetCollectionId,
+    targetCollection: () => {
+      const col = activeCollection()
+      return col && col.id === targetCollectionId() ? col : null
+    },
     thumbEpoch: () => 0,
     collections: () => {
       const col = activeCollection()
@@ -196,5 +207,78 @@ describe('CollectionHeader inside PhotoGrid', () => {
     setActiveCollection(null)
     flush()
     expect(header()).toBeNull()
+  })
+
+  it('toggles quick-add target state without rendering a duplicate B Target badge', () => {
+    const col = makeCollection(10, 'C1', 1)
+    const [activeCollection] = createSignal<CollectionDTO | null>(col)
+    const [targetId, setTargetId] = createSignal(10)
+    const { library, workspace, registry } = createTestStores(activeCollection, targetId)
+
+    const view = render(() => (
+      <WorkspaceContext value={workspace}>
+        <LibraryContext value={library}>
+          <CommandProvider registry={registry}>
+            <CollectionHeader collection={col} filteredCount={1} hasActiveFilters={false} />
+          </CommandProvider>
+        </LibraryContext>
+      </WorkspaceContext>
+    ))
+    flush()
+
+    expect(view.queryByText('B Target')).toBeNull()
+    const quickAddBtn = view.getByRole('button', { name: 'Quick-add' })
+    expect(quickAddBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(quickAddBtn.getAttribute('data-target')).toBe('true')
+
+    fireEvent.click(quickAddBtn)
+    expect(library.setTargetCollection).toHaveBeenCalledWith(0)
+
+    setTargetId(0)
+    flush()
+    expect(quickAddBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(quickAddBtn.getAttribute('data-target')).toBe('false')
+
+    fireEvent.click(quickAddBtn)
+    expect(library.setTargetCollection).toHaveBeenCalledWith(10)
+  })
+
+  it('omits duplicated quick-add/edit items from actions menu and hides resetCover without a custom cover', async () => {
+    const [activeCollection, setActiveCollection] = createSignal<CollectionDTO | null>(
+      makeCollection(10, 'C1', 2, null),
+    )
+    const { library, workspace, registry } = createTestStores(activeCollection)
+
+    const view = render(() => (
+      <WorkspaceContext value={workspace}>
+        <LibraryContext value={library}>
+          <CommandProvider registry={registry}>
+            <Show when={activeCollection()}>
+              {(col) => <CollectionHeader collection={col()} filteredCount={2} hasActiveFilters={false} />}
+            </Show>
+          </CommandProvider>
+        </LibraryContext>
+      </WorkspaceContext>
+    ))
+    flush()
+
+    const actionsBtn = view.getByRole('button', { name: 'Collection actions' })
+    fireEvent.keyDown(actionsBtn, { key: 'Enter' })
+
+    await waitFor(() => {
+      expect(screen.getByRole('menuitem', { name: 'Delete Collection…' })).toBeTruthy()
+    })
+    expect(screen.queryByRole('menuitem', { name: 'Edit Collection…' })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: /Quick-Add Target/ })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: 'Use First Photo as Cover' })).toBeNull()
+
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    setActiveCollection(makeCollection(10, 'C1', 2, 99))
+    flush()
+
+    fireEvent.keyDown(actionsBtn, { key: 'Enter' })
+    await waitFor(() => {
+      expect(screen.getByRole('menuitem', { name: 'Use First Photo as Cover' })).toBeTruthy()
+    })
   })
 })

@@ -1,4 +1,4 @@
-import { Ellipsis, Layers, Pencil, Plus, RotateCcw, Trash2 } from '@lucide/solid'
+import { Ellipsis, Layers, Pencil, Plus, RotateCcw, Target, Trash2 } from '@lucide/solid'
 import { createSignal, For, Show } from 'solid-js'
 import { css, cx } from 'styled-system/css'
 import { navRow } from 'styled-system/recipes'
@@ -6,7 +6,6 @@ import { CommandMenuItem, resolveActiveLibraryUuid, useCommands } from '@/featur
 import { recordPaletteUsage } from '@/lib/commandUsage'
 import { useLibraryStore, useWorkspaceStore, type CollectionDTO } from '@/stores'
 import {
-  Badge,
   Button,
   ContextMenu,
   ContextMenuContent,
@@ -24,9 +23,16 @@ export function CollectionList() {
 
   const renderCollectionMenuItems = (col: () => CollectionDTO) => (
     <>
-      <CommandMenuItem id="collection.toggleTarget" payload={col()} icon={<Layers size={14} />} showShortcut={false} />
+      <CommandMenuItem id="collection.toggleTarget" payload={col()} icon={<Target size={14} />} showShortcut={false} />
       <CommandMenuItem id="collection.edit" payload={col()} icon={<Pencil size={14} />} showShortcut={false} />
-      <CommandMenuItem id="collection.resetCover" payload={col()} icon={<RotateCcw size={14} />} showShortcut={false} />
+      <Show when={col().coverAssetId}>
+        <CommandMenuItem
+          id="collection.resetCover"
+          payload={col()}
+          icon={<RotateCcw size={14} />}
+          showShortcut={false}
+        />
+      </Show>
       <MenuSeparator />
       <CommandMenuItem id="collection.delete" payload={col()} icon={<Trash2 size={14} />} showShortcut={false} />
     </>
@@ -75,7 +81,6 @@ export function CollectionList() {
             {(col) => {
               const [menuOpen, setMenuOpen] = createSignal(false)
               const isActive = () => library.selectedCollectionId() === col().id
-              const isTarget = () => library.targetCollectionId() === col().id
               return (
                 <ContextMenu>
                   <ContextMenuTrigger
@@ -138,92 +143,77 @@ export function CollectionList() {
 
                     <div
                       class={css({
-                        display: 'flex',
+                        position: 'relative',
+                        minW: 'swatch',
+                        h: 'swatch',
+                        display: 'inline-flex',
                         alignItems: 'center',
-                        gap: '1',
+                        justifyContent: 'flex-end',
                         flexShrink: 0,
                       })}
                     >
-                      <Show when={isTarget()}>
-                        <Badge tone="accent" title="Quick-add target (B)">
-                          B
-                        </Badge>
-                      </Show>
-
-                      <div
+                      <span
                         class={css({
-                          position: 'relative',
-                          minW: 'swatch',
-                          h: 'swatch',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'flex-end',
-                          flexShrink: 0,
+                          textStyle: 'mono',
+                          color: 'fg.muted',
+                          opacity: 1,
+                          transitionProperty: 'opacity',
+                          transitionDuration: 'instant',
+                          "[data-collection-row='true'][data-menu-open='true'] &": {
+                            opacity: 0,
+                          },
+                          "[data-collection-row='true']:has(:focus-visible) &": {
+                            opacity: 0,
+                          },
+                          _canHover: {
+                            "[data-collection-row='true']:hover &": {
+                              opacity: 0,
+                            },
+                          },
                         })}
                       >
-                        <span
-                          class={css({
-                            textStyle: 'mono',
-                            color: 'fg.muted',
-                            opacity: 1,
-                            transitionProperty: 'opacity',
-                            transitionDuration: 'instant',
-                            "[data-collection-row='true'][data-menu-open='true'] &": {
-                              opacity: 0,
-                            },
-                            "[data-collection-row='true']:focus-within &": {
-                              opacity: 0,
-                            },
-                            _canHover: {
-                              "[data-collection-row='true']:hover &": {
-                                opacity: 0,
-                              },
-                            },
-                          })}
-                        >
-                          {col().itemCount}
-                        </span>
+                        {col().itemCount}
+                      </span>
 
-                        <span
-                          class={css({
-                            position: 'absolute',
-                            inset: '0',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'flex-end',
-                            opacity: 0,
-                            pointerEvents: 'none',
-                            transitionProperty: 'opacity',
-                            transitionDuration: 'instant',
-                            "[data-collection-row='true'][data-menu-open='true'] &": {
+                      <span
+                        class={css({
+                          position: 'absolute',
+                          inset: '0',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'flex-end',
+                          opacity: 0,
+                          pointerEvents: 'none',
+                          transitionProperty: 'opacity',
+                          transitionDuration: 'instant',
+                          "[data-collection-row='true'][data-menu-open='true'] &": {
+                            opacity: 1,
+                            pointerEvents: 'auto',
+                          },
+                          "[data-collection-row='true']:has(:focus-visible) &": {
+                            opacity: 1,
+                            pointerEvents: 'auto',
+                          },
+                          _canHover: {
+                            "[data-collection-row='true']:hover &": {
                               opacity: 1,
                               pointerEvents: 'auto',
                             },
-                            "[data-collection-row='true']:focus-within &": {
-                              opacity: 1,
-                              pointerEvents: 'auto',
-                            },
-                            _canHover: {
-                              "[data-collection-row='true']:hover &": {
-                                opacity: 1,
-                                pointerEvents: 'auto',
-                              },
-                            },
-                          })}
-                        >
-                          <DropdownMenu open={menuOpen()} onOpenChange={setMenuOpen}>
-                            <DropdownMenuTrigger
-                              as={Button}
-                              variant="ghost"
-                              size="iconXs"
-                              aria-label={`Actions for collection ${col().title}`}
-                            >
-                              <Ellipsis size={13} />
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent>{renderCollectionMenuItems(col)}</DropdownMenuContent>
-                          </DropdownMenu>
-                        </span>
-                      </div>
+                          },
+                        })}
+                      >
+                        <DropdownMenu open={menuOpen()} onOpenChange={setMenuOpen}>
+                          <DropdownMenuTrigger
+                            as={Button}
+                            variant="ghost"
+                            size="iconXs"
+                            aria-label={`Actions for collection ${col().title}`}
+                          >
+                            <Ellipsis size={13} />
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent>{renderCollectionMenuItems(col)}</DropdownMenuContent>
+                        </DropdownMenu>
+                      </span>
                     </div>
                   </ContextMenuTrigger>
 

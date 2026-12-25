@@ -1,11 +1,11 @@
-import { Ellipsis, Layers, Pencil, RotateCcw, Trash2 } from '@lucide/solid'
+import { Ellipsis, Layers, Pencil, RotateCcw, Target, Trash2 } from '@lucide/solid'
 import { createMemo, createSignal, Show } from 'solid-js'
 import { css } from 'styled-system/css'
-import { CommandMenuItem, useCommands } from '@/features/commands'
+import { CommandMenuItem, ShortcutTooltip, useCommands } from '@/features/commands'
 import { buildThumbUrl } from '@/features/grid/thumbCache'
 import { decodeThumbHashDataURL } from '@/features/grid/thumbhash'
 import { useLibraryStore, type CollectionDTO } from '@/stores'
-import { Badge, Button, DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, MenuSeparator } from '@/ui'
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, MenuSeparator } from '@/ui'
 
 export interface CollectionHeaderProps {
   collection: CollectionDTO
@@ -104,6 +104,19 @@ const actionsClusterClass = css({
   flexShrink: 0,
 })
 
+const quickAddBtnClass = css({
+  gap: '1.5',
+  "&[data-target='true']": {
+    bg: 'accent.soft',
+    borderColor: 'accent.default',
+    color: 'accent.default',
+    _hover: {
+      bg: 'accent.soft',
+      color: 'accent.default',
+    },
+  },
+})
+
 const filterClearLinkClass = css({
   border: 'none',
   bg: 'transparent',
@@ -148,11 +161,6 @@ export function CollectionHeader(props: CollectionHeaderProps) {
             <h1 class={titleTextClass} title={props.collection.title}>
               {props.collection.title}
             </h1>
-            <Show when={isTarget()}>
-              <Badge tone="accent" pad="md" title="Active quick-add target (B)">
-                B Target
-              </Badge>
-            </Show>
           </div>
 
           <Show when={props.collection.description}>
@@ -192,17 +200,22 @@ export function CollectionHeader(props: CollectionHeaderProps) {
       </div>
 
       <div class={actionsClusterClass}>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-pressed={isTarget() ? 'true' : 'false'}
-          data-active={isTarget() ? 'true' : 'false'}
-          title={isTarget() ? 'Clear B quick-add target' : 'Set as B quick-add target'}
-          onClick={() => library.setTargetCollection(isTarget() ? 0 : props.collection.id)}
+        <ShortcutTooltip
+          label={isTarget() ? 'Quick-add target · Click to clear' : 'Set as quick-add target'}
+          hotkeyId="collection.quickAdd"
         >
-          <span class={css({ fontFamily: 'mono' })}>B</span>
-          <span>{isTarget() ? 'Target' : 'Set Target'}</span>
-        </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            class={quickAddBtnClass}
+            aria-pressed={isTarget() ? 'true' : 'false'}
+            data-target={isTarget() ? 'true' : 'false'}
+            onClick={() => library.setTargetCollection(isTarget() ? 0 : props.collection.id)}
+          >
+            <Target size={13} />
+            <span>Quick-add</span>
+          </Button>
+        </ShortcutTooltip>
 
         <Button
           variant="secondary"
@@ -218,25 +231,15 @@ export function CollectionHeader(props: CollectionHeaderProps) {
             <Ellipsis size={14} />
           </DropdownMenuTrigger>
           <DropdownMenuContent>
-            <CommandMenuItem
-              id="collection.toggleTarget"
-              payload={props.collection}
-              icon={<Layers size={14} />}
-              showShortcut={false}
-            />
-            <CommandMenuItem
-              id="collection.edit"
-              payload={props.collection}
-              icon={<Pencil size={14} />}
-              showShortcut={false}
-            />
-            <CommandMenuItem
-              id="collection.resetCover"
-              payload={props.collection}
-              icon={<RotateCcw size={14} />}
-              showShortcut={false}
-            />
-            <MenuSeparator />
+            <Show when={props.collection.coverAssetId}>
+              <CommandMenuItem
+                id="collection.resetCover"
+                payload={props.collection}
+                icon={<RotateCcw size={14} />}
+                showShortcut={false}
+              />
+              <MenuSeparator />
+            </Show>
             <CommandMenuItem
               id="collection.delete"
               payload={props.collection}

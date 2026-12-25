@@ -1078,4 +1078,49 @@ describe('createLibraryStore', () => {
     expect(store.targetCollectionId()).toBe(0)
     expect(store.selectedCollectionId()).toBe(0)
   })
+
+  it('does not auto-set the first created collection as quick-add target unless requested', async () => {
+    window.localStorage.clear()
+    let nextId = 10
+    const { store, cleanup } = createRoot((dispose) => {
+      const s = createLibraryStore({
+        api: {
+          isWailsRuntime: () => true,
+          getAppState: async () => makeAppState({ collections: [], totalOnline: 0 }),
+          queryAssets: async () => [],
+          createCollection: async (req) => ({
+            id: nextId++,
+            title: req.title,
+            description: req.description,
+            coverAssetId: null,
+            effectiveCoverAssetId: null,
+            coverThumbUrl: '',
+            coverThumbhash: '',
+            itemCount: 0,
+            createdAt: 100,
+            updatedAt: 200,
+          }),
+          subscribeFolioEvents: () => () => {},
+        },
+      })
+      return { store: s, cleanup: dispose }
+    })
+    disposers.push(cleanup)
+
+    const stop = store.start()
+    disposers.push(stop)
+    await vi.waitFor(() => expect(store.wailsConnected()).toBe(true))
+
+    const c1 = await store.createCollection('C1', '')
+    flush()
+    expect(c1?.id).toBe(10)
+    expect(store.targetCollectionId()).toBe(0)
+    expect(window.localStorage.getItem('folio:targetCollection:lib-1')).toBeNull()
+
+    const c2 = await store.createCollection('C2', '', { setAsTarget: true })
+    flush()
+    expect(c2?.id).toBe(11)
+    expect(store.targetCollectionId()).toBe(11)
+    expect(window.localStorage.getItem('folio:targetCollection:lib-1')).toBe('11')
+  })
 })

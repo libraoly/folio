@@ -28,6 +28,7 @@ import {
   StarOff,
   Sun,
   Tag,
+  Target,
   Terminal,
   Trash2,
   X,
@@ -343,9 +344,10 @@ function renderCommandIcon(id: string, isDarkMode: boolean): JSX.Element {
       return <Trash2 size={14} />
     case 'collection.create':
     case 'collection.addToPicker':
+      return <Layers size={14} />
     case 'collection.toggleActiveTarget':
     case 'collection.toggleTarget':
-      return <Layers size={14} />
+      return <Target size={14} />
     case 'collection.quickAdd':
       return <Plus size={14} />
     case 'collection.setCover':
@@ -1228,10 +1230,11 @@ export function CommandPalette() {
                         >
                           {(target) => (
                             <span class={css({ display: 'inline-flex', alignItems: 'center', gap: '1.5', minW: '0' })}>
-                              <Badge tone="accent">B</Badge>
+                              <Target size={12} class={css({ color: 'accent.default', flexShrink: 0 })} />
                               <span class={css({ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' })}>
-                                {target().title}
+                                Quick-add: {target().title}
                               </span>
+                              <ShortcutKbd id="collection.quickAdd" size="sm" />
                             </span>
                           )}
                         </Show>

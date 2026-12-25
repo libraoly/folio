@@ -1052,7 +1052,6 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
       try {
         const libUUID = activeLibraryUUID()
         const initialIds = Array.from(new Set((options?.initialAssetIds ?? []).filter((id) => id > 0)))
-        const hadCollections = collections().length > 0
         const created = await api.createCollection({
           title,
           description,
@@ -1065,7 +1064,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         if (initialIds.length > 0) {
           detail.syncDetailCollectionMembership(created.id, created.title, initialIds, [])
         }
-        if (options?.setAsTarget || (!hadCollections && targetCollectionId() === 0)) {
+        if (options?.setAsTarget) {
           setTargetCollectionIdSignal(created.id)
           writeTargetCollectionId(libUUID, created.id)
         }
