@@ -1,6 +1,7 @@
 import {
   Ban,
   BookOpen,
+  Check,
   CheckSquare,
   ChevronRight,
   Eye,
@@ -84,12 +85,16 @@ interface DisplayRow {
   key: string
   section: string
   title: string
+  countLabel?: string
+  countTone?: 'muted' | 'warn'
   subtitle?: string
+  tooltip?: string
   titleRanges: MatchRange[]
   hotkeyId?: FolioHotkeyId
   shortcut?: string
   badgeText?: string
   badgeTone?: 'neutral' | 'warn' | 'accent'
+  badgeIcon?: 'target'
   accessoryLabel?: string
   tone?: 'default' | 'danger'
   active?: boolean
@@ -249,7 +254,43 @@ const rowSubtitleClass = css({
   overflow: 'hidden',
   textOverflow: 'ellipsis',
   whiteSpace: 'nowrap',
+  minW: '0',
   flexShrink: 1,
+})
+
+const rowMetaWrapClass = css({
+  display: 'inline-flex',
+  alignItems: 'baseline',
+  gap: '1.5',
+  minW: '0',
+  flexShrink: 1,
+})
+
+const rowCountClass = css({
+  textStyle: 'meta',
+  fontVariantNumeric: 'tabular-nums',
+  color: 'fg.muted',
+  whiteSpace: 'nowrap',
+  flexShrink: 0,
+  "&[data-tone='warn']": {
+    color: 'status.warn',
+  },
+})
+
+const rowMetaSepClass = css({
+  textStyle: 'meta',
+  color: 'fg.muted',
+  flexShrink: 0,
+})
+
+const activeStatusClass = css({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '1',
+  textStyle: 'meta',
+  color: 'fg.secondary',
+  whiteSpace: 'nowrap',
+  flexShrink: 0,
 })
 
 const rowRightClass = css({
@@ -722,12 +763,16 @@ export function CommandPalette() {
         key: item.key,
         section: entry.section,
         title,
+        countLabel: item.countLabel,
+        countTone: item.countTone,
         subtitle: item.subtitle,
+        tooltip: item.tooltip,
         titleRanges: entry.titleRanges,
         hotkeyId,
         shortcut: item.shortcutHint ?? cmdDef?.shortcutHint,
         badgeText: item.badgeText,
         badgeTone: item.badgeTone,
+        badgeIcon: item.badgeIcon,
         accessoryLabel: isSearchMode ? item.accessoryLabel : undefined,
         tone: item.tone,
         active: item.active,
@@ -1138,6 +1183,7 @@ export function CommandPalette() {
                       }}
                       type="button"
                       role="option"
+                      title={row().tooltip}
                       aria-selected={highlighted() ? 'true' : 'false'}
                       data-highlighted={highlighted() ? 'true' : 'false'}
                       data-tone={row().tone ?? 'default'}
@@ -1163,7 +1209,25 @@ export function CommandPalette() {
                               )}
                             </For>
                           </span>
-                          <Show when={row().subtitle}>{(sub) => <span class={rowSubtitleClass}>{sub()}</span>}</Show>
+                          <Show when={row().countLabel || row().subtitle}>
+                            <span class={rowMetaWrapClass}>
+                              <Show when={row().countLabel}>
+                                {(count) => (
+                                  <span class={rowCountClass} data-tone={row().countTone ?? 'muted'}>
+                                    {count()}
+                                  </span>
+                                )}
+                              </Show>
+                              <Show when={row().countLabel && row().subtitle}>
+                                <span aria-hidden="true" class={rowMetaSepClass}>
+                                  ·
+                                </span>
+                              </Show>
+                              <Show when={row().subtitle}>
+                                {(sub) => <span class={rowSubtitleClass}>{sub()}</span>}
+                              </Show>
+                            </span>
+                          </Show>
                         </span>
                       </span>
 
@@ -1175,10 +1239,20 @@ export function CommandPalette() {
                           {(label) => <span class={accessoryLabelClass}>{label()}</span>}
                         </Show>
                         <Show when={row().badgeText}>
-                          {(text) => <Badge tone={row().badgeTone ?? 'neutral'}>{text()}</Badge>}
+                          {(text) => (
+                            <Badge tone={row().badgeTone ?? 'neutral'} pad="md">
+                              <Show when={row().badgeIcon === 'target'}>
+                                <Target size={11} aria-hidden="true" />
+                              </Show>
+                              <span>{text()}</span>
+                            </Badge>
+                          )}
                         </Show>
                         <Show when={row().active}>
-                          <Badge tone="neutral">Active</Badge>
+                          <span class={activeStatusClass} data-palette-active="true">
+                            <Check size={12} aria-hidden="true" />
+                            <span>Active</span>
+                          </span>
                         </Show>
                         <Show
                           when={row().hotkeyId}

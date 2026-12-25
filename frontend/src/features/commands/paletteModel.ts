@@ -77,8 +77,12 @@ export type PaletteIconKind =
   | { kind: 'rate-clear' }
 
 export interface PaletteRootCandidate extends RankablePaletteItem {
+  countLabel?: string
+  countTone?: 'muted' | 'warn'
+  tooltip?: string
   badgeText?: string
   badgeTone?: 'neutral' | 'warn' | 'accent'
+  badgeIcon?: 'target'
   hotkeyId?: FolioHotkeyId
   shortcutHint?: string
   transfersFocus?: boolean
@@ -87,6 +91,16 @@ export interface PaletteRootCandidate extends RankablePaletteItem {
   run: () => void
   secondaryAction?: SecondaryPaletteAction
   entityMeta?: PaletteEntityMeta
+}
+
+export function formatPhotoCount(count: number): string {
+  return `${count} ${count === 1 ? 'photo' : 'photos'}`
+}
+
+function parentDirectory(absPath: string): string {
+  const trimmed = absPath.replace(/[\\/]+$/, '')
+  const lastSlash = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
+  return lastSlash > 0 ? trimmed.slice(0, lastSlash) : ''
 }
 
 export interface RatingSubViewItem {
@@ -264,7 +278,7 @@ export function buildRootCandidates(params: {
     accessoryLabel: 'Library',
     categoryLabel: 'Catalog',
     title: 'All Photos',
-    subtitle: `${library.totalOnline()} photos`,
+    countLabel: formatPhotoCount(library.totalOnline()),
     hotkeyId: 'nav.allPhotos',
     keywords: ['all', 'photos', 'catalog', 'library', 'home'],
     active:
@@ -286,8 +300,8 @@ export function buildRootCandidates(params: {
       accessoryLabel: 'Library',
       categoryLabel: 'Catalog',
       title: 'Missing Photos',
-      badgeText: String(library.totalMissing()),
-      badgeTone: 'warn',
+      countLabel: formatPhotoCount(library.totalMissing()),
+      countTone: 'warn',
       hotkeyId: 'nav.missing',
       keywords: ['missing', 'offline', 'relocate'],
       active:
@@ -310,7 +324,7 @@ export function buildRootCandidates(params: {
   const targetColId = library.targetCollectionId()
   for (const col of library.collections()) {
     const isTarget = col.id === targetColId
-    const subtitle = `${col.itemCount} ${col.itemCount === 1 ? 'photo' : 'photos'}`
+    const countLabel = formatPhotoCount(col.itemCount)
     const key = `nav:col:${col.id}`
     const secondaryAction: SecondaryPaletteAction | undefined =
       targetIds.length > 0 && wailsConnected
@@ -328,10 +342,11 @@ export function buildRootCandidates(params: {
       accessoryLabel: 'Collection',
       categoryLabel: 'Collection',
       title: col.title,
-      subtitle,
+      countLabel,
       keywords: ['collection', 'curate', col.description].filter(Boolean),
       badgeText: isTarget ? 'Quick-add' : undefined,
       badgeTone: isTarget ? 'accent' : undefined,
+      badgeIcon: isTarget ? 'target' : undefined,
       active: library.selectedCollectionId() === col.id,
       pinnable: true,
       iconKind: { kind: 'nav-collection' },
@@ -342,7 +357,7 @@ export function buildRootCandidates(params: {
         id: col.id,
         key,
         title: col.title,
-        subtitle,
+        subtitle: countLabel,
         collection: col,
       },
       orderIndex: orderIndex++,
@@ -350,9 +365,18 @@ export function buildRootCandidates(params: {
   }
 
   // Folders
-  for (const root of library.activeRoots()) {
+  const activeRoots = library.activeRoots()
+  const rootTitleCounts = new Map<string, number>()
+  for (const root of activeRoots) {
     const title = root.label || middleTruncate(root.absPath, 28)
-    const subtitle = middleTruncate(root.absPath, 36)
+    rootTitleCounts.set(title, (rootTitleCounts.get(title) ?? 0) + 1)
+  }
+
+  for (const root of activeRoots) {
+    const title = root.label || middleTruncate(root.absPath, 28)
+    const countLabel = formatPhotoCount(root.onlineCount)
+    const parent = root.label && (rootTitleCounts.get(title) ?? 0) > 1 ? parentDirectory(root.absPath) : ''
+    const disambiguateSubtitle = parent ? middleTruncate(parent, 28) : undefined
     const key = `nav:root:${root.id}`
     const canRescan = commands.isEnabled('folder.rescan', root)
     items.push({
@@ -362,10 +386,12 @@ export function buildRootCandidates(params: {
       accessoryLabel: 'Folder',
       categoryLabel: 'Folder',
       title,
-      subtitle,
+      countLabel,
+      subtitle: disambiguateSubtitle,
+      tooltip: root.absPath,
       keywords: ['folder', 'root', root.absPath],
-      badgeText: root.status === 'offline' ? 'Offline' : String(root.onlineCount),
-      badgeTone: 'neutral',
+      badgeText: root.status === 'offline' ? 'Offline' : undefined,
+      badgeTone: root.status === 'offline' ? 'neutral' : undefined,
       active: library.selectedRootId() === root.id,
       pinnable: true,
       iconKind: { kind: 'nav-folder', offline: root.status === 'offline' },
@@ -383,7 +409,7 @@ export function buildRootCandidates(params: {
         id: root.id,
         key,
         title,
-        subtitle,
+        subtitle: middleTruncate(root.absPath, 42),
         root,
       },
       orderIndex: orderIndex++,
@@ -392,7 +418,7 @@ export function buildRootCandidates(params: {
 
   // Tags
   for (const tag of library.tags()) {
-    const subtitle = `${tag.assetCount} ${tag.assetCount === 1 ? 'photo' : 'photos'}`
+    const countLabel = formatPhotoCount(tag.assetCount)
     const key = `nav:tag:${tag.id}`
     const secondaryAction: SecondaryPaletteAction | undefined =
       targetIds.length > 0 && wailsConnected
@@ -410,7 +436,7 @@ export function buildRootCandidates(params: {
       accessoryLabel: 'Tag',
       categoryLabel: 'Tag',
       title: tag.name,
-      subtitle,
+      countLabel,
       keywords: ['tag', 'label'],
       active: library.selectedTagId() === tag.id,
       pinnable: true,
@@ -422,7 +448,7 @@ export function buildRootCandidates(params: {
         id: tag.id,
         key,
         title: tag.name,
-        subtitle,
+        subtitle: countLabel,
         tag,
       },
       orderIndex: orderIndex++,

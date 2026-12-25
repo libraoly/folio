@@ -76,6 +76,8 @@ function mountPalette(opts?: {
   roots?: RootDTO[]
   tags?: TagDTO[]
   targetCollectionId?: number
+  totalMissing?: number
+  selectedRootId?: number
   hasActiveFilters?: boolean
   selectionTags?: Array<{ tagId: number; name: string; count: number }>
 }) {
@@ -115,7 +117,7 @@ function mountPalette(opts?: {
     assets: () => opts?.assets ?? [],
     baseScope: () => ({ kind: 'all' }),
     filter: () => createFilterForScope({ kind: 'all' }),
-    selectedRootId: () => 0,
+    selectedRootId: () => opts?.selectedRootId ?? 0,
     selectedTagId: () => 0,
     selectedCollectionId: () => 0,
     activeCollection: () => null,
@@ -126,7 +128,7 @@ function mountPalette(opts?: {
     tags: () => opts?.tags ?? [],
     registeredLibraries: () => [EMPTY_APP_STATE.activeLibrary],
     totalOnline: () => 40,
-    totalMissing: () => 0,
+    totalMissing: () => opts?.totalMissing ?? 0,
     batchNotice: () => null,
     canUndoBatchNotice: () => false,
     undoBatchNotice: vi.fn(() => false),
@@ -575,5 +577,119 @@ describe('CommandPalette', () => {
     flush()
     expect(ctx.open()).toBe(true)
     expect(getInput().value).toBe('')
+  })
+
+  it('keeps photo counts in left metadata, preserves Offline/Quick-add badges, and avoids polluting search', () => {
+    const colTarget = makeCollection(10, 'Kyoto Finals', 3)
+    const onlineRoot: RootDTO = {
+      id: 1,
+      absPath: '/Volumes/SSD/02-raw-and-pairs',
+      label: '02-raw-and-pairs',
+      status: 'online',
+      onlineCount: 9,
+      missingCount: 0,
+      lastScanAt: 100,
+      scanning: false,
+      prewarming: false,
+    }
+    const offlineRoot: RootDTO = {
+      id: 2,
+      absPath: '/Volumes/Backup/Archive',
+      label: 'Archive',
+      status: 'offline',
+      onlineCount: 12,
+      missingCount: 0,
+      lastScanAt: 100,
+      scanning: false,
+      prewarming: false,
+    }
+    const dupRootA: RootDTO = {
+      id: 3,
+      absPath: '/Volumes/SSD/Finals',
+      label: 'Finals',
+      status: 'online',
+      onlineCount: 6,
+      missingCount: 0,
+      lastScanAt: 100,
+      scanning: false,
+      prewarming: false,
+    }
+    const dupRootB: RootDTO = {
+      id: 4,
+      absPath: '/Users/test/Pictures/Finals',
+      label: 'Finals',
+      status: 'online',
+      onlineCount: 8,
+      missingCount: 0,
+      lastScanAt: 100,
+      scanning: false,
+      prewarming: false,
+    }
+
+    mountPalette({
+      collections: [colTarget],
+      roots: [onlineRoot, offlineRoot, dupRootA, dupRootB],
+      targetCollectionId: 10,
+      totalMissing: 5,
+    })
+
+    const optionFor = (label: string): HTMLElement => {
+      const match = Array.from(document.querySelectorAll<HTMLElement>("[role='option']")).find((el) =>
+        el.textContent?.includes(label),
+      )
+      if (!match) {
+        throw new Error(`Expected option containing ${label}`)
+      }
+      return match
+    }
+
+    const allPhotosOption = optionFor('All Photos')
+    const activeStatus = allPhotosOption.querySelector("[data-palette-active='true']")
+    expect(activeStatus?.textContent).toContain('Active')
+    expect(activeStatus?.className).not.toContain('folio-badge')
+
+    const onlineFolderOption = optionFor('02-raw-and-pairs')
+    expect(onlineFolderOption.textContent).toContain('9 photos')
+    expect(onlineFolderOption.textContent).not.toContain('/Volumes/SSD/02-raw-and-pairs')
+    expect(onlineFolderOption.getAttribute('title')).toBe('/Volumes/SSD/02-raw-and-pairs')
+    // Right slot must not show a bare count badge next to shortcuts.
+    const onlineRight = onlineFolderOption.lastElementChild
+    expect(onlineRight?.textContent).toBe('')
+
+    // Duplicate folder names disambiguate with parent directory only (without repeating folder name).
+    const dupFinalsA = document.querySelector<HTMLElement>("[role='option'][title='/Volumes/SSD/Finals']")
+    const dupFinalsB = document.querySelector<HTMLElement>("[role='option'][title='/Users/test/Pictures/Finals']")
+    expect(dupFinalsA?.textContent).toContain('/Volumes/SSD')
+    expect(dupFinalsA?.textContent).not.toContain('/Volumes/SSD/Finals')
+    expect(dupFinalsB?.textContent).toContain('/Users/test/Pictures')
+    expect(dupFinalsB?.textContent).not.toContain('/Users/test/Pictures/Finals')
+
+    const offlineFolderOption = optionFor('Archive')
+    expect(offlineFolderOption.textContent).toContain('12 photos')
+    expect(offlineFolderOption.lastElementChild?.textContent).toContain('Offline')
+
+    const missingOption = optionFor('Missing Photos')
+    const missingCountEl = missingOption.querySelector("[data-tone='warn']")
+    expect(missingCountEl?.textContent).toBe('5 photos')
+    // Right slot only carries the G then M shortcut, without a bare "5" badge.
+    expect(missingOption.lastElementChild?.textContent).not.toContain('5')
+
+    const targetColOption = optionFor('Kyoto Finals')
+    expect(targetColOption.textContent).toContain('3 photos')
+    expect(targetColOption.lastElementChild?.textContent).toContain('Quick-add')
+    expect(targetColOption.lastElementChild?.textContent).not.toBe('B')
+
+    // Searching by path segment still finds unique folders via keywords.
+    fireEvent.input(getInput(), { target: { value: 'SSD' } })
+    flush()
+    expect(getOptionTexts().some((t) => t.includes('02-raw-and-pairs'))).toBe(true)
+
+    // Searching "photo" must not falsely match collections/folders via their display-only countLabel.
+    fireEvent.input(getInput(), { target: { value: 'photo' } })
+    flush()
+    const texts = getOptionTexts()
+    expect(texts.some((t) => t.includes('All Photos'))).toBe(true)
+    expect(texts.some((t) => t.includes('Kyoto Finals'))).toBe(false)
+    expect(texts.some((t) => t.includes('02-raw-and-pairs'))).toBe(false)
   })
 })
