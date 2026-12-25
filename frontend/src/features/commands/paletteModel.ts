@@ -279,7 +279,6 @@ export function buildRootCandidates(params: {
     categoryLabel: 'Catalog',
     title: 'All Photos',
     countLabel: formatPhotoCount(library.totalOnline()),
-    hotkeyId: 'nav.allPhotos',
     keywords: ['all', 'photos', 'catalog', 'library', 'home'],
     active:
       library.selectedRootId() === 0 &&
@@ -302,7 +301,6 @@ export function buildRootCandidates(params: {
       title: 'Missing Photos',
       countLabel: formatPhotoCount(library.totalMissing()),
       countTone: 'warn',
-      hotkeyId: 'nav.missing',
       keywords: ['missing', 'offline', 'relocate'],
       active:
         library.selectedRootId() === 0 &&

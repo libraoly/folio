@@ -46,4 +46,28 @@ describe('Dialog and AlertDialog description rendering', () => {
     await waitFor(() => expect(screen.getByText('Alert description body')).toBeTruthy())
     expect(onMountDesc).toHaveBeenCalledTimes(1)
   })
+
+  it('focuses body input instead of the header Close button when Dialog opens', async () => {
+    render(() => (
+      <Dialog open={true} title="Focus Test" onOpenChange={vi.fn()}>
+        <input aria-label="Dialog Field" />
+      </Dialog>
+    ))
+
+    const input = screen.getByLabelText('Dialog Field')
+    await waitFor(() => expect(document.activeElement).toBe(input))
+  })
+
+  it('focuses dialog content instead of the header Close button when body has no focusable controls', async () => {
+    render(() => (
+      <Dialog open={true} title="Static Info" onOpenChange={vi.fn()}>
+        <p>Read only content</p>
+      </Dialog>
+    ))
+
+    const dialogEl = screen.getByRole('dialog', { name: 'Static Info' })
+    const closeBtn = screen.getByRole('button', { name: 'Close' })
+    await waitFor(() => expect(document.activeElement).toBe(dialogEl))
+    expect(document.activeElement).not.toBe(closeBtn)
+  })
 })

@@ -167,7 +167,7 @@ describe('folioCommands', () => {
     expect(lb.library.applyPickStatus).toHaveBeenCalledWith([3], 'reject')
   })
 
-  it('routes navigation, undo, help, and layered selection.clear commands', () => {
+  it('routes undo, help, and layered selection.clear commands', () => {
     const col: CollectionDTO = {
       id: 7,
       title: 'Print Finals',
@@ -197,24 +197,6 @@ describe('folioCommands', () => {
 
     expect(reg.execute('help.shortcuts')).toBe(true)
     expect(s.workspace.toggleShortcutsHelp).toHaveBeenCalledTimes(1)
-
-    reg.execute('nav.allPhotos')
-    expect(s.workspace.closeLightbox).toHaveBeenCalledTimes(1)
-    expect(s.library.selectRoot).toHaveBeenCalledWith(0)
-
-    reg.execute('nav.missing')
-    expect(s.library.selectMissing).toHaveBeenCalledTimes(1)
-    expect(s.workspace.setFilterBarOpen).toHaveBeenCalledWith(true)
-
-    reg.execute('nav.targetCollection')
-    expect(s.library.selectCollection).toHaveBeenCalledWith(7)
-
-    reg.execute('nav.jumpCollections')
-    expect(s.workspace.openCommandPalette).toHaveBeenLastCalledWith('@')
-    reg.execute('nav.jumpFolders')
-    expect(s.workspace.openCommandPalette).toHaveBeenLastCalledWith('/')
-    reg.execute('nav.jumpTags')
-    expect(s.workspace.openCommandPalette).toHaveBeenLastCalledWith('#')
 
     // Layered selection.clear: drawer -> compact inspector -> selection
     const layered = makeStubs({
@@ -310,7 +292,7 @@ describe('folioCommands', () => {
     expect(requestCreateCollection).toHaveBeenCalledWith({ initialAssetIds: [1, 3], setAsTarget: true })
   })
 
-  it('hides triage.rate.0..5 and nav.* from palette, sets metadata, and resets usage ranking', () => {
+  it('hides triage.rate.0..5 from palette, sets metadata, and resets usage ranking', () => {
     const assets = [makeAsset(1), makeAsset(2)]
     assets[0].pickStatus = 'pick'
     assets[1].pickStatus = 'pick'
@@ -337,7 +319,6 @@ describe('folioCommands', () => {
 
     const registry = createFolioCommandRegistry(() => ({ workspace, library, dialogs: {} }))
     expect(registry.get('triage.rate.4')?.palette).toBe(false)
-    expect(registry.get('nav.allPhotos')?.palette).toBe(false)
     expect(registry.get('triage.setRating')?.targetScope).toBe('photo')
     expect(registry.get('triage.setRating')?.palettePriority).toBe('primary')
     expect(registry.get('triage.setRating')?.shortcutHint).toBe('0–5')

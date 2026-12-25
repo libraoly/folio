@@ -4,15 +4,6 @@ import { useCommands } from './CommandContext'
 
 const GLOBAL_IDS: readonly FolioHotkeyId[] = ['command.palette', 'help.shortcuts', 'edit.undo']
 
-const NAVIGATION_IDS: readonly FolioHotkeyId[] = [
-  'nav.allPhotos',
-  'nav.missing',
-  'nav.targetCollection',
-  'nav.jumpCollections',
-  'nav.jumpFolders',
-  'nav.jumpTags',
-]
-
 const PHOTO_IDS: readonly FolioHotkeyId[] = [
   'view.toggleInspector',
   'triage.pick',
@@ -62,14 +53,6 @@ function RegisterCommandHotkeys(props: { ids: readonly FolioHotkeyId[] }) {
 
 export function GlobalHotkeys() {
   return <RegisterCommandHotkeys ids={GLOBAL_IDS} />
-}
-
-export function NavigationHotkeys() {
-  return (
-    <HotkeysProvider scope="navigation">
-      <RegisterCommandHotkeys ids={NAVIGATION_IDS} />
-    </HotkeysProvider>
-  )
 }
 
 export function PhotoHotkeys() {

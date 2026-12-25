@@ -2,7 +2,6 @@ import { defineAppHotkeys } from '@tanstack/solid-hotkeys'
 
 export const SHORTCUT_GROUP_ORDER = [
   'General',
-  'Navigation',
   'View & Layout',
   'Search & Filter',
   'Selection & Grid',
@@ -41,67 +40,6 @@ export const folioAppHotkeys = defineAppHotkeys({
       name: 'Undo Batch Action',
       description: 'Undo the most recent batch curation change',
       group: 'General',
-    },
-  },
-
-  'nav.allPhotos': {
-    hotkey: ['G', 'A'],
-    scope: 'navigation',
-    options: { timeout: 900 },
-    meta: {
-      name: 'All Photos',
-      description: 'Go to the full library catalog',
-      group: 'Navigation',
-    },
-  },
-  'nav.missing': {
-    hotkey: ['G', 'M'],
-    scope: 'navigation',
-    options: { timeout: 900 },
-    meta: {
-      name: 'Missing Photos',
-      description: 'Go to missing files awaiting relocation',
-      group: 'Navigation',
-    },
-  },
-  'nav.targetCollection': {
-    hotkey: ['G', 'B'],
-    scope: 'navigation',
-    options: { timeout: 900 },
-    meta: {
-      name: 'Target Collection',
-      description: 'Go to the quick-add (B) target collection',
-      group: 'Navigation',
-    },
-  },
-  'nav.jumpCollections': {
-    hotkey: ['G', 'C'],
-    scope: 'navigation',
-    options: { timeout: 900 },
-    meta: {
-      name: 'Jump to Collection',
-      description: 'Open Command Palette scoped to collections (@)',
-      group: 'Navigation',
-    },
-  },
-  'nav.jumpFolders': {
-    hotkey: ['G', 'F'],
-    scope: 'navigation',
-    options: { timeout: 900 },
-    meta: {
-      name: 'Jump to Folder',
-      description: 'Open Command Palette scoped to folders (/)',
-      group: 'Navigation',
-    },
-  },
-  'nav.jumpTags': {
-    hotkey: ['G', 'T'],
-    scope: 'navigation',
-    options: { timeout: 900 },
-    meta: {
-      name: 'Jump to Tag',
-      description: 'Open Command Palette scoped to tags (#)',
-      group: 'Navigation',
     },
   },
 

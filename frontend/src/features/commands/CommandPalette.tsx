@@ -448,7 +448,12 @@ function renderPaletteIcon(iconKind: PaletteIconKind, isDarkMode: boolean): JSX.
   }
 }
 
-function CommandPaletteToggleHotkey(props: { open: boolean; onClose: () => void }) {
+function CommandPaletteToggleHotkey(props: {
+  open: boolean
+  queryEmpty: boolean
+  onClose: () => void
+  onOpenShortcuts: () => void
+}) {
   const ctx = useHotkeysContext()
   const appHotkeys = ctx?.appHotkeysStore ? useAppHotkeys() : null
 
@@ -460,6 +465,18 @@ function CommandPaletteToggleHotkey(props: { open: boolean; onClose: () => void 
     () => ({
       scope: 'command-palette',
       enabled: props.open,
+    }),
+  )
+
+  createHotkey(
+    () => (appHotkeys ? appHotkeys()['help.shortcuts'] : folioAppHotkeys['help.shortcuts']),
+    () => {
+      props.onOpenShortcuts()
+    },
+    () => ({
+      scope: 'command-palette',
+      enabled: props.open,
+      ignoreInputs: props.queryEmpty ? false : 'auto',
     }),
   )
 
@@ -1081,7 +1098,13 @@ export function CommandPalette() {
     >
       <CommandPaletteToggleHotkey
         open={workspace.commandPaletteOpen()}
+        queryEmpty={query().length === 0}
         onClose={() => workspace.setCommandPaletteOpen(false)}
+        onOpenShortcuts={() => {
+          skipNextCloseAutoFocus = true
+          workspace.setCommandPaletteOpen(false)
+          workspace.setShortcutsHelpOpen(true)
+        }}
       />
       <div
         onPointerMove={() => {

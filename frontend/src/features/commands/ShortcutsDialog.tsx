@@ -16,6 +16,7 @@ interface ShortcutEntry {
   hotkeyId?: FolioHotkeyId
   label?: string
   parts?: string[]
+  altParts?: string[]
   searchShortcut: string
 }
 
@@ -23,6 +24,13 @@ interface ShortcutSection {
   group: ShortcutGroupName
   items: ShortcutEntry[]
 }
+
+const LEFT_DEFAULT_GROUPS = new Set<ShortcutGroupName>([
+  'General',
+  'View & Layout',
+  'Search & Filter',
+  'Selection & Grid',
+])
 
 const COLLAPSED_IDS = new Set<string>([
   'triage.rate.0',
@@ -108,6 +116,13 @@ const scrollAreaClass = css({
   },
 })
 
+const columnClass = css({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: '4',
+  minW: '0',
+})
+
 const sectionClass = css({
   display: 'flex',
   flexDirection: 'column',
@@ -141,6 +156,19 @@ const rowLabelClass = css({
   minW: '0',
 })
 
+const keyComboGroupClass = css({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '1.5',
+  flexShrink: 0,
+})
+
+const altSepClass = css({
+  textStyle: 'meta',
+  color: 'fg.muted',
+  userSelect: 'none',
+})
+
 const emptyClass = css({
   gridColumn: '1 / -1',
   py: '6',
@@ -149,9 +177,17 @@ const emptyClass = css({
   color: 'fg.muted',
 })
 
-function ShortcutsDialogBody(props: { open: boolean; onClose: () => void }) {
+interface ShortcutsDialogBodyProps {
+  open: boolean
+  query: string
+  onQueryChange: (next: string) => void
+  onInputRef: (el: HTMLInputElement) => void
+  onClose: () => void
+  onOpenCommandPalette: () => void
+}
+
+function ShortcutsDialogBody(props: ShortcutsDialogBodyProps) {
   let inputEl: HTMLInputElement | undefined
-  const [query, setQuery] = createSignal('')
   const appHotkeys = useAppHotkeys()
   const list = createAppHotkeyList()
   const formatForDisplay = createFormatForDisplay()
@@ -164,21 +200,19 @@ function ShortcutsDialogBody(props: { open: boolean; onClose: () => void }) {
     () => ({
       scope: 'shortcuts-help',
       enabled: props.open,
+      ignoreInputs: props.query.length > 0 ? 'auto' : false,
     }),
   )
 
-  createEffect(
-    () => props.open,
-    (isOpen) => {
-      if (!isOpen) {
-        setQuery('')
-        return
-      }
-      const raf = window.requestAnimationFrame(() => {
-        inputEl?.focus()
-      })
-      return () => window.cancelAnimationFrame(raf)
+  createHotkey(
+    () => appHotkeys()['command.palette'] ?? folioAppHotkeys['command.palette'],
+    () => {
+      props.onOpenCommandPalette()
     },
+    () => ({
+      scope: 'shortcuts-help',
+      enabled: props.open,
+    }),
   )
 
   const sections = createMemo<ShortcutSection[]>(() => {
@@ -203,13 +237,26 @@ function ShortcutsDialogBody(props: { open: boolean; onClose: () => void }) {
       const group = (meta?.group as ShortcutGroupName | undefined) ?? 'General'
       const binding = item.appHotkey.hotkey
       const searchShortcut = binding ? formatForDisplay(binding) : ''
+
+      let altParts: string[] | undefined
+      let extraSearch = ''
+      if (id === 'help.shortcuts') {
+        const parts = formatForDisplay('Mod+/', { parts: true })
+        altParts = typeof parts === 'string' ? [parts] : parts.flat()
+        extraSearch = ` ${formatForDisplay('Mod+/')} /`
+      } else if (id === 'filter.focusSearch') {
+        altParts = ['/']
+        extraSearch = ' /'
+      }
+
       pushEntry({
         id,
         group,
         title: meta?.name ?? id,
         description: meta?.description,
         hotkeyId: id as FolioHotkeyId,
-        searchShortcut,
+        altParts,
+        searchShortcut: `${searchShortcut}${extraSearch}`,
       })
     }
 
@@ -223,7 +270,7 @@ function ShortcutsDialogBody(props: { open: boolean; onClose: () => void }) {
       group: 'Selection & Grid',
       title: 'Move Selection',
       description: 'Navigate photo tiles with arrow keys',
-      label: '↑ ↓ ← →',
+      parts: ['↑', '↓', '←', '→'],
       searchShortcut: 'arrow up down left right',
     })
     pushEntry({
@@ -231,7 +278,7 @@ function ShortcutsDialogBody(props: { open: boolean; onClose: () => void }) {
       group: 'Selection & Grid',
       title: 'Extend Selection',
       description: 'Extend multi-photo range with Shift + arrows',
-      parts: [shiftSymbol, '↑ ↓ ← →'],
+      parts: [shiftSymbol, '↑', '↓', '←', '→'],
       searchShortcut: `${shiftSymbol} shift arrow`,
     })
     pushEntry({
@@ -239,7 +286,7 @@ function ShortcutsDialogBody(props: { open: boolean; onClose: () => void }) {
       group: 'Selection & Grid',
       title: 'Reorder in Collection',
       description: 'Nudge selected photo earlier or later',
-      parts: [altSymbol, '← / →'],
+      parts: [altSymbol, '←', '→'],
       searchShortcut: `${altSymbol} alt option arrow`,
     })
     pushEntry({
@@ -255,11 +302,11 @@ function ShortcutsDialogBody(props: { open: boolean; onClose: () => void }) {
       group: 'Lightbox',
       title: 'Previous / Next Photo',
       description: 'Step through photos inside Lightbox',
-      label: '← / →',
+      parts: ['←', '→'],
       searchShortcut: 'arrow left right',
     })
 
-    const q = query().trim()
+    const q = props.query.trim()
     const out: ShortcutSection[] = []
     for (const group of SHORTCUT_GROUP_ORDER) {
       const items = byGroup.get(group) ?? []
@@ -281,6 +328,67 @@ function ShortcutsDialogBody(props: { open: boolean; onClose: () => void }) {
     return out
   })
 
+  const columns = createMemo<[ShortcutSection[], ShortcutSection[]]>(() => {
+    const all = sections()
+    if (all.length === 0) {
+      return [[], []]
+    }
+    if (props.query.trim() === '') {
+      const left: ShortcutSection[] = []
+      const right: ShortcutSection[] = []
+      for (const section of all) {
+        if (LEFT_DEFAULT_GROUPS.has(section.group)) {
+          left.push(section)
+        } else {
+          right.push(section)
+        }
+      }
+      return [left, right]
+    }
+
+    const left: ShortcutSection[] = []
+    const right: ShortcutSection[] = []
+    let leftWeight = 0
+    let rightWeight = 0
+    for (const section of all) {
+      const weight = section.items.length + 1
+      if (leftWeight <= rightWeight) {
+        left.push(section)
+        leftWeight += weight
+      } else {
+        right.push(section)
+        rightWeight += weight
+      }
+    }
+    return [left, right]
+  })
+
+  const renderSection = (section: ShortcutSection) => (
+    <section class={sectionClass}>
+      <h3 class={sectionTitleClass}>{section.group}</h3>
+      <For each={section.items}>
+        {(item) => (
+          <div class={rowClass} title={item.description}>
+            <span class={rowLabelClass}>{item.title}</span>
+            <span class={keyComboGroupClass}>
+              <Show when={item.hotkeyId} fallback={<Kbd parts={item.parts} label={item.label} />}>
+                {(id) => <ShortcutKbd id={id()} />}
+              </Show>
+              <Show when={item.altParts}>
+                {(alt) => (
+                  <>
+                    <span class={altSepClass}>or</span>
+                    <Kbd parts={alt()} />
+                  </>
+                )}
+              </Show>
+            </span>
+          </div>
+        )}
+      </For>
+    </section>
+  )
+
   return (
     <>
       <div class={searchWrapClass}>
@@ -288,21 +396,36 @@ function ShortcutsDialogBody(props: { open: boolean; onClose: () => void }) {
         <input
           ref={(el) => {
             inputEl = el
+            props.onInputRef(el)
           }}
           type="text"
-          value={query()}
+          value={props.query}
           placeholder="Search shortcuts…"
           aria-label="Search keyboard shortcuts"
-          onInput={(e) => setQuery(e.currentTarget.value)}
+          onInput={(e) => props.onQueryChange(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.isComposing || e.keyCode === 229) {
+              return
+            }
+            if (e.key === 'Escape') {
+              e.preventDefault()
+              e.stopPropagation()
+              if (props.query.length > 0) {
+                props.onQueryChange('')
+              } else {
+                props.onClose()
+              }
+            }
+          }}
           class={searchInputClass}
         />
-        <Show when={query().length > 0}>
+        <Show when={props.query.length > 0}>
           <button
             type="button"
             aria-label="Clear shortcut filter"
             class={clearBtnClass}
             onClick={() => {
-              setQuery('')
+              props.onQueryChange('')
               inputEl?.focus()
             }}
           >
@@ -313,23 +436,14 @@ function ShortcutsDialogBody(props: { open: boolean; onClose: () => void }) {
 
       <div class={scrollAreaClass}>
         <Show when={sections().length > 0} fallback={<p class={emptyClass}>No matching shortcuts.</p>}>
-          <For each={sections()}>
-            {(section) => (
-              <section class={sectionClass}>
-                <h3 class={sectionTitleClass}>{section.group}</h3>
-                <For each={section.items}>
-                  {(item) => (
-                    <div class={rowClass} title={item.description}>
-                      <span class={rowLabelClass}>{item.title}</span>
-                      <Show when={item.hotkeyId} fallback={<Kbd parts={item.parts} label={item.label} />}>
-                        {(id) => <ShortcutKbd id={id()} />}
-                      </Show>
-                    </div>
-                  )}
-                </For>
-              </section>
-            )}
-          </For>
+          <div class={columnClass}>
+            <For each={columns()[0]}>{(section) => renderSection(section)}</For>
+          </div>
+          <Show when={columns()[1].length > 0}>
+            <div class={columnClass}>
+              <For each={columns()[1]}>{(section) => renderSection(section)}</For>
+            </div>
+          </Show>
         </Show>
       </div>
     </>
@@ -338,6 +452,17 @@ function ShortcutsDialogBody(props: { open: boolean; onClose: () => void }) {
 
 export function ShortcutsDialog() {
   const workspace = useWorkspaceStore()
+  const [query, setQuery] = createSignal('')
+  let inputEl: HTMLInputElement | undefined
+
+  createEffect(
+    () => workspace.shortcutsHelpOpen(),
+    (isOpen) => {
+      if (!isOpen) {
+        setQuery('')
+      }
+    },
+  )
 
   return (
     <Dialog
@@ -346,8 +471,35 @@ export function ShortcutsDialog() {
       title="Keyboard Shortcuts"
       hotkeyScope="shortcuts-help"
       contentClass={dialogContentClass}
+      onOpenAutoFocus={(e) => {
+        e.preventDefault()
+        inputEl?.focus()
+      }}
+      onEscapeKeyDown={(e) => {
+        if (e.isComposing || e.keyCode === 229) {
+          e.preventDefault()
+          return
+        }
+        if (query().length > 0) {
+          e.preventDefault()
+          setQuery('')
+          inputEl?.focus()
+        }
+      }}
     >
-      <ShortcutsDialogBody open={workspace.shortcutsHelpOpen()} onClose={() => workspace.setShortcutsHelpOpen(false)} />
+      <ShortcutsDialogBody
+        open={workspace.shortcutsHelpOpen()}
+        query={query()}
+        onQueryChange={setQuery}
+        onInputRef={(el) => {
+          inputEl = el
+        }}
+        onClose={() => workspace.setShortcutsHelpOpen(false)}
+        onOpenCommandPalette={() => {
+          workspace.setShortcutsHelpOpen(false)
+          workspace.openCommandPalette()
+        }}
+      />
     </Dialog>
   )
 }

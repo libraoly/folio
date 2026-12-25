@@ -10,7 +10,7 @@ export type CommandCategory =
   | 'tag'
   | 'library'
 export type CommandTone = 'default' | 'danger'
-export type CommandScope = 'global' | 'navigation' | 'photo' | 'browse' | 'lightbox'
+export type CommandScope = 'global' | 'photo' | 'browse' | 'lightbox'
 export type CommandTargetScope = 'photo' | 'collection' | 'filter' | 'global'
 export type CommandPalettePriority = 'primary' | 'normal' | 'low'
 export type CommandExecutionSource = 'palette' | 'menu' | 'batchbar' | 'sidebar' | 'shortcut'

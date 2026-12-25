@@ -71,6 +71,7 @@ export const dialog = defineSlotRecipe({
       flexDirection: 'column',
       gap: '4',
       pointerEvents: 'auto',
+      outline: 'none',
       transformOrigin: 'center',
       ...overlayScaleEnterExit,
       transitionDuration: 'panel',

@@ -7,7 +7,6 @@ import {
   createFolioCommandRegistry,
   folioAppHotkeys,
   GlobalHotkeys,
-  NavigationHotkeys,
   PhotoHotkeys,
   type FolioCommandDialogs,
 } from '@/features/commands'
@@ -89,9 +88,6 @@ export default function App(props: AppProps = {}) {
             target: typeof window !== 'undefined' ? window : undefined,
             ignoreDefaultPrevented: true,
           },
-          hotkeyHint: {
-            delay: 180,
-          },
         }}
       >
         <WorkspaceContext value={workspace}>
@@ -108,7 +104,6 @@ export default function App(props: AppProps = {}) {
                 }
               >
                 <GlobalHotkeys />
-                <NavigationHotkeys />
                 <PhotoHotkeys />
                 <AppShell />
               </Show>

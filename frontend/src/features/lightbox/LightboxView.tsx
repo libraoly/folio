@@ -801,7 +801,7 @@ export function LightboxView(props: LightboxViewProps) {
     <HotkeysProvider
       appHotkeys={hasParentHotkeys ? undefined : folioAppHotkeys}
       scope="lightbox"
-      exclusive={{ allow: ['global', 'photo', 'navigation'] }}
+      exclusive={{ allow: ['global', 'photo'] }}
       defaultOptions={{
         hotkey: {
           target: typeof window !== 'undefined' ? window : undefined,

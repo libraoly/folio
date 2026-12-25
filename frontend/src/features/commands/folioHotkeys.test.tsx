@@ -1,5 +1,5 @@
 import { HotkeysProvider } from '@tanstack/solid-hotkeys'
-import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import {
@@ -13,9 +13,8 @@ import {
 } from '@/stores'
 import { Dialog } from '@/ui'
 import { folioAppHotkeys } from './appHotkeys'
-import { ChordHintHud } from './ChordHintHud'
 import { CommandProvider } from './CommandContext'
-import { BrowseHotkeys, GlobalHotkeys, NavigationHotkeys, PhotoHotkeys } from './FolioHotkeys'
+import { BrowseHotkeys, GlobalHotkeys, PhotoHotkeys } from './FolioHotkeys'
 import { createFolioCommandRegistry } from './folioCommands'
 import { ShortcutsDialog } from './ShortcutsDialog'
 
@@ -73,23 +72,6 @@ function dispatchKey(
   return ev
 }
 
-function dispatchKeyUp(
-  target: EventTarget,
-  opts: {
-    key: string
-    code: string
-  },
-) {
-  const ev = new KeyboardEvent('keyup', {
-    key: opts.key,
-    code: opts.code,
-    bubbles: true,
-    cancelable: true,
-  })
-  target.dispatchEvent(ev)
-  return ev
-}
-
 function mountHotkeysHarness(opts?: {
   selectedIds?: number[]
   totalMissing?: number
@@ -101,22 +83,17 @@ function mountHotkeysHarness(opts?: {
   const [dragging, setDragging] = createSignal(false)
   const [dialogOpen, setDialogOpen] = createSignal(false)
   const [shortcutsHelpOpen, setShortcutsHelpOpen] = createSignal(false)
-  const [totalMissing, setTotalMissing] = createSignal(opts?.totalMissing ?? 0)
-  const [targetCollectionId, setTargetCollectionId] = createSignal(opts?.targetCollectionId ?? 0)
-  const [canUndo, setCanUndo] = createSignal(Boolean(opts?.canUndo))
+  const [totalMissing] = createSignal(opts?.totalMissing ?? 0)
+  const [targetCollectionId] = createSignal(opts?.targetCollectionId ?? 0)
+  const [canUndo] = createSignal(Boolean(opts?.canUndo))
 
   const applyPickStatus = vi.fn()
   const applyRating = vi.fn()
   const stepDensity = vi.fn()
   const toggleSidebar = vi.fn()
   const toggleBadges = vi.fn()
-  const selectRoot = vi.fn()
-  const selectMissing = vi.fn()
-  const selectCollection = vi.fn()
   const openCommandPalette = vi.fn()
   const toggleCommandPalette = vi.fn()
-  const setTagEditorOpen = vi.fn()
-  const openCollectionPicker = vi.fn()
   const undoBatchNotice = vi.fn(() => canUndo())
 
   const col: CollectionDTO = {
@@ -157,7 +134,7 @@ function mountHotkeysHarness(opts?: {
     isCompactInspector: () => false,
     drawerOpen: () => false,
     closeDrawer: vi.fn(),
-    setTagEditorOpen,
+    setTagEditorOpen: vi.fn(),
     setPurgeMissingIds: vi.fn(),
     commandPaletteOpen: () => false,
     setCommandPaletteOpen: vi.fn(),
@@ -167,7 +144,7 @@ function mountHotkeysHarness(opts?: {
     shortcutsHelpOpen,
     setShortcutsHelpOpen,
     toggleShortcutsHelp: () => setShortcutsHelpOpen((v) => !v),
-    openCollectionPicker,
+    openCollectionPicker: vi.fn(),
     setCreateLibOpen: vi.fn(),
     filterBarOpen: () => false,
     setFilterBarOpen: vi.fn(),
@@ -194,9 +171,9 @@ function mountHotkeysHarness(opts?: {
     targetCollectionId,
     targetCollection: () => (targetCollectionId() > 0 ? col : null),
     collections: () => [col],
-    selectRoot,
-    selectCollection,
-    selectMissing,
+    selectRoot: vi.fn(),
+    selectCollection: vi.fn(),
+    selectMissing: vi.fn(),
     applyRating,
     applyPickStatus,
     relocateMissingAssets: vi.fn(),
@@ -220,24 +197,18 @@ function mountHotkeysHarness(opts?: {
       defaultOptions={{
         platform: 'mac',
         hotkey: { target: window, ignoreDefaultPrevented: true },
-        hotkeyHint: { delay: 180 },
       }}
     >
       <WorkspaceContext value={workspace}>
         <LibraryContext value={library}>
           <CommandProvider registry={registry}>
             <GlobalHotkeys />
-            <NavigationHotkeys />
             <PhotoHotkeys />
             <HotkeysProvider scope="browse" enabled={!lightboxOpen()}>
               <BrowseHotkeys />
               <input data-testid="plain-input" />
             </HotkeysProvider>
-            <HotkeysProvider
-              scope="lightbox"
-              exclusive={{ allow: ['global', 'photo', 'navigation'] }}
-              enabled={lightboxOpen()}
-            >
+            <HotkeysProvider scope="lightbox" exclusive={{ allow: ['global', 'photo'] }} enabled={lightboxOpen()}>
               <div data-testid="lightbox-stub" />
             </HotkeysProvider>
             <HotkeysProvider scope="drag" exclusive enabled={dragging()}>
@@ -247,7 +218,6 @@ function mountHotkeysHarness(opts?: {
               <p>Modal content</p>
             </Dialog>
             <ShortcutsDialog />
-            <ChordHintHud />
           </CommandProvider>
         </LibraryContext>
       </WorkspaceContext>
@@ -261,21 +231,13 @@ function mountHotkeysHarness(opts?: {
     setLightboxOpen,
     setDragging,
     setDialogOpen,
-    setTotalMissing,
-    setTargetCollectionId,
-    setCanUndo,
     applyPickStatus,
     applyRating,
     stepDensity,
     toggleSidebar,
     toggleBadges,
-    selectRoot,
-    selectMissing,
-    selectCollection,
     openCommandPalette,
     toggleCommandPalette,
-    setTagEditorOpen,
-    openCollectionPicker,
     undoBatchNotice,
   }
 }
@@ -359,48 +321,6 @@ describe('FolioHotkeys architecture', () => {
     expect(screen.getByRole('dialog', { name: 'Keyboard Shortcuts' })).toBeTruthy()
   })
 
-  it('executes Linear-style G navigation sequences without misfiring single-key shortcuts', () => {
-    vi.useFakeTimers()
-    const h = mountHotkeysHarness({ selectedIds: [1], totalMissing: 3, targetCollectionId: 7 })
-
-    // G -> T jumps to Tags (#) and must NOT open Tag Editor (T).
-    dispatchKey(document.body, { key: 'g', code: 'KeyG' })
-    dispatchKey(document.body, { key: 't', code: 'KeyT' })
-    flush()
-    expect(h.openCommandPalette).toHaveBeenLastCalledWith('#')
-    expect(h.setTagEditorOpen).not.toHaveBeenCalled()
-
-    // G -> B jumps to Target Collection and must NOT trigger collection.quickAdd (B).
-    dispatchKey(document.body, { key: 'g', code: 'KeyG' })
-    dispatchKey(document.body, { key: 'b', code: 'KeyB' })
-    flush()
-    expect(h.selectCollection).toHaveBeenCalledWith(7)
-    expect(h.openCollectionPicker).not.toHaveBeenCalled()
-
-    // G -> A, G -> M, G -> C, G -> F.
-    dispatchKey(document.body, { key: 'g', code: 'KeyG' })
-    dispatchKey(document.body, { key: 'a', code: 'KeyA' })
-    expect(h.selectRoot).toHaveBeenCalledWith(0)
-
-    dispatchKey(document.body, { key: 'g', code: 'KeyG' })
-    dispatchKey(document.body, { key: 'm', code: 'KeyM' })
-    expect(h.selectMissing).toHaveBeenCalledTimes(1)
-
-    dispatchKey(document.body, { key: 'g', code: 'KeyG' })
-    dispatchKey(document.body, { key: 'c', code: 'KeyC' })
-    expect(h.openCommandPalette).toHaveBeenLastCalledWith('@')
-
-    dispatchKey(document.body, { key: 'g', code: 'KeyG' })
-    dispatchKey(document.body, { key: 'f', code: 'KeyF' })
-    expect(h.openCommandPalette).toHaveBeenLastCalledWith('/')
-
-    // Sequence timeout (> 900ms) resets progress cleanly so subsequent 't' acts as single key T.
-    dispatchKey(document.body, { key: 'g', code: 'KeyG' })
-    vi.advanceTimersByTime(950)
-    dispatchKey(document.body, { key: 't', code: 'KeyT' })
-    expect(h.setTagEditorOpen).toHaveBeenCalledWith(true)
-  })
-
   it('triggers Mod+Z batch undo outside inputs and yields inside inputs', () => {
     const h = mountHotkeysHarness({ canUndo: true })
 
@@ -416,41 +336,8 @@ describe('FolioHotkeys architecture', () => {
     expect(h.undoBatchNotice).toHaveBeenCalledTimes(1)
   })
 
-  it('shows ChordHintHud after 180ms on G prefix only for active destinations and ignores held Meta', () => {
-    vi.useFakeTimers()
-    mountHotkeysHarness({ totalMissing: 0, targetCollectionId: 0 })
-
-    // Holding Meta (Cmd) for multi-select must NOT open the sequence HUD.
-    dispatchKey(document.body, { key: 'Meta', code: 'MetaLeft', metaKey: true })
-    vi.advanceTimersByTime(300)
-    flush()
-    expect(document.body.querySelector("[data-chord-hint-hud='true']")).toBeNull()
-    dispatchKeyUp(document.body, { key: 'Meta', code: 'MetaLeft' })
-
-    // Press G: before 180ms delay, HUD stays hidden.
-    dispatchKey(document.body, { key: 'g', code: 'KeyG' })
-    vi.advanceTimersByTime(100)
-    flush()
-    expect(document.body.querySelector("[data-chord-hint-hud='true']")).toBeNull()
-
-    // After 180ms: HUD shows active G destinations and omits disabled Missing / Target Collection.
-    vi.advanceTimersByTime(100)
-    flush()
-    const hud = document.body.querySelector("[data-chord-hint-hud='true']")
-    expect(hud).toBeTruthy()
-    expect(hud?.textContent).toContain('All Photos')
-    expect(hud?.textContent).toContain('Jump to Collection')
-    expect(hud?.textContent).not.toContain('Missing Photos')
-    expect(hud?.textContent).not.toContain('Target Collection')
-
-    // Completing sequence hides HUD.
-    dispatchKey(document.body, { key: 'a', code: 'KeyA' })
-    flush()
-    expect(document.body.querySelector("[data-chord-hint-hud='true']")).toBeNull()
-  })
-
-  it('filters shortcuts inside ShortcutsDialog and aggregates ratings and arrows', () => {
-    mountHotkeysHarness()
+  it('focuses shortcut search on open, supports ?/Mod+/ close, layered Esc, and Mod+K handoff', async () => {
+    const h = mountHotkeysHarness()
 
     dispatchKey(document.body, { key: '?', code: 'Slash', shiftKey: true })
     flush()
@@ -461,15 +348,62 @@ describe('FolioHotkeys architecture', () => {
     expect(dialog.textContent).not.toContain('Rate 3 Stars')
 
     const searchInput = screen.getByLabelText('Search keyboard shortcuts') as HTMLInputElement
-    searchInput.focus()
-    // Typing '?' inside the search input should not close the dialog.
-    dispatchKey(searchInput, { key: '?', code: 'Slash', shiftKey: true })
-    flush()
-    expect(screen.getByRole('dialog', { name: 'Keyboard Shortcuts' })).toBeTruthy()
+    await waitFor(() => {
+      expect(document.activeElement).toBe(searchInput)
+    })
 
-    fireEvent.input(searchInput, { target: { value: 'Undo' } })
+    // Empty search input + '?' closes the dialog without typing '?' into the input.
+    const qEv = dispatchKey(searchInput, { key: '？', code: 'Slash', shiftKey: true })
     flush()
-    expect(dialog.textContent).toContain('Undo Batch Action')
-    expect(dialog.textContent).not.toContain('Move Selection')
+    expect(qEv.defaultPrevented).toBe(true)
+    expect(h.shortcutsHelpOpen()).toBe(false)
+    expect(searchInput.value).toBe('')
+
+    // Reopen and type a query: '?' does not close while query is non-empty, Mod+/ does, and Esc clears query first.
+    dispatchKey(document.body, { key: '?', code: 'Slash', shiftKey: true })
+    flush()
+    expect(h.shortcutsHelpOpen()).toBe(true)
+    const searchInput2 = screen.getByLabelText('Search keyboard shortcuts') as HTMLInputElement
+    await waitFor(() => {
+      expect(document.activeElement).toBe(searchInput2)
+    })
+
+    fireEvent.input(searchInput2, { target: { value: 'Undo' } })
+    flush()
+    const dialog2 = screen.getByRole('dialog', { name: 'Keyboard Shortcuts' })
+    expect(dialog2.textContent).toContain('Undo Batch Action')
+    expect(dialog2.textContent).not.toContain('Move Selection')
+
+    dispatchKey(searchInput2, { key: '?', code: 'Slash', shiftKey: true })
+    flush()
+    expect(h.shortcutsHelpOpen()).toBe(true)
+
+    // First Escape clears the search filter while keeping the dialog open; second Escape closes it.
+    dispatchKey(searchInput2, { key: 'Escape', code: 'Escape' })
+    flush()
+    expect(searchInput2.value).toBe('')
+    expect(h.shortcutsHelpOpen()).toBe(true)
+
+    dispatchKey(searchInput2, { key: 'Escape', code: 'Escape' })
+    flush()
+    expect(h.shortcutsHelpOpen()).toBe(false)
+
+    // Mod+/ closes even when query is non-empty; Mod+K hands off to CommandPalette.
+    dispatchKey(document.body, { key: '/', code: 'Slash', metaKey: true })
+    flush()
+    const searchInput3 = screen.getByLabelText('Search keyboard shortcuts') as HTMLInputElement
+    fireEvent.input(searchInput3, { target: { value: 'Pick' } })
+    flush()
+    dispatchKey(searchInput3, { key: '/', code: 'Slash', metaKey: true })
+    flush()
+    expect(h.shortcutsHelpOpen()).toBe(false)
+
+    dispatchKey(document.body, { key: '?', code: 'Slash', shiftKey: true })
+    flush()
+    expect(h.shortcutsHelpOpen()).toBe(true)
+    dispatchKey(document.body, { key: 'k', code: 'KeyK', metaKey: true })
+    flush()
+    expect(h.shortcutsHelpOpen()).toBe(false)
+    expect(h.openCommandPalette).toHaveBeenCalledTimes(1)
   })
 })

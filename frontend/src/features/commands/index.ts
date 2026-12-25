@@ -5,7 +5,6 @@ export {
   type FolioHotkeyId,
   type ShortcutGroupName,
 } from './appHotkeys'
-export { ChordHintHud } from './ChordHintHud'
 export { CommandPalette } from './CommandPalette'
 export {
   CommandContext,
@@ -17,7 +16,7 @@ export {
   type CommandMenuItemProps,
   type CommandProviderProps,
 } from './CommandContext'
-export { BrowseHotkeys, GlobalHotkeys, NavigationHotkeys, PhotoHotkeys } from './FolioHotkeys'
+export { BrowseHotkeys, GlobalHotkeys, PhotoHotkeys } from './FolioHotkeys'
 export {
   createFolioCommandRegistry,
   resolveActiveLibraryUuid,

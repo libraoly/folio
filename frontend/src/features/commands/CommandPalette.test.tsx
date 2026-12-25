@@ -155,6 +155,7 @@ function mountPalette(opts?: {
     removeAssetsFromCollection: vi.fn(),
   } as unknown as LibraryStore
 
+  const setShortcutsHelpOpen = vi.fn()
   const workspace = {
     mode: () => 'dark',
     toggleMode: vi.fn(),
@@ -179,7 +180,7 @@ function mountPalette(opts?: {
       return q
     },
     shortcutsHelpOpen: () => false,
-    setShortcutsHelpOpen: vi.fn(),
+    setShortcutsHelpOpen,
     toggleShortcutsHelp: vi.fn(),
     lightboxOpen: () => Boolean(opts?.lightboxOpen),
     lightboxAssetId: () => opts?.lightboxAssetId ?? null,
@@ -240,6 +241,7 @@ function mountPalette(opts?: {
     open,
     workspace,
     setOpen,
+    setShortcutsHelpOpen,
     setSelectedIds,
     selectCollection,
     selectRoot,
@@ -671,7 +673,7 @@ describe('CommandPalette', () => {
     const missingOption = optionFor('Missing Photos')
     const missingCountEl = missingOption.querySelector("[data-tone='warn']")
     expect(missingCountEl?.textContent).toBe('5 photos')
-    // Right slot only carries the G then M shortcut, without a bare "5" badge.
+    // Right slot must not carry a bare "5" badge.
     expect(missingOption.lastElementChild?.textContent).not.toContain('5')
 
     const targetColOption = optionFor('Kyoto Finals')
@@ -691,5 +693,34 @@ describe('CommandPalette', () => {
     expect(texts.some((t) => t.includes('All Photos'))).toBe(true)
     expect(texts.some((t) => t.includes('Kyoto Finals'))).toBe(false)
     expect(texts.some((t) => t.includes('02-raw-and-pairs'))).toBe(false)
+  })
+
+  it('hands off to ShortcutsDialog on ? when query is empty and on Mod+/ when non-empty', () => {
+    const ctx = mountPalette({ collections: [], roots: [], tags: [] })
+    const input = getInput()
+    input.focus()
+
+    fireEvent.keyDown(input, { key: '?', code: 'Slash', shiftKey: true })
+    flush()
+    expect(ctx.open()).toBe(false)
+    expect(ctx.setShortcutsHelpOpen).toHaveBeenCalledWith(true)
+
+    ctx.setOpen(true)
+    ctx.setShortcutsHelpOpen.mockClear()
+    flush()
+    const input2 = getInput()
+    input2.focus()
+    fireEvent.input(input2, { target: { value: 'theme' } })
+    flush()
+
+    fireEvent.keyDown(input2, { key: '?', code: 'Slash', shiftKey: true })
+    flush()
+    expect(ctx.open()).toBe(true)
+    expect(ctx.setShortcutsHelpOpen).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(input2, { key: '/', code: 'Slash', ...modOpts })
+    flush()
+    expect(ctx.open()).toBe(false)
+    expect(ctx.setShortcutsHelpOpen).toHaveBeenCalledWith(true)
   })
 })

@@ -4,7 +4,7 @@ import { css } from 'styled-system/css'
 import { BatchActionBar } from '@/features/batch'
 import { TopBar } from '@/features/chrome/TopBar'
 import { CollectionHeader, CollectionPickerDialog } from '@/features/collections'
-import { BrowseHotkeys, ChordHintHud, CommandPalette, ShortcutsDialog } from '@/features/commands'
+import { BrowseHotkeys, CommandPalette, ShortcutsDialog } from '@/features/commands'
 import { FilterBar } from '@/features/filter'
 import { PhotoGrid } from '@/features/grid/PhotoGrid'
 import type { TileClickModifiers } from '@/features/grid/PhotoTile'
@@ -411,7 +411,6 @@ export function AppShell() {
       <CollectionPickerDialog />
       <CommandPalette />
       <ShortcutsDialog />
-      <ChordHintHud />
       <PurgeMissingDialog />
 
       <ToastRegion topInset={workspace.topChromeHeight()} />

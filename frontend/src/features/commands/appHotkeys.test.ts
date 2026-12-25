@@ -35,12 +35,15 @@ describe('folioAppHotkeys', () => {
     expect(formatForDisplay(requireDisplayHotkey(folioAppHotkeys['filter.clearAll'].hotkey), { platform: 'mac' })).toBe(
       '⇧ ⌘ ⌫',
     )
-    expect(formatForDisplay(requireDisplayHotkey(folioAppHotkeys['nav.allPhotos'].hotkey), { platform: 'mac' })).toBe(
-      'G A',
+    expect(formatForDisplay(requireDisplayHotkey(folioAppHotkeys['help.shortcuts'].hotkey), { platform: 'mac' })).toBe(
+      '?',
     )
+    expect(
+      formatForDisplay(requireDisplayHotkey(folioAppHotkeys['filter.focusSearch'].hotkey), { platform: 'mac' }),
+    ).toBe('⌘ F')
 
     expect(formatForAria(folioAppHotkeys['command.palette'].hotkey, { platform: 'mac' })).toBe('Meta+K')
     expect(formatForAria(folioAppHotkeys['command.palette'].hotkey, { platform: 'linux' })).toBe('Control+K')
-    expect(formatForAria(folioAppHotkeys['nav.allPhotos'].hotkey, { platform: 'mac' })).toBeUndefined()
+    expect(formatForAria(folioAppHotkeys['triage.pick'].hotkey, { platform: 'mac' })).toBe('P')
   })
 })
