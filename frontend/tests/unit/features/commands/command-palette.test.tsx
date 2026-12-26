@@ -7,6 +7,7 @@ import { recordPaletteUsage } from '@/lib/command-usage'
 import {
   EMPTY_APP_STATE,
   LibraryContext,
+  LocaleContext,
   WorkspaceContext,
   type AssetDTO,
   type CollectionDTO,
@@ -15,6 +16,7 @@ import {
   type TagDTO,
   type WorkspaceStore,
 } from '@/stores'
+import type { AppLocale } from '@/lib/i18n'
 import { folioAppHotkeys } from '@/features/commands/app-hotkeys'
 import { CommandProvider } from '@/features/commands/command-context'
 import { CommandPalette } from '@/features/commands/command-palette'
@@ -80,6 +82,7 @@ function mountPalette(opts?: {
   selectedRootId?: number
   hasActiveFilters?: boolean
   selectionTags?: Array<{ tagId: number; name: string; count: number }>
+  locale?: AppLocale
 }) {
   const [open, setOpen] = createSignal(opts?.initialOpen ?? true)
   let pendingInitialQuery = ''
@@ -177,8 +180,13 @@ function mountPalette(opts?: {
   } as unknown as LibraryStore
 
   const setShortcutsHelpOpen = vi.fn()
+  const activeLocale = () => opts?.locale ?? 'en'
   const workspace = {
     mode: () => 'dark',
+    locale: activeLocale,
+    languagePreference: () => 'system',
+    systemLanguage: activeLocale,
+    setLanguagePreference: vi.fn(),
     toggleMode: vi.fn(),
     commandPaletteOpen: open,
     setCommandPaletteOpen: (next: boolean) => {
@@ -250,13 +258,15 @@ function mountPalette(opts?: {
         hotkey: { target: window, ignoreDefaultPrevented: true },
       }}
     >
-      <WorkspaceContext value={workspace}>
-        <LibraryContext value={library}>
-          <CommandProvider registry={registry}>
-            <CommandPalette />
-          </CommandProvider>
-        </LibraryContext>
-      </WorkspaceContext>
+      <LocaleContext value={activeLocale}>
+        <WorkspaceContext value={workspace}>
+          <LibraryContext value={library}>
+            <CommandProvider registry={registry}>
+              <CommandPalette />
+            </CommandProvider>
+          </LibraryContext>
+        </WorkspaceContext>
+      </LocaleContext>
     </HotkeysProvider>
   ))
   flush()
@@ -747,5 +757,31 @@ describe('CommandPalette', () => {
     flush()
     expect(ctx.open()).toBe(false)
     expect(ctx.setShortcutsHelpOpen).toHaveBeenCalledWith(true)
+  })
+
+  it('renders localized zh-CN sections/labels and supports bilingual command search + truncation note', () => {
+    recordPaletteUsage('lib-test-1', 'cmd:settings.open', { source: 'palette', isPhotoContext: false })
+    const collections = Array.from({ length: 10 }, (_, i) => makeCollection(i + 1, `精选集 ${i + 1}`, i + 1))
+    mountPalette({ collections, tags: [], locale: 'zh-CN' })
+
+    const sectionLabels = Array.from(document.querySelectorAll<HTMLElement>("[role='listbox'] > div"))
+      .map((el) => el.textContent)
+      .filter(Boolean)
+    expect(sectionLabels).toContain('快速跳转')
+    expect(sectionLabels).toContain('常用')
+    expect(document.body.textContent).toContain('还有 2 项未显示')
+
+    const input = document.querySelector<HTMLInputElement>("input[aria-label='搜索命令面板']")
+    expect(input).toBeInstanceOf(HTMLInputElement)
+    if (!input) {
+      return
+    }
+    fireEvent.input(input, { target: { value: 'sidebar' } })
+    flush()
+    expect(getOptionTexts().some((t) => t.includes('切换侧边栏'))).toBe(true)
+
+    fireEvent.input(input, { target: { value: '侧边栏' } })
+    flush()
+    expect(getOptionTexts().some((t) => t.includes('切换侧边栏'))).toBe(true)
   })
 })

@@ -11,7 +11,14 @@ import {
 } from '@/features/commands'
 import { DeleteTagDialog, TagFormDialog, type TagFormState } from '@/features/tags'
 import { recordPaletteUsage } from '@/lib/command-usage'
-import { useLibraryStore, useWorkspaceStore, type CollectionDTO, type RootDTO, type TagDTO } from '@/stores'
+import {
+  useLibraryStore,
+  useMessages,
+  useWorkspaceStore,
+  type CollectionDTO,
+  type RootDTO,
+  type TagDTO,
+} from '@/stores'
 import { Badge, Button, FolioMark } from '@/ui'
 import { CollectionList } from './collection-list'
 import { FolderList } from './folder-list'
@@ -22,6 +29,7 @@ import { TagList } from './tag-list'
 export function Sidebar() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
+  const m = useMessages()
   const registerCommandDialogs = useRegisterCommandDialogs()
   const [confirmRoot, setConfirmRoot] = createSignal<RootDTO | null>(null)
   const [tagForm, setTagForm] = createSignal<TagFormState>(null)
@@ -74,7 +82,7 @@ export function Sidebar() {
         class={drawerStyles.shell}
       >
         <aside
-          aria-label="Library Navigation"
+          aria-label={m().sidebar.navAriaLabel}
           aria-hidden={!isVisible() ? 'true' : undefined}
           inert={!isVisible()}
           data-open={isVisible() ? 'true' : 'false'}
@@ -121,12 +129,12 @@ export function Sidebar() {
               />
             </Show>
 
-            <ShortcutTooltip label="Toggle sidebar" hotkeyId="view.toggleSidebar">
+            <ShortcutTooltip label={m().sidebar.toggleSidebar} hotkeyId="view.toggleSidebar">
               <Button
                 variant="ghost"
                 size="iconSm"
                 style={{ '--wails-draggable': 'no-drag' }}
-                aria-label="Toggle sidebar"
+                aria-label={m().sidebar.toggleSidebar}
                 aria-keyshortcuts={sidebarAria()}
                 onClick={() => (workspace.isCompact() ? workspace.closeDrawer() : workspace.toggleSidebarCollapse())}
               >
@@ -166,7 +174,7 @@ export function Sidebar() {
                     color: 'fg.muted',
                   })}
                 >
-                  Catalog
+                  {m().sidebar.catalog}
                 </span>
               </div>
 
@@ -193,7 +201,7 @@ export function Sidebar() {
                       whiteSpace: 'nowrap',
                     })}
                   >
-                    All Photos
+                    {m().views.allPhotos}
                   </span>
                 </span>
                 <span
@@ -232,10 +240,10 @@ export function Sidebar() {
                         whiteSpace: 'nowrap',
                       })}
                     >
-                      Missing
+                      {m().views.missing}
                     </span>
                   </span>
-                  <Badge tone="warn" pad="md" title={`${library.totalMissing()} missing files`}>
+                  <Badge tone="warn" pad="md" title={m().sidebar.missingFilesTitle(library.totalMissing())}>
                     {library.totalMissing()}
                   </Badge>
                 </Button>

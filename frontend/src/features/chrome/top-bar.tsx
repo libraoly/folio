@@ -3,13 +3,14 @@ import { createMemo, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { ShortcutTooltip, useHotkeyAria } from '@/features/commands'
 import { SearchInput } from '@/features/filter'
-import { useLibraryStore, useWorkspaceStore } from '@/stores'
+import { useLibraryStore, useMessages, useWorkspaceStore } from '@/stores'
 import { Button } from '@/ui'
 import { ActivityControl } from './activity-control'
 
 export function TopBar() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
+  const m = useMessages()
   const sidebarAria = useHotkeyAria(() => 'view.toggleSidebar')
   const filterAria = useHotkeyAria(() => 'filter.toggleBar')
   const inspectorAria = useHotkeyAria(() => 'view.toggleInspector')
@@ -119,12 +120,12 @@ export function TopBar() {
               />
             </Show>
 
-            <ShortcutTooltip label="Toggle sidebar" hotkeyId="view.toggleSidebar">
+            <ShortcutTooltip label={m().sidebar.toggleSidebar} hotkeyId="view.toggleSidebar">
               <Button
                 variant="ghost"
                 size="iconSm"
                 style={{ '--wails-draggable': 'no-drag' }}
-                aria-label="Toggle sidebar"
+                aria-label={m().sidebar.toggleSidebar}
                 aria-keyshortcuts={sidebarAria()}
                 onClick={() => workspace.toggleSidebar()}
               >
@@ -184,11 +185,11 @@ export function TopBar() {
       >
         <Show when={library.hasRoots() || library.assets().length > 0}>
           <SearchInput />
-          <ShortcutTooltip label="Toggle filter bar" hotkeyId="filter.toggleBar">
+          <ShortcutTooltip label={m().topBar.toggleFilterBar} hotkeyId="filter.toggleBar">
             <Button
               variant="ghost"
               size={library.activeFacetCount() > 0 ? 'sm' : 'iconSm'}
-              aria-label="Toggle filter bar"
+              aria-label={m().topBar.toggleFilterBar}
               aria-pressed={workspace.filterBarOpen() ? 'true' : 'false'}
               aria-keyshortcuts={filterAria()}
               data-active={library.activeFacetCount() > 0 ? 'true' : 'false'}
@@ -216,8 +217,8 @@ export function TopBar() {
               library.rescan([])
             }
           }}
-          aria-label="Rescan folders"
-          title={library.isScanning() ? 'Scanning folders…' : 'Rescan folders'}
+          aria-label={m().topBar.rescanFolders}
+          title={library.isScanning() ? m().topBar.scanningFolders : m().topBar.rescanFolders}
         >
           <RefreshCw size={14} />
         </Button>
@@ -226,8 +227,8 @@ export function TopBar() {
           variant="ghost"
           size="iconSm"
           onClick={() => workspace.toggleMode()}
-          aria-label="Toggle Darkroom / Paper Light theme"
-          title={workspace.mode() === 'dark' ? 'Switch to Paper Light' : 'Switch to Darkroom'}
+          aria-label={m().topBar.toggleThemeAria}
+          title={workspace.mode() === 'dark' ? m().topBar.switchToLight : m().topBar.switchToDark}
         >
           <span
             class={css({
@@ -308,12 +309,12 @@ export function TopBar() {
           </span>
         </Button>
 
-        <ShortcutTooltip label="Toggle inspector" hotkeyId="view.toggleInspector">
+        <ShortcutTooltip label={m().topBar.toggleInspector} hotkeyId="view.toggleInspector">
           <Button
             variant="ghost"
             size="iconSm"
             disabled={library.assets().length === 0}
-            aria-label="Toggle inspector"
+            aria-label={m().topBar.toggleInspector}
             aria-pressed={workspace.browseInspectorOpen() ? 'true' : 'false'}
             aria-keyshortcuts={inspectorAria()}
             onClick={() => workspace.toggleBrowseInspector()}
@@ -323,18 +324,18 @@ export function TopBar() {
         </ShortcutTooltip>
 
         <Show when={library.hasRoots() || library.assets().length > 0}>
-          <ShortcutTooltip label="Export photos" hotkeyId="export.open">
+          <ShortcutTooltip label={m().topBar.exportPhotos} hotkeyId="export.open">
             <Button
               variant={workspace.isMultiSelect() ? 'secondary' : 'primary'}
               size={workspace.isCompact() ? 'iconSm' : 'sm'}
               disabled={!library.wailsConnected() || !hasExportableOnline()}
-              aria-label="Export photos"
+              aria-label={m().topBar.exportPhotos}
               aria-keyshortcuts={exportAria()}
               onClick={handleOpenExport}
             >
               <Share size={13} />
               <Show when={!workspace.isCompact()}>
-                <span>Export</span>
+                <span>{m().common.export}</span>
               </Show>
             </Button>
           </ShortcutTooltip>

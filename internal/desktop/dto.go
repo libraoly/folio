@@ -389,6 +389,7 @@ type AppStateDTO struct {
 	SupportedExportFormats []string             `json:"supportedExportFormats"`
 	DefaultExportDir       string               `json:"defaultExportDir"`
 	Appearance             string               `json:"appearance"`
+	Language               string               `json:"language"`
 }
 
 // RootCountDTO carries updated counts for a folder after a streaming scan commit.
@@ -831,10 +832,6 @@ func toThumbhashBatchDTO(batch library.ThumbhashBatchEvent) ThumbhashBatchDTO {
 	}
 }
 
-func formatScanSummaryErrorsOrEmpty(raw []string) []string {
-	return FormatScanSummaryErrors(raw)
-}
-
 func collectionToDTO(libUUID string, c library.CollectionMeta) CollectionDTO {
 	coverThumbURL := ""
 	if c.CoverUUID != "" && c.CoverRev > 0 {
@@ -862,8 +859,13 @@ func collectionsToDTO(libUUID string, rows []library.CollectionMeta) []Collectio
 	return out
 }
 
-// ToScanSummaryDTO converts a library scan summary into the frontend ScanSummaryDTO.
+// ToScanSummaryDTO converts a library scan summary into the frontend ScanSummaryDTO using English diagnostics.
 func ToScanSummaryDTO(summary library.ScanSummary) ScanSummaryDTO {
+	return ToScanSummaryDTOForLocale(summary, LocaleEN)
+}
+
+// ToScanSummaryDTOForLocale converts a library scan summary into ScanSummaryDTO using locale.
+func ToScanSummaryDTOForLocale(summary library.ScanSummary, locale Locale) ScanSummaryDTO {
 	return ScanSummaryDTO{
 		LibraryUUID:           summary.LibraryUUID,
 		OnlineRoots:           summary.OnlineRoots,
@@ -876,7 +878,7 @@ func ToScanSummaryDTO(summary library.ScanSummary) ScanSummaryDTO {
 		Canceled:              summary.Canceled,
 		UnreadableFiles:       summary.UnreadableFiles,
 		UnreadableSampleNames: summary.UnreadableSampleNames,
-		Errors:                formatScanSummaryErrorsOrEmpty(summary.Errors),
+		Errors:                FormatScanSummaryErrorsForLocale(locale, summary.Errors),
 	}
 }
 
@@ -953,6 +955,7 @@ type ExportPresetDTO struct {
 // GlobalSettingsDTO describes application-wide preferences persisted in ~/.folio/config.json.
 type GlobalSettingsDTO struct {
 	Appearance        string               `json:"appearance"`
+	Language          string               `json:"language"`
 	WatermarkIdentity WatermarkIdentityDTO `json:"watermarkIdentity"`
 	ExportPresets     []ExportPresetDTO    `json:"exportPresets"`
 }

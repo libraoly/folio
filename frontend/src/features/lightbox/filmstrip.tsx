@@ -3,6 +3,7 @@ import { css } from 'styled-system/css'
 import { buildThumbUrl, isThumbDecoded } from '@/lib/thumb-cache'
 import { decodeThumbHashDataURL } from '@/lib/thumbhash'
 import type { AssetDTO } from '@/platform/bindings'
+import { useMessages } from '@/stores'
 import { computeFilmstripLayout, computeFilmstripScrollTarget, findVisibleFilmstripRange } from './filmstrip-layout'
 
 export interface FilmstripProps {
@@ -106,6 +107,7 @@ function prefersReducedMotion(): boolean {
 }
 
 export function Filmstrip(props: FilmstripProps) {
+  const m = useMessages()
   let scrollEl: HTMLDivElement | undefined
   let lastCenteredAssetId: number | null = null
 
@@ -210,7 +212,7 @@ export function Filmstrip(props: FilmstripProps) {
         scrollEl = el
       }}
       role="region"
-      aria-label="Filmstrip"
+      aria-label={m().lightbox.filmstripAria}
       data-hidden={props.hidden ? 'true' : 'false'}
       inert={props.hidden}
       class={stripRootClass}

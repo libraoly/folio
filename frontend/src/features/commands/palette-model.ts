@@ -6,6 +6,7 @@ import type {
   RankablePaletteItem,
 } from '@/lib/command-ranking'
 import type { CommandCategory, CommandTone } from '@/lib/command-registry'
+import { getMessages, type AppLocale } from '@/lib/i18n'
 import { middleTruncate } from '@/lib/text'
 import type { AssetDTO, CollectionDTO, LibraryStore, RootDTO, TagDTO, WorkspaceStore } from '@/stores'
 import type { FolioHotkeyId } from './app-hotkeys'
@@ -94,8 +95,8 @@ export interface PaletteRootCandidate extends RankablePaletteItem {
   entityMeta?: PaletteEntityMeta
 }
 
-export function formatPhotoCount(count: number): string {
-  return `${count} ${count === 1 ? 'photo' : 'photos'}`
+export function formatPhotoCount(count: number, locale: AppLocale = 'en'): string {
+  return getMessages(locale).common.photoCount(count)
 }
 
 function parentDirectory(absPath: string): string {
@@ -212,11 +213,11 @@ export function resolvePaletteContext(library: LibraryStore, workspace: Workspac
   }
 }
 
-export function formatPhotoTargetLabel(context: PaletteContext): string {
+export function formatPhotoTargetLabel(context: PaletteContext, locale: AppLocale = 'en'): string {
   if (context.targetIds.length === 1 && context.primaryAssetFilename) {
     return middleTruncate(context.primaryAssetFilename, 26)
   }
-  return `${context.targetIds.length} photos`
+  return getMessages(locale).common.photoCount(context.targetIds.length)
 }
 
 export async function toggleTagOnTargets(
@@ -255,8 +256,11 @@ export function buildRootCandidates(params: {
   workspace: WorkspaceStore
   commands: FolioCommandRegistry
   context: PaletteContext
+  locale?: AppLocale
 }): PaletteRootCandidate[] {
   const { library, workspace, commands, context } = params
+  const locale: AppLocale = params.locale ?? workspace.locale?.() ?? 'en'
+  const m = getMessages(locale)
   const items: PaletteRootCandidate[] = []
   let orderIndex = 0
   const isLightbox = workspace.lightboxOpen()
@@ -276,11 +280,11 @@ export function buildRootCandidates(params: {
     key: 'nav:all',
     baseGroup: 'navigation',
     navSubtype: 'catalog',
-    accessoryLabel: 'Library',
-    categoryLabel: 'Catalog',
-    title: 'All Photos',
-    countLabel: formatPhotoCount(library.totalOnline()),
-    keywords: ['all', 'photos', 'catalog', 'library', 'home'],
+    accessoryLabel: m.palette.accessories.library,
+    categoryLabel: m.sidebar.catalog,
+    title: m.views.allPhotos,
+    countLabel: formatPhotoCount(library.totalOnline(), locale),
+    keywords: ['all', 'photos', 'catalog', 'library', 'home', '全部照片', '图库'],
     active:
       library.selectedRootId() === 0 &&
       library.selectedTagId() === 0 &&
@@ -297,12 +301,12 @@ export function buildRootCandidates(params: {
       key: 'nav:missing',
       baseGroup: 'navigation',
       navSubtype: 'catalog',
-      accessoryLabel: 'Library',
-      categoryLabel: 'Catalog',
-      title: 'Missing Photos',
-      countLabel: formatPhotoCount(library.totalMissing()),
+      accessoryLabel: m.palette.accessories.library,
+      categoryLabel: m.sidebar.catalog,
+      title: m.views.missingPhotos,
+      countLabel: formatPhotoCount(library.totalMissing(), locale),
       countTone: 'warn',
-      keywords: ['missing', 'offline', 'relocate'],
+      keywords: ['missing', 'offline', 'relocate', '缺失照片', '离线'],
       active:
         library.selectedRootId() === 0 &&
         library.selectedTagId() === 0 &&
@@ -323,12 +327,12 @@ export function buildRootCandidates(params: {
   const targetColId = library.targetCollectionId()
   for (const col of library.collections()) {
     const isTarget = col.id === targetColId
-    const countLabel = formatPhotoCount(col.itemCount)
+    const countLabel = formatPhotoCount(col.itemCount, locale)
     const key = `nav:col:${col.id}`
     const secondaryAction: SecondaryPaletteAction | undefined =
       targetIds.length > 0 && wailsConnected
         ? {
-            label: targetIds.length === 1 ? 'Add photo' : `Add ${targetIds.length} photos`,
+            label: m.palette.secondary.addPhoto(targetIds.length),
             run: () => {
               void library.addAssetsToCollection(col.id, targetIds)
             },
@@ -338,12 +342,12 @@ export function buildRootCandidates(params: {
       key,
       baseGroup: 'navigation',
       navSubtype: 'collection',
-      accessoryLabel: 'Collection',
-      categoryLabel: 'Collection',
+      accessoryLabel: m.palette.accessories.collection,
+      categoryLabel: m.palette.categories.collection,
       title: col.title,
       countLabel,
-      keywords: ['collection', 'curate', col.description].filter(Boolean),
-      badgeText: isTarget ? 'Quick-add' : undefined,
+      keywords: ['collection', 'curate', '精选集', col.description].filter(Boolean),
+      badgeText: isTarget ? m.palette.badges.quickAdd : undefined,
       badgeTone: isTarget ? 'accent' : undefined,
       badgeIcon: isTarget ? 'target' : undefined,
       active: library.selectedCollectionId() === col.id,
@@ -373,7 +377,7 @@ export function buildRootCandidates(params: {
 
   for (const root of activeRoots) {
     const title = root.label || middleTruncate(root.absPath, 28)
-    const countLabel = formatPhotoCount(root.onlineCount)
+    const countLabel = formatPhotoCount(root.onlineCount, locale)
     const parent = root.label && (rootTitleCounts.get(title) ?? 0) > 1 ? parentDirectory(root.absPath) : ''
     const disambiguateSubtitle = parent ? middleTruncate(parent, 28) : undefined
     const key = `nav:root:${root.id}`
@@ -382,14 +386,14 @@ export function buildRootCandidates(params: {
       key,
       baseGroup: 'navigation',
       navSubtype: 'folder',
-      accessoryLabel: 'Folder',
-      categoryLabel: 'Folder',
+      accessoryLabel: m.palette.accessories.folder,
+      categoryLabel: m.palette.categories.folder,
       title,
       countLabel,
       subtitle: disambiguateSubtitle,
       tooltip: root.absPath,
-      keywords: ['folder', 'root', root.absPath],
-      badgeText: root.status === 'offline' ? 'Offline' : undefined,
+      keywords: ['folder', 'root', '文件夹', root.absPath],
+      badgeText: root.status === 'offline' ? m.palette.badges.offline : undefined,
       badgeTone: root.status === 'offline' ? 'neutral' : undefined,
       active: library.selectedRootId() === root.id,
       pinnable: true,
@@ -397,7 +401,7 @@ export function buildRootCandidates(params: {
       run: () => navigateAndReveal(() => library.selectRoot(root.id)),
       secondaryAction: canRescan
         ? {
-            label: 'Rescan',
+            label: m.palette.secondary.rescan,
             run: () => {
               commands.execute('folder.rescan', root, 'palette')
             },
@@ -417,12 +421,12 @@ export function buildRootCandidates(params: {
 
   // Tags
   for (const tag of library.tags()) {
-    const countLabel = formatPhotoCount(tag.assetCount)
+    const countLabel = formatPhotoCount(tag.assetCount, locale)
     const key = `nav:tag:${tag.id}`
     const secondaryAction: SecondaryPaletteAction | undefined =
       targetIds.length > 0 && wailsConnected
         ? {
-            label: targetIds.length === 1 ? 'Toggle tag' : `Toggle on ${targetIds.length}`,
+            label: m.palette.secondary.toggleTag(targetIds.length),
             run: () => {
               void toggleTagOnTargets(library, tag, targetIds)
             },
@@ -432,11 +436,11 @@ export function buildRootCandidates(params: {
       key,
       baseGroup: 'navigation',
       navSubtype: 'tag',
-      accessoryLabel: 'Tag',
-      categoryLabel: 'Tag',
+      accessoryLabel: m.palette.accessories.tag,
+      categoryLabel: m.palette.categories.tag,
       title: tag.name,
       countLabel,
-      keywords: ['tag', 'label'],
+      keywords: ['tag', 'label', '标签'],
       active: library.selectedTagId() === tag.id,
       pinnable: true,
       iconKind: { kind: 'nav-tag' },
@@ -473,7 +477,8 @@ export function buildRootCandidates(params: {
       (cmd.id === 'triage.unflag' && context.commonPickStatus === 'none') ||
       (cmd.id === 'collection.setCover' && active)
 
-    const accessoryLabel: PaletteAccessoryLabel = cmd.targetScope === 'photo' ? 'Photo' : 'Command'
+    const accessoryLabel: PaletteAccessoryLabel =
+      cmd.targetScope === 'photo' ? m.palette.accessories.photo : m.palette.accessories.command
     items.push({
       key: `cmd:${cmd.id}`,
       baseGroup: 'command',
@@ -482,7 +487,7 @@ export function buildRootCandidates(params: {
       targetScope: cmd.targetScope,
       palettePriority: cmd.palettePriority,
       tone: cmd.tone,
-      categoryLabel: CATEGORY_LABELS[cmd.category],
+      categoryLabel: m.palette.categories[cmd.category],
       title,
       keywords: cmd.keywords,
       active,
@@ -507,11 +512,11 @@ export function buildRootCandidates(params: {
     items.push({
       key: `lib:${lib.uuid}`,
       baseGroup: 'library',
-      accessoryLabel: 'Library',
-      categoryLabel: 'Library',
-      title: `Switch to “${lib.name}”`,
+      accessoryLabel: m.palette.accessories.library,
+      categoryLabel: m.palette.categories.library,
+      title: m.palette.switchLibrary(lib.name),
       subtitle: middleTruncate(lib.dir, 36),
-      keywords: ['library', 'switch', 'catalog', lib.name],
+      keywords: ['library', 'switch', 'catalog', '照片库', '切换', lib.name],
       pinnable: true,
       iconKind: { kind: 'library' },
       run: () => library.switchLibrary(lib.dir),
@@ -522,13 +527,14 @@ export function buildRootCandidates(params: {
   return items
 }
 
-export function buildRatingSubViewItems(currentRating: number | null): RatingSubViewItem[] {
+export function buildRatingSubViewItems(currentRating: number | null, locale: AppLocale = 'en'): RatingSubViewItem[] {
+  const cm = getMessages(locale).commands
   const items: RatingSubViewItem[] = []
   for (let rating = 0; rating <= 5; rating += 1) {
     items.push({
       key: `rate:${rating}`,
       rating,
-      title: rating === 0 ? 'Clear Rating' : rating === 1 ? 'Rate 1 Star' : `Rate ${rating} Stars`,
+      title: cm.rateStar(rating),
       shortcut: String(rating),
       active: currentRating === rating,
       keywords:
@@ -546,8 +552,11 @@ export function buildEntityActionItems(params: {
   library: LibraryStore
   workspace: WorkspaceStore
   commands: FolioCommandRegistry
+  locale?: AppLocale
 }): EntityActionItem[] {
   const { entity, context, library, workspace, commands } = params
+  const locale: AppLocale = params.locale ?? workspace.locale?.() ?? 'en'
+  const ea = getMessages(locale).palette.entityActions
   const items: EntityActionItem[] = []
   const targetIds = context.targetIds
   const wailsConnected = library.wailsConnected()
@@ -563,7 +572,7 @@ export function buildEntityActionItems(params: {
     const col = entity.collection
     items.push({
       key: `entity:col:open:${col.id}`,
-      title: 'Open Collection',
+      title: ea.openCollection,
       subtitle: entity.subtitle,
       shortcut: '↵',
       active: library.selectedCollectionId() === col.id,
@@ -574,8 +583,7 @@ export function buildEntityActionItems(params: {
     if (targetIds.length > 0 && wailsConnected) {
       items.push({
         key: `entity:col:add:${col.id}`,
-        title:
-          targetIds.length === 1 ? 'Add Selected Photo to Collection' : `Add ${targetIds.length} Photos to Collection`,
+        title: ea.addSelectedToCollection(targetIds.length),
         shortcut: '⌘↵',
         iconKind: { kind: 'command', id: 'collection.quickAdd' },
         run: () => {
@@ -615,7 +623,7 @@ export function buildEntityActionItems(params: {
     const root = entity.root
     items.push({
       key: `entity:root:open:${root.id}`,
-      title: 'Open Folder',
+      title: ea.openFolder,
       subtitle: entity.subtitle,
       shortcut: '↵',
       active: library.selectedRootId() === root.id,
@@ -648,7 +656,7 @@ export function buildEntityActionItems(params: {
   const tag = entity.tag
   items.push({
     key: `entity:tag:open:${tag.id}`,
-    title: 'Filter by Tag',
+    title: ea.filterByTag,
     subtitle: entity.subtitle,
     shortcut: '↵',
     active: library.selectedTagId() === tag.id,
@@ -659,7 +667,7 @@ export function buildEntityActionItems(params: {
   if (targetIds.length > 0 && wailsConnected) {
     items.push({
       key: `entity:tag:toggle:${tag.id}`,
-      title: targetIds.length === 1 ? 'Toggle Tag on Selected Photo' : `Toggle Tag on ${targetIds.length} Photos`,
+      title: ea.toggleTagOnSelected(targetIds.length),
       shortcut: '⌘↵',
       iconKind: { kind: 'command', id: 'tags.editSelection' },
       run: () => {
@@ -693,6 +701,7 @@ export function buildZeroResultFallbacks(params: {
   parsedQuery: ParsedPaletteQuery
   context: PaletteContext
   library: LibraryStore
+  locale?: AppLocale
 }): PaletteRootCandidate[] {
   const { parsedQuery, context, library } = params
   if (!parsedQuery.term || context.targetIds.length === 0 || !library.wailsConnected()) {
@@ -704,17 +713,19 @@ export function buildZeroResultFallbacks(params: {
     return []
   }
 
+  const m = getMessages(params.locale ?? 'en')
+  const fb = m.palette.fallbackCreate
   const targetIds = context.targetIds
-  const countLabel = targetIds.length === 1 ? '1 selected photo' : `${targetIds.length} selected photos`
+  const countLabel = fb.targetPhotos(targetIds.length)
   const fallbacks: PaletteRootCandidate[] = []
 
   if ((parsedQuery.scope === 'all' || parsedQuery.scope === 'collection') && cleanName.length <= 120) {
     fallbacks.push({
       key: 'fallback:create-collection',
       baseGroup: 'command',
-      accessoryLabel: 'Collection',
-      categoryLabel: 'Collection',
-      title: `Create Collection “${cleanName}” with ${countLabel}`,
+      accessoryLabel: m.palette.accessories.collection,
+      categoryLabel: m.palette.categories.collection,
+      title: fb.createCollection(cleanName, countLabel),
       pinnable: false,
       iconKind: { kind: 'fallback-collection' },
       run: () => {
@@ -728,9 +739,9 @@ export function buildZeroResultFallbacks(params: {
     fallbacks.push({
       key: 'fallback:create-tag',
       baseGroup: 'command',
-      accessoryLabel: 'Tag',
-      categoryLabel: 'Tag',
-      title: `Create Tag “${cleanName}” and apply to ${countLabel}`,
+      accessoryLabel: m.palette.accessories.tag,
+      categoryLabel: m.palette.categories.tag,
+      title: fb.createTag(cleanName, countLabel),
       pinnable: false,
       iconKind: { kind: 'fallback-tag' },
       run: () => {

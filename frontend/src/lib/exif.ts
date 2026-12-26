@@ -1,3 +1,5 @@
+import { getMessages, type AppLocale } from './i18n'
+
 export type ExifFieldKey =
   | 'make'
   | 'model'
@@ -68,6 +70,50 @@ const DESCRIPTOR_BY_KEY: Record<ExifFieldKey, ExifFieldDescriptor> = {
   iso: { key: 'iso', label: 'ISO', kind: 'int', placeholder: 'e.g. 400' },
   exposure_bias: { key: 'exposure_bias', label: 'Exposure Bias', kind: 'float', unit: 'EV', placeholder: 'e.g. -0.3' },
   captured_at: { key: 'captured_at', label: 'Captured', kind: 'datetime', placeholder: 'YYYY-MM-DD HH:MM:SS' },
+}
+
+export function getExifFieldDescriptors(locale: AppLocale = 'en'): readonly ExifFieldDescriptor[] {
+  const fields = getMessages(locale).exifFields
+  return [
+    { key: 'make', label: fields.make.label, kind: 'string', placeholder: fields.make.placeholder },
+    { key: 'model', label: fields.model.label, kind: 'string', placeholder: fields.model.placeholder },
+    { key: 'lens_model', label: fields.lens_model.label, kind: 'string', placeholder: fields.lens_model.placeholder },
+    {
+      key: 'focal_length_mm',
+      label: fields.focal_length_mm.label,
+      kind: 'float',
+      unit: 'mm',
+      placeholder: fields.focal_length_mm.placeholder,
+    },
+    {
+      key: 'focal_length_35mm',
+      label: fields.focal_length_35mm.label,
+      kind: 'int',
+      unit: 'mm',
+      placeholder: fields.focal_length_35mm.placeholder,
+    },
+    { key: 'aperture', label: fields.aperture.label, kind: 'float', placeholder: fields.aperture.placeholder },
+    {
+      key: 'shutter_speed',
+      label: fields.shutter_speed.label,
+      kind: 'string',
+      placeholder: fields.shutter_speed.placeholder,
+    },
+    { key: 'iso', label: fields.iso.label, kind: 'int', placeholder: fields.iso.placeholder },
+    {
+      key: 'exposure_bias',
+      label: fields.exposure_bias.label,
+      kind: 'float',
+      unit: 'EV',
+      placeholder: fields.exposure_bias.placeholder,
+    },
+    {
+      key: 'captured_at',
+      label: fields.captured_at.label,
+      kind: 'datetime',
+      placeholder: fields.captured_at.placeholder,
+    },
+  ]
 }
 
 export const EXIF_FIELD_DESCRIPTORS: readonly ExifFieldDescriptor[] = Object.values(DESCRIPTOR_BY_KEY)
@@ -297,8 +343,10 @@ export function resolveExifField(
   exif: ExifValuesLike | null | undefined,
   overrides: ExifValuesLike | null | undefined,
   clearedFields: readonly string[] | null | undefined,
+  locale: AppLocale = 'en',
 ): ResolvedExifField {
-  const desc = DESCRIPTOR_BY_KEY[fieldKey]
+  const m = getMessages(locale)
+  const label = m.exifFields[fieldKey].label
   const clearedSet = new Set(clearedFields ?? [])
   const isHidden = clearedSet.has(fieldKey)
   const ovVal = readFieldValue(overrides, fieldKey)
@@ -311,10 +359,10 @@ export function resolveExifField(
     const underlyingDisplay = hasOverride ? formatFieldValue(fieldKey, ovVal) : exifDisplay
     return {
       key: fieldKey,
-      label: desc.label,
+      label,
       state: 'hidden',
       display: underlyingDisplay,
-      effectiveDisplay: 'Hidden',
+      effectiveDisplay: m.exifFields.hiddenDisplay,
       exifDisplay,
       rawInputValue: formatInputValue(fieldKey, hasOverride ? ovVal : exVal),
       hasOverride,
@@ -326,7 +374,7 @@ export function resolveExifField(
     const formatted = formatFieldValue(fieldKey, ovVal)
     return {
       key: fieldKey,
-      label: desc.label,
+      label,
       state: 'override',
       display: formatted,
       effectiveDisplay: formatted,
@@ -340,7 +388,7 @@ export function resolveExifField(
   if (hasExif) {
     return {
       key: fieldKey,
-      label: desc.label,
+      label,
       state: 'exif',
       display: exifDisplay,
       effectiveDisplay: exifDisplay,
@@ -353,7 +401,7 @@ export function resolveExifField(
 
   return {
     key: fieldKey,
-    label: desc.label,
+    label,
     state: 'empty',
     display: '—',
     effectiveDisplay: '—',
@@ -370,7 +418,9 @@ export function buildExifOverridePatch(
   fieldKey: ExifFieldKey,
   rawInput: string,
   hidden: boolean,
+  locale: AppLocale = 'en',
 ): BuildExifOverrideResult {
+  const fields = getMessages(locale).exifFields
   const trimmed = rawInput.trim()
   if (hidden && trimmed === '') {
     return {
@@ -403,7 +453,7 @@ export function buildExifOverridePatch(
       }
       const n = Number(trimmed)
       if (!Number.isFinite(n) || n <= 0 || n > 10000) {
-        return { ok: false, error: 'Enter a focal length between 0 and 10000 mm.' }
+        return { ok: false, error: fields.errFocalLength }
       }
       return { ok: true, patch: { field: fieldKey, restore: false, hidden, floatValue: n } }
     }
@@ -413,7 +463,7 @@ export function buildExifOverridePatch(
       }
       const n = Number(trimmed)
       if (!Number.isInteger(n) || n <= 0 || n > 10000) {
-        return { ok: false, error: 'Enter an integer 35mm focal length (1–10000).' }
+        return { ok: false, error: fields.errFocalLength35 }
       }
       return { ok: true, patch: { field: fieldKey, restore: false, hidden, intValue: n } }
     }
@@ -423,7 +473,7 @@ export function buildExifOverridePatch(
       }
       const n = Number(trimmed)
       if (!Number.isFinite(n) || n <= 0 || n > 256) {
-        return { ok: false, error: 'Enter an f-number between 0 and 256.' }
+        return { ok: false, error: fields.errAperture }
       }
       return { ok: true, patch: { field: fieldKey, restore: false, hidden, floatValue: n } }
     }
@@ -433,7 +483,7 @@ export function buildExifOverridePatch(
       }
       const n = Number(trimmed)
       if (!Number.isInteger(n) || n <= 0 || n > 10000000) {
-        return { ok: false, error: 'Enter a positive integer ISO.' }
+        return { ok: false, error: fields.errIso }
       }
       return { ok: true, patch: { field: fieldKey, restore: false, hidden, intValue: n } }
     }
@@ -443,7 +493,7 @@ export function buildExifOverridePatch(
       }
       const n = Number(trimmed)
       if (!Number.isFinite(n) || n < -20 || n > 20) {
-        return { ok: false, error: 'Enter exposure bias between -20 and +20 EV.' }
+        return { ok: false, error: fields.errExposureBias }
       }
       return { ok: true, patch: { field: fieldKey, restore: false, hidden, floatValue: n } }
     }
@@ -453,7 +503,7 @@ export function buildExifOverridePatch(
       }
       const ms = parseDateTimeLocalValue(trimmed)
       if (ms === null) {
-        return { ok: false, error: 'Enter a valid date and time.' }
+        return { ok: false, error: fields.errCapturedAt }
       }
       return { ok: true, patch: { field: fieldKey, restore: false, hidden, capturedAtMs: ms } }
     }

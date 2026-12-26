@@ -3,6 +3,8 @@ import { Search, X } from '@lucide/solid'
 import { createMemo, For, Show } from 'solid-js'
 import { css, cx } from 'styled-system/css'
 import { scoreCommandItem } from '@/lib/command-search'
+import { enMessages } from '@/lib/i18n'
+import { useMessages } from '@/stores'
 import { Kbd } from '@/ui'
 import { SHORTCUT_GROUP_ORDER, type FolioHotkeyId, type ShortcutGroupName } from './app-hotkeys'
 import { ShortcutKbd } from './shortcut-kbd'
@@ -12,6 +14,7 @@ interface ShortcutEntry {
   group: ShortcutGroupName
   title: string
   description?: string
+  aliases: string[]
   hotkeyId?: FolioHotkeyId
   label?: string
   parts?: string[]
@@ -21,6 +24,7 @@ interface ShortcutEntry {
 
 interface ShortcutSection {
   group: ShortcutGroupName
+  label: string
   items: ShortcutEntry[]
 }
 
@@ -191,12 +195,16 @@ export interface ShortcutReferenceListProps {
 }
 
 export function ShortcutReferenceList(props: ShortcutReferenceListProps) {
+  const m = useMessages()
   let inputEl: HTMLInputElement | undefined
   const list = createAppHotkeyList()
   const formatForDisplay = createFormatForDisplay()
   const layout = () => props.layout ?? 'double'
 
   const sections = createMemo<ShortcutSection[]>(() => {
+    const sm = m().shortcuts
+    const localizedEntries = sm.entries as Record<string, { name: string; description: string } | undefined>
+    const enEntries = enMessages.shortcuts.entries as Record<string, { name: string; description: string } | undefined>
     const byGroup = new Map<ShortcutGroupName, ShortcutEntry[]>()
     for (const g of SHORTCUT_GROUP_ORDER) {
       byGroup.set(g, [])
@@ -230,11 +238,19 @@ export function ShortcutReferenceList(props: ShortcutReferenceListProps) {
         extraSearch = ' /'
       }
 
+      const loc = localizedEntries[id]
+      const en = enEntries[id]
+      const fallbackTitle = meta?.name ?? id
+      const fallbackDesc = meta?.description
+      const title = loc?.name ?? fallbackTitle
+      const description = loc?.description !== undefined ? loc.description || undefined : fallbackDesc
+
       pushEntry({
         id,
         group,
-        title: meta?.name ?? id,
-        description: meta?.description,
+        title,
+        description,
+        aliases: [en?.name ?? fallbackTitle, en?.description ?? fallbackDesc ?? ''].filter(Boolean),
         hotkeyId: id as FolioHotkeyId,
         altParts,
         searchShortcut: `${searchShortcut}${extraSearch}`,
@@ -246,43 +262,40 @@ export function ShortcutReferenceList(props: ShortcutReferenceListProps) {
     const altArrowParts = formatForDisplay('Alt+ArrowLeft', { parts: true })
     const altSymbol = altArrowParts.length > 1 ? altArrowParts[0] : 'Alt'
 
-    pushEntry({
-      id: 'group:grid.move',
-      group: 'Selection & Grid',
-      title: 'Move Selection',
-      description: 'Navigate photo tiles with arrow keys',
+    const pushSynthetic = (
+      id: string,
+      group: ShortcutGroupName,
+      extra: Pick<ShortcutEntry, 'parts' | 'label' | 'searchShortcut'>,
+    ) => {
+      const loc = localizedEntries[id]
+      const en = enEntries[id]
+      pushEntry({
+        id,
+        group,
+        title: loc?.name ?? en?.name ?? id,
+        description: loc?.description ?? en?.description,
+        aliases: [en?.name ?? '', en?.description ?? ''].filter(Boolean),
+        ...extra,
+      })
+    }
+
+    pushSynthetic('group:grid.move', 'Selection & Grid', {
       parts: ['↑', '↓', '←', '→'],
       searchShortcut: 'arrow up down left right',
     })
-    pushEntry({
-      id: 'group:grid.extend',
-      group: 'Selection & Grid',
-      title: 'Extend Selection',
-      description: 'Extend multi-photo range with Shift + arrows',
+    pushSynthetic('group:grid.extend', 'Selection & Grid', {
       parts: [shiftSymbol, '↑', '↓', '←', '→'],
       searchShortcut: `${shiftSymbol} shift arrow`,
     })
-    pushEntry({
-      id: 'group:collection.nudge',
-      group: 'Selection & Grid',
-      title: 'Reorder in Collection',
-      description: 'Nudge selected photo earlier or later',
+    pushSynthetic('group:collection.nudge', 'Selection & Grid', {
       parts: [altSymbol, '←', '→'],
       searchShortcut: `${altSymbol} alt option arrow`,
     })
-    pushEntry({
-      id: 'group:triage.rate',
-      group: 'Curation & Triage',
-      title: 'Rate 0–5 Stars',
-      description: 'Assign 1–5 star rating or 0 to clear',
+    pushSynthetic('group:triage.rate', 'Curation & Triage', {
       label: '0–5',
       searchShortcut: '0 1 2 3 4 5 rate star',
     })
-    pushEntry({
-      id: 'group:lightbox.nav',
-      group: 'Lightbox',
-      title: 'Previous / Next Photo',
-      description: 'Step through photos inside Lightbox',
+    pushSynthetic('group:lightbox.nav', 'Lightbox', {
       parts: ['←', '→'],
       searchShortcut: 'arrow left right',
     })
@@ -291,19 +304,20 @@ export function ShortcutReferenceList(props: ShortcutReferenceListProps) {
     const out: ShortcutSection[] = []
     for (const group of SHORTCUT_GROUP_ORDER) {
       const items = byGroup.get(group) ?? []
+      const label = sm.groups[group] ?? group
       const filtered = q
         ? items.filter((entry) =>
             Boolean(
               scoreCommandItem(q, {
                 title: entry.title,
                 subtitle: entry.description,
-                keywords: [group, entry.searchShortcut],
+                keywords: [label, group, entry.searchShortcut, ...entry.aliases],
               }),
             ),
           )
         : items
       if (filtered.length > 0) {
-        out.push({ group, items: filtered })
+        out.push({ group, label, items: filtered })
       }
     }
     return out
@@ -346,7 +360,7 @@ export function ShortcutReferenceList(props: ShortcutReferenceListProps) {
 
   const renderSection = (section: ShortcutSection) => (
     <section class={sectionClass}>
-      <h3 class={sectionTitleClass}>{section.group}</h3>
+      <h3 class={sectionTitleClass}>{section.label}</h3>
       <For each={section.items}>
         {(item) => (
           <div class={rowClass} title={item.description}>
@@ -358,7 +372,7 @@ export function ShortcutReferenceList(props: ShortcutReferenceListProps) {
               <Show when={item.altParts}>
                 {(alt) => (
                   <>
-                    <span class={altSepClass}>or</span>
+                    <span class={altSepClass}>{m().common.kbdOr}</span>
                     <Kbd parts={alt()} />
                   </>
                 )}
@@ -381,8 +395,8 @@ export function ShortcutReferenceList(props: ShortcutReferenceListProps) {
           }}
           type="text"
           value={props.query}
-          placeholder="Search shortcuts…"
-          aria-label="Search keyboard shortcuts"
+          placeholder={m().shortcuts.searchPlaceholder}
+          aria-label={m().shortcuts.searchAria}
           onInput={(e) => props.onQueryChange(e.currentTarget.value)}
           onKeyDown={(e) => {
             if (e.isComposing || e.keyCode === 229) {
@@ -405,7 +419,7 @@ export function ShortcutReferenceList(props: ShortcutReferenceListProps) {
         <Show when={props.query.length > 0}>
           <button
             type="button"
-            aria-label="Clear shortcut filter"
+            aria-label={m().shortcuts.clearFilterAria}
             class={clearBtnClass}
             onClick={() => {
               props.onQueryChange('')
@@ -418,7 +432,7 @@ export function ShortcutReferenceList(props: ShortcutReferenceListProps) {
       </div>
 
       <div class={cx(layout() === 'double' ? doubleGridClass : singleListClass, props.listClass)}>
-        <Show when={sections().length > 0} fallback={<p class={emptyClass}>No matching shortcuts.</p>}>
+        <Show when={sections().length > 0} fallback={<p class={emptyClass}>{m().shortcuts.empty}</p>}>
           <Show
             when={layout() === 'double'}
             fallback={<For each={sections()}>{(section) => renderSection(section)}</For>}

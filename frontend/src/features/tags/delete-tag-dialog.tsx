@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js'
-import { useLibraryStore, type TagDTO } from '@/stores'
+import { useLibraryStore, useMessages, type TagDTO } from '@/stores'
 import { AlertDialog, Button } from '@/ui'
 
 export interface DeleteTagDialogProps {
@@ -9,6 +9,7 @@ export interface DeleteTagDialogProps {
 
 export function DeleteTagDialog(props: DeleteTagDialogProps) {
   const library = useLibraryStore()
+  const m = useMessages()
   const [deleting, setDeleting] = createSignal(false)
 
   const handleConfirm = async () => {
@@ -30,22 +31,18 @@ export function DeleteTagDialog(props: DeleteTagDialogProps) {
   return (
     <AlertDialog
       open={props.tag !== null}
-      title="Delete Tag?"
+      title={m().tags.deleteTitle}
+      cancelLabel={m().common.cancel}
       cancelDisabled={deleting()}
       onOpenChange={(open) => {
         if (!open && !deleting()) {
           props.onClose()
         }
       }}
-      description={
-        <>
-          Deleting “{props.tag?.name}” removes it from {props.tag?.assetCount ?? 0}{' '}
-          {props.tag?.assetCount === 1 ? 'photo' : 'photos'}. Photos and original files remain untouched.
-        </>
-      }
+      description={m().tags.deleteDesc(props.tag?.name ?? '', props.tag?.assetCount ?? 0)}
       action={
         <Button variant="danger" size="md" disabled={deleting()} onClick={() => void handleConfirm()}>
-          Delete Tag
+          {m().tags.deleteConfirm}
         </Button>
       }
     />

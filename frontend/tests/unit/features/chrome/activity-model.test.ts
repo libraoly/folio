@@ -102,4 +102,18 @@ describe('deriveActivityModel', () => {
     expect(multiRoot.primaryForeground?.label).toBe('Scanning photos')
     expect(multiRoot.primaryForeground?.shortLabel).toBe('Scanning')
   })
+
+  it('localizes activity task labels for zh-CN', () => {
+    const res = deriveActivityModel({
+      ...baseInput,
+      scanVisible: true,
+      scanProgress: { active: true, total: 20, scanned: 5 },
+      scanningRootLabels: ['京都秋色'],
+      thumbhashProgress: { active: true, completed: 3, total: 10 },
+      locale: 'zh-CN',
+    })
+    expect(res.primaryForeground?.label).toBe('正在扫描「京都秋色」')
+    expect(res.primaryForeground?.shortLabel).toBe('扫描中')
+    expect(res.background[0]?.label).toBe('正在优化预览占位图')
+  })
 })

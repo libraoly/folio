@@ -68,12 +68,12 @@ func (s *LibraryService) CreateLibrary(ctx context.Context, name string, useCust
 
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
-		return nil, &userFacingError{message: "Library name required\nEnter a name for the new library."}
+		return nil, s.rt.UserError("create library", errLibraryNameRequired)
 	}
 
 	var targetDir string
 	if useCustomDir {
-		chosen, err := s.rt.PickDirectory(ctx, "Choose Library Folder")
+		chosen, err := s.rt.PickDirectory(ctx, s.rt.pickerTitle("chooseLibraryFolder"))
 		if err != nil {
 			return nil, s.rt.UserError("create library", err)
 		}
@@ -106,7 +106,7 @@ func (s *LibraryService) OpenLibraryDialog(ctx context.Context) (*AppStateDTO, e
 	ctx, cancel := s.rt.CallContext(ctx)
 	defer cancel()
 
-	chosen, err := s.rt.PickDirectory(ctx, "Open Folio Library Folder")
+	chosen, err := s.rt.PickDirectory(ctx, s.rt.pickerTitle("openLibraryFolder"))
 	if err != nil {
 		return nil, s.rt.UserError("open library", err)
 	}

@@ -71,6 +71,7 @@ export const EMPTY_APP_STATE: AppStateDTO = {
   supportedExportFormats: EMPTY_SUPPORTED_EXPORT_FORMATS,
   defaultExportDir: '',
   appearance: 'system',
+  language: 'system',
 }
 
 export type QueryAssetsPromise = Promise<AssetDTO[]> & { cancel?: (cause?: unknown) => void }

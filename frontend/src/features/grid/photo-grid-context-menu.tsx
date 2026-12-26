@@ -20,6 +20,7 @@ import {
 import { Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { CommandMenuItem, useCommands } from '@/features/commands'
+import { useMessages } from '@/stores'
 import { MenuSeparator, StarRating } from '@/ui'
 
 export type GridContextTarget = 'tile' | 'canvas'
@@ -54,6 +55,7 @@ const inlineRatingLabelClass = css({
 
 export function PhotoGridContextMenu(props: PhotoGridContextMenuProps) {
   const commands = useCommands()
+  const m = useMessages()
   let ratingRowEl: HTMLDivElement | undefined
 
   const closeMenu = () => {
@@ -93,14 +95,14 @@ export function PhotoGridContextMenu(props: PhotoGridContextMenuProps) {
       >
         <span class={inlineRatingLabelClass}>
           <Star size={14} />
-          <span>Rating</span>
+          <span>{m().common.rating}</span>
         </span>
         <StarRating
           size="sm"
           value={props.ratingSummary.value}
           mixed={props.ratingSummary.mixed}
           disabled={!commands.isEnabled('triage.rate.1')}
-          label="Rating"
+          label={m().common.rating}
           onChange={(nextRating) => {
             commands.execute(`triage.rate.${nextRating}`, undefined, 'menu')
             closeMenu()

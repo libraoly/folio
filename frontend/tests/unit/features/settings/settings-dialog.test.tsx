@@ -1,14 +1,16 @@
 import { HotkeysProvider } from '@tanstack/solid-hotkeys'
-import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import { CommandProvider, folioAppHotkeys } from '@/features/commands'
 import { createFilterForScope } from '@/lib/filter'
+import { normalizeLanguagePreference, resolveLocale, type LanguagePreference } from '@/lib/i18n'
 import type { AppearancePreference } from '@/lib/theme'
 import {
   createSettingsStore,
   EMPTY_APP_STATE,
   LibraryContext,
+  LocaleContext,
   SettingsContext,
   WorkspaceContext,
   type AppStateDTO,
@@ -45,6 +47,7 @@ function makeSnapshot(overrides: Partial<SettingsSnapshotDTO> = {}): SettingsSna
   return {
     global: {
       appearance: 'system',
+      language: 'system',
       watermarkIdentity: {
         text: '© Folio Studio',
         font: 'sans',
@@ -122,6 +125,8 @@ function renderSettingsHarness(
   const [settingsSection, setSettingsSection] = createSignal(options.section ?? 'general')
   const [purgeCacheConfirmOpen, setPurgeCacheConfirmOpen] = createSignal(false)
   const [appearancePref, setAppearancePref] = createSignal<AppearancePreference>('system')
+  const [langPref, setLangPref] = createSignal<LanguagePreference>('system')
+  const activeLocale = () => resolveLocale(langPref(), 'en-US')
   const [appState, setAppState] = createSignal<AppStateDTO>({
     ...EMPTY_APP_STATE,
     activeLibrary: LIBRARIES[0],
@@ -141,6 +146,10 @@ function renderSettingsHarness(
     getStorageStats: vi.fn(async () => stats),
     updateAppearance: vi.fn(async (appearance: string) => {
       snap = { ...snap, global: { ...snap.global, appearance } }
+      return snap.global
+    }),
+    updateLanguage: vi.fn(async (language: string) => {
+      snap = { ...snap, global: { ...snap.global, language } }
       return snap.global
     }),
     updateWatermarkIdentity: vi.fn(async (watermarkIdentity) => {
@@ -232,6 +241,10 @@ function renderSettingsHarness(
     systemDark: () => true,
     mode: () => (appearancePref() === 'light' ? 'light' : 'dark'),
     setAppearancePreference: (pref: AppearancePreference) => setAppearancePref(pref),
+    languagePreference: langPref,
+    systemLanguage: () => 'en-US',
+    locale: activeLocale,
+    setLanguagePreference: (pref: LanguagePreference) => setLangPref(normalizeLanguagePreference(pref) ?? 'system'),
     toggleMode: vi.fn(),
     settingsOpen,
     settingsSection,
@@ -251,6 +264,7 @@ function renderSettingsHarness(
   const settingsStore = createSettingsStore({
     api: settingsApi,
     onAppearanceSynced: (pref) => setAppearancePref(pref),
+    onLanguageSynced: (pref) => setLangPref(pref),
     onError: reportError,
     onNotice: emitNotice,
     onApplyAppState: (next) => setAppState(next),
@@ -259,16 +273,18 @@ function renderSettingsHarness(
 
   const view = render(() => (
     <HotkeysProvider appHotkeys={folioAppHotkeys}>
-      <WorkspaceContext value={workspaceStore}>
-        <LibraryContext value={libraryStore}>
-          <SettingsContext value={settingsStore}>
-            <CommandProvider>
-              <SettingsDialog />
-              <PurgeCacheDialog />
-            </CommandProvider>
-          </SettingsContext>
-        </LibraryContext>
-      </WorkspaceContext>
+      <LocaleContext value={activeLocale}>
+        <WorkspaceContext value={workspaceStore}>
+          <LibraryContext value={libraryStore}>
+            <SettingsContext value={settingsStore}>
+              <CommandProvider>
+                <SettingsDialog />
+                <PurgeCacheDialog />
+              </CommandProvider>
+            </SettingsContext>
+          </LibraryContext>
+        </WorkspaceContext>
+      </LocaleContext>
     </HotkeysProvider>
   ))
 
@@ -284,7 +300,8 @@ describe('SettingsDialog', () => {
     const { settingsApi } = renderSettingsHarness()
 
     await waitFor(() => {
-      expect(screen.getByRole('radio', { name: 'System' }).getAttribute('aria-checked')).toBe('true')
+      const themeGroup = screen.getByRole('radiogroup', { name: 'Appearance theme' })
+      expect(within(themeGroup).getByRole('radio', { name: 'System' }).getAttribute('aria-checked')).toBe('true')
     })
 
     fireEvent.click(screen.getByRole('radio', { name: 'Paper Light' }))
@@ -354,5 +371,38 @@ describe('SettingsDialog', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Open Log Folder' }))
     expect(settingsApi.openLogDirectory).toHaveBeenCalledTimes(1)
+  })
+
+  it('switches language live to zh-CN while keeping About diagnostic clipboard text in English', async () => {
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+
+    const { settingsApi } = renderSettingsHarness()
+
+    const langGroup = await screen.findByRole('radiogroup', { name: 'Display language' })
+    expect(within(langGroup).getByRole('radio', { name: 'English' })).toBeTruthy()
+    fireEvent.click(within(langGroup).getByRole('radio', { name: '简体中文' }))
+
+    await waitFor(() => {
+      expect(settingsApi.updateLanguage).toHaveBeenCalledWith('zh-CN')
+      expect(screen.getByText('界面语言')).toBeTruthy()
+      expect(screen.getByText('外观')).toBeTruthy()
+      expect(screen.getByRole('heading', { name: '设置' })).toBeTruthy()
+    })
+
+    fireEvent.click(screen.getByRole('tab', { name: '关于' }))
+    flush()
+    const copyBtn = await screen.findByRole('button', { name: '复制信息' })
+    fireEvent.click(copyBtn)
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1)
+    })
+    const copiedText = (writeText.mock.calls as unknown as [[string]])[0][0]
+    expect(copiedText).toContain('Runtime: go1.25.0')
+    expect(copiedText).toContain('Media Backend: macOS ImageIO / CoreGraphics (purego)')
+    expect(copiedText).toContain('Active Library: Default Library')
   })
 })

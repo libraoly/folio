@@ -96,6 +96,22 @@ func (s *SettingsService) UpdateAppearance(ctx context.Context, appearance strin
 	return toGlobalSettingsDTO(updated), nil
 }
 
+// UpdateLanguage validates and persists the global language preference ("system", "en", or "zh-CN").
+func (s *SettingsService) UpdateLanguage(ctx context.Context, language string) (GlobalSettingsDTO, error) {
+	ctx, cancel := s.rt.CallContext(ctx)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return GlobalSettingsDTO{}, err
+	}
+
+	updated, err := s.rt.Manager().UpdateLanguage(library.LanguagePreference(language))
+	if err != nil {
+		return GlobalSettingsDTO{}, s.rt.UserError("update language", err)
+	}
+	s.rt.RefreshApplicationMenu()
+	return toGlobalSettingsDTO(updated), nil
+}
+
 // UpdateWatermarkIdentity validates and saves the global default watermark text, font, and logo path.
 func (s *SettingsService) UpdateWatermarkIdentity(ctx context.Context, identity WatermarkIdentityDTO) (GlobalSettingsDTO, error) {
 	ctx, cancel := s.rt.CallContext(ctx)
@@ -190,7 +206,7 @@ func (s *SettingsService) PickDefaultExportDir(ctx context.Context) (string, err
 	ctx, cancel := s.rt.CallContext(ctx)
 	defer cancel()
 
-	chosen, err := s.rt.PickDirectory(ctx, "Choose Default Export Folder")
+	chosen, err := s.rt.PickDirectory(ctx, s.rt.pickerTitle("chooseDefaultExportFolder"))
 	if err != nil {
 		return "", s.rt.UserError("pick default export folder", err)
 	}
@@ -236,6 +252,7 @@ func toGlobalSettingsDTO(gs library.GlobalSettings) GlobalSettingsDTO {
 	}
 	return GlobalSettingsDTO{
 		Appearance: string(gs.Appearance),
+		Language:   string(gs.Language),
 		WatermarkIdentity: WatermarkIdentityDTO{
 			Text:     gs.WatermarkIdentity.Text,
 			Font:     gs.WatermarkIdentity.Font,

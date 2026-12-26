@@ -31,6 +31,7 @@ const (
 
 var (
 	ErrInvalidAppearance         = errors.New("invalid appearance preference")
+	ErrInvalidLanguage           = errors.New("invalid language preference")
 	ErrInvalidLibraryName        = errors.New("library name must be between 1 and 120 characters")
 	ErrInvalidThumbCap           = errors.New("invalid thumbnail cache limit")
 	ErrInvalidExportPreset       = errors.New("invalid export preset")
@@ -72,6 +73,29 @@ func NormalizeAppearance(raw string) (AppearancePreference, bool) {
 	}
 }
 
+// LanguagePreference controls the desktop UI and native dialog language.
+type LanguagePreference string
+
+const (
+	LanguageSystem LanguagePreference = "system"
+	LanguageEN     LanguagePreference = "en"
+	LanguageZhCN   LanguagePreference = "zh-CN"
+)
+
+// NormalizeLanguage parses and normalizes a language preference string.
+func NormalizeLanguage(raw string) (LanguagePreference, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case string(LanguageSystem):
+		return LanguageSystem, true
+	case string(LanguageEN):
+		return LanguageEN, true
+	case "zh-cn":
+		return LanguageZhCN, true
+	default:
+		return "", false
+	}
+}
+
 // WatermarkIdentity holds the global default signature text, font, and PNG logo path.
 type WatermarkIdentity struct {
 	Text     string `json:"text,omitempty"`
@@ -95,6 +119,7 @@ type ExportPreset struct {
 // GlobalSettings stores application-wide preferences inside ~/.folio/config.json.
 type GlobalSettings struct {
 	Appearance        AppearancePreference `json:"appearance"`
+	Language          LanguagePreference   `json:"language"`
 	WatermarkIdentity WatermarkIdentity    `json:"watermark_identity"`
 	ExportPresets     []ExportPreset       `json:"export_presets,omitempty"`
 }
@@ -103,6 +128,7 @@ type GlobalSettings struct {
 func DefaultGlobalSettings() GlobalSettings {
 	return GlobalSettings{
 		Appearance: AppearanceSystem,
+		Language:   LanguageSystem,
 	}
 }
 
@@ -282,6 +308,9 @@ func normalizeGlobalSettings(raw GlobalSettings) GlobalSettings {
 	out := DefaultGlobalSettings()
 	if app, ok := NormalizeAppearance(string(raw.Appearance)); ok {
 		out.Appearance = app
+	}
+	if lang, ok := NormalizeLanguage(string(raw.Language)); ok {
+		out.Language = lang
 	}
 	if id, err := ValidateWatermarkIdentity(raw.WatermarkIdentity); err == nil {
 		out.WatermarkIdentity = id

@@ -1,3 +1,5 @@
+import { getMessages, type AppLocale } from './i18n'
+
 export interface ThumbCapOption {
   value: string
   bytes: number
@@ -16,6 +18,11 @@ export const THUMB_CAP_OPTIONS: readonly ThumbCapOption[] = [
   { value: String(16 * GIB), bytes: 16 * GIB, label: '16 GB' },
   { value: '-1', bytes: -1, label: 'Unlimited' },
 ]
+
+export function getThumbCapOptions(locale: AppLocale = 'en'): readonly ThumbCapOption[] {
+  const unlimitedLabel = getMessages(locale).common.unlimited
+  return THUMB_CAP_OPTIONS.map((opt) => (opt.bytes < 0 ? { ...opt, label: unlimitedLabel } : opt))
+}
 
 export function formatByteSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) {

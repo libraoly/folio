@@ -11,17 +11,19 @@ import {
 } from '@/features/commands'
 import { setPredecodeTargets } from '@/lib/thumb-cache'
 import { errorMessage } from '@/lib/error'
+import { getMessages } from '@/lib/i18n'
 import {
   createLibraryStore,
   createSettingsStore,
   createWorkspaceStore,
   LibraryContext,
+  LocaleContext,
   SettingsContext,
   WorkspaceContext,
   type LibraryStore,
   type SettingsStore,
 } from '@/stores'
-import { Button } from '@/ui'
+import { Button, I18nProvider } from '@/ui'
 import { AppShell } from './app-shell'
 
 export interface AppProps {
@@ -37,6 +39,9 @@ export default function App(props: AppProps = {}) {
   const workspace = createWorkspaceStore({
     onPersistAppearance: (pref) => {
       void settingsRef?.updateAppearance(pref)
+    },
+    onPersistLanguage: (pref) => {
+      void settingsRef?.updateLanguage(pref)
     },
   })
   const commandDialogs: FolioCommandDialogs = {}
@@ -57,6 +62,10 @@ export default function App(props: AppProps = {}) {
     onAppearanceSynced: (pref) => {
       workspace.setAppearancePreference(pref)
     },
+    onLanguageSynced: (pref) => {
+      workspace.setLanguagePreference(pref)
+    },
+    getLocale: workspace.locale,
     onOpenSettings: (section) => {
       workspace.openSettings(section)
     },
@@ -67,6 +76,10 @@ export default function App(props: AppProps = {}) {
     onAppearanceSynced: (pref) => {
       workspace.setAppearancePreference(pref, { animate: true })
     },
+    onLanguageSynced: (pref) => {
+      workspace.setLanguagePreference(pref)
+    },
+    getLocale: workspace.locale,
     onError: (err) => {
       libraryRef?.reportError(err)
     },
@@ -99,66 +112,75 @@ export default function App(props: AppProps = {}) {
   })
 
   return (
-    <Errored
-      fallback={(err, reset) => (
-        <div
-          role="alert"
-          class={css({
-            minH: 'screen',
-            bg: 'bg.canvas',
-            color: 'fg.default',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            p: '6',
-            gap: '3',
-            textAlign: 'center',
-          })}
+    <LocaleContext value={workspace.locale}>
+      <I18nProvider locale={workspace.locale()}>
+        <Errored
+          fallback={(err, reset) => {
+            const m = getMessages(workspace.locale())
+            return (
+              <div
+                role="alert"
+                class={css({
+                  minH: 'screen',
+                  bg: 'bg.canvas',
+                  color: 'fg.default',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  p: '6',
+                  gap: '3',
+                  textAlign: 'center',
+                })}
+              >
+                <p class={css({ textStyle: 'title', color: 'fg.default' })}>{m.common.somethingWentWrong}</p>
+                <p class={css({ textStyle: 'meta', color: 'fg.secondary', maxW: 'contentMax' })}>
+                  {errorMessage(err())}
+                </p>
+                <Button variant="secondary" size="sm" onClick={reset}>
+                  {m.common.retry}
+                </Button>
+              </div>
+            )
+          }}
         >
-          <p class={css({ textStyle: 'title', color: 'fg.default' })}>Something went wrong</p>
-          <p class={css({ textStyle: 'meta', color: 'fg.secondary', maxW: 'contentMax' })}>{errorMessage(err())}</p>
-          <Button variant="secondary" size="sm" onClick={reset}>
-            Retry
-          </Button>
-        </div>
-      )}
-    >
-      <HotkeysProvider
-        appHotkeys={folioAppHotkeys}
-        defaultOptions={{
-          platform: props.hotkeyPlatform,
-          hotkey: {
-            target: typeof window !== 'undefined' ? window : undefined,
-            ignoreDefaultPrevented: true,
-          },
-        }}
-      >
-        <WorkspaceContext value={workspace}>
-          <LibraryContext value={library}>
-            <SettingsContext value={settings}>
-              <CommandProvider registry={commands} dialogs={commandDialogs}>
-                <Show
-                  when={!workspace.showGallery()}
-                  fallback={
-                    <Loading fallback={null}>
-                      <TokenGallery
-                        mode={workspace.mode()}
-                        onToggleMode={workspace.toggleMode}
-                        onBack={() => workspace.setShowGallery(false)}
-                      />
-                    </Loading>
-                  }
-                >
-                  <GlobalHotkeys />
-                  <PhotoHotkeys />
-                  <AppShell />
-                </Show>
-              </CommandProvider>
-            </SettingsContext>
-          </LibraryContext>
-        </WorkspaceContext>
-      </HotkeysProvider>
-    </Errored>
+          <HotkeysProvider
+            appHotkeys={folioAppHotkeys}
+            defaultOptions={{
+              platform: props.hotkeyPlatform,
+              hotkey: {
+                target: typeof window !== 'undefined' ? window : undefined,
+                ignoreDefaultPrevented: true,
+              },
+            }}
+          >
+            <WorkspaceContext value={workspace}>
+              <LibraryContext value={library}>
+                <SettingsContext value={settings}>
+                  <CommandProvider registry={commands} dialogs={commandDialogs}>
+                    <Show
+                      when={!workspace.showGallery()}
+                      fallback={
+                        <Loading fallback={null}>
+                          <TokenGallery
+                            mode={workspace.mode()}
+                            onToggleMode={workspace.toggleMode}
+                            onBack={() => workspace.setShowGallery(false)}
+                          />
+                        </Loading>
+                      }
+                    >
+                      <GlobalHotkeys />
+                      <PhotoHotkeys />
+                      <AppShell />
+                    </Show>
+                  </CommandProvider>
+                </SettingsContext>
+              </LibraryContext>
+            </WorkspaceContext>
+          </HotkeysProvider>
+        </Errored>
+      </I18nProvider>
+    </LocaleContext>
   )
 }

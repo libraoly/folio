@@ -6,6 +6,7 @@ import {
   type CommandUsageSnapshot,
   type UsageRecord,
 } from './command-usage'
+import { getMessages, type AppLocale, type Messages } from './i18n'
 import { middleTruncate } from './text'
 
 export type PaletteFocusMode =
@@ -40,7 +41,17 @@ export interface QuickRatingMatch {
   previewSuffix: string
 }
 
-export type PaletteAccessoryLabel = 'Photo' | 'Collection' | 'Folder' | 'Tag' | 'Command' | 'Library'
+export type PaletteAccessoryLabel = string
+
+export type PaletteSectionKind =
+  | 'pinned'
+  | 'context'
+  | 'frequent'
+  | 'navigation'
+  | 'commands'
+  | 'libraries'
+  | 'scoped'
+  | 'results'
 
 export interface RankablePaletteItem {
   key: string
@@ -62,6 +73,7 @@ export interface RankablePaletteItem {
 
 export interface RankedPaletteItem<T extends RankablePaletteItem = RankablePaletteItem> {
   item: T
+  sectionKind: PaletteSectionKind
   section: string
   titleRanges: MatchRange[]
   score: number
@@ -84,6 +96,7 @@ export interface RankPaletteInput<T extends RankablePaletteItem> {
   pinnedKeys: readonly string[]
   rawQuery: string
   now: number
+  locale?: AppLocale
 }
 
 export const EMPTY_NAV_GROUP_CAP = 8
@@ -94,13 +107,6 @@ const PREFIX_MAP: Record<string, { scope: PalettePrefixScope; prefixChar: '>' | 
   '@': { scope: 'collection', prefixChar: '@' },
   '#': { scope: 'tag', prefixChar: '#' },
   '/': { scope: 'folder', prefixChar: '/' },
-}
-
-const SCOPED_SECTION_TITLES: Record<Exclude<PalettePrefixScope, 'all'>, string> = {
-  command: 'Commands',
-  collection: 'Collections',
-  tag: 'Tags',
-  folder: 'Folders',
 }
 
 const QUICK_RATING_RE = /^(?:rate|rating|stars?|评分|星级)\s*([0-5])$/i
@@ -128,7 +134,7 @@ export function parsePaletteQuery(raw: string): ParsedPaletteQuery {
   }
 }
 
-export function parseQuickRatingQuery(term: string): QuickRatingMatch | null {
+export function parseQuickRatingQuery(term: string, locale: AppLocale = 'en'): QuickRatingMatch | null {
   const matched = QUICK_RATING_RE.exec(term.trim())
   if (!matched) {
     return null
@@ -137,7 +143,7 @@ export function parseQuickRatingQuery(term: string): QuickRatingMatch | null {
   if (!Number.isInteger(rating) || rating < 0 || rating > 5) {
     return null
   }
-  const previewSuffix = rating === 0 ? 'Clear Rating' : rating === 1 ? '1 Star' : `${rating} Stars`
+  const previewSuffix = getMessages(locale).palette.quickRatingSuffix(rating)
   return { rating, previewSuffix }
 }
 
@@ -269,9 +275,12 @@ function sortEmptySectionEntries<T extends RankablePaletteItem>(
 
 function getContextSectionConfig(
   context: PaletteContextSummary,
+  m: Messages,
 ): { title: string; matches: (item: RankablePaletteItem) => boolean } | null {
   if (context.mode === 'lightbox') {
-    const title = context.primaryAssetFilename ? `Photo · ${middleTruncate(context.primaryAssetFilename, 32)}` : 'Photo'
+    const title = m.palette.sections.photoSingle(
+      context.primaryAssetFilename ? middleTruncate(context.primaryAssetFilename, 32) : null,
+    )
     return {
       title,
       matches: (item) =>
@@ -281,10 +290,10 @@ function getContextSectionConfig(
     }
   }
   if (context.mode === 'photo-selection') {
-    const title =
-      context.targetCount === 1 && context.primaryAssetFilename
-        ? `Selected Photo · ${middleTruncate(context.primaryAssetFilename, 28)}`
-        : `${context.targetCount} Selected Photos`
+    const title = m.palette.sections.selectedPhotos(
+      context.targetCount,
+      context.primaryAssetFilename ? middleTruncate(context.primaryAssetFilename, 28) : null,
+    )
     return {
       title,
       matches: (item) =>
@@ -294,9 +303,9 @@ function getContextSectionConfig(
     }
   }
   if (context.mode === 'collection-view') {
-    const title = context.activeCollectionTitle
-      ? `Collection · ${middleTruncate(context.activeCollectionTitle, 32)}`
-      : 'Collection'
+    const title = m.palette.sections.collectionSingle(
+      context.activeCollectionTitle ? middleTruncate(context.activeCollectionTitle, 32) : null,
+    )
     return {
       title,
       matches: (item) =>
@@ -305,7 +314,7 @@ function getContextSectionConfig(
   }
   if (context.mode === 'empty-library') {
     return {
-      title: 'Get Started',
+      title: m.palette.sections.getStarted,
       matches: (item) =>
         item.commandId === 'library.addFolder' ||
         item.commandId === 'library.openLibrary' ||
@@ -345,12 +354,16 @@ function getSearchContextBoost(item: RankablePaletteItem, context: PaletteContex
 
 export function rankPaletteItems<T extends RankablePaletteItem>(input: RankPaletteInput<T>): RankedPaletteResult<T> {
   const { candidates, context, usage, pinnedKeys, rawQuery, now } = input
+  const locale: AppLocale = input.locale ?? 'en'
+  const m = getMessages(locale)
   const parsedQuery = parsePaletteQuery(rawQuery)
   const pinnedSet = new Set(pinnedKeys)
 
   if (parsedQuery.term.length > 0) {
     const quickRating =
-      parsedQuery.scope === 'all' || parsedQuery.scope === 'command' ? parseQuickRatingQuery(parsedQuery.term) : null
+      parsedQuery.scope === 'all' || parsedQuery.scope === 'command'
+        ? parseQuickRatingQuery(parsedQuery.term, locale)
+        : null
     const matched: RankedPaletteItem<T>[] = []
 
     for (const item of candidates) {
@@ -391,7 +404,8 @@ export function rankPaletteItems<T extends RankablePaletteItem>(input: RankPalet
       const score = hit.score + contextBoost + priorityOffset + frecencyBoost + queryBoost
       matched.push({
         item,
-        section: 'Results',
+        sectionKind: 'results',
+        section: m.palette.sections.results,
         titleRanges: hit.titleRanges,
         score,
         pinned: pinnedSet.has(item.key),
@@ -417,7 +431,7 @@ export function rankPaletteItems<T extends RankablePaletteItem>(input: RankPalet
 
   // Scoped empty-term query (e.g. ">", "@", "#", "/") lists all items of that scope without truncation.
   if (parsedQuery.scope !== 'all') {
-    const sectionTitle = SCOPED_SECTION_TITLES[parsedQuery.scope]
+    const sectionTitle = m.palette.sections.scoped[parsedQuery.scope]
     const entries: Array<{ item: T; score: number }> = []
     for (const item of candidates) {
       if (!matchesPrefixScope(item, parsedQuery.scope)) {
@@ -430,6 +444,7 @@ export function rankPaletteItems<T extends RankablePaletteItem>(input: RankPalet
     return {
       items: entries.map(({ item, score }) => ({
         item,
+        sectionKind: 'scoped',
         section: sectionTitle,
         titleRanges: [],
         score,
@@ -460,7 +475,8 @@ export function rankPaletteItems<T extends RankablePaletteItem>(input: RankPalet
     const { emptyScore } = computeEmptyScore(item, context, usage, now)
     result.push({
       item,
-      section: 'Pinned',
+      sectionKind: 'pinned',
+      section: m.palette.sections.pinned,
       titleRanges: [],
       score: emptyScore,
       pinned: true,
@@ -468,7 +484,7 @@ export function rankPaletteItems<T extends RankablePaletteItem>(input: RankPalet
   }
 
   // 2. Context-aware top section
-  const contextSection = getContextSectionConfig(context)
+  const contextSection = getContextSectionConfig(context, m)
   if (contextSection) {
     const entries: Array<{ item: T; score: number }> = []
     for (const item of candidates) {
@@ -483,6 +499,7 @@ export function rankPaletteItems<T extends RankablePaletteItem>(input: RankPalet
       seen.add(entry.item.key)
       result.push({
         item: entry.item,
+        sectionKind: 'context',
         section: contextSection.title,
         titleRanges: [],
         score: entry.score,
@@ -543,7 +560,8 @@ export function rankPaletteItems<T extends RankablePaletteItem>(input: RankPalet
     for (const entry of freqRows) {
       result.push({
         item: entry.item,
-        section: 'Frequently Used',
+        sectionKind: 'frequent',
+        section: m.palette.sections.frequentlyUsed,
         titleRanges: [],
         score: entry.score,
         pinned: false,
@@ -566,7 +584,8 @@ export function rankPaletteItems<T extends RankablePaletteItem>(input: RankPalet
     for (const entry of catalogEntries) {
       result.push({
         item: entry.item,
-        section: 'Navigation',
+        sectionKind: 'navigation',
+        section: m.palette.sections.navigation,
         titleRanges: [],
         score: entry.score,
         pinned: false,
@@ -599,7 +618,8 @@ export function rankPaletteItems<T extends RankablePaletteItem>(input: RankPalet
         seen.add(entry.item.key)
         result.push({
           item: entry.item,
-          section: 'Navigation',
+          sectionKind: 'navigation',
+          section: m.palette.sections.navigation,
           titleRanges: [],
           score: entry.score,
           pinned: false,
@@ -622,7 +642,8 @@ export function rankPaletteItems<T extends RankablePaletteItem>(input: RankPalet
     seen.add(entry.item.key)
     result.push({
       item: entry.item,
-      section: 'Commands',
+      sectionKind: 'commands',
+      section: m.palette.sections.commands,
       titleRanges: [],
       score: entry.score,
       pinned: false,
@@ -648,7 +669,8 @@ export function rankPaletteItems<T extends RankablePaletteItem>(input: RankPalet
     seen.add(entry.item.key)
     result.push({
       item: entry.item,
-      section: 'Libraries',
+      sectionKind: 'libraries',
+      section: m.palette.sections.libraries,
       titleRanges: [],
       score: entry.score,
       pinned: false,

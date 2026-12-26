@@ -1,8 +1,8 @@
 import { Folder, HardDrive, Info, Keyboard, Share, SlidersHorizontal } from '@lucide/solid'
-import { createEffect, For, Match, Switch, type Component } from 'solid-js'
+import { createEffect, createMemo, For, Match, Switch, type Component } from 'solid-js'
 import { css, cx } from 'styled-system/css'
 import { navRow } from 'styled-system/recipes'
-import { useLibraryStore, useSettingsStore, useWorkspaceStore, type SettingsSectionId } from '@/stores'
+import { useLibraryStore, useMessages, useSettingsStore, useWorkspaceStore, type SettingsSectionId } from '@/stores'
 import { Dialog } from '@/ui'
 import { AboutSettingsSection } from './about-settings-section'
 import { ExportSettingsSection } from './export-settings-section'
@@ -16,15 +16,6 @@ interface NavItem {
   label: string
   icon: Component<{ size?: number; class?: string }>
 }
-
-const SETTINGS_NAV: readonly NavItem[] = [
-  { id: 'general', label: 'General', icon: SlidersHorizontal },
-  { id: 'library', label: 'Library', icon: Folder },
-  { id: 'storage', label: 'Storage', icon: HardDrive },
-  { id: 'export', label: 'Export', icon: Share },
-  { id: 'keyboard', label: 'Keyboard', icon: Keyboard },
-  { id: 'about', label: 'About', icon: Info },
-]
 
 const dialogContentClass = css({
   maxW: 'settingsModalW',
@@ -98,7 +89,17 @@ export function SettingsDialog() {
   const library = useLibraryStore()
   const settings = useSettingsStore()
   const workspace = useWorkspaceStore()
+  const m = useMessages()
   const tabRefs: Array<HTMLButtonElement | undefined> = []
+
+  const navItems = createMemo<readonly NavItem[]>(() => [
+    { id: 'general', label: m().settings.tabs.general, icon: SlidersHorizontal },
+    { id: 'library', label: m().settings.tabs.library, icon: Folder },
+    { id: 'storage', label: m().settings.tabs.storage, icon: HardDrive },
+    { id: 'export', label: m().settings.tabs.export, icon: Share },
+    { id: 'keyboard', label: m().settings.tabs.keyboard, icon: Keyboard },
+    { id: 'about', label: m().settings.tabs.about, icon: Info },
+  ])
 
   const open = () => workspace.settingsOpen()
   const activeSection = () => workspace.settingsSection()
@@ -124,20 +125,21 @@ export function SettingsDialog() {
   )
 
   const handleNavKeyDown = (index: number, e: KeyboardEvent) => {
+    const items = navItems()
     let nextIdx = -1
     if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
-      nextIdx = (index + 1) % SETTINGS_NAV.length
+      nextIdx = (index + 1) % items.length
     } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
-      nextIdx = (index - 1 + SETTINGS_NAV.length) % SETTINGS_NAV.length
+      nextIdx = (index - 1 + items.length) % items.length
     } else if (e.key === 'Home') {
       nextIdx = 0
     } else if (e.key === 'End') {
-      nextIdx = SETTINGS_NAV.length - 1
+      nextIdx = items.length - 1
     } else {
       return
     }
     e.preventDefault()
-    const target = SETTINGS_NAV[nextIdx]
+    const target = items[nextIdx]
     if (target) {
       workspace.setSettingsSection(target.id)
       tabRefs[nextIdx]?.focus()
@@ -152,14 +154,14 @@ export function SettingsDialog() {
           workspace.closeSettings()
         }
       }}
-      title="Settings"
+      title={m().settings.title}
       contentClass={dialogContentClass}
       headerClass={dialogHeaderClass}
       hotkeyScope="settings-dialog"
     >
       <div class={bodyLayoutClass}>
-        <nav role="tablist" aria-label="Settings sections" aria-orientation="vertical" class={navRailClass}>
-          <For each={SETTINGS_NAV}>
+        <nav role="tablist" aria-label={m().settings.sectionsAria} aria-orientation="vertical" class={navRailClass}>
+          <For each={navItems()}>
             {(item, index) => {
               const Icon = item.icon
               const selected = () => activeSection() === item.id
@@ -185,7 +187,11 @@ export function SettingsDialog() {
           </For>
         </nav>
 
-        <div role="tabpanel" aria-label={activeSection()} class={contentPaneClass}>
+        <div
+          role="tabpanel"
+          aria-label={navItems().find((n) => n.id === activeSection())?.label ?? activeSection()}
+          class={contentPaneClass}
+        >
           <Switch>
             <Match when={activeSection() === 'general'}>
               <GeneralSettingsSection />

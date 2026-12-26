@@ -2,9 +2,10 @@ import { Copy, Image, Pencil, Trash2, X } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
 import { formatExportFormatLabel } from '@/lib/export-template'
+import { formatBuiltinWatermarkFontLabel, getMessages, type AppLocale } from '@/lib/i18n'
 import { middleTruncate } from '@/lib/text'
 import type { ExportPresetDTO, SystemFontDTO, WatermarkLogoDTO } from '@/platform/bindings'
-import { useLibraryStore, useSettingsStore } from '@/stores'
+import { useAppLocale, useLibraryStore, useMessages, useSettingsStore } from '@/stores'
 import { AlertDialog, Button, Combobox, TextField, TextFieldInput, type ComboboxOption } from '@/ui'
 import { SettingsBlockRow, SettingsGroup, SettingsRow } from './settings-rows'
 
@@ -73,17 +74,18 @@ const presetItemClass = css({
   minW: '0',
 })
 
-function summarizePreset(p: ExportPresetDTO): string {
+function summarizePreset(p: ExportPresetDTO, locale: AppLocale): string {
+  const sm = getMessages(locale).settings.export
   const parts: string[] = [formatExportFormatLabel(p.format)]
   if (p.format.toLowerCase() !== 'png' && p.quality > 0) {
     parts.push(`${p.quality}%`)
   }
-  parts.push(`${p.scalePercent || 100}% scale`)
+  parts.push(sm.presetSummaryScale(p.scalePercent || 100))
   if (p.frame.template && p.frame.template !== 'none') {
-    parts.push(`${p.frame.template} frame`)
+    parts.push(sm.presetSummaryFrame(p.frame.template))
   }
   if (p.watermark.mode && p.watermark.mode !== 'none') {
-    parts.push(`${p.watermark.mode} watermark`)
+    parts.push(sm.presetSummaryWatermark(p.watermark.mode))
   }
   return parts.join(' · ')
 }
@@ -91,6 +93,8 @@ function summarizePreset(p: ExportPresetDTO): string {
 export function ExportSettingsSection() {
   const library = useLibraryStore()
   const settings = useSettingsStore()
+  const locale = useAppLocale()
+  const m = useMessages()
 
   const identity = createMemo(() => settings?.watermarkIdentity() ?? { text: '', font: 'sans', logoPath: '' })
   const presets = createMemo(() => settings?.exportPresets() ?? [])
@@ -137,24 +141,25 @@ export function ExportSettingsSection() {
           setLogoError(null)
         } else {
           setLogoMeta(null)
-          setLogoError('Default PNG logo file could not be loaded.')
+          setLogoError(m().settings.export.defaultLogoLoadError)
         }
       })
     },
   )
 
   const fontOptions = createMemo<readonly FontComboboxOption[]>(() => {
+    const loc = locale()
     if (systemFonts().length > 0) {
       return systemFonts().map((f) => ({
         value: f.id,
-        label: f.label || f.family,
+        label: formatBuiltinWatermarkFontLabel(f, loc),
         cssFamily: f.cssFamily,
       }))
     }
     return [
-      { value: 'sans', label: 'Default Sans', cssFamily: '' },
-      { value: 'mono', label: 'Default Mono', cssFamily: '' },
-      { value: 'italic', label: 'Default Italic', cssFamily: '' },
+      { value: 'sans', label: m().export.builtinFontSans, cssFamily: '' },
+      { value: 'mono', label: m().export.builtinFontMono, cssFamily: '' },
+      { value: 'italic', label: m().export.builtinFontItalic, cssFamily: '' },
     ]
   })
 
@@ -215,7 +220,7 @@ export function ExportSettingsSection() {
     await settings.saveExportPreset({
       ...preset,
       id: '',
-      name: `${preset.name} Copy`,
+      name: m().settings.export.copySuffix(preset.name),
     })
   }
 
@@ -237,16 +242,13 @@ export function ExportSettingsSection() {
 
   return (
     <div class={css({ display: 'flex', flexDirection: 'column', gap: '6' })}>
-      <SettingsGroup
-        title="Watermark Identity"
-        description="Shared defaults pre-filled across libraries when enabling text or PNG logo watermarks."
-      >
-        <SettingsRow label="Signature Text">
+      <SettingsGroup title={m().settings.export.identityGroup} description={m().settings.export.identityDesc}>
+        <SettingsRow label={m().settings.export.signatureLabel}>
           <TextField size="sm" value={textDraft()} class={css({ w: 'settingsControlW' })}>
             <TextFieldInput
               type="text"
-              aria-label="Default signature text"
-              placeholder="© Your Name"
+              aria-label={m().settings.export.signatureAria}
+              placeholder={m().settings.export.signaturePlaceholder}
               maxlength={200}
               value={textDraft()}
               disabled={!library.wailsConnected()}
@@ -264,13 +266,13 @@ export function ExportSettingsSection() {
           </TextField>
         </SettingsRow>
 
-        <SettingsRow label="Default Font">
+        <SettingsRow label={m().settings.export.defaultFontLabel}>
           <Combobox<string>
-            aria-label="Default watermark font"
+            aria-label={m().settings.export.defaultFontAria}
             value={identity().font || 'sans'}
             options={fontOptions()}
-            placeholder="Search fonts…"
-            emptyText="No matching font"
+            placeholder={m().export.searchFonts}
+            emptyText={m().export.noMatchingFont}
             disabled={!library.wailsConnected()}
             class={css({ w: 'settingsControlW' })}
             onChange={(font) => saveIdentity({ font })}
@@ -283,13 +285,13 @@ export function ExportSettingsSection() {
           />
         </SettingsRow>
 
-        <SettingsRow label="Default PNG Logo" align={logoError() ? 'start' : 'center'}>
+        <SettingsRow label={m().settings.export.defaultLogoLabel} align={logoError() ? 'start' : 'center'}>
           <div class={css({ display: 'flex', flexDirection: 'column', gap: '1', w: 'settingsControlW' })}>
             <div class={css({ display: 'flex', alignItems: 'center', gap: '1.5', minW: '0' })}>
               <button
                 type="button"
                 class={logoTriggerClass}
-                aria-label="Choose default PNG watermark logo"
+                aria-label={m().settings.export.defaultLogoAria}
                 disabled={pickingLogo() || !library.wailsConnected()}
                 onClick={() => void handlePickLogo()}
               >
@@ -314,20 +316,20 @@ export function ExportSettingsSection() {
                   })}
                 >
                   {pickingLogo()
-                    ? 'Choosing…'
+                    ? m().common.choosing
                     : logoMeta()
                       ? middleTruncate(logoMeta()?.filename ?? '', 20)
                       : identity().logoPath
                         ? middleTruncate(identity().logoPath, 20)
-                        : 'Choose PNG…'}
+                        : m().settings.export.choosePngPlaceholder}
                 </span>
               </button>
               <Show when={identity().logoPath.length > 0}>
                 <Button
                   variant="ghost"
                   size="iconSm"
-                  aria-label="Clear default PNG logo"
-                  title="Clear logo"
+                  aria-label={m().settings.export.clearLogoAria}
+                  title={m().settings.export.clearLogoTitle}
                   onClick={handleClearLogo}
                 >
                   <X size={13} />
@@ -341,18 +343,12 @@ export function ExportSettingsSection() {
         </SettingsRow>
       </SettingsGroup>
 
-      <SettingsGroup
-        title="Export Presets"
-        description="Named presets available from the Export dialog across all libraries."
-      >
+      <SettingsGroup title={m().settings.export.presetsGroup} description={m().settings.export.presetsDesc}>
         <SettingsBlockRow>
           <Show
             when={presets().length > 0}
             fallback={
-              <p class={css({ textStyle: 'meta', color: 'fg.muted', py: '2' })}>
-                No saved presets yet. Configure output, frame, and watermark options in the Export dialog and click Save
-                Preset… to create one.
-              </p>
+              <p class={css({ textStyle: 'meta', color: 'fg.muted', py: '2' })}>{m().settings.export.noPresets}</p>
             }
           >
             <div class={presetListClass}>
@@ -380,7 +376,7 @@ export function ExportSettingsSection() {
                           <TextFieldInput
                             autofocus
                             type="text"
-                            aria-label="Rename export preset"
+                            aria-label={m().settings.export.renamePresetAria}
                             maxlength={80}
                             value={renameDraft()}
                             onInput={(e) => setRenameDraft(e.currentTarget.value)}
@@ -397,15 +393,15 @@ export function ExportSettingsSection() {
                           />
                         </TextField>
                       </Show>
-                      <span class={monoSummaryClass}>{summarizePreset(preset())}</span>
+                      <span class={monoSummaryClass}>{summarizePreset(preset(), locale())}</span>
                     </div>
 
                     <div class={css({ display: 'inline-flex', alignItems: 'center', gap: '1', flexShrink: 0 })}>
                       <Button
                         variant="ghost"
                         size="iconSm"
-                        aria-label={`Rename ${preset().name}`}
-                        title="Rename preset"
+                        aria-label={m().settings.export.renamePresetBtnAria(preset().name)}
+                        title={m().settings.export.renamePresetTitle}
                         onClick={() => {
                           setRenamingID(preset().id)
                           setRenameDraft(preset().name)
@@ -416,8 +412,8 @@ export function ExportSettingsSection() {
                       <Button
                         variant="ghost"
                         size="iconSm"
-                        aria-label={`Duplicate ${preset().name}`}
-                        title="Duplicate preset"
+                        aria-label={m().settings.export.duplicatePresetBtnAria(preset().name)}
+                        title={m().settings.export.duplicatePresetTitle}
                         onClick={() => void handleDuplicate(preset())}
                       >
                         <Copy size={13} />
@@ -425,8 +421,8 @@ export function ExportSettingsSection() {
                       <Button
                         variant="ghost"
                         size="iconSm"
-                        aria-label={`Delete ${preset().name}`}
-                        title="Delete preset"
+                        aria-label={m().settings.export.deletePresetBtnAria(preset().name)}
+                        title={m().settings.export.deletePresetTitle}
                         onClick={() => setConfirmDelete(preset())}
                       >
                         <Trash2 size={13} />
@@ -442,9 +438,9 @@ export function ExportSettingsSection() {
 
       <AlertDialog
         open={confirmDelete() !== null}
-        title={confirmDelete() ? `Delete preset “${confirmDelete()?.name}”?` : 'Delete export preset?'}
-        description="This removes the saved preset from your global configuration."
-        cancelLabel="Cancel"
+        title={m().settings.export.deletePresetDialogTitle(confirmDelete()?.name)}
+        description={m().settings.export.deletePresetDialogDesc}
+        cancelLabel={m().common.cancel}
         cancelDisabled={deleting()}
         hotkeyScope="settings-delete-preset-dialog"
         onOpenChange={(isOpen) => {
@@ -454,7 +450,7 @@ export function ExportSettingsSection() {
         }}
         action={
           <Button variant="danger" size="md" disabled={deleting()} onClick={() => void handleConfirmDelete()}>
-            {deleting() ? 'Deleting…' : 'Delete Preset'}
+            {deleting() ? m().settings.export.deletePresetBusy : m().settings.export.deletePresetConfirm}
           </Button>
         }
       />

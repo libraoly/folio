@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, For, Show, untrack } from 'soli
 import { css } from 'styled-system/css'
 import { TagPickerContent } from '@/features/tags'
 import type { BatchAssetTagsResultDTO, SelectionTagStateDTO, TagDTO, TagSummaryDTO } from '@/platform/bindings'
+import { useMessages } from '@/stores'
 import { Button, Popover, PopoverContent, PopoverTrigger } from '@/ui'
 
 export interface InspectorTagsSectionProps {
@@ -101,6 +102,7 @@ const emptyHintClass = css({
 })
 
 export function InspectorTagsSection(props: InspectorTagsSectionProps) {
+  const m = useMessages()
   const [popoverOpen, setPopoverOpen] = createSignal(false)
   const [multiTags, setMultiTags] = createSignal<SelectionTagStateDTO[]>([])
 
@@ -165,9 +167,9 @@ export function InspectorTagsSection(props: InspectorTagsSectionProps) {
   }
 
   return (
-    <section class={sectionBlockClass} aria-label="Tags">
+    <section class={sectionBlockClass} aria-label={m().inspector.tags}>
       <div class={headerRowClass}>
-        <span class={sectionTitleClass}>Tags</span>
+        <span class={sectionTitleClass}>{m().inspector.tags}</span>
         <Popover open={popoverOpen()} onOpenChange={setPopoverOpen} placement="left-start" gutter={8}>
           <PopoverTrigger
             as={Button}
@@ -176,7 +178,7 @@ export function InspectorTagsSection(props: InspectorTagsSectionProps) {
             disabled={props.disabled || props.assetIds.length === 0}
           >
             <Plus size={12} />
-            <span>{props.assetIds.length > 1 ? 'Edit Tags' : 'Add Tag'}</span>
+            <span>{props.assetIds.length > 1 ? m().inspector.editTags : m().inspector.addTag}</span>
           </PopoverTrigger>
           <PopoverContent>
             <TagPickerContent
@@ -192,7 +194,10 @@ export function InspectorTagsSection(props: InspectorTagsSectionProps) {
         </Popover>
       </div>
 
-      <Show when={displayedTags().length > 0} fallback={<span class={emptyHintClass}>No tags assigned.</span>}>
+      <Show
+        when={displayedTags().length > 0}
+        fallback={<span class={emptyHintClass}>{m().inspector.noTagsAssigned}</span>}
+      >
         <div class={chipsWrapClass}>
           <For each={displayedTags()} keyed={(t) => t.tagId}>
             {(tag) => {
@@ -211,8 +216,8 @@ export function InspectorTagsSection(props: InspectorTagsSectionProps) {
                     type="button"
                     class={chipRemoveBtnClass}
                     disabled={props.disabled}
-                    aria-label={`Remove tag ${tag().name}`}
-                    title={`Remove ${tag().name}`}
+                    aria-label={m().inspector.removeTagAria(tag().name)}
+                    title={m().inspector.removeTagAria(tag().name)}
                     onClick={() => void handleApply([], [tag().tagId])}
                   >
                     <X size={11} />

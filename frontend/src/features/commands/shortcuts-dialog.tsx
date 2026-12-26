@@ -1,7 +1,7 @@
 import { createHotkey, useAppHotkeys } from '@tanstack/solid-hotkeys'
 import { createEffect, createSignal } from 'solid-js'
 import { css } from 'styled-system/css'
-import { useWorkspaceStore } from '@/stores'
+import { useMessages, useWorkspaceStore } from '@/stores'
 import { Dialog } from '@/ui'
 import { folioAppHotkeys } from './app-hotkeys'
 import { ShortcutReferenceList } from './shortcut-reference-list'
@@ -66,6 +66,7 @@ function ShortcutsDialogBody(props: ShortcutsDialogBodyProps) {
 
 export function ShortcutsDialog() {
   const workspace = useWorkspaceStore()
+  const m = useMessages()
   const [query, setQuery] = createSignal('')
   let inputEl: HTMLInputElement | undefined
 
@@ -82,7 +83,7 @@ export function ShortcutsDialog() {
     <Dialog
       open={workspace.shortcutsHelpOpen()}
       onOpenChange={workspace.setShortcutsHelpOpen}
-      title="Keyboard Shortcuts"
+      title={m().shortcuts.dialogTitle}
       hotkeyScope="shortcuts-help"
       contentClass={dialogContentClass}
       onOpenAutoFocus={(e) => {

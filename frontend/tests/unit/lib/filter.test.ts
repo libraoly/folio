@@ -143,5 +143,12 @@ describe('filter state helpers', () => {
     expect(baseScopeKey({ kind: 'root', rootId: 7 })).toBe('r:7')
     expect(baseScopeKey({ kind: 'tag', tagId: 11 })).toBe('t:11')
     expect(baseScopeKey({ kind: 'collection', collectionId: 5 })).toBe('c:5')
+
+    expect(formatPickStatusLabel('pick', 'zh-CN')).toBe('已留用')
+    expect(formatPickStatusLabel('none', 'zh-CN')).toBe('未标记')
+    expect(formatPickStatusLabel('reject', 'zh-CN')).toBe('已排除')
+    expect(formatAssetStatusLabel('', 'zh-CN')).toBe('全部文件')
+    expect(formatAssetStatusLabel('online', 'zh-CN')).toBe('在线')
+    expect(formatAssetStatusLabel('missing', 'zh-CN')).toBe('文件缺失')
   })
 })

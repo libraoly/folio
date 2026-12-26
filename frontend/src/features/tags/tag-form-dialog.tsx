@@ -1,6 +1,6 @@
 import { createEffect, createSignal } from 'solid-js'
 import { css } from 'styled-system/css'
-import { useLibraryStore, type TagDTO } from '@/stores'
+import { useLibraryStore, useMessages, type TagDTO } from '@/stores'
 import { Button, Dialog, DialogFooter, TextField, TextFieldInput, TextFieldLabel } from '@/ui'
 
 export type TagFormState = { mode: 'create' } | { mode: 'rename'; tag: TagDTO } | null
@@ -12,6 +12,7 @@ export interface TagFormDialogProps {
 
 export function TagFormDialog(props: TagFormDialogProps) {
   const library = useLibraryStore()
+  const m = useMessages()
   const [name, setName] = createSignal('')
   const [saving, setSaving] = createSignal(false)
 
@@ -53,12 +54,8 @@ export function TagFormDialog(props: TagFormDialogProps) {
   return (
     <Dialog
       open={props.state !== null}
-      title={isRename() ? 'Rename Tag' : 'Create Tag'}
-      description={
-        isRename()
-          ? 'Updates this tag across all tagged photos and search results.'
-          : 'Flat tags can contain Chinese or Latin text.'
-      }
+      title={isRename() ? m().tags.renameTitle : m().tags.createTitle}
+      description={isRename() ? m().tags.renameDesc : m().tags.createDesc}
       onOpenChange={(open) => {
         if (!open && !saving()) {
           props.onClose()
@@ -67,16 +64,16 @@ export function TagFormDialog(props: TagFormDialogProps) {
     >
       <form onSubmit={(e) => void handleSubmit(e)} class={css({ display: 'flex', flexDirection: 'column', gap: '4' })}>
         <TextField value={name()} onChange={setName} disabled={saving()}>
-          <TextFieldLabel>Tag Name</TextFieldLabel>
-          <TextFieldInput placeholder="e.g. 京都 or Portrait" autofocus />
+          <TextFieldLabel>{m().tags.nameLabel}</TextFieldLabel>
+          <TextFieldInput placeholder={m().tags.namePlaceholder} autofocus />
         </TextField>
 
         <DialogFooter>
           <Button variant="secondary" size="md" disabled={saving()} onClick={() => props.onClose()}>
-            Cancel
+            {m().common.cancel}
           </Button>
           <Button type="submit" variant="primary" size="md" disabled={!trimmed() || saving()}>
-            {isRename() ? 'Rename' : 'Create'}
+            {isRename() ? m().common.rename : m().common.create}
           </Button>
         </DialogFooter>
       </form>

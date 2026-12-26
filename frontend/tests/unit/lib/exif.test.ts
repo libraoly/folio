@@ -10,6 +10,7 @@ import {
   formatGPS,
   formatIso,
   formatMegapixels,
+  getExifFieldDescriptors,
   parseDateTimeLocalValue,
   resolveExifField,
   toDateTimeLocalValue,
@@ -97,6 +98,26 @@ describe('EXIF resolution, formatting, and validation', () => {
     expect(hiddenOnly).toEqual({
       ok: true,
       patch: { field: 'lens_model', restore: false, hidden: true },
+    })
+  })
+
+  it('provides localized descriptors, hidden display, and validation errors in zh-CN', () => {
+    const descs = getExifFieldDescriptors('zh-CN')
+    expect(descs.find((d) => d.key === 'focal_length_mm')?.label).toBe('焦距')
+
+    const hiddenResolved = resolveExifField(
+      'aperture',
+      { aperture: 2.8 } as Parameters<typeof resolveExifField>[1],
+      {} as Parameters<typeof resolveExifField>[2],
+      ['aperture'],
+      'zh-CN',
+    )
+    expect(hiddenResolved.effectiveDisplay).toBe('已隐藏')
+
+    const bad = buildExifOverridePatch('iso', '-5', false, 'zh-CN')
+    expect(bad).toEqual({
+      ok: false,
+      error: '请输入有效的正整数 ISO',
     })
   })
 })

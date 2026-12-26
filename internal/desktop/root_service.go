@@ -26,7 +26,7 @@ func (s *RootService) AddRootDialog(ctx context.Context) (*AppStateDTO, error) {
 		return nil, s.rt.UserError("add folder", err)
 	}
 
-	chosen, err := s.rt.PickDirectory(ctx, "Add Photo Folder")
+	chosen, err := s.rt.PickDirectory(ctx, s.rt.pickerTitle("addPhotoFolder"))
 	if err != nil {
 		return nil, s.rt.UserError("add folder", err)
 	}
@@ -60,7 +60,7 @@ func (s *RootService) RelocateRootDialog(ctx context.Context, rootID int64) (*Ap
 		return nil, s.rt.UserError("relocate folder", err)
 	}
 
-	chosen, err := s.rt.PickDirectory(ctx, "Relocate Photo Folder")
+	chosen, err := s.rt.PickDirectory(ctx, s.rt.pickerTitle("relocatePhotoFolder"))
 	if err != nil {
 		return nil, s.rt.UserError("relocate folder", err)
 	}

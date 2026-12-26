@@ -24,7 +24,7 @@ func (s *ExportService) PickExportDirectory(ctx context.Context) (string, error)
 	ctx, cancel := s.rt.CallContext(ctx)
 	defer cancel()
 
-	chosen, err := s.rt.PickDirectory(ctx, "Choose Export Folder")
+	chosen, err := s.rt.PickDirectory(ctx, s.rt.pickerTitle("chooseExportFolder"))
 	if err != nil {
 		return "", s.rt.UserError("pick export folder", err)
 	}
@@ -37,7 +37,7 @@ func (s *ExportService) PickWatermarkLogo(ctx context.Context) (*WatermarkLogoDT
 	ctx, cancel := s.rt.CallContext(ctx)
 	defer cancel()
 
-	chosen, err := s.rt.PickFile(ctx, "Choose PNG Watermark Logo")
+	chosen, err := s.rt.PickFile(ctx, s.rt.pickerTitle("chooseWatermarkLogo"))
 	if err != nil {
 		return nil, s.rt.UserError("pick watermark logo", err)
 	}

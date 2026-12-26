@@ -36,6 +36,7 @@ type Runtime struct {
 	appDirSource library.AppDirSource
 	logDir       string
 	closeLog     func()
+	systemLocale string
 	closeOnce    sync.Once
 }
 
@@ -59,7 +60,7 @@ func NewRuntime(mgr *library.Manager, logger *slog.Logger) *Runtime {
 			},
 			OnScanCompleted: func(summary library.ScanSummary) {
 				rt.LogScanSummary(summary)
-				rt.EmitEvent(EventScanCompleted, ToScanSummaryDTO(summary))
+				rt.EmitEvent(EventScanCompleted, ToScanSummaryDTOForLocale(summary, rt.Locale()))
 			},
 			OnPrewarmChanged: func(st library.ThumbPrewarmState) {
 				rt.EmitEvent(EventPrewarmChanged, ToPrewarmStateDTO(st))
@@ -108,6 +109,49 @@ func (rt *Runtime) SetRunContext(ctx context.Context) {
 	rt.mu.Lock()
 	rt.runCtx = ctx
 	rt.mu.Unlock()
+}
+
+// SetSystemLocale records the OS preferred language tag detected at desktop launch.
+func (rt *Runtime) SetSystemLocale(raw string) {
+	if rt == nil {
+		return
+	}
+	rt.mu.Lock()
+	rt.systemLocale = strings.TrimSpace(raw)
+	rt.mu.Unlock()
+}
+
+// Locale returns the resolved desktop UI locale for global preferences and OS language.
+func (rt *Runtime) Locale() Locale {
+	if rt == nil {
+		return LocaleEN
+	}
+	pref := library.LanguageSystem
+	if rt.mgr != nil {
+		pref = rt.mgr.GlobalSettings().Language
+	}
+	rt.mu.RLock()
+	sys := rt.systemLocale
+	rt.mu.RUnlock()
+	return ResolveLocale(pref, sys)
+}
+
+func (rt *Runtime) pickerTitle(key string) string {
+	return pickerTitleForLocale(rt.Locale(), key)
+}
+
+// RefreshApplicationMenu rebuilds and replaces the native application menu for the active locale.
+func (rt *Runtime) RefreshApplicationMenu() {
+	if rt == nil {
+		return
+	}
+	rt.mu.RLock()
+	app := rt.app
+	rt.mu.RUnlock()
+	if app == nil || app.Menu == nil {
+		return
+	}
+	app.Menu.SetApplicationMenu(buildApplicationMenu(rt))
 }
 
 // SetDiagnostics records app-dir override metadata, log directory, and log cleanup callback.
@@ -421,6 +465,7 @@ func (rt *Runtime) AppState(ctx context.Context) (AppStateDTO, error) {
 		})
 	}
 
+	gs := rt.mgr.GlobalSettings()
 	return AppStateDTO{
 		ActiveLibrary: activeLib,
 		Libraries:     libs,
@@ -452,7 +497,8 @@ func (rt *Runtime) AppState(ctx context.Context) (AppStateDTO, error) {
 		Export:                 toExportProgressDTO(exportState),
 		SupportedExportFormats: supportedFormats,
 		DefaultExportDir:       defaultExportDir,
-		Appearance:             string(rt.mgr.GlobalSettings().Appearance),
+		Appearance:             string(gs.Appearance),
+		Language:               string(gs.Language),
 	}, nil
 }
 

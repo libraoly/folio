@@ -18,12 +18,13 @@ import { Sidebar } from '@/features/library'
 import { clearPreviewCache, LightboxView } from '@/features/lightbox'
 import { PurgeCacheDialog, SettingsDialog } from '@/features/settings'
 import { PurgeMissingDialog, TagEditorDialog } from '@/features/tags'
-import { useLibraryStore, useWorkspaceStore, type AssetDTO } from '@/stores'
+import { useLibraryStore, useMessages, useWorkspaceStore, type AssetDTO } from '@/stores'
 import { Banner, Button, Toast, ToastRegion } from '@/ui'
 
 export function AppShell() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
+  const m = useMessages()
   let topChromeEl: HTMLDivElement | undefined
 
   const hasPhotos = createMemo(() => library.assets().length > 0)
@@ -205,7 +206,7 @@ export function AppShell() {
 
               <Banner
                 items={library.activeWarnings()}
-                dismissLabel="Dismiss storage warning"
+                dismissLabel={m().common.dismissStorageWarning}
                 onDismiss={() => library.dismissWarnings()}
               />
             </div>
@@ -260,18 +261,18 @@ export function AppShell() {
                           when={library.hasActiveFilters()}
                           fallback={
                             library.activeCollection()
-                              ? 'This collection is empty. Select photos in All Photos or Folders and press B to add them.'
+                              ? m().views.emptyCollection
                               : library.currentViewScanning()
-                                ? 'Scanning folder contents…'
-                                : 'No indexed photos in this view yet.'
+                                ? m().views.emptyScanning
+                                : m().views.emptyView
                           }
                         >
-                          No photos match the current filters.
+                          {m().views.emptyFiltered}
                         </Show>
                       </p>
                       <Show when={library.hasActiveFilters()}>
                         <Button variant="secondary" size="sm" onClick={() => library.clearFilters()}>
-                          Clear Filters
+                          {m().views.clearFilters}
                         </Button>
                       </Show>
                     </div>
@@ -457,7 +458,9 @@ export function AppShell() {
         seq={library.batchNotice()?.seq}
         persistent={false}
         duration={library.batchNotice()?.duration ?? 5000}
-        actionLabel={library.batchNotice()?.actionLabel ?? (library.batchNotice()?.onUndo ? 'Undo' : undefined)}
+        actionLabel={
+          library.batchNotice()?.actionLabel ?? (library.batchNotice()?.onUndo ? m().notices.undo : undefined)
+        }
         onAction={library.batchNotice()?.onAction ?? library.batchNotice()?.onUndo}
         onDismiss={() => library.dismissBatchNotice()}
       />
@@ -468,7 +471,7 @@ export function AppShell() {
         seq={library.errorNotice()?.seq}
         persistent={library.errorNotice()?.persistent ?? true}
         duration={6500}
-        dismissLabel="Dismiss error"
+        dismissLabel={m().common.dismissError}
         onDismiss={() => library.dismissError()}
       />
     </div>

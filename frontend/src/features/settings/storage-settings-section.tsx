@@ -1,8 +1,8 @@
 import { createMemo, onSettled, Show } from 'solid-js'
 import { css } from 'styled-system/css'
-import { formatByteSize, THUMB_CAP_OPTIONS } from '@/lib/format-bytes'
+import { formatByteSize, getThumbCapOptions } from '@/lib/format-bytes'
 import { middleTruncate } from '@/lib/text'
-import { useLibraryStore, useSettingsStore, useWorkspaceStore } from '@/stores'
+import { useAppLocale, useLibraryStore, useMessages, useSettingsStore, useWorkspaceStore } from '@/stores'
 import { Badge, Button, ProgressBar, Select, type SelectOption } from '@/ui'
 import { SettingsBlockRow, SettingsGroup, SettingsRow } from './settings-rows'
 
@@ -33,6 +33,8 @@ export function StorageSettingsSection() {
   const library = useLibraryStore()
   const settings = useSettingsStore()
   const workspace = useWorkspaceStore()
+  const locale = useAppLocale()
+  const m = useMessages()
 
   const stats = () => settings?.storageStats() ?? null
   const capBytes = createMemo(() => stats()?.capBytes ?? settings?.librarySettings()?.thumbCapBytes ?? 2 * 1024 ** 3)
@@ -40,24 +42,24 @@ export function StorageSettingsSection() {
   const fileCount = createMemo(() => stats()?.fileCount ?? 0)
 
   const capOptions = createMemo<readonly SelectOption<string>[]>(() => {
+    const baseOptions = getThumbCapOptions(locale())
     const cur = String(capBytes())
-    if (THUMB_CAP_OPTIONS.some((o) => o.value === cur)) {
-      return THUMB_CAP_OPTIONS
+    if (baseOptions.some((o) => o.value === cur)) {
+      return baseOptions
     }
-    const label = capBytes() < 0 ? 'Unlimited' : formatByteSize(capBytes())
-    return [{ value: cur, label }, ...THUMB_CAP_OPTIONS]
+    const label = capBytes() < 0 ? m().common.unlimited : formatByteSize(capBytes())
+    return [{ value: cur, label }, ...baseOptions]
   })
 
   const usageSummary = createMemo(() => {
     if (settings?.storageLoading() && !stats()) {
-      return 'Measuring thumbnail cache…'
+      return m().settings.storage.measuring
     }
     const usedText = formatByteSize(usedBytes())
-    const filesLabel = `${fileCount()} ${fileCount() === 1 ? 'file' : 'files'}`
     if (capBytes() < 0) {
-      return `${usedText} · Unlimited · ${filesLabel}`
+      return m().settings.storage.usageUnlimited(usedText, fileCount())
     }
-    return `${usedText} of ${formatByteSize(capBytes())} · ${filesLabel}`
+    return m().settings.storage.usageBounded(usedText, formatByteSize(capBytes()), fileCount())
   })
 
   const usageTone = createMemo(() => {
@@ -108,13 +110,15 @@ export function StorageSettingsSection() {
   return (
     <div class={css({ display: 'flex', flexDirection: 'column', gap: '6' })}>
       <SettingsGroup
-        title="Thumbnail Cache"
-        description={`Regenerable grid thumbnails and 2560px Lightbox previews for “${library.activeLibrary().name}”.`}
+        title={m().settings.storage.cacheGroup}
+        description={m().settings.storage.cacheGroupDesc(library.activeLibrary().name)}
       >
         <SettingsBlockRow>
           <div class={usageStackClass}>
             <div class={usageHeaderClass}>
-              <span class={css({ textStyle: 'control', color: 'fg.default' })}>Current Usage</span>
+              <span class={css({ textStyle: 'control', color: 'fg.default' })}>
+                {m().settings.storage.currentUsage}
+              </span>
               <span class={monoClass}>{usageSummary()}</span>
             </div>
             <Show when={capBytes() > 0}>
@@ -122,15 +126,15 @@ export function StorageSettingsSection() {
                 tone={usageTone()}
                 value={Math.min(capBytes(), usedBytes())}
                 maxValue={capBytes()}
-                aria-label="Thumbnail cache disk usage"
+                aria-label={m().settings.storage.usageAria}
               />
             </Show>
           </div>
         </SettingsBlockRow>
 
-        <SettingsRow label="Cache Limit" description="Oldest cached previews are evicted asynchronously above limit.">
+        <SettingsRow label={m().settings.storage.cacheLimitLabel} description={m().settings.storage.cacheLimitDesc}>
           <Select<string>
-            aria-label="Thumbnail cache limit"
+            aria-label={m().settings.storage.cacheLimitAria}
             size="sm"
             value={String(capBytes())}
             options={capOptions()}
@@ -140,7 +144,7 @@ export function StorageSettingsSection() {
           />
         </SettingsRow>
 
-        <SettingsRow label="Cache Actions" description="Purging deletes cached thumbnails only; originals stay safe.">
+        <SettingsRow label={m().settings.storage.cacheActionsLabel} description={m().settings.storage.cacheActionsDesc}>
           <div class={css({ display: 'inline-flex', alignItems: 'center', gap: '2' })}>
             <Button
               variant="secondary"
@@ -148,7 +152,7 @@ export function StorageSettingsSection() {
               disabled={!library.wailsConnected() || !stats()?.thumbsDir}
               onClick={() => void settings?.revealPath(stats()?.thumbsDir ?? '')}
             >
-              Reveal Folder
+              {m().settings.storage.revealFolderBtn}
             </Button>
             <Button
               variant="danger"
@@ -156,14 +160,14 @@ export function StorageSettingsSection() {
               disabled={!library.wailsConnected() || library.busy()}
               onClick={() => workspace.setPurgeCacheConfirmOpen(true)}
             >
-              Purge Cache…
+              {m().settings.storage.purgeCacheBtn}
             </Button>
           </div>
         </SettingsRow>
       </SettingsGroup>
 
-      <SettingsGroup title="Application Data">
-        <SettingsRow label="Data Directory" description="Stores global config.json, logs, and default libraries.">
+      <SettingsGroup title={m().settings.storage.appDataGroup}>
+        <SettingsRow label={m().settings.storage.dataDirLabel} description={m().settings.storage.dataDirDesc}>
           <div class={css({ display: 'inline-flex', alignItems: 'center', gap: '2', minW: '0' })}>
             <Show when={overrideLabel()}>{(src) => <Badge>{src()}</Badge>}</Show>
             <span class={monoClass} title={appData()?.appDir ?? ''}>
@@ -175,7 +179,7 @@ export function StorageSettingsSection() {
               disabled={!library.wailsConnected() || !appData()?.appDir}
               onClick={() => void settings?.revealPath(appData()?.appDir ?? '')}
             >
-              Reveal
+              {m().common.reveal}
             </Button>
           </div>
         </SettingsRow>

@@ -30,7 +30,7 @@ import type {
   SystemFontDTO,
   WatermarkLogoDTO,
 } from '@/platform/bindings'
-import { useLibraryStore, useSettingsStore, useWorkspaceStore } from '@/stores'
+import { useAppLocale, useLibraryStore, useMessages, useSettingsStore, useWorkspaceStore } from '@/stores'
 import { AlertDialog, Button, Dialog } from '@/ui'
 import { ExportPreviewPane } from './export-preview-pane'
 import { ExportSettingsPane, type ExportSettingsTab } from './export-settings-pane'
@@ -173,6 +173,8 @@ export function ExportDialog() {
   const library = useLibraryStore()
   const settings = useSettingsStore()
   const workspace = useWorkspaceStore()
+  const locale = useAppLocale()
+  const m = useMessages()
 
   const [activeTab, setActiveTab] = createSignal<ExportSettingsTab>('output')
   const [selectedPresetId, setSelectedPresetId] = createSignal('')
@@ -274,7 +276,7 @@ export function ExportDialog() {
           setLogoError(null)
         } else {
           setLogoMeta(null)
-          setLogoError('Saved PNG watermark logo could not be loaded. Choose a PNG file again.')
+          setLogoError(m().export.savedLogoLoadError)
         }
       })
     }
@@ -476,7 +478,7 @@ export function ExportDialog() {
     return f === 'png' ? 0 : (qualityByFormat()[f] ?? defaultQualityForFormat(f))
   })
 
-  const templateError = createMemo(() => validateExportTemplate(filenameTemplate()))
+  const templateError = createMemo(() => validateExportTemplate(filenameTemplate(), locale()))
 
   const logoReady = createMemo(() => watermark().mode !== 'logo' || logoMeta() !== null)
 
@@ -497,21 +499,20 @@ export function ExportDialog() {
     const t = target()
     const col = targetCollection()
     if (t?.kind === 'collection' && scopeMode() === 'collection' && col) {
-      return `Export “${middleTruncate(col.title, 28)}”`
+      return m().export.dialogTitleCollection(middleTruncate(col.title, 28))
     }
-    const count = totalOnlineToExport()
-    return count === 1 ? 'Export 1 Photo' : `Export ${count} Photos`
+    return m().export.dialogTitleCount(totalOnlineToExport())
   })
 
   const ctaLabel = createMemo(() => {
     if (submitting()) {
-      return 'Starting…'
+      return m().export.ctaStarting
     }
     const count = totalOnlineToExport()
     if (count <= 0) {
-      return 'Export'
+      return m().export.ctaExport
     }
-    return count === 1 ? 'Export 1 Photo' : `Export ${count} Photos`
+    return m().export.ctaCount(count)
   })
 
   const exifFingerprint = createMemo(() => {
@@ -592,7 +593,7 @@ export function ExportDialog() {
             setLogoError(null)
           } else {
             setLogoMeta(null)
-            setLogoError('Default PNG watermark logo could not be loaded. Choose a PNG file.')
+            setLogoError(m().export.defaultLogoLoadError)
           }
         })
       }
@@ -601,7 +602,7 @@ export function ExportDialog() {
     if (updated.mode !== 'logo') {
       setLogoError(null)
     } else if (!logoMeta() && !updated.logoPath) {
-      setLogoError('Choose a PNG file to enable logo watermarking.')
+      setLogoError(m().export.chooseLogoRequired)
     }
     setWatermark(updated)
   }
@@ -652,7 +653,7 @@ export function ExportDialog() {
           setLogoError(null)
         } else {
           setLogoMeta(null)
-          setLogoError('Preset PNG watermark logo could not be loaded.')
+          setLogoError(m().export.presetLogoLoadError)
         }
       })
     } else if (nextWm.mode !== 'logo') {
@@ -900,25 +901,25 @@ export function ExportDialog() {
           <button
             type="button"
             class={destinationBtnClass}
-            aria-label="Choose export folder"
-            title={destinationDir() || 'Choose destination folder'}
+            aria-label={m().export.chooseDestAria}
+            title={destinationDir() || m().export.chooseDestPlaceholder}
             disabled={pickingDir() || !library.wailsConnected()}
             onClick={() => void handlePickDestination()}
           >
             <Folder size={14} class={css({ flexShrink: 0, color: 'fg.secondary' })} />
             <span class={destinationPathClass} data-empty={destinationDir() ? 'false' : 'true'}>
               {pickingDir()
-                ? 'Choosing…'
+                ? m().common.choosing
                 : destinationDir()
                   ? middleTruncate(destinationDir(), 44)
-                  : 'Choose destination folder'}
+                  : m().export.chooseDestPlaceholder}
             </span>
           </button>
         </div>
 
         <div class={footerActionsClass}>
           <Button variant="secondary" size="sm" onClick={() => workspace.closeExportDialog()}>
-            Cancel
+            {m().common.cancel}
           </Button>
           <Button variant="primary" size="sm" disabled={!canSubmit()} onClick={() => void handleSubmit()}>
             {ctaLabel()}
@@ -928,13 +929,9 @@ export function ExportDialog() {
 
       <AlertDialog
         open={conflictState() !== null}
-        title={
-          (conflictState()?.conflictCount ?? 0) === 1
-            ? '1 file already exists'
-            : `${conflictState()?.conflictCount ?? 0} files already exist`
-        }
-        description="Some destination files already exist in the selected folder. Choose how to proceed."
-        cancelLabel="Cancel"
+        title={m().export.conflictTitle(conflictState()?.conflictCount ?? 0)}
+        description={m().export.conflictDesc}
+        cancelLabel={m().common.cancel}
         cancelDisabled={submitting()}
         hotkeyScope="export-conflict-dialog"
         onOpenChange={(isOpen) => {
@@ -945,13 +942,13 @@ export function ExportDialog() {
         action={
           <>
             <Button variant="secondary" size="md" disabled={submitting()} onClick={() => void executeExport('skip')}>
-              Skip
+              {m().export.policySkip}
             </Button>
             <Button variant="danger" size="md" disabled={submitting()} onClick={() => void executeExport('overwrite')}>
-              Overwrite
+              {m().export.policyOverwrite}
             </Button>
             <Button variant="primary" size="md" disabled={submitting()} onClick={() => void executeExport('suffix')}>
-              Auto-rename
+              {m().export.policySuffix}
             </Button>
           </>
         }
@@ -967,7 +964,9 @@ export function ExportDialog() {
             </For>
             <Show when={(conflictState()?.conflictCount ?? 0) > (conflictState()?.sampleNames?.length ?? 0)}>
               <span class={css({ textStyle: 'meta', color: 'fg.muted' })}>
-                …and {(conflictState()?.conflictCount ?? 0) - (conflictState()?.sampleNames?.length ?? 0)} more
+                {m().export.conflictMore(
+                  (conflictState()?.conflictCount ?? 0) - (conflictState()?.sampleNames?.length ?? 0),
+                )}
               </span>
             </Show>
           </div>

@@ -8,6 +8,10 @@ import (
 
 func buildApplicationMenu(rt *Runtime) *application.Menu {
 	menu := application.NewMenu()
+	labels := menuLabelsForLocale(LocaleEN)
+	if rt != nil {
+		labels = menuLabelsForLocale(rt.Locale())
+	}
 
 	emitOpenSettings := func(section string) {
 		if rt != nil {
@@ -17,11 +21,11 @@ func buildApplicationMenu(rt *Runtime) *application.Menu {
 
 	if runtime.GOOS == "darwin" {
 		appMenu := menu.AddSubmenu("Folio")
-		appMenu.Add("About Folio").OnClick(func(_ *application.Context) {
+		appMenu.Add(labels.aboutFolio).OnClick(func(_ *application.Context) {
 			emitOpenSettings("about")
 		})
 		appMenu.AddSeparator()
-		appMenu.Add("Settings…").SetAccelerator("CmdOrCtrl+,").OnClick(func(_ *application.Context) {
+		appMenu.Add(labels.settings).SetAccelerator("CmdOrCtrl+,").OnClick(func(_ *application.Context) {
 			emitOpenSettings("")
 		})
 		appMenu.AddSeparator()
@@ -41,8 +45,8 @@ func buildApplicationMenu(rt *Runtime) *application.Menu {
 		return menu
 	}
 
-	fileMenu := menu.AddSubmenu("File")
-	fileMenu.Add("Settings…").SetAccelerator("CmdOrCtrl+,").OnClick(func(_ *application.Context) {
+	fileMenu := menu.AddSubmenu(labels.fileMenu)
+	fileMenu.Add(labels.settings).SetAccelerator("CmdOrCtrl+,").OnClick(func(_ *application.Context) {
 		emitOpenSettings("")
 	})
 	fileMenu.AddSeparator()
@@ -52,8 +56,8 @@ func buildApplicationMenu(rt *Runtime) *application.Menu {
 	menu.AddRole(application.ViewMenu)
 	menu.AddRole(application.WindowMenu)
 
-	helpMenu := menu.AddSubmenu("Help")
-	helpMenu.Add("About Folio").OnClick(func(_ *application.Context) {
+	helpMenu := menu.AddSubmenu(labels.helpMenu)
+	helpMenu.Add(labels.aboutFolio).OnClick(func(_ *application.Context) {
 		emitOpenSettings("about")
 	})
 

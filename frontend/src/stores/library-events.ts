@@ -1,3 +1,4 @@
+import { getMessages, type AppLocale } from '@/lib/i18n'
 import type {
   AppStateDTO,
   AssetDTO,
@@ -26,28 +27,34 @@ export interface ScanNoticeContent {
   description?: string
 }
 
-export function formatScanErrorNotice(errors: readonly string[]): ScanNoticeContent {
-  const first = errors[0]?.trim() || 'Folder scan encountered an unexpected error.'
+export function formatScanErrorNotice(errors: readonly string[], locale: AppLocale = 'en'): ScanNoticeContent {
+  const m = getMessages(locale)
+  const first = errors[0]?.trim() || m.notices.scanErrorFallback
   if (errors.length <= 1) {
-    return { title: 'Scan finished with an error', description: first }
+    return { title: m.notices.scanErrorSingle, description: first }
   }
   return {
-    title: `Scan finished with ${errors.length} errors`,
-    description: `${first} (+${errors.length - 1} more)`,
+    title: m.notices.scanErrorMultiple(errors.length),
+    description: m.notices.scanErrorMore(first, errors.length - 1),
   }
 }
 
-export function formatScanUnreadableNotice(count: number, sampleNames?: readonly string[] | null): ScanNoticeContent {
+export function formatScanUnreadableNotice(
+  count: number,
+  sampleNames?: readonly string[] | null,
+  locale: AppLocale = 'en',
+): ScanNoticeContent {
+  const m = getMessages(locale)
   const first = sampleNames?.find((name) => Boolean(name?.trim()))?.trim()
   if (count <= 1) {
     return {
-      title: 'Scan finished with 1 unreadable file',
+      title: m.notices.scanUnreadableSingle,
       description: first,
     }
   }
   return {
-    title: `Scan finished with ${count} unreadable files`,
-    description: first ? `${first} and ${count - 1} more.` : undefined,
+    title: m.notices.scanUnreadableMultiple(count),
+    description: first ? m.notices.scanUnreadableMore(first, count - 1) : undefined,
   }
 }
 
@@ -55,6 +62,7 @@ export interface LibraryEventDeps {
   subscribeFolioEvents: (handlers: FolioEventHandlers) => () => void
   getActiveLibraryUUID: () => string
   getFilterRootId: () => number
+  getLocale?: () => AppLocale
   isRestrictedView: () => boolean
   isOrderPreserved?: () => boolean
   setAssets: (updater: (prev: AssetDTO[]) => AssetDTO[]) => void
@@ -203,10 +211,11 @@ export function subscribeLibraryEvents(deps: LibraryEventDeps): () => void {
         ok,
       }))
       if (!summary?.canceled) {
+        const locale = deps.getLocale?.() ?? 'en'
         if (errorList.length > 0) {
-          deps.reportScanError(formatScanErrorNotice(errorList))
+          deps.reportScanError(formatScanErrorNotice(errorList, locale))
         } else if (unreadableCount > 0) {
-          deps.emitScanWarning(formatScanUnreadableNotice(unreadableCount, summary?.unreadableSampleNames))
+          deps.emitScanWarning(formatScanUnreadableNotice(unreadableCount, summary?.unreadableSampleNames, locale))
         }
       }
       if (

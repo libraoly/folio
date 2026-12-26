@@ -2,7 +2,7 @@ import { Copy, FolderOpen } from '@lucide/solid'
 import { createMemo } from 'solid-js'
 import { css } from 'styled-system/css'
 import { middleTruncate } from '@/lib/text'
-import { useLibraryStore, useSettingsStore } from '@/stores'
+import { useLibraryStore, useMessages, useSettingsStore } from '@/stores'
 import { Button, FolioMark } from '@/ui'
 import { SettingsGroup, SettingsRow } from './settings-rows'
 
@@ -25,6 +25,7 @@ const monoClass = css({
 export function AboutSettingsSection() {
   const library = useLibraryStore()
   const settings = useSettingsStore()
+  const m = useMessages()
 
   const about = () => settings?.about() ?? null
   const appData = () => settings?.appData() ?? null
@@ -52,7 +53,7 @@ export function AboutSettingsSection() {
     ]
     try {
       await navigator.clipboard.writeText(lines.join('\n'))
-      library.emitNotice({ title: 'Copied diagnostic info', duration: 2500 })
+      library.emitNotice({ title: m().settings.about.copiedDiagnosticsNotice, duration: 2500 })
     } catch {
       // Clipboard may be unavailable in restricted contexts.
     }
@@ -71,23 +72,23 @@ export function AboutSettingsSection() {
         </div>
       </div>
 
-      <SettingsGroup title="Runtime & Media">
-        <SettingsRow label="Media Engine">
+      <SettingsGroup title={m().settings.about.runtimeGroup}>
+        <SettingsRow label={m().settings.about.mediaEngine}>
           <span class={monoClass}>{about()?.mediaBackend ?? 'macOS ImageIO / CoreGraphics (purego)'}</span>
         </SettingsRow>
-        <SettingsRow label="Export Formats">
+        <SettingsRow label={m().settings.about.exportFormats}>
           <span class={monoClass}>{formatsLabel() || 'JPEG, PNG, WEBP'}</span>
         </SettingsRow>
-        <SettingsRow label="Go Runtime">
+        <SettingsRow label={m().settings.about.goRuntime}>
           <span class={monoClass}>{about()?.goVersion ?? '—'}</span>
         </SettingsRow>
       </SettingsGroup>
 
-      <SettingsGroup title="Diagnostics">
-        <SettingsRow label="Log Folder">
+      <SettingsGroup title={m().settings.about.diagnosticsGroup}>
+        <SettingsRow label={m().settings.about.logFolder}>
           <div class={css({ display: 'inline-flex', alignItems: 'center', gap: '2', minW: '0' })}>
             <span class={monoClass} title={appData()?.logDir ?? ''}>
-              {appData()?.logDir ? middleTruncate(appData()?.logDir ?? '', 30) : 'Unavailable'}
+              {appData()?.logDir ? middleTruncate(appData()?.logDir ?? '', 30) : m().settings.about.unavailable}
             </span>
             <Button
               variant="secondary"
@@ -96,17 +97,14 @@ export function AboutSettingsSection() {
               onClick={() => void settings?.openLogDirectory()}
             >
               <FolderOpen size={13} />
-              Open Log Folder
+              {m().settings.about.openLogFolder}
             </Button>
           </div>
         </SettingsRow>
-        <SettingsRow
-          label="Diagnostic Summary"
-          description="Copy version, backend, and directory paths for bug reports."
-        >
+        <SettingsRow label={m().settings.about.diagnosticSummary} description={m().settings.about.diagnosticDesc}>
           <Button variant="secondary" size="sm" onClick={() => void handleCopyDiagnostics()}>
             <Copy size={13} />
-            Copy Info
+            {m().settings.about.copyInfo}
           </Button>
         </SettingsRow>
       </SettingsGroup>

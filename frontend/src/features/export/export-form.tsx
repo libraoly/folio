@@ -1,5 +1,6 @@
 import type { JSX } from '@solidjs/web'
 import { css } from 'styled-system/css'
+import { useMessages } from '@/stores'
 import { NumberField, Slider } from '@/ui'
 
 const fieldRowClass = css({
@@ -66,6 +67,8 @@ export interface ExportSliderRowProps {
 }
 
 export function ExportSliderRow(props: ExportSliderRowProps) {
+  const m = useMessages()
+  const baseLabel = () => props['aria-label'] ?? props.label
   return (
     <ExportFieldRow label={props.label}>
       <div class={sliderRowClass}>
@@ -75,7 +78,7 @@ export function ExportSliderRow(props: ExportSliderRowProps) {
           maxValue={props.maxValue}
           step={props.step}
           disabled={props.disabled}
-          aria-label={props['aria-label'] ?? props.label}
+          aria-label={baseLabel()}
           class={css({ flex: '1', minW: '0' })}
           onChange={props.onChange}
         />
@@ -86,7 +89,7 @@ export function ExportSliderRow(props: ExportSliderRowProps) {
           step={props.step}
           suffix={props.suffix}
           disabled={props.disabled}
-          aria-label={`${props['aria-label'] ?? props.label} value`}
+          aria-label={m().export.sliderValueAria(baseLabel())}
           onChange={props.onChange}
         />
       </div>

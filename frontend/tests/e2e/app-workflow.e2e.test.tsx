@@ -119,6 +119,7 @@ const initialAppState: AppStateDTO = {
 const initialSettings: SettingsSnapshotDTO = {
   global: {
     appearance: 'dark',
+    language: 'system',
     watermarkIdentity: { text: '© Folio', font: 'sans', logoPath: '' },
     exportPresets: [],
   },
@@ -241,6 +242,7 @@ vi.mock('@/platform/bindings', () => ({
       unlimited: false,
     }),
   updateAppearance: vi.fn(async () => initialSettings.global),
+  updateLanguage: vi.fn(async (language: string) => ({ ...initialSettings.global, language })),
   updateWatermarkIdentity: vi.fn(async () => initialSettings.global),
   saveExportPreset: vi.fn(async () => initialSettings.global),
   deleteExportPreset: vi.fn(async () => initialSettings.global),
@@ -398,5 +400,26 @@ describe('Folio App end-to-end workflows', () => {
     fireEvent.keyDown(document, { key: 'Escape', code: 'Escape' })
     fireEvent.keyUp(document, { key: 'Escape', code: 'Escape' })
     flush()
+  })
+
+  it('switches display language live to zh-CN from Settings and updates app chrome', async () => {
+    render(() => <App />)
+
+    await waitFor(() => {
+      expect(screen.getAllByText('All Photos').length).toBeGreaterThan(0)
+    })
+
+    fireEvent.keyDown(window, { key: ',', code: 'Comma', metaKey: true })
+    fireEvent.keyUp(window, { key: ',', code: 'Comma', metaKey: true })
+    flush()
+
+    const zhRadio = await screen.findByRole('radio', { name: '简体中文' })
+    fireEvent.click(zhRadio)
+
+    await waitFor(() => {
+      expect(document.documentElement.lang).toBe('zh-CN')
+      expect(screen.getAllByText('全部照片').length).toBeGreaterThan(0)
+      expect(screen.getByRole('button', { name: '导出照片' })).toBeTruthy()
+    })
   })
 })

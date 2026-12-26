@@ -1,14 +1,15 @@
 import { RotateCcw } from '@lucide/solid'
-import { createEffect, createSignal, For, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import {
   buildExifOverridePatch,
-  EXIF_FIELD_DESCRIPTORS,
+  getExifFieldDescriptors,
   type ExifFieldDescriptor,
   type ExifFieldKey,
   resolveExifField,
 } from '@/lib/exif'
 import type { AssetDetailDTO, ExifOverridePatchDTO } from '@/platform/bindings'
+import { useAppLocale, useMessages } from '@/stores'
 import { Badge, Button, Switch, TextField, TextFieldInput, Tooltip, TooltipContent, TooltipTrigger } from '@/ui'
 
 export interface ExifSectionProps {
@@ -147,6 +148,9 @@ const editorPrimaryGroupClass = css({
 })
 
 export function ExifSection(props: ExifSectionProps) {
+  const locale = useAppLocale()
+  const m = useMessages()
+  const descriptors = createMemo(() => getExifFieldDescriptors(locale()))
   const [editingKey, setEditingKey] = createSignal<ExifFieldKey | null>(null)
   const [inputDraft, setInputDraft] = createSignal('')
   const [hiddenDraft, setHiddenDraft] = createSignal(false)
@@ -169,7 +173,13 @@ export function ExifSection(props: ExifSectionProps) {
       setErrorText('')
       return
     }
-    const resolved = resolveExifField(desc.key, props.detail.exif, props.detail.overrides, props.detail.clearedFields)
+    const resolved = resolveExifField(
+      desc.key,
+      props.detail.exif,
+      props.detail.overrides,
+      props.detail.clearedFields,
+      locale(),
+    )
     setEditingKey(desc.key)
     setInputDraft(resolved.rawInputValue)
     setHiddenDraft(resolved.isHidden)
@@ -182,7 +192,7 @@ export function ExifSection(props: ExifSectionProps) {
   }
 
   const saveEditor = async (desc: ExifFieldDescriptor) => {
-    const result = buildExifOverridePatch(desc.key, inputDraft(), hiddenDraft())
+    const result = buildExifOverridePatch(desc.key, inputDraft(), hiddenDraft(), locale())
     if (!result.ok) {
       setErrorText(result.error)
       return
@@ -217,11 +227,17 @@ export function ExifSection(props: ExifSectionProps) {
 
   return (
     <div class={sectionListClass}>
-      <For each={EXIF_FIELD_DESCRIPTORS}>
+      <For each={descriptors()} keyed={(desc) => desc.key}>
         {(desc) => {
           const resolved = () =>
-            resolveExifField(desc.key, props.detail.exif, props.detail.overrides, props.detail.clearedFields)
-          const isEditing = () => editingKey() === desc.key
+            resolveExifField(
+              desc().key,
+              props.detail.exif,
+              props.detail.overrides,
+              props.detail.clearedFields,
+              locale(),
+            )
+          const isEditing = () => editingKey() === desc().key
 
           return (
             <div class={rowWrapClass}>
@@ -230,12 +246,12 @@ export function ExifSection(props: ExifSectionProps) {
                   type="button"
                   class={rowTriggerClass}
                   aria-expanded={isEditing() ? 'true' : 'false'}
-                  onClick={() => openEditor(desc)}
+                  onClick={() => openEditor(desc())}
                 >
-                  <span class={rowKeyClass}>{desc.label}</span>
+                  <span class={rowKeyClass}>{desc().label}</span>
                   <span class={rowValueWrapClass}>
                     <Show when={resolved().state === 'override'}>
-                      <span class={overrideDotClass} aria-label="Edited value" />
+                      <span class={overrideDotClass} aria-label={m().inspector.editedValueAria} />
                     </Show>
                     <Show
                       when={resolved().state === 'hidden'}
@@ -251,7 +267,7 @@ export function ExifSection(props: ExifSectionProps) {
                         </span>
                       </Show>
                       <Badge tone="neutral" pad="sm">
-                        Hidden
+                        {m().inspector.hiddenBadge}
                       </Badge>
                     </Show>
                   </span>
@@ -259,9 +275,9 @@ export function ExifSection(props: ExifSectionProps) {
                 <TooltipContent>
                   <Show
                     when={resolved().state === 'hidden'}
-                    fallback={<span>Edited · Original EXIF: {resolved().exifDisplay}</span>}
+                    fallback={<span>{m().inspector.tooltipEdited(resolved().exifDisplay)}</span>}
                   >
-                    <span>Hidden in frame · Original EXIF: {resolved().exifDisplay}</span>
+                    <span>{m().inspector.tooltipHidden(resolved().exifDisplay)}</span>
                   </Show>
                 </TooltipContent>
               </Tooltip>
@@ -278,15 +294,15 @@ export function ExifSection(props: ExifSectionProps) {
                   >
                     <TextFieldInput
                       size="sm"
-                      type={desc.kind === 'datetime' ? 'datetime-local' : 'text'}
-                      step={desc.kind === 'datetime' ? '1' : undefined}
-                      placeholder={desc.placeholder}
-                      aria-label={`Edit ${desc.label}`}
+                      type={desc().kind === 'datetime' ? 'datetime-local' : 'text'}
+                      step={desc().kind === 'datetime' ? '1' : undefined}
+                      placeholder={desc().placeholder}
+                      aria-label={m().inspector.editFieldAria(desc().label)}
                       autofocus
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') {
                           e.preventDefault()
-                          void saveEditor(desc)
+                          void saveEditor(desc())
                         } else if (e.key === 'Escape') {
                           e.preventDefault()
                           e.stopPropagation()
@@ -299,11 +315,11 @@ export function ExifSection(props: ExifSectionProps) {
                   <Show when={resolved().exifDisplay !== '—' || resolved().hasOverride}>
                     <div class={editorHeaderRowClass}>
                       <Show when={resolved().exifDisplay !== '—'} fallback={<span />}>
-                        <span class={originalHintClass}>Original EXIF: {resolved().exifDisplay}</span>
+                        <span class={originalHintClass}>{m().inspector.originalExif(resolved().exifDisplay)}</span>
                       </Show>
                       <Show when={resolved().hasOverride}>
                         <Badge tone="accent" pad="sm">
-                          Override
+                          {m().inspector.overrideBadge}
                         </Badge>
                       </Show>
                     </div>
@@ -312,8 +328,8 @@ export function ExifSection(props: ExifSectionProps) {
                   <Switch
                     checked={hiddenDraft()}
                     onChange={setHiddenDraft}
-                    label="Hide in frame"
-                    aria-label={`Hide ${desc.label} in frame`}
+                    label={m().inspector.hideInFrame}
+                    aria-label={m().inspector.hideFieldInFrameAria(desc().label)}
                   />
 
                   <Show when={errorText()}>
@@ -326,11 +342,11 @@ export function ExifSection(props: ExifSectionProps) {
 
                   <div class={editorActionsClass}>
                     <div class={editorPrimaryGroupClass}>
-                      <Button variant="primary" size="sm" disabled={props.busy} onClick={() => void saveEditor(desc)}>
-                        Save
+                      <Button variant="primary" size="sm" disabled={props.busy} onClick={() => void saveEditor(desc())}>
+                        {m().common.save}
                       </Button>
                       <Button variant="ghost" size="sm" onClick={closeEditor}>
-                        Cancel
+                        {m().common.cancel}
                       </Button>
                     </div>
                     <Show when={resolved().hasOverride || resolved().isHidden}>
@@ -338,11 +354,11 @@ export function ExifSection(props: ExifSectionProps) {
                         variant="ghost"
                         size="sm"
                         disabled={props.busy}
-                        onClick={() => void restoreField(desc)}
-                        title="Restore original EXIF value"
+                        onClick={() => void restoreField(desc())}
+                        title={m().inspector.restoreOriginalTitle}
                       >
                         <RotateCcw size={12} />
-                        Restore
+                        {m().inspector.restore}
                       </Button>
                     </Show>
                   </div>

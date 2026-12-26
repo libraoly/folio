@@ -54,7 +54,7 @@ import {
   togglePinnedCommandKey,
   type CommandUsageSnapshot,
 } from '@/lib/command-usage'
-import { useLibraryStore, useWorkspaceStore } from '@/stores'
+import { useAppLocale, useLibraryStore, useMessages, useWorkspaceStore } from '@/stores'
 import { Badge, CommandDialog, Kbd } from '@/ui'
 import { folioAppHotkeys, isFolioHotkeyId, type FolioHotkeyId } from './app-hotkeys'
 import { useCommands } from './command-context'
@@ -496,6 +496,8 @@ function CommandPaletteToggleHotkey(props: {
 export function CommandPalette() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
+  const locale = useAppLocale()
+  const m = useMessages()
   const commands = useCommands()
 
   let inputEl: HTMLInputElement | undefined
@@ -539,11 +541,12 @@ export function CommandPalette() {
       const initialQuery = untrack(() => workspace.consumeCommandPaletteInitialQuery())
       const snap = untrack(() => {
         const now = Date.now()
+        const loc = workspace.locale?.() ?? locale()
         const libraryUuid = resolveActiveLibraryUuid(library)
         const validLibraryKeys = buildValidLibraryKeys(library)
         const context = resolvePaletteContext(library, workspace)
         const usage = readCommandUsageSnapshot(libraryUuid, { validLibraryKeys })
-        const candidates = buildRootCandidates({ library, workspace, commands, context })
+        const candidates = buildRootCandidates({ library, workspace, commands, context, locale: loc })
         return {
           libraryUuid,
           validLibraryKeys,
@@ -592,6 +595,7 @@ export function CommandPalette() {
       pinnedKeys: pinnedKeys(),
       rawQuery: query(),
       now: snap.openedAt,
+      locale: locale(),
     })
   })
 
@@ -603,7 +607,7 @@ export function CommandPalette() {
       {
         kind: 'rate',
         targetIds: ctx.targetIds,
-        targetLabel: formatPhotoTargetLabel(ctx),
+        targetLabel: formatPhotoTargetLabel(ctx, locale()),
         currentRating: ctx.commonRating,
         savedRootQuery,
       },
@@ -678,7 +682,7 @@ export function CommandPalette() {
 
     if (view.kind === 'rate') {
       const q = query().trim()
-      const ratingItems = buildRatingSubViewItems(view.currentRating)
+      const ratingItems = buildRatingSubViewItems(view.currentRating, locale())
       const rows: DisplayRow[] = []
       for (const item of ratingItems) {
         if (q) {
@@ -691,7 +695,7 @@ export function CommandPalette() {
           }
           rows.push({
             key: item.key,
-            section: 'Set Rating',
+            section: m().palette.sections.setRating,
             title: item.title,
             titleRanges: hit.titleRanges,
             shortcut: item.shortcut,
@@ -705,7 +709,7 @@ export function CommandPalette() {
         } else {
           rows.push({
             key: item.key,
-            section: 'Set Rating',
+            section: m().palette.sections.setRating,
             title: item.title,
             titleRanges: [],
             shortcut: item.shortcut,
@@ -729,6 +733,7 @@ export function CommandPalette() {
         library,
         workspace,
         commands,
+        locale: locale(),
       })
       const rows: DisplayRow[] = []
       for (const item of actionItems) {
@@ -770,10 +775,11 @@ export function CommandPalette() {
         parsedQuery: ranked.parsedQuery,
         context: snap.context,
         library,
+        locale: locale(),
       })
       return fallbacks.map((fb) => ({
         key: fb.key,
-        section: 'Create',
+        section: m().palette.sections.create,
         title: fb.title,
         titleRanges: [],
         accessoryLabel: fb.accessoryLabel,
@@ -784,7 +790,7 @@ export function CommandPalette() {
     }
 
     const isSearchMode = !ranked.showSectionHeaders
-    const lastNavIdx = ranked.items.reduce((acc, r, i) => (r.section === 'Navigation' ? i : acc), -1)
+    const lastNavIdx = ranked.items.reduce((acc, r, i) => (r.sectionKind === 'navigation' ? i : acc), -1)
 
     return ranked.items.map((entry, idx) => {
       const item = entry.item
@@ -925,12 +931,13 @@ export function CommandPalette() {
       validLibraryKeys: snap.validLibraryKeys,
     })
     setPinnedKeys(res.pinnedKeys)
+    const pf = m().palette.pinFeedback
     if (res.status === 'pinned') {
-      setPinFeedback(`Pinned · ${res.pinnedKeys.length}/5`)
+      setPinFeedback(pf.pinned(res.pinnedKeys.length))
     } else if (res.status === 'unpinned') {
-      setPinFeedback('Unpinned')
+      setPinFeedback(pf.unpinned)
     } else {
-      setPinFeedback('Pin limit reached (5 max)')
+      setPinFeedback(pf.limitReached)
     }
   }
 
@@ -1033,70 +1040,74 @@ export function CommandPalette() {
   }
 
   const inputPlaceholder = createMemo(() => {
+    const ph = m().palette.placeholders
     const view = activeView()
     if (view.kind === 'rate') {
-      return 'Press 0–5 or choose a rating…'
+      return ph.rate
     }
     if (view.kind === 'entity-actions') {
-      return `Choose an action for “${view.entity.title}”…`
+      return ph.entityActions(view.entity.title)
     }
-    return 'Type a command or jump to collection, folder, tag…'
+    return ph.root
   })
 
   const emptyMessage = createMemo(() => {
+    const em = m().palette.empty
     const view = activeView()
     if (view.kind === 'rate') {
-      return 'No matching ratings.'
+      return em.rate
     }
     if (view.kind === 'entity-actions') {
-      return 'No matching actions.'
+      return em.entityActions
     }
     const parsed = activeParsedQuery()
     if (parsed?.prefixChar === '@') {
-      return 'No matching collections.'
+      return em.collections
     }
     if (parsed?.prefixChar === '#') {
-      return 'No matching tags.'
+      return em.tags
     }
     if (parsed?.prefixChar === '/') {
-      return 'No matching folders.'
+      return em.folders
     }
-    return 'No matching commands or views.'
+    return em.root
   })
 
   const highlightedRow = createMemo(() => displayRows()[highlightIndex()])
 
   const footerRightText = createMemo(() => {
+    const fh = m().palette.footerHints
+    const isMac = workspace.isMac?.() ?? true
     const view = activeView()
     if (view.kind === 'rate') {
-      return '0–5 Rate · ↵ Apply · Esc Back'
+      return fh.rate
     }
     if (view.kind === 'entity-actions') {
-      return '↵ Run · Esc Back'
+      return fh.entityActions
     }
     const row = highlightedRow()
     if (!row) {
-      return 'Esc Close'
+      return fh.closeOnly
     }
     if (row.secondaryAction && row.canOpenEntityActions) {
-      return `↵ Open · ⌘↵ ${row.secondaryAction.label} · Tab Actions`
+      return fh.entityWithSecondary(isMac, row.secondaryAction.label)
     }
     if (row.canOpenEntityActions) {
-      return '↵ Open · Tab Actions'
+      return fh.entityOpenOnly
     }
     if (row.key === 'cmd:triage.setRating' && !row.quickRating) {
-      return '↵ Choose Rating · Esc Close'
+      return fh.chooseRating
     }
     if (row.pinnable) {
-      return `↵ Run · ${row.pinned ? '⇧⌘P Unpin' : '⇧⌘P Pin'} · ? Shortcuts · Esc Close`
+      return fh.pinnable(isMac, Boolean(row.pinned))
     }
-    return '↵ Run · ? Shortcuts · Esc Close'
+    return fh.defaultRun
   })
 
   return (
     <CommandDialog
       open={workspace.commandPaletteOpen()}
-      ariaLabel="Command Palette"
+      ariaLabel={m().palette.ariaLabel}
       onOpenChange={(open) => workspace.setCommandPaletteOpen(open)}
       onOpenAutoFocus={(e) => {
         e.preventDefault()
@@ -1147,13 +1158,19 @@ export function CommandPalette() {
                 return (
                   <span class={breadcrumbChipClass} data-palette-breadcrumb="rate">
                     <Star size={12} class={css({ flexShrink: 0 })} />
-                    <span class={breadcrumbTextClass}>Set Rating · {view.targetLabel}</span>
+                    <span class={breadcrumbTextClass}>
+                      {m().palette.sections.setRating} · {view.targetLabel}
+                    </span>
                   </span>
                 )
               }
               if (view.kind === 'entity-actions') {
                 const kindLabel =
-                  view.entity.kind === 'collection' ? 'Collection' : view.entity.kind === 'folder' ? 'Folder' : 'Tag'
+                  view.entity.kind === 'collection'
+                    ? m().views.collection
+                    : view.entity.kind === 'folder'
+                      ? m().views.folder
+                      : m().views.tag
                 return (
                   <span class={breadcrumbChipClass} data-palette-breadcrumb="entity-actions">
                     <span class={breadcrumbTextClass}>
@@ -1174,7 +1191,7 @@ export function CommandPalette() {
             type="text"
             value={query()}
             placeholder={inputPlaceholder()}
-            aria-label="Command palette search"
+            aria-label={m().palette.searchAria}
             onInput={(e) => {
               setQuery(e.currentTarget.value)
               setHighlightIndex(0)
@@ -1191,7 +1208,7 @@ export function CommandPalette() {
             listEl = el
           }}
           role="listbox"
-          aria-label="Command results"
+          aria-label={m().palette.resultsAria}
           class={listWrapClass}
         >
           <Show when={displayRows().length > 0} fallback={<p class={emptyStateClass}>{emptyMessage()}</p>}>
@@ -1279,7 +1296,11 @@ export function CommandPalette() {
 
                       <span class={rowRightClass}>
                         <Show when={row().pinned}>
-                          <Pin size={11} class={css({ color: 'fg.muted', flexShrink: 0 })} aria-label="Pinned" />
+                          <Pin
+                            size={11}
+                            class={css({ color: 'fg.muted', flexShrink: 0 })}
+                            aria-label={m().palette.badges.pinnedAria}
+                          />
                         </Show>
                         <Show when={row().accessoryLabel}>
                           {(label) => <span class={accessoryLabelClass}>{label()}</span>}
@@ -1297,7 +1318,7 @@ export function CommandPalette() {
                         <Show when={row().active}>
                           <span class={activeStatusClass} data-palette-active="true">
                             <Check size={12} aria-hidden="true" />
-                            <span>Active</span>
+                            <span>{m().palette.badges.activeStatus}</span>
                           </span>
                         </Show>
                         <Show
@@ -1309,7 +1330,7 @@ export function CommandPalette() {
                       </span>
                     </button>
                     <Show when={row().hasAfterTruncationNote && truncatedNavigationCount() > 0}>
-                      <div class={truncationNoteClass}>+{truncatedNavigationCount()} more — type to search</div>
+                      <div class={truncationNoteClass}>{m().palette.truncationNote(truncatedNavigationCount())}</div>
                     </Show>
                   </>
                 )
@@ -1327,7 +1348,7 @@ export function CommandPalette() {
                   when={(() => {
                     const view = activeView()
                     if (view.kind === 'rate') {
-                      return `Set Rating · ${view.targetLabel}`
+                      return `${m().palette.sections.setRating} · ${view.targetLabel}`
                     }
                     if (view.kind === 'entity-actions') {
                       return view.entity.title
@@ -1341,18 +1362,15 @@ export function CommandPalette() {
                         if (!ctx || (ctx.mode !== 'lightbox' && ctx.mode !== 'photo-selection')) {
                           return null
                         }
-                        return `Target: ${formatPhotoTargetLabel(ctx)}`
+                        return m().palette.targetSummary(formatPhotoTargetLabel(ctx, locale()))
                       })()}
                       fallback={
-                        <Show
-                          when={library.targetCollection()}
-                          fallback={<span>&gt; Cmd · @ Col · # Tag · / Folder</span>}
-                        >
+                        <Show when={library.targetCollection()} fallback={<span>{m().palette.prefixLegend}</span>}>
                           {(target) => (
                             <span class={css({ display: 'inline-flex', alignItems: 'center', gap: '1.5', minW: '0' })}>
                               <Target size={12} class={css({ color: 'accent.default', flexShrink: 0 })} />
                               <span class={css({ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' })}>
-                                Quick-add: {target().title}
+                                {m().palette.quickAddFooter(target().title)}
                               </span>
                               <ShortcutKbd id="collection.quickAdd" size="sm" />
                             </span>

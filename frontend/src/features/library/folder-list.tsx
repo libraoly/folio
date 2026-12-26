@@ -5,7 +5,7 @@ import { navRow } from 'styled-system/recipes'
 import { CommandMenuItem, resolveActiveLibraryUuid } from '@/features/commands'
 import { recordPaletteUsage } from '@/lib/command-usage'
 import { middleTruncate } from '@/lib/text'
-import { useLibraryStore, useWorkspaceStore, type RootDTO } from '@/stores'
+import { useLibraryStore, useMessages, useWorkspaceStore, type RootDTO } from '@/stores'
 import {
   Badge,
   Button,
@@ -21,6 +21,7 @@ import {
 export function FolderList() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
+  const m = useMessages()
   const showAddSpinner = () => library.addingRoot() && (library.hasRoots() || library.assets().length > 0)
 
   const renderRootMenuItems = (root: () => RootDTO) => (
@@ -53,14 +54,14 @@ export function FolderList() {
             color: 'fg.muted',
           })}
         >
-          Folders
+          {m().sidebar.folders}
         </span>
         <Button
           variant="ghost"
           size="iconXs"
-          aria-label="Add photo folder"
+          aria-label={m().sidebar.addPhotoFolder}
           aria-busy={showAddSpinner() ? 'true' : undefined}
-          title={library.addingRoot() ? 'Opening folder picker…' : 'Add photo folder'}
+          title={library.addingRoot() ? m().sidebar.openingFolderPicker : m().sidebar.addPhotoFolder}
           disabled={!library.wailsConnected() || library.busy() || library.addingRoot()}
           onClick={() => library.addRoot()}
         >
@@ -80,7 +81,9 @@ export function FolderList() {
 
       <Show
         when={library.activeRoots().length > 0}
-        fallback={<p class={css({ px: '2', py: '1', textStyle: 'meta', color: 'fg.muted' })}>No folders linked yet.</p>}
+        fallback={
+          <p class={css({ px: '2', py: '1', textStyle: 'meta', color: 'fg.muted' })}>{m().sidebar.noFoldersLinked}</p>
+        }
       >
         <div class={css({ display: 'flex', flexDirection: 'column', gap: '0.5', minW: '0' })}>
           <For each={library.activeRoots()} keyed={(root) => root.id}>
@@ -160,10 +163,10 @@ export function FolderList() {
                       })}
                     >
                       <Show when={isOffline()}>
-                        <Badge>Offline</Badge>
+                        <Badge>{m().sidebar.offline}</Badge>
                       </Show>
                       <Show when={root().missingCount > 0}>
-                        <Badge tone="warn" title={`${root().missingCount} missing photos in this folder`}>
+                        <Badge tone="warn" title={m().sidebar.missingInFolderTitle(root().missingCount)}>
                           {root().missingCount}
                         </Badge>
                       </Show>
@@ -234,7 +237,7 @@ export function FolderList() {
                               as={Button}
                               variant="ghost"
                               size="iconXs"
-                              aria-label={`Actions for ${root().label}`}
+                              aria-label={m().sidebar.actionsForFolder(root().label)}
                             >
                               <Ellipsis size={13} />
                             </DropdownMenuTrigger>

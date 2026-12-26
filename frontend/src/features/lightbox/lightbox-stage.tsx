@@ -4,6 +4,7 @@ import { css } from 'styled-system/css'
 import { abortImageLoad } from '@/lib/thumb-cache'
 import { middleTruncate } from '@/lib/text'
 import type { AssetDTO } from '@/platform/bindings'
+import { useMessages } from '@/stores'
 import { ProgressRing } from '@/ui'
 import type { Point } from './lightbox-zoom'
 
@@ -253,6 +254,7 @@ const missingHintClass = css({
 })
 
 export function LightboxStage(props: LightboxStageProps) {
+  const m = useMessages()
   let stageEl: HTMLDivElement | undefined
   let panPointerId: number | null = null
   let panStartClient = { x: 0, y: 0 }
@@ -444,7 +446,7 @@ export function LightboxStage(props: LightboxStageProps) {
         fallback={
           <div class={missingStageCardClass}>
             <FolderX size={28} />
-            <span class={missingTitleClass}>Original file unavailable</span>
+            <span class={missingTitleClass}>{m().lightbox.originalUnavailable}</span>
             <span class={missingHintClass}>{middleTruncate(props.asset.filename, 40)}</span>
           </div>
         }
@@ -518,7 +520,7 @@ export function LightboxStage(props: LightboxStageProps) {
         <Show when={!props.previewLoaded && props.showLoadingRing}>
           <div class={loadingBadgeClass} role="status" aria-live="polite">
             <ProgressRing indeterminate size={14} tone="neutral" aria-hidden="true" />
-            <span>Loading 2560px</span>
+            <span>{m().lightbox.loadingPreview}</span>
           </div>
         </Show>
 
@@ -535,7 +537,7 @@ export function LightboxStage(props: LightboxStageProps) {
         data-side="prev"
         data-hidden={props.chromeHidden || props.isZoomed ? 'true' : 'false'}
         disabled={!props.canStepPrev}
-        aria-label="Previous photo"
+        aria-label={m().lightbox.prevPhotoAria}
         class={navArrowBtnClass}
         onClick={() => props.onStepPrev()}
       >
@@ -548,7 +550,7 @@ export function LightboxStage(props: LightboxStageProps) {
         data-side="next"
         data-hidden={props.chromeHidden || props.isZoomed ? 'true' : 'false'}
         disabled={!props.canStepNext}
-        aria-label="Next photo"
+        aria-label={m().lightbox.nextPhotoAria}
         class={navArrowBtnClass}
         onClick={() => props.onStepNext()}
       >

@@ -1,11 +1,12 @@
 import { createMemo } from 'solid-js'
-import { useLibraryStore, useWorkspaceStore } from '@/stores'
+import { useLibraryStore, useMessages, useWorkspaceStore } from '@/stores'
 import { Button, Dialog, DialogFooter } from '@/ui'
 import { CollectionPickerContent } from './collection-picker-content'
 
 export function CollectionPickerDialog() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
+  const m = useMessages()
 
   const targetIds = createMemo(() => {
     if (!workspace.collectionPickerOpen()) {
@@ -23,15 +24,13 @@ export function CollectionPickerDialog() {
   const title = createMemo(() => {
     const count = targetIds().length
     if (forQuickAdd()) {
-      return count === 1 ? 'Choose Quick-Add Collection (B)' : `Quick-Add ${count} Photos to Collection (B)`
+      return m().collections.pickerQuickAddTitle(count)
     }
-    return count === 1 ? 'Add to Collection' : `Add ${count} Photos to Collection`
+    return m().collections.pickerAddTitle(count)
   })
 
   const description = createMemo(() =>
-    forQuickAdd()
-      ? 'Select a collection to add these photos and set it as your B quick-add target.'
-      : 'Assign or remove selected photos across collections. Click the target icon to set the B quick-add target.',
+    forQuickAdd() ? m().collections.pickerQuickAddDesc : m().collections.pickerAddDesc,
   )
 
   return (
@@ -63,7 +62,7 @@ export function CollectionPickerDialog() {
 
       <DialogFooter>
         <Button variant="primary" size="md" onClick={() => workspace.closeCollectionPicker()}>
-          Done
+          {m().common.done}
         </Button>
       </DialogFooter>
     </Dialog>

@@ -1,3 +1,4 @@
+import { formatLocaleNumber, getMessages, type AppLocale } from '@/lib/i18n'
 import type { PrewarmProgressDTO, ScanProgressDTO, ThumbhashProgressDTO } from '@/platform/bindings'
 
 export type ActivityTaskId = 'export' | 'scan' | 'prewarm' | 'thumbhash'
@@ -32,6 +33,7 @@ export interface ActivityModelInput {
   thumbhashProgress: ThumbhashProgressDTO
   isCompact: boolean
   exportTask?: ExportTaskInput | null
+  locale?: AppLocale
 }
 
 export interface ActivityModel {
@@ -48,8 +50,8 @@ export interface ActivityModel {
   ringIndeterminate: boolean
 }
 
-export function formatTaskCount(completed: number, total: number): string {
-  return `${completed.toLocaleString('en-US')} / ${total.toLocaleString('en-US')}`
+export function formatTaskCount(completed: number, total: number, locale: AppLocale = 'en'): string {
+  return `${formatLocaleNumber(completed, locale)} / ${formatLocaleNumber(total, locale)}`
 }
 
 function clampRatio(completed: number, total: number): number {
@@ -60,6 +62,7 @@ function clampRatio(completed: number, total: number): number {
 }
 
 export function deriveActivityModel(input: ActivityModelInput): ActivityModel {
+  const m = getMessages(input.locale ?? 'en').activity
   const foreground: ActivityTask[] = []
   const background: ActivityTask[] = []
 
@@ -68,8 +71,8 @@ export function deriveActivityModel(input: ActivityModelInput): ActivityModel {
       id: 'export',
       tier: 'foreground',
       tone: 'accent',
-      label: input.exportTask.label || 'Exporting photos',
-      shortLabel: 'Exporting',
+      label: input.exportTask.label || m.exportingPhotos,
+      shortLabel: m.exportingShort,
       completed: input.exportTask.completed,
       total: input.exportTask.total,
       indeterminate: input.exportTask.total <= 0,
@@ -79,13 +82,13 @@ export function deriveActivityModel(input: ActivityModelInput): ActivityModel {
 
   if (input.scanVisible) {
     const scanLabel =
-      input.scanningRootLabels?.length === 1 ? `Scanning ${input.scanningRootLabels[0]}` : 'Scanning photos'
+      input.scanningRootLabels?.length === 1 ? m.scanningRoot(input.scanningRootLabels[0]) : m.scanningPhotos
     foreground.push({
       id: 'scan',
       tier: 'foreground',
       tone: 'neutral',
       label: scanLabel,
-      shortLabel: 'Scanning',
+      shortLabel: m.scanningShort,
       completed: input.scanProgress.scanned,
       total: input.scanProgress.total,
       indeterminate: input.scanProgress.total <= 0,
@@ -99,8 +102,8 @@ export function deriveActivityModel(input: ActivityModelInput): ActivityModel {
         id: 'prewarm',
         tier: 'foreground',
         tone: 'neutral',
-        label: 'Generating thumbnails',
-        shortLabel: 'Thumbnails',
+        label: m.generatingThumbs,
+        shortLabel: m.thumbsShort,
         completed: input.prewarm.completed,
         total: input.prewarm.total,
         indeterminate: input.prewarm.total <= 0,
@@ -111,8 +114,8 @@ export function deriveActivityModel(input: ActivityModelInput): ActivityModel {
         id: 'prewarm',
         tier: 'background',
         tone: 'muted',
-        label: 'Caching recent thumbnails',
-        shortLabel: 'Thumbnails',
+        label: m.cachingRecentThumbs,
+        shortLabel: m.thumbsShort,
         completed: input.prewarm.completed,
         total: input.prewarm.total,
         indeterminate: input.prewarm.total <= 0,
@@ -126,8 +129,8 @@ export function deriveActivityModel(input: ActivityModelInput): ActivityModel {
       id: 'thumbhash',
       tier: 'background',
       tone: 'muted',
-      label: 'Optimizing previews',
-      shortLabel: 'Previews',
+      label: m.optimizingPreviews,
+      shortLabel: m.previewsShort,
       completed: input.thumbhashProgress.completed,
       total: input.thumbhashProgress.total,
       indeterminate: input.thumbhashProgress.total <= 0,

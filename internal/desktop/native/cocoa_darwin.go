@@ -130,3 +130,20 @@ func IsSystemDarkMode() bool {
 	})
 	return dark
 }
+
+// SystemPreferredLanguage returns the first preferred language tag configured in macOS.
+func SystemPreferredLanguage() string {
+	preferred := ""
+	withAutoreleasePool(func() {
+		langs := objcClass("NSLocale").Send(objcSel("preferredLanguages"))
+		if langs == 0 {
+			return
+		}
+		if objc.Send[uint](langs, objcSel("count")) == 0 {
+			return
+		}
+		first := langs.Send(objcSel("objectAtIndex:"), uint(0))
+		preferred = strings.TrimSpace(nsStringToGo(first))
+	})
+	return preferred
+}

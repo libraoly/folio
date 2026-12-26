@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js'
-import { useLibraryStore, type CollectionDTO } from '@/stores'
+import { useLibraryStore, useMessages, type CollectionDTO } from '@/stores'
 import { AlertDialog, Button } from '@/ui'
 
 export interface DeleteCollectionDialogProps {
@@ -9,6 +9,7 @@ export interface DeleteCollectionDialogProps {
 
 export function DeleteCollectionDialog(props: DeleteCollectionDialogProps) {
   const library = useLibraryStore()
+  const m = useMessages()
   const [deleting, setDeleting] = createSignal(false)
 
   const handleConfirmDelete = async () => {
@@ -30,17 +31,18 @@ export function DeleteCollectionDialog(props: DeleteCollectionDialogProps) {
   return (
     <AlertDialog
       open={props.collection !== null}
-      title="Delete Collection?"
+      title={m().collections.deleteTitle}
+      cancelLabel={m().common.cancel}
       cancelDisabled={deleting()}
       onOpenChange={(open) => {
         if (!open && !deleting()) {
           props.onClose()
         }
       }}
-      description={`Deleting “${props.collection?.title ?? ''}” removes the collection grouping and its manual order only. Indexed photos, metadata, and original files on disk remain untouched.`}
+      description={m().collections.deleteDesc(props.collection?.title ?? '')}
       action={
         <Button variant="danger" size="md" disabled={deleting()} onClick={() => void handleConfirmDelete()}>
-          Delete Collection
+          {m().collections.deleteConfirm}
         </Button>
       }
     />

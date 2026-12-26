@@ -207,3 +207,58 @@ func TestFormatScanSummaryErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestUserErrorAndScanSummaryZhCN(t *testing.T) {
+	var logBuf bytes.Buffer
+	rt := desktop.NewRuntime(nil, slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	rt.SetSystemLocale("zh-Hans-CN")
+
+	cases := []struct {
+		name    string
+		op      string
+		err     error
+		wantSub []string
+	}{
+		{
+			name:    "invalid language",
+			op:      "update language",
+			err:     library.ErrInvalidLanguage,
+			wantSub: []string{"界面语言无效", "简体中文"},
+		},
+		{
+			name:    "tag exists",
+			op:      "create tag",
+			err:     library.ErrTagExists,
+			wantSub: []string{"标签已存在"},
+		},
+		{
+			name:    "permission error",
+			op:      "add folder",
+			err:     os.ErrPermission,
+			wantSub: []string{"没有访问权限", "系统设置"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out := rt.UserError(tc.op, tc.err)
+			if out == nil {
+				t.Fatal("expected non-nil error")
+			}
+			msg := out.Error()
+			for _, sub := range tc.wantSub {
+				if !strings.Contains(msg, sub) {
+					t.Errorf("message %q missing %q", msg, sub)
+				}
+			}
+		})
+	}
+
+	scanGot := desktop.FormatScanSummaryErrorsForLocale(desktop.LocaleZhCN, []string{
+		"hash /Users/liaoyu/Pictures/locked.jpg: open /Users/liaoyu/Pictures/locked.jpg: permission denied",
+		"invalidate thumbs: remove stale thumb",
+	})
+	if len(scanGot) != 2 || !strings.Contains(scanGot[0], "locked.jpg") || scanGot[1] != "无法清理过期缩略图。" {
+		t.Fatalf("FormatScanSummaryErrorsForLocale(zh-CN) = %+v", scanGot)
+	}
+}

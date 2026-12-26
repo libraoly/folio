@@ -47,6 +47,7 @@ func Run(cfg Config) error {
 	}
 
 	rt := NewRuntime(mgr, logger)
+	rt.SetSystemLocale(native.SystemPreferredLanguage())
 	rt.SetDiagnostics(appDirSource, logDir, closeLog)
 	defer rt.Shutdown()
 

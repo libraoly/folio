@@ -1,3 +1,5 @@
+import { getMessages, type AppLocale } from './i18n'
+
 export type ExportFormatId = 'jpeg' | 'png' | 'heic' | 'webp'
 export type ExportCollisionPolicy = 'ask' | 'suffix' | 'skip' | 'overwrite'
 export type ConcreteCollisionPolicy = 'suffix' | 'skip' | 'overwrite'
@@ -50,6 +52,18 @@ export interface ExportTokenOption {
   token: string
   label: string
   description: string
+}
+
+export function getExportTemplateTokens(locale: AppLocale = 'en'): readonly ExportTokenOption[] {
+  const tok = getMessages(locale).export.tokens
+  return [
+    { token: '{name}', label: '{name}', description: tok.name },
+    { token: '{seq}', label: '{seq}', description: tok.seq },
+    { token: '{date}', label: '{date}', description: tok.date },
+    { token: '{collection}', label: '{collection}', description: tok.collection },
+    { token: '{title}', label: '{title}', description: tok.title },
+    { token: '{format}', label: '{format}', description: tok.format },
+  ]
 }
 
 export const EXPORT_TEMPLATE_TOKENS: readonly ExportTokenOption[] = [
@@ -196,32 +210,33 @@ export function areAllAssetsJpeg(assets: readonly { format: string }[]): boolean
   return assets.length > 0 && assets.every((a) => a.format.toLowerCase() === 'jpeg')
 }
 
-export function validateExportTemplate(template: string): string | null {
+export function validateExportTemplate(template: string, locale: AppLocale = 'en'): string | null {
+  const exp = getMessages(locale).export
   const trimmed = template.trim()
   if (!trimmed) {
     return null
   }
   if (Array.from(trimmed).length > MAX_TEMPLATE_RUNES) {
-    return `Template must be at most ${MAX_TEMPLATE_RUNES} characters.`
+    return exp.templateErrMaxLen(MAX_TEMPLATE_RUNES)
   }
   for (let i = 0; i < trimmed.length;) {
     const ch = trimmed[i]
     if (ch === '{') {
       const end = trimmed.indexOf('}', i + 1)
       if (end < 0) {
-        return "Template has an unclosed '{'."
+        return exp.templateErrUnclosed
       }
       const rawToken = trimmed.slice(i + 1, end)
       if (rawToken.includes('{')) {
-        return "Template cannot contain nested '{'."
+        return exp.templateErrNested
       }
       const normalized = rawToken.trim().toLowerCase()
       if (!VALID_TOKENS.has(normalized)) {
-        return `Unknown token {${rawToken}}.`
+        return exp.templateErrUnknown(rawToken)
       }
       i = end + 1
     } else if (ch === '}') {
-      return "Template has an unmatched '}'."
+      return exp.templateErrUnmatched
     } else {
       i += 1
     }

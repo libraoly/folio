@@ -1,7 +1,7 @@
 import { Check, CircleX } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack, type Accessor } from 'solid-js'
 import { css, cx } from 'styled-system/css'
-import { useLibraryStore, useWorkspaceStore } from '@/stores'
+import { useAppLocale, useLibraryStore, useMessages, useWorkspaceStore } from '@/stores'
 import { Button, Popover, PopoverContent, PopoverTrigger, ProgressBar, ProgressRing } from '@/ui'
 import { deriveActivityModel, formatTaskCount, type ActivityTask } from './activity-model'
 
@@ -95,6 +95,8 @@ const cancelButtonClass = css({
 export function ActivityControl() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
+  const locale = useAppLocale()
+  const m = useMessages()
 
   const [open, setOpen] = createSignal(false)
   const [scanIndicatorReady, setScanIndicatorReady] = createSignal(false)
@@ -149,8 +151,11 @@ export function ActivityControl() {
 
   const model = createMemo(() => {
     const exp = library.exportProgress()
+    const act = m().activity
     const exportLabel =
-      exp.active && exp.queuedJobs > 0 ? `${exp.label || 'Exporting photos'} (+${exp.queuedJobs} queued)` : exp.label
+      exp.active && exp.queuedJobs > 0
+        ? act.exportingQueued(exp.label || act.exportingPhotos, exp.queuedJobs)
+        : exp.label
     return deriveActivityModel({
       scanVisible: scanVisible(),
       scanProgress: library.scanProgress(),
@@ -158,6 +163,7 @@ export function ActivityControl() {
       prewarm: library.prewarm(),
       thumbhashProgress: library.thumbhashProgress(),
       isCompact: workspace.isCompact(),
+      locale: locale(),
       exportTask: exp.active
         ? {
             active: true,
@@ -306,9 +312,9 @@ export function ActivityControl() {
 
   const renderTaskCount = (task: ActivityTask) => {
     if (task.indeterminate) {
-      return task.id === 'scan' ? 'Scanning…' : 'Preparing…'
+      return task.id === 'scan' ? m().activity.indeterminateScan : m().activity.indeterminatePrepare
     }
-    return formatTaskCount(task.completed, task.total)
+    return formatTaskCount(task.completed, task.total, locale())
   }
 
   const renderTaskRow = (task: Accessor<ActivityTask>, isBackground: boolean) => (
@@ -342,8 +348,8 @@ export function ActivityControl() {
               variant="ghost"
               size="iconXs"
               class={cancelButtonClass}
-              aria-label={task().id === 'export' ? 'Cancel export' : 'Cancel thumbnail generation'}
-              title={task().id === 'export' ? 'Cancel export' : 'Cancel thumbnail generation'}
+              aria-label={task().id === 'export' ? m().activity.cancelExport : m().activity.cancelThumbs}
+              title={task().id === 'export' ? m().activity.cancelExport : m().activity.cancelThumbs}
               onClick={() => {
                 if (task().id === 'export') {
                   library.cancelExport()
@@ -363,7 +369,7 @@ export function ActivityControl() {
         indeterminate={task().indeterminate}
         value={task().completed}
         maxValue={task().total}
-        aria-label={`${task().label} progress`}
+        aria-label={m().activity.progressAria(task().label)}
       />
     </div>
   )
@@ -375,7 +381,7 @@ export function ActivityControl() {
           as={Button}
           variant="ghost"
           size={isPillMode() ? 'sm' : 'iconSm'}
-          aria-label="Activity"
+          aria-label={m().activity.title}
           data-activity-mode={activityMode()}
           class={cx(triggerEnterClass, isPillMode() && pillClass)}
         >
@@ -403,7 +409,7 @@ export function ActivityControl() {
               fallback={
                 <>
                   <Check size={13} class={css({ color: 'status.pick', flexShrink: 0 })} />
-                  <span>Done</span>
+                  <span>{m().activity.done}</span>
                 </>
               }
             >
@@ -419,7 +425,9 @@ export function ActivityControl() {
                     />
                     <span>{primary().indeterminate ? `${primary().shortLabel}…` : primary().shortLabel}</span>
                     <Show when={!primary().indeterminate}>
-                      <span class={pillCountClass}>{formatTaskCount(primary().completed, primary().total)}</span>
+                      <span class={pillCountClass}>
+                        {formatTaskCount(primary().completed, primary().total, locale())}
+                      </span>
                     </Show>
                     <Show when={model().extraForegroundCount > 0}>
                       <span class={pillCountClass}>· +{model().extraForegroundCount}</span>
@@ -433,7 +441,9 @@ export function ActivityControl() {
 
         <PopoverContent>
           <div class={panelHeaderClass}>
-            <span class={css({ textStyle: 'meta', fontWeight: 'medium', color: 'fg.muted' })}>Activity</span>
+            <span class={css({ textStyle: 'meta', fontWeight: 'medium', color: 'fg.muted' })}>
+              {m().activity.title}
+            </span>
           </div>
 
           <Show
@@ -441,7 +451,7 @@ export function ActivityControl() {
             fallback={
               <div class={css({ display: 'flex', alignItems: 'center', gap: '2' })}>
                 <Check size={14} class={css({ color: 'status.pick', flexShrink: 0 })} />
-                <span class={css({ textStyle: 'meta', color: 'fg.muted' })}>All tasks finished</span>
+                <span class={css({ textStyle: 'meta', color: 'fg.muted' })}>{m().activity.allFinished}</span>
               </div>
             }
           >
@@ -469,7 +479,7 @@ export function ActivityControl() {
                   }
                 >
                   <Show when={model().foreground.length > 0}>
-                    <span class={css({ textStyle: 'badge', color: 'fg.muted' })}>Background</span>
+                    <span class={css({ textStyle: 'badge', color: 'fg.muted' })}>{m().activity.background}</span>
                   </Show>
                   <div class={taskListClass}>
                     <For each={model().background} keyed={(task) => task.id}>

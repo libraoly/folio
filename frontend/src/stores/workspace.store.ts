@@ -13,6 +13,14 @@ import {
   type SelectionState,
 } from '@/lib/selection'
 import {
+  detectSystemLanguage,
+  readCachedLanguagePreference,
+  resolveLocale,
+  writeCachedLanguagePreference,
+  type AppLocale,
+  type LanguagePreference,
+} from '@/lib/i18n'
+import {
   detectSystemDarkMode,
   readCachedAppearancePreference,
   resolveAppearance,
@@ -68,6 +76,7 @@ export type ExportDialogTarget =
 
 export interface WorkspaceStoreDeps {
   onPersistAppearance?: (pref: AppearancePreference) => void
+  onPersistLanguage?: (pref: LanguagePreference) => void
 }
 
 export interface WorkspaceStore {
@@ -76,6 +85,10 @@ export interface WorkspaceStore {
   mode: Accessor<AppearanceMode>
   setAppearancePreference: (pref: AppearancePreference, options?: { animate?: boolean; persist?: boolean }) => void
   toggleMode: () => void
+  languagePreference: Accessor<LanguagePreference>
+  systemLanguage: Accessor<string>
+  locale: Accessor<AppLocale>
+  setLanguagePreference: (pref: LanguagePreference, options?: { persist?: boolean }) => void
   showGallery: Accessor<boolean>
   setShowGallery: (show: boolean) => void
   selection: Accessor<SelectionState>
@@ -186,6 +199,9 @@ export function createWorkspaceStore(deps: WorkspaceStoreDeps = {}): WorkspaceSt
   )
   const [systemDark, setSystemDark] = createSignal<boolean>(detectSystemDarkMode())
   const mode = createMemo<AppearanceMode>(() => resolveAppearance(appearancePreference(), systemDark()))
+  const [languagePreference, setLanguagePrefSignal] = createSignal<LanguagePreference>(readCachedLanguagePreference())
+  const [systemLanguage, setSystemLanguage] = createSignal<string>(detectSystemLanguage())
+  const locale = createMemo<AppLocale>(() => resolveLocale(languagePreference(), systemLanguage()))
 
   const [showGallery, setShowGallery] = createSignal(
     typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('gallery') === '1',
@@ -246,6 +262,15 @@ export function createWorkspaceStore(deps: WorkspaceStoreDeps = {}): WorkspaceSt
     },
   )
 
+  createEffect(
+    () => locale(),
+    (current) => {
+      if (typeof document !== 'undefined') {
+        document.documentElement.lang = current
+      }
+    },
+  )
+
   const setAppearancePreference = (
     pref: AppearancePreference,
     options: { animate?: boolean; persist?: boolean } = {},
@@ -259,6 +284,14 @@ export function createWorkspaceStore(deps: WorkspaceStoreDeps = {}): WorkspaceSt
     writeCachedAppearancePreference(pref)
     if (options.persist) {
       deps.onPersistAppearance?.(pref)
+    }
+  }
+
+  const setLanguagePreference = (pref: LanguagePreference, options: { persist?: boolean } = {}) => {
+    setLanguagePrefSignal(pref)
+    writeCachedLanguagePreference(pref)
+    if (options.persist) {
+      deps.onPersistLanguage?.(pref)
     }
   }
 
@@ -323,10 +356,20 @@ export function createWorkspaceStore(deps: WorkspaceStoreDeps = {}): WorkspaceSt
       onSystemThemeChange: setSystemDark,
     })
 
+    const handleLanguageChange = () => {
+      setSystemLanguage(detectSystemLanguage())
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('languagechange', handleLanguageChange)
+    }
+
     return () => {
       mediaQuery?.removeEventListener('change', handleMediaChange)
       inspectorQuery?.removeEventListener('change', handleInspectorChange)
       unsubChrome()
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('languagechange', handleLanguageChange)
+      }
     }
   }
 
@@ -339,6 +382,10 @@ export function createWorkspaceStore(deps: WorkspaceStoreDeps = {}): WorkspaceSt
       const next: AppearancePreference = mode() === 'dark' ? 'light' : 'dark'
       setAppearancePreference(next, { animate: true, persist: true })
     },
+    languagePreference,
+    systemLanguage,
+    locale,
+    setLanguagePreference,
     showGallery,
     setShowGallery,
     selection,

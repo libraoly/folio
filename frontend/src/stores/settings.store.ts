@@ -1,4 +1,5 @@
 import { createContext, createMemo, createSignal, useContext, type Accessor } from 'solid-js'
+import { getMessages, normalizeLanguagePreference, type AppLocale, type LanguagePreference } from '@/lib/i18n'
 import { normalizeAppearancePreference, type AppearancePreference } from '@/lib/theme'
 import {
   deleteExportPreset,
@@ -10,6 +11,7 @@ import {
   revealPath,
   saveExportPreset,
   updateAppearance,
+  updateLanguage,
   updateLibrarySettings,
   updateWatermarkIdentity,
   type AboutInfoDTO,
@@ -30,6 +32,7 @@ export interface SettingsStoreApi {
   getSettings: () => Promise<SettingsSnapshotDTO>
   getStorageStats: () => Promise<StorageStatsDTO>
   updateAppearance: (appearance: string) => Promise<GlobalSettingsDTO>
+  updateLanguage: (language: string) => Promise<GlobalSettingsDTO>
   updateWatermarkIdentity: (identity: WatermarkIdentityDTO) => Promise<GlobalSettingsDTO>
   saveExportPreset: (preset: ExportPresetDTO) => Promise<GlobalSettingsDTO>
   deleteExportPreset: (presetID: string) => Promise<GlobalSettingsDTO>
@@ -45,6 +48,7 @@ const defaultApi: SettingsStoreApi = {
   getSettings,
   getStorageStats,
   updateAppearance,
+  updateLanguage,
   updateWatermarkIdentity,
   saveExportPreset,
   deleteExportPreset,
@@ -58,6 +62,8 @@ const defaultApi: SettingsStoreApi = {
 export interface SettingsStoreDeps {
   api?: Partial<SettingsStoreApi>
   onAppearanceSynced?: (pref: AppearancePreference) => void
+  onLanguageSynced?: (pref: LanguagePreference) => void
+  getLocale?: () => AppLocale
   onError?: (err: unknown) => void
   onNotice?: (notice: {
     title: string
@@ -77,6 +83,7 @@ const EMPTY_WATERMARK_IDENTITY: WatermarkIdentityDTO = {
 
 const EMPTY_GLOBAL_SETTINGS: GlobalSettingsDTO = {
   appearance: 'system',
+  language: 'system',
   watermarkIdentity: EMPTY_WATERMARK_IDENTITY,
   exportPresets: [],
 }
@@ -97,6 +104,7 @@ export interface SettingsStore {
   refreshSettings: () => Promise<SettingsSnapshotDTO | null>
   refreshStorageStats: () => Promise<StorageStatsDTO | null>
   updateAppearance: (pref: AppearancePreference) => Promise<boolean>
+  updateLanguage: (pref: LanguagePreference) => Promise<boolean>
   updateWatermarkIdentity: (identity: WatermarkIdentityDTO) => Promise<boolean>
   saveExportPreset: (preset: ExportPresetDTO, options?: { silent?: boolean }) => Promise<ExportPresetDTO | null>
   deleteExportPreset: (presetID: string) => Promise<boolean>
@@ -128,9 +136,13 @@ export function createSettingsStore(deps: SettingsStoreDeps = {}): SettingsStore
 
   const syncGlobal = (nextGlobal: GlobalSettingsDTO) => {
     setSnapshot((prev) => (prev ? { ...prev, global: nextGlobal } : prev))
-    const parsed = normalizeAppearancePreference(nextGlobal.appearance)
-    if (parsed) {
-      deps.onAppearanceSynced?.(parsed)
+    const parsedAppearance = normalizeAppearancePreference(nextGlobal.appearance)
+    if (parsedAppearance) {
+      deps.onAppearanceSynced?.(parsedAppearance)
+    }
+    const parsedLanguage = normalizeLanguagePreference(nextGlobal.language)
+    if (parsedLanguage) {
+      deps.onLanguageSynced?.(parsedLanguage)
     }
   }
 
@@ -146,9 +158,13 @@ export function createSettingsStore(deps: SettingsStoreDeps = {}): SettingsStore
         return null
       }
       setSnapshot(next)
-      const parsed = normalizeAppearancePreference(next.global?.appearance)
-      if (parsed) {
-        deps.onAppearanceSynced?.(parsed)
+      const parsedAppearance = normalizeAppearancePreference(next.global?.appearance)
+      if (parsedAppearance) {
+        deps.onAppearanceSynced?.(parsedAppearance)
+      }
+      const parsedLanguage = normalizeLanguagePreference(next.global?.language)
+      if (parsedLanguage) {
+        deps.onLanguageSynced?.(parsedLanguage)
       }
       return next
     } catch (err) {
@@ -226,6 +242,23 @@ export function createSettingsStore(deps: SettingsStoreDeps = {}): SettingsStore
         setSaving(false)
       }
     },
+    updateLanguage: async (pref: LanguagePreference) => {
+      deps.onLanguageSynced?.(pref)
+      if (!api.isWailsRuntime()) {
+        return true
+      }
+      setSaving(true)
+      try {
+        const nextGlobal = await api.updateLanguage(pref)
+        syncGlobal(nextGlobal)
+        return true
+      } catch (err) {
+        deps.onError?.(err)
+        return false
+      } finally {
+        setSaving(false)
+      }
+    },
     updateWatermarkIdentity: async (identity: WatermarkIdentityDTO) => {
       if (!api.isWailsRuntime()) {
         return false
@@ -257,8 +290,9 @@ export function createSettingsStore(deps: SettingsStoreDeps = {}): SettingsStore
           list[list.length - 1] ??
           null
         if (!options?.silent) {
+          const m = getMessages(deps.getLocale?.() ?? 'en')
           deps.onNotice?.({
-            title: preset.id ? 'Updated export preset' : 'Saved export preset',
+            title: preset.id ? m.notices.presetUpdated : m.notices.presetSaved,
             description: saved?.name ?? preset.name,
             tone: 'success',
             duration: 3500,
@@ -280,7 +314,8 @@ export function createSettingsStore(deps: SettingsStoreDeps = {}): SettingsStore
       try {
         const nextGlobal = await api.deleteExportPreset(presetID)
         syncGlobal(nextGlobal)
-        deps.onNotice?.({ title: 'Deleted export preset', duration: 3500 })
+        const m = getMessages(deps.getLocale?.() ?? 'en')
+        deps.onNotice?.({ title: m.notices.presetDeleted, duration: 3500 })
         return true
       } catch (err) {
         deps.onError?.(err)
@@ -317,7 +352,8 @@ export function createSettingsStore(deps: SettingsStoreDeps = {}): SettingsStore
       try {
         const nextAppState = await api.removeRegisteredLibrary(dir)
         deps.onApplyAppState?.(nextAppState)
-        deps.onNotice?.({ title: 'Removed library from list', duration: 3500 })
+        const m = getMessages(deps.getLocale?.() ?? 'en')
+        deps.onNotice?.({ title: m.notices.removedLibraryFromList, duration: 3500 })
         return true
       } catch (err) {
         deps.onError?.(err)

@@ -1,3 +1,4 @@
+import { getMessages, type AppLocale } from '@/lib/i18n'
 import { prefersReducedMotion } from '@/lib/media'
 
 export interface Size {
@@ -64,9 +65,9 @@ export function computeZoomMetrics(
   return { actualScale, toggleScale, maxScale, fitPercent }
 }
 
-export function formatZoomLabel(scale: number, metrics: ZoomMetrics): string {
+export function formatZoomLabel(scale: number, metrics: ZoomMetrics, locale: AppLocale = 'en'): string {
   if (!isZoomedScale(scale)) {
-    return 'Fit'
+    return getMessages(locale).lightbox.zoomFit
   }
   if (metrics.fitPercent !== null) {
     return `${Math.max(1, Math.round(metrics.fitPercent * scale))}%`

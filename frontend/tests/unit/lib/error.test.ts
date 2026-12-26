@@ -36,4 +36,17 @@ describe('error helpers', () => {
       persistent: true,
     })
   })
+
+  it('parses Chinese backend validation errors and uses localized fallback when blank', () => {
+    expect(parseErrorNotice(new Error('标签已存在\n请更换一个标签名称。'), { locale: 'zh-CN' })).toEqual({
+      title: '标签已存在',
+      description: '请更换一个标签名称。',
+      persistent: false,
+    })
+    expect(parseErrorNotice(new Error('   '), { locale: 'zh-CN' })).toEqual({
+      title: '无法完成操作',
+      description: undefined,
+      persistent: true,
+    })
+  })
 })

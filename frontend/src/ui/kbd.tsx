@@ -1,10 +1,12 @@
 import { For, Show } from 'solid-js'
 import { css, cx } from 'styled-system/css'
+import { useUiMessages } from './use-ui-messages'
 
 export interface KbdProps {
   parts?: readonly string[]
   steps?: readonly (readonly string[])[]
   label?: string
+  stepSeparator?: string
   size?: 'sm' | 'md'
   tone?: 'muted' | 'default'
   class?: string
@@ -59,6 +61,7 @@ const stepSepClass = css({
 })
 
 export function Kbd(props: KbdProps) {
+  const m = useUiMessages()
   const size = () => props.size ?? 'sm'
   const tone = () => props.tone ?? 'muted'
 
@@ -95,7 +98,7 @@ export function Kbd(props: KbdProps) {
           {(step, idx) => (
             <>
               <Show when={idx > 0}>
-                <span class={stepSepClass}>then</span>
+                <span class={stepSepClass}>{props.stepSeparator ?? m().common.kbdThen}</span>
               </Show>
               <span class={chordClass}>
                 <For each={step()} keyed={false}>

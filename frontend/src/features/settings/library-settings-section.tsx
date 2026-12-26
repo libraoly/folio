@@ -1,8 +1,16 @@
 import { Copy, FolderOpen, Plus, Trash2 } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
+import { formatLocaleDate } from '@/lib/i18n'
 import { middleTruncate } from '@/lib/text'
-import { useLibraryStore, useSettingsStore, useWorkspaceStore, type LibraryDTO } from '@/stores'
+import {
+  useAppLocale,
+  useLibraryStore,
+  useMessages,
+  useSettingsStore,
+  useWorkspaceStore,
+  type LibraryDTO,
+} from '@/stores'
 import { AlertDialog, Badge, Button, TextField, TextFieldInput } from '@/ui'
 import { SettingsBlockRow, SettingsGroup, SettingsRow } from './settings-rows'
 
@@ -66,21 +74,12 @@ const libActionsClass = css({
   flexShrink: 0,
 })
 
-function formatLastOpened(ms: number): string {
-  if (!ms || ms <= 0) {
-    return ''
-  }
-  try {
-    return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
-  } catch {
-    return ''
-  }
-}
-
 export function LibrarySettingsSection() {
   const library = useLibraryStore()
   const settings = useSettingsStore()
   const workspace = useWorkspaceStore()
+  const locale = useAppLocale()
+  const m = useMessages()
 
   const activeName = createMemo(() => settings?.librarySettings()?.name ?? library.activeLibrary().name)
   const activeDir = createMemo(() => settings?.librarySettings()?.dir ?? library.activeLibrary().dir)
@@ -105,7 +104,7 @@ export function LibrarySettingsSection() {
   const commitName = async () => {
     const trimmed = nameDraft().trim()
     if (!trimmed) {
-      setNameError('Library name cannot be empty.')
+      setNameError(m().settings.library.nameEmptyError)
       setNameDraft(activeName())
       return
     }
@@ -127,7 +126,7 @@ export function LibrarySettingsSection() {
     }
     try {
       await navigator.clipboard.writeText(dir)
-      library.emitNotice({ title: 'Copied library path', duration: 2500 })
+      library.emitNotice({ title: m().settings.library.copiedPathNotice, duration: 2500 })
     } catch {
       // Clipboard may be unavailable in restricted contexts.
     }
@@ -170,13 +169,13 @@ export function LibrarySettingsSection() {
 
   return (
     <div class={css({ display: 'flex', flexDirection: 'column', gap: '6' })}>
-      <SettingsGroup title="Current Library">
-        <SettingsRow label="Name" align={nameError() ? 'start' : 'center'}>
+      <SettingsGroup title={m().settings.library.currentGroup}>
+        <SettingsRow label={m().settings.library.nameLabel} align={nameError() ? 'start' : 'center'}>
           <div class={css({ display: 'flex', flexDirection: 'column', gap: '1', alignItems: 'flex-end' })}>
             <TextField size="sm" value={nameDraft()} class={css({ w: 'settingsControlW' })}>
               <TextFieldInput
                 type="text"
-                aria-label="Library name"
+                aria-label={m().settings.library.nameAria}
                 value={nameDraft()}
                 maxlength={120}
                 disabled={!library.wailsConnected()}
@@ -204,7 +203,7 @@ export function LibrarySettingsSection() {
           </div>
         </SettingsRow>
 
-        <SettingsRow label="Location">
+        <SettingsRow label={m().settings.library.locationLabel}>
           <div class={pathRowClass}>
             <span class={monoValueClass} title={activeDir()}>
               {activeDir() ? middleTruncate(activeDir(), 34) : '—'}
@@ -215,13 +214,13 @@ export function LibrarySettingsSection() {
               disabled={!library.wailsConnected() || !activeDir()}
               onClick={() => void settings?.revealPath(activeDir())}
             >
-              Reveal
+              {m().settings.library.revealBtn}
             </Button>
             <Button
               variant="ghost"
               size="iconSm"
-              aria-label="Copy library path"
-              title="Copy library path"
+              aria-label={m().settings.library.copyPathAria}
+              title={m().settings.library.copyPathAria}
               disabled={!activeDir()}
               onClick={() => void handleCopyPath()}
             >
@@ -230,10 +229,13 @@ export function LibrarySettingsSection() {
           </div>
         </SettingsRow>
 
-        <SettingsRow label="Default Export Folder" description="Saved inside this library’s library.json.">
+        <SettingsRow
+          label={m().settings.library.defaultExportLabel}
+          description={m().settings.library.defaultExportDesc}
+        >
           <div class={pathRowClass}>
             <span class={monoValueClass} title={defaultExportDir() || library.defaultExportDir()}>
-              {defaultExportDir() ? middleTruncate(defaultExportDir(), 26) : 'Downloads (Default)'}
+              {defaultExportDir() ? middleTruncate(defaultExportDir(), 26) : m().settings.library.downloadsDefault}
             </span>
             <Button
               variant="secondary"
@@ -241,25 +243,23 @@ export function LibrarySettingsSection() {
               disabled={!library.wailsConnected() || pickingDir()}
               onClick={() => void handleChooseExportDir()}
             >
-              {pickingDir() ? 'Choosing…' : 'Choose…'}
+              {pickingDir() ? m().common.choosing : m().common.choose}
             </Button>
             <Show when={defaultExportDir().length > 0}>
               <Button variant="ghost" size="sm" onClick={handleResetExportDir}>
-                Reset
+                {m().common.reset}
               </Button>
             </Show>
           </div>
         </SettingsRow>
 
-        <SettingsRow label="Format">
-          <span class={monoValueClass}>
-            v{formatVersion()} · SQLite Schema v{schemaVersion()}
-          </span>
+        <SettingsRow label={m().settings.library.formatLabel}>
+          <span class={monoValueClass}>{m().settings.library.formatValue(formatVersion(), schemaVersion())}</span>
         </SettingsRow>
       </SettingsGroup>
 
       <SettingsGroup
-        title="Registered Libraries"
+        title={m().settings.library.registeredGroup}
         action={
           <div class={css({ display: 'inline-flex', alignItems: 'center', gap: '1.5' })}>
             <Button
@@ -272,7 +272,7 @@ export function LibrarySettingsSection() {
               }}
             >
               <Plus size={13} />
-              New…
+              {m().settings.library.newBtn}
             </Button>
             <Button
               variant="secondary"
@@ -284,7 +284,7 @@ export function LibrarySettingsSection() {
               }}
             >
               <FolderOpen size={13} />
-              Open…
+              {m().settings.library.openBtn}
             </Button>
           </div>
         }
@@ -293,7 +293,7 @@ export function LibrarySettingsSection() {
           <div class={libListClass}>
             <For each={library.registeredLibraries()} keyed={(lib) => lib.dir}>
               {(lib) => {
-                const openedLabel = () => formatLastOpened(lib().lastOpened)
+                const openedLabel = () => formatLocaleDate(lib().lastOpened, locale())
                 return (
                   <div class={libItemClass}>
                     <div class={libMetaColClass}>
@@ -310,10 +310,10 @@ export function LibrarySettingsSection() {
                           {lib().name}
                         </span>
                         <Show when={lib().active}>
-                          <Badge tone="accent">Active</Badge>
+                          <Badge tone="accent">{m().settings.library.activeBadge}</Badge>
                         </Show>
                         <Show when={!lib().exists}>
-                          <Badge tone="warn">Missing</Badge>
+                          <Badge tone="warn">{m().settings.library.missingBadge}</Badge>
                         </Show>
                       </div>
                       <span class={monoValueClass} title={lib().dir}>
@@ -330,7 +330,7 @@ export function LibrarySettingsSection() {
                           disabled={!library.wailsConnected() || library.busy()}
                           onClick={() => library.switchLibrary(lib().dir)}
                         >
-                          Switch
+                          {m().settings.library.switchBtn}
                         </Button>
                       </Show>
                       <Show when={lib().exists}>
@@ -340,15 +340,15 @@ export function LibrarySettingsSection() {
                           disabled={!library.wailsConnected()}
                           onClick={() => void settings?.revealPath(lib().dir)}
                         >
-                          Reveal
+                          {m().settings.library.revealBtn}
                         </Button>
                       </Show>
                       <Show when={!lib().active}>
                         <Button
                           variant="ghost"
                           size="iconSm"
-                          aria-label={`Remove ${lib().name} from list`}
-                          title="Remove from list"
+                          aria-label={m().settings.library.removeFromListAria(lib().name)}
+                          title={m().settings.library.removeFromListTitle}
                           disabled={!library.wailsConnected() || removingLib()}
                           onClick={() => setConfirmRemoveLib(lib())}
                         >
@@ -366,9 +366,9 @@ export function LibrarySettingsSection() {
 
       <AlertDialog
         open={confirmRemoveLib() !== null}
-        title={confirmRemoveLib() ? `Remove “${confirmRemoveLib()?.name}” from list?` : 'Remove library from list?'}
-        description="This only removes the library from Folio’s recent list. The library folder, database, and photos on disk remain untouched."
-        cancelLabel="Cancel"
+        title={m().settings.library.removeDialogTitle(confirmRemoveLib()?.name)}
+        description={m().settings.library.removeDialogDesc}
+        cancelLabel={m().common.cancel}
         cancelDisabled={removingLib()}
         hotkeyScope="settings-remove-library-dialog"
         onOpenChange={(isOpen) => {
@@ -378,7 +378,7 @@ export function LibrarySettingsSection() {
         }}
         action={
           <Button variant="danger" size="md" disabled={removingLib()} onClick={() => void handleConfirmRemove()}>
-            {removingLib() ? 'Removing…' : 'Remove from List'}
+            {removingLib() ? m().settings.library.removeDialogBusy : m().settings.library.removeDialogConfirm}
           </Button>
         }
       />

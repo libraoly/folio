@@ -4,7 +4,8 @@ import { css } from 'styled-system/css'
 import { CommandMenuItem, ShortcutTooltip, useCommands } from '@/features/commands'
 import { buildThumbUrl } from '@/lib/thumb-cache'
 import { decodeThumbHashDataURL } from '@/lib/thumbhash'
-import { useLibraryStore, type CollectionDTO } from '@/stores'
+import { detectIsMacDesktop } from '@/platform/runtime'
+import { useLibraryStore, useMessages, type CollectionDTO } from '@/stores'
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, MenuSeparator } from '@/ui'
 
 export interface CollectionHeaderProps {
@@ -131,6 +132,8 @@ const filterClearLinkClass = css({
 export function CollectionHeader(props: CollectionHeaderProps) {
   const library = useLibraryStore()
   const commands = useCommands()
+  const m = useMessages()
+  const isMac = detectIsMacDesktop()
   const [menuOpen, setMenuOpen] = createSignal(false)
 
   const isTarget = createMemo(() => library.targetCollectionId() === props.collection.id)
@@ -138,7 +141,7 @@ export function CollectionHeader(props: CollectionHeaderProps) {
   const placeholderUrl = createMemo(() => decodeThumbHashDataURL(props.collection.coverThumbhash))
 
   return (
-    <section aria-label="Collection overview" data-collection-header="true" class={headerCardClass}>
+    <section aria-label={m().collections.overviewAria} data-collection-header="true" class={headerCardClass}>
       <div class={leftClusterClass}>
         <div class={coverBoxClass}>
           <Show when={placeholderUrl()}>
@@ -171,11 +174,8 @@ export function CollectionHeader(props: CollectionHeaderProps) {
 
           <div class={metaRowClass}>
             <span>
-              <Show
-                when={props.hasActiveFilters}
-                fallback={`${props.collection.itemCount} ${props.collection.itemCount === 1 ? 'photo' : 'photos'}`}
-              >
-                {props.filteredCount} / {props.collection.itemCount} photos
+              <Show when={props.hasActiveFilters} fallback={m().common.photoCount(props.collection.itemCount)}>
+                {m().collections.filteredCount(props.filteredCount, props.collection.itemCount)}
               </Show>
             </span>
 
@@ -185,14 +185,14 @@ export function CollectionHeader(props: CollectionHeaderProps) {
                 when={!props.hasActiveFilters}
                 fallback={
                   <span>
-                    Reordering paused while filtering ·{' '}
+                    {m().collections.reorderingPaused} ·{' '}
                     <button type="button" class={filterClearLinkClass} onClick={() => library.clearFilters()}>
-                      Clear filters
+                      {m().views.clearFilters}
                     </button>
                   </span>
                 }
               >
-                <span>Drag or ⌥←/⌥→ to reorder</span>
+                <span>{m().collections.reorderHint(isMac)}</span>
               </Show>
             </Show>
           </div>
@@ -201,7 +201,7 @@ export function CollectionHeader(props: CollectionHeaderProps) {
 
       <div class={actionsClusterClass}>
         <ShortcutTooltip
-          label={isTarget() ? 'Quick-add target · Click to clear' : 'Set as quick-add target'}
+          label={isTarget() ? m().collections.quickAddActiveTip : m().collections.quickAddInactiveTip}
           hotkeyId="collection.quickAdd"
         >
           <Button
@@ -213,7 +213,7 @@ export function CollectionHeader(props: CollectionHeaderProps) {
             onClick={() => library.setTargetCollection(isTarget() ? 0 : props.collection.id)}
           >
             <Target size={13} />
-            <span>Quick-add</span>
+            <span>{m().collections.quickAddBtn}</span>
           </Button>
         </ShortcutTooltip>
 
@@ -224,7 +224,7 @@ export function CollectionHeader(props: CollectionHeaderProps) {
           onClick={() => commands.execute('collection.export', props.collection, 'menu')}
         >
           <Share size={12} />
-          <span>Export</span>
+          <span>{m().common.export}</span>
         </Button>
 
         <Button
@@ -233,11 +233,11 @@ export function CollectionHeader(props: CollectionHeaderProps) {
           onClick={() => commands.execute('collection.edit', props.collection, 'menu')}
         >
           <Pencil size={12} />
-          <span>Edit</span>
+          <span>{m().common.edit}</span>
         </Button>
 
         <DropdownMenu open={menuOpen()} onOpenChange={setMenuOpen}>
-          <DropdownMenuTrigger as={Button} variant="ghost" size="iconSm" aria-label="Collection actions">
+          <DropdownMenuTrigger as={Button} variant="ghost" size="iconSm" aria-label={m().collections.actionsAria}>
             <Ellipsis size={14} />
           </DropdownMenuTrigger>
           <DropdownMenuContent>

@@ -262,6 +262,67 @@ func TestLibrarySettingsUpdateCapEvictionAndRemoveRegistered(t *testing.T) {
 	}
 }
 
+func TestGlobalLanguageSettingsPersistence(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	if def := library.DefaultGlobalSettings(); def.Language != library.LanguageSystem {
+		t.Fatalf("DefaultGlobalSettings().Language = %q, want %q", def.Language, library.LanguageSystem)
+	}
+
+	cases := []struct {
+		in     string
+		want   library.LanguagePreference
+		wantOK bool
+	}{
+		{in: "system", want: library.LanguageSystem, wantOK: true},
+		{in: "EN", want: library.LanguageEN, wantOK: true},
+		{in: "zh-CN", want: library.LanguageZhCN, wantOK: true},
+		{in: " zh-cn ", want: library.LanguageZhCN, wantOK: true},
+		{in: "", wantOK: false},
+		{in: "fr-FR", wantOK: false},
+	}
+	for _, tc := range cases {
+		got, ok := library.NormalizeLanguage(tc.in)
+		if ok != tc.wantOK || got != tc.want {
+			t.Fatalf("NormalizeLanguage(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.wantOK)
+		}
+	}
+
+	appDir := filepath.Join(t.TempDir(), "folio-lang")
+	mgr, err := library.NewManager(ctx, appDir, library.WithMediaBackend(media.NewBackend()), library.WithAutoPrewarmBudget(0))
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	if _, err := mgr.UpdateLanguage("fr"); !errors.Is(err, library.ErrInvalidLanguage) {
+		t.Fatalf("UpdateLanguage(invalid): got err=%v, want ErrInvalidLanguage", err)
+	}
+
+	gs, err := mgr.UpdateLanguage("zh-cn")
+	if err != nil {
+		t.Fatalf("UpdateLanguage(zh-cn): %v", err)
+	}
+	if gs.Language != library.LanguageZhCN {
+		t.Fatalf("Language = %q, want %q", gs.Language, library.LanguageZhCN)
+	}
+	if err := mgr.Close(ctx); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	reloaded, err := library.NewManager(ctx, appDir, library.WithMediaBackend(media.NewBackend()), library.WithAutoPrewarmBudget(0))
+	if err != nil {
+		t.Fatalf("reloaded NewManager: %v", err)
+	}
+	defer func() {
+		if closeErr := reloaded.Close(ctx); closeErr != nil {
+			t.Errorf("reloaded.Close: %v", closeErr)
+		}
+	}()
+	if got := reloaded.GlobalSettings().Language; got != library.LanguageZhCN {
+		t.Fatalf("persisted GlobalSettings.Language = %q, want %q", got, library.LanguageZhCN)
+	}
+}
+
 func writeRawJSON(t *testing.T, path string, value any) {
 	t.Helper()
 	data, err := json.MarshalIndent(value, "", "  ")

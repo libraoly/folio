@@ -3,6 +3,7 @@ import { AlertTriangle, X } from '@lucide/solid'
 import { For, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { Button } from './button'
+import { useUiMessages } from './use-ui-messages'
 
 export interface BannerProps {
   items: readonly string[]
@@ -11,6 +12,7 @@ export interface BannerProps {
 }
 
 export function Banner(props: BannerProps) {
+  const m = useUiMessages()
   return (
     <Show when={props.items.length > 0}>
       <div
@@ -78,7 +80,7 @@ export function Banner(props: BannerProps) {
           <Button
             variant="ghost"
             size="iconSm"
-            aria-label={props.dismissLabel ?? 'Dismiss notice'}
+            aria-label={props.dismissLabel ?? m().common.dismissNotice}
             onClick={props.onDismiss}
           >
             <X size={14} />

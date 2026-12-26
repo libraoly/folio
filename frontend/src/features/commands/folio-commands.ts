@@ -1,5 +1,6 @@
 import { createCommandRegistry, type CommandRegistry } from '@/lib/command-registry'
 import { resetCommandUsage } from '@/lib/command-usage'
+import { getMessages } from '@/lib/i18n'
 import type { AssetDTO, CollectionDTO, LibraryStore, RootDTO, TagDTO, WorkspaceStore } from '@/stores'
 
 export interface FolioCommandDialogs {
@@ -67,14 +68,18 @@ export function resolveMissingTargetIds(ctx: FolioCommandContext): number[] {
     .map((a) => a.id)
 }
 
+function msg(ctx: FolioCommandContext) {
+  return getMessages(ctx.workspace.locale?.() ?? 'en').commands
+}
+
 export function createFolioCommandRegistry(getContext: () => FolioCommandContext): FolioCommandRegistry {
   const registry = createCommandRegistry<FolioCommandContext>(getContext)
 
   registry.register({
     id: 'command.palette',
-    title: 'Command Palette',
+    title: (ctx) => msg(ctx).palette,
     category: 'view',
-    keywords: ['command', 'palette', 'search', 'jump'],
+    keywords: ['command', 'palette', 'search', 'jump', '命令面板', '搜索'],
     palette: false,
     targetScope: 'global',
     hotkeyId: 'command.palette',
@@ -84,9 +89,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'help.shortcuts',
-    title: 'Keyboard Shortcuts…',
+    title: (ctx) => msg(ctx).shortcuts,
     category: 'view',
-    keywords: ['help', 'shortcuts', 'hotkeys', 'keymap', 'cheatsheet', '快捷键'],
+    keywords: ['help', 'shortcuts', 'hotkeys', 'keymap', 'cheatsheet', '帮助', '快捷键'],
     targetScope: 'global',
     transfersFocus: true,
     hotkeyId: 'help.shortcuts',
@@ -96,7 +101,7 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'settings.open',
-    title: 'Settings…',
+    title: (ctx) => msg(ctx).settings,
     category: 'view',
     keywords: [
       'settings',
@@ -104,6 +109,7 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
       'config',
       'appearance',
       'theme',
+      'language',
       'cache',
       'storage',
       'library',
@@ -113,6 +119,10 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
       'about',
       '设置',
       '偏好',
+      '语言',
+      '外观',
+      '缓存',
+      '水印',
     ],
     targetScope: 'global',
     transfersFocus: true,
@@ -123,10 +133,7 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'edit.undo',
-    title: (ctx) => {
-      const notice = ctx.library.batchNotice()
-      return notice?.title ? `Undo: ${notice.title}` : 'Undo Batch Action'
-    },
+    title: (ctx) => msg(ctx).undoTitle(ctx.library.batchNotice()?.title),
     category: 'triage',
     keywords: ['undo', 'revert', '撤销'],
     targetScope: 'global',
@@ -140,9 +147,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'view.toggleSidebar',
-    title: 'Toggle Sidebar',
+    title: (ctx) => msg(ctx).toggleSidebar,
     category: 'view',
-    keywords: ['sidebar', 'navigation', 'folders'],
+    keywords: ['sidebar', 'navigation', 'folders', 'toggle sidebar', '侧边栏', '导航'],
     targetScope: 'global',
     hotkeyId: 'view.toggleSidebar',
     scope: 'browse',
@@ -151,9 +158,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'view.densityDecrease',
-    title: 'Smaller Grid Thumbnails',
+    title: (ctx) => msg(ctx).densityDecrease,
     category: 'view',
-    keywords: ['zoom', 'density', 'smaller'],
+    keywords: ['zoom', 'density', 'smaller', '缩略图', '缩小', '密度'],
     targetScope: 'global',
     palettePriority: 'low',
     hotkeyId: 'view.densityDecrease',
@@ -163,9 +170,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'view.densityIncrease',
-    title: 'Larger Grid Thumbnails',
+    title: (ctx) => msg(ctx).densityIncrease,
     category: 'view',
-    keywords: ['zoom', 'density', 'larger'],
+    keywords: ['zoom', 'density', 'larger', '缩略图', '放大', '密度'],
     targetScope: 'global',
     palettePriority: 'low',
     hotkeyId: 'view.densityIncrease',
@@ -175,9 +182,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'view.toggleBadges',
-    title: 'Toggle Format Badges',
+    title: (ctx) => msg(ctx).toggleBadges,
     category: 'view',
-    keywords: ['badges', 'raw', 'png', 'jpg'],
+    keywords: ['badges', 'raw', 'png', 'jpg', '角标', '格式'],
     targetScope: 'global',
     hotkeyId: 'view.toggleBadges',
     scope: 'browse',
@@ -187,9 +194,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'view.toggleInspector',
-    title: 'Toggle Inspector',
+    title: (ctx) => msg(ctx).toggleInspector,
     category: 'view',
-    keywords: ['inspector', 'exif', 'metadata'],
+    keywords: ['inspector', 'exif', 'metadata', '信息面板', '元数据'],
     targetScope: 'global',
     hotkeyId: 'view.toggleInspector',
     scope: 'photo',
@@ -207,18 +214,18 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'view.toggleTheme',
-    title: (ctx) => (ctx.workspace.mode() === 'dark' ? 'Switch to Paper Light' : 'Switch to Darkroom'),
+    title: (ctx) => (ctx.workspace.mode() === 'dark' ? msg(ctx).switchToLight : msg(ctx).switchToDark),
     category: 'view',
-    keywords: ['theme', 'dark', 'light', 'appearance'],
+    keywords: ['theme', 'dark', 'light', 'appearance', 'darkroom', 'paper', '主题', '暗房', '相纸', '深色', '浅色'],
     targetScope: 'global',
     run: (ctx) => ctx.workspace.toggleMode(),
   })
 
   registry.register({
     id: 'palette.resetRanking',
-    title: 'Reset Command Ranking',
+    title: (ctx) => msg(ctx).resetRanking,
     category: 'view',
-    keywords: ['reset', 'ranking', 'history', 'usage', 'frecency', 'clear', 'palette'],
+    keywords: ['reset', 'ranking', 'history', 'usage', 'frecency', 'clear', 'palette', '重置', '排序记忆'],
     targetScope: 'global',
     palettePriority: 'low',
     run: (ctx) => {
@@ -228,9 +235,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'filter.focusSearch',
-    title: 'Search Photos',
+    title: (ctx) => msg(ctx).focusSearch,
     category: 'filter',
-    keywords: ['search', 'find', 'query', 'cjk'],
+    keywords: ['search', 'find', 'query', 'cjk', '搜索', '查找'],
     targetScope: 'filter',
     transfersFocus: true,
     hotkeyId: 'filter.focusSearch',
@@ -241,9 +248,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'filter.toggleBar',
-    title: 'Toggle Filter Bar',
+    title: (ctx) => msg(ctx).toggleFilterBar,
     category: 'filter',
-    keywords: ['filter', 'facets', 'format', 'rating', 'year'],
+    keywords: ['filter', 'facets', 'format', 'rating', 'year', '筛选栏', '筛选'],
     targetScope: 'filter',
     hotkeyId: 'filter.toggleBar',
     scope: 'browse',
@@ -254,9 +261,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'filter.clearAll',
-    title: 'Clear Search & Filters',
+    title: (ctx) => msg(ctx).clearFilters,
     category: 'filter',
-    keywords: ['clear', 'reset', 'filter', 'search'],
+    keywords: ['clear', 'reset', 'filter', 'search', '清除', '筛选'],
     targetScope: 'filter',
     palettePriority: 'primary',
     hotkeyId: 'filter.clearAll',
@@ -267,9 +274,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'selection.selectAll',
-    title: 'Select All Photos',
+    title: (ctx) => msg(ctx).selectAll,
     category: 'selection',
-    keywords: ['select', 'all'],
+    keywords: ['select', 'all', '全选'],
     targetScope: 'global',
     hotkeyId: 'selection.selectAll',
     scope: 'browse',
@@ -281,9 +288,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'selection.clear',
-    title: 'Clear Selection',
+    title: (ctx) => msg(ctx).clearSelection,
     category: 'selection',
-    keywords: ['deselect', 'clear'],
+    keywords: ['deselect', 'clear', '取消选择'],
     targetScope: 'global',
     palettePriority: 'low',
     hotkeyId: 'selection.clear',
@@ -307,9 +314,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'asset.openLightbox',
-    title: 'Open in Lightbox',
+    title: (ctx) => msg(ctx).openLightbox,
     category: 'view',
-    keywords: ['preview', 'inspect', 'zoom', 'lightbox'],
+    keywords: ['preview', 'inspect', 'zoom', 'lightbox', '灯箱', '预览'],
     targetScope: 'photo',
     palettePriority: 'primary',
     hotkeyId: 'asset.openLightbox',
@@ -326,9 +333,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'triage.pick',
-    title: 'Pick',
+    title: (ctx) => msg(ctx).pick,
     category: 'triage',
-    keywords: ['flag', 'pick', 'keep'],
+    keywords: ['flag', 'pick', 'keep', '留用', '选片'],
     targetScope: 'photo',
     palettePriority: 'primary',
     hotkeyId: 'triage.pick',
@@ -348,9 +355,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'triage.reject',
-    title: 'Reject',
+    title: (ctx) => msg(ctx).reject,
     category: 'triage',
-    keywords: ['flag', 'reject'],
+    keywords: ['flag', 'reject', '排除'],
     targetScope: 'photo',
     hotkeyId: 'triage.reject',
     scope: 'photo',
@@ -369,9 +376,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'triage.unflag',
-    title: 'Unflag',
+    title: (ctx) => msg(ctx).unflag,
     category: 'triage',
-    keywords: ['flag', 'clear', 'unflag'],
+    keywords: ['flag', 'clear', 'unflag', '取消标记'],
     targetScope: 'photo',
     hotkeyId: 'triage.unflag',
     scope: 'photo',
@@ -387,9 +394,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
   for (let rating = 0; rating <= 5; rating += 1) {
     registry.register({
       id: `triage.rate.${rating}`,
-      title: rating === 0 ? 'Clear Rating' : rating === 1 ? 'Rate 1 Star' : `Rate ${rating} Stars`,
+      title: (ctx) => msg(ctx).rateStar(rating),
       category: 'triage',
-      keywords: ['rate', 'star', String(rating)],
+      keywords: ['rate', 'star', String(rating), '评分', '星级'],
       palette: false,
       targetScope: 'photo',
       hotkeyId: `triage.rate.${rating}`,
@@ -406,10 +413,7 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'triage.setRating',
-    title: (ctx) => {
-      const count = commandTargetCount(ctx)
-      return count > 1 ? `Set Rating (${count})…` : 'Set Rating…'
-    },
+    title: (ctx) => msg(ctx).setRating(commandTargetCount(ctx)),
     category: 'triage',
     keywords: ['rate', 'rating', 'star', 'stars', 'clear', '0', '1', '2', '3', '4', '5', '评分', '星级'],
     targetScope: 'photo',
@@ -422,12 +426,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'tags.editSelection',
-    title: (ctx) => {
-      const count = commandTargetCount(ctx)
-      return count > 1 ? `Edit Tags (${count})…` : 'Edit Tags…'
-    },
+    title: (ctx) => msg(ctx).editTags(commandTargetCount(ctx)),
     category: 'tags',
-    keywords: ['tag', 'label', 'keyword'],
+    keywords: ['tag', 'label', 'keyword', 'edit tags', '标签', '编辑标签'],
     targetScope: 'photo',
     palettePriority: 'primary',
     transfersFocus: true,
@@ -443,12 +444,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'collection.create',
-    title: (ctx) => {
-      const count = commandTargetCount(ctx)
-      return count > 0 ? `New Collection from Selection (${count})…` : 'New Collection…'
-    },
+    title: (ctx) => msg(ctx).createCollection(commandTargetCount(ctx)),
     category: 'collection',
-    keywords: ['collection', 'curate', 'album', 'new', 'create'],
+    keywords: ['collection', 'curate', 'album', 'new', 'create', '精选集', '新建'],
     targetScope: 'collection',
     transfersFocus: true,
     enabled: (ctx) => ctx.library.wailsConnected(),
@@ -460,12 +458,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'collection.quickAdd',
-    title: (ctx) => {
-      const target = ctx.library.targetCollection()
-      return target ? `Add to “${target.title}”` : 'Quick Add to Collection…'
-    },
+    title: (ctx) => msg(ctx).quickAddCollection(ctx.library.targetCollection()?.title),
     category: 'collection',
-    keywords: ['collection', 'quick', 'add', 'target'],
+    keywords: ['collection', 'quick', 'add', 'target', '快加', '精选集'],
     targetScope: 'photo',
     palettePriority: 'primary',
     transfersFocus: (ctx) => ctx.library.targetCollectionId() === 0,
@@ -492,12 +487,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'collection.addToPicker',
-    title: (ctx) => {
-      const count = commandTargetCount(ctx)
-      return count > 1 ? `Add ${count} Photos to Collection…` : 'Add to Collection…'
-    },
+    title: (ctx) => msg(ctx).addToCollection(commandTargetCount(ctx)),
     category: 'collection',
-    keywords: ['collection', 'add', 'group', 'curate'],
+    keywords: ['collection', 'add', 'group', 'curate', '精选集', '加入'],
     targetScope: 'photo',
     palettePriority: 'primary',
     transfersFocus: true,
@@ -511,9 +503,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'collection.setCover',
-    title: 'Set as Collection Cover',
+    title: (ctx) => msg(ctx).setCover,
     category: 'collection',
-    keywords: ['collection', 'cover', 'thumbnail'],
+    keywords: ['collection', 'cover', 'thumbnail', '封面', '精选集'],
     targetScope: 'photo',
     palettePriority: 'primary',
     when: (ctx) =>
@@ -536,12 +528,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'collection.removeSelected',
-    title: (ctx) => {
-      const count = commandTargetCount(ctx)
-      return count > 1 ? `Remove ${count} Photos from Collection` : 'Remove from Collection'
-    },
+    title: (ctx) => msg(ctx).removeFromCollection(commandTargetCount(ctx)),
     category: 'collection',
-    keywords: ['collection', 'remove', 'unlink'],
+    keywords: ['collection', 'remove', 'unlink', '移出', '精选集'],
     tone: 'danger',
     targetScope: 'photo',
     hotkeyId: 'collection.removeSelected',
@@ -560,9 +549,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'collection.editActive',
-    title: 'Edit Current Collection…',
+    title: (ctx) => msg(ctx).editActiveCollection,
     category: 'collection',
-    keywords: ['collection', 'rename', 'description', 'edit'],
+    keywords: ['collection', 'rename', 'description', 'edit', '编辑', '精选集'],
     targetScope: 'collection',
     transfersFocus: true,
     when: (ctx) => ctx.library.activeCollection() !== null,
@@ -579,15 +568,10 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     id: 'collection.toggleActiveTarget',
     title: (ctx) => {
       const col = ctx.library.activeCollection()
-      if (!col) {
-        return 'Set Quick-Add Target (B)'
-      }
-      return ctx.library.targetCollectionId() === col.id
-        ? `Clear Quick-Add Target “${col.title}”`
-        : `Set “${col.title}” as Quick-Add Target (B)`
+      return msg(ctx).toggleActiveTarget(col?.title, col ? ctx.library.targetCollectionId() === col.id : false)
     },
     category: 'collection',
-    keywords: ['collection', 'target', 'quick-add', 'b'],
+    keywords: ['collection', 'target', 'quick-add', 'b', '快加目标', '精选集'],
     targetScope: 'collection',
     when: (ctx) => ctx.library.activeCollection() !== null,
     enabled: (ctx) => ctx.library.activeCollection() !== null,
@@ -601,9 +585,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'collection.resetActiveCover',
-    title: 'Reset Collection Cover to First Photo',
+    title: (ctx) => msg(ctx).resetActiveCover,
     category: 'collection',
-    keywords: ['collection', 'cover', 'reset', 'auto'],
+    keywords: ['collection', 'cover', 'reset', 'auto', '封面', '重置'],
     targetScope: 'collection',
     when: (ctx) => Boolean(ctx.library.activeCollection()?.coverAssetId),
     enabled: (ctx) => Boolean(ctx.library.wailsConnected() && ctx.library.activeCollection()?.coverAssetId),
@@ -617,9 +601,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'collection.deleteActive',
-    title: 'Delete Current Collection…',
+    title: (ctx) => msg(ctx).deleteActiveCollection,
     category: 'collection',
-    keywords: ['collection', 'delete', 'remove'],
+    keywords: ['collection', 'delete', 'remove', '删除', '精选集'],
     tone: 'danger',
     targetScope: 'collection',
     transfersFocus: true,
@@ -635,8 +619,7 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register<CollectionDTO>({
     id: 'collection.toggleTarget',
-    title: (ctx, col) =>
-      col && ctx.library.targetCollectionId() === col.id ? 'Clear Quick-Add Target (B)' : 'Set as Quick-Add Target (B)',
+    title: (ctx, col) => msg(ctx).toggleTarget(Boolean(col && ctx.library.targetCollectionId() === col.id)),
     category: 'collection',
     palette: false,
     targetScope: 'collection',
@@ -650,7 +633,7 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register<CollectionDTO>({
     id: 'collection.edit',
-    title: 'Edit Collection…',
+    title: (ctx) => msg(ctx).editCollection,
     category: 'collection',
     palette: false,
     targetScope: 'collection',
@@ -665,7 +648,7 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register<CollectionDTO>({
     id: 'collection.resetCover',
-    title: 'Use First Photo as Cover',
+    title: (ctx) => msg(ctx).resetCollectionCover,
     category: 'collection',
     palette: false,
     targetScope: 'collection',
@@ -679,7 +662,7 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register<CollectionDTO>({
     id: 'collection.delete',
-    title: 'Delete Collection…',
+    title: (ctx) => msg(ctx).deleteCollection,
     category: 'collection',
     tone: 'danger',
     palette: false,
@@ -695,9 +678,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register<CollectionDTO>({
     id: 'collection.export',
-    title: 'Export Collection…',
+    title: (ctx) => msg(ctx).exportCollection,
     category: 'export',
-    keywords: ['export', 'collection', 'jpeg', 'png', 'heic', 'webp'],
+    keywords: ['export', 'collection', 'jpeg', 'png', 'heic', 'webp', '导出', '精选集'],
     palette: false,
     targetScope: 'collection',
     transfersFocus: true,
@@ -716,19 +699,20 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
   registry.register({
     id: 'export.open',
     title: (ctx) => {
+      const cm = msg(ctx)
       const lbId = ctx.workspace.lightboxAssetId()
       if (lbId !== null) {
-        return 'Export Photo…'
+        return cm.exportOpenPhoto
       }
       const selectedCount = ctx.workspace.selectedAssetIds().size
       if (selectedCount > 0) {
-        return selectedCount === 1 ? 'Export Photo…' : `Export ${selectedCount} Photos…`
+        return selectedCount === 1 ? cm.exportOpenPhoto : cm.exportOpenPhotos(selectedCount)
       }
       const activeCol = ctx.library.activeCollection()
       if (activeCol) {
-        return `Export “${activeCol.title}”…`
+        return cm.exportOpenCollection(activeCol.title)
       }
-      return 'Export Photos…'
+      return cm.exportOpenDefault
     },
     category: 'export',
     keywords: ['export', 'save', 'jpeg', 'png', 'heic', 'webp', 'share', '导出'],
@@ -788,7 +772,7 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'export.cancel',
-    title: 'Cancel Active Export',
+    title: (ctx) => msg(ctx).exportCancel,
     category: 'export',
     keywords: ['export', 'cancel', 'stop', 'abort', '取消导出'],
     tone: 'danger',
@@ -802,12 +786,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'missing.relocate',
-    title: (ctx) => {
-      const missing = resolveMissingTargetIds(ctx)
-      return missing.length > 1 ? `Relocate ${missing.length} Missing…` : 'Relocate Missing Photo…'
-    },
+    title: (ctx) => msg(ctx).relocateMissing(resolveMissingTargetIds(ctx).length),
     category: 'missing',
-    keywords: ['relocate', 'missing', 'rebind'],
+    keywords: ['relocate', 'missing', 'rebind', '重新定位', '缺失'],
     targetScope: 'photo',
     palettePriority: 'primary',
     when: (ctx) => hasMissingTarget(ctx),
@@ -822,12 +803,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'missing.purge',
-    title: (ctx) => {
-      const missing = resolveMissingTargetIds(ctx)
-      return missing.length > 1 ? `Remove ${missing.length} Missing from Library…` : 'Remove Missing from Library…'
-    },
+    title: (ctx) => msg(ctx).purgeMissing(resolveMissingTargetIds(ctx).length),
     category: 'missing',
-    keywords: ['purge', 'remove', 'missing', 'delete'],
+    keywords: ['purge', 'remove', 'missing', 'delete', '移除', '缺失'],
     tone: 'danger',
     targetScope: 'photo',
     transfersFocus: true,
@@ -843,7 +821,7 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register<RootDTO>({
     id: 'folder.rescan',
-    title: 'Rescan Folder',
+    title: (ctx) => msg(ctx).rescanFolder,
     category: 'folder',
     palette: false,
     targetScope: 'global',
@@ -857,7 +835,7 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register<RootDTO>({
     id: 'folder.prewarm',
-    title: 'Pre-generate Thumbnails',
+    title: (ctx) => msg(ctx).prewarmFolder,
     category: 'folder',
     palette: false,
     targetScope: 'global',
@@ -871,7 +849,7 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register<RootDTO>({
     id: 'folder.relocate',
-    title: 'Relocate Folder…',
+    title: (ctx) => msg(ctx).relocateFolder,
     category: 'folder',
     palette: false,
     targetScope: 'global',
@@ -885,7 +863,7 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register<RootDTO>({
     id: 'folder.remove',
-    title: 'Remove Folder…',
+    title: (ctx) => msg(ctx).removeFolder,
     category: 'folder',
     tone: 'danger',
     palette: false,
@@ -901,9 +879,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'tag.create',
-    title: 'New Tag…',
+    title: (ctx) => msg(ctx).createTag,
     category: 'tag',
-    keywords: ['tag', 'new', 'create'],
+    keywords: ['tag', 'new', 'create', '新建', '标签'],
     targetScope: 'global',
     transfersFocus: true,
     enabled: (ctx) => ctx.library.wailsConnected(),
@@ -914,7 +892,7 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register<TagDTO>({
     id: 'tag.rename',
-    title: 'Rename Tag…',
+    title: (ctx) => msg(ctx).renameTag,
     category: 'tag',
     palette: false,
     targetScope: 'global',
@@ -929,7 +907,7 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register<TagDTO>({
     id: 'tag.delete',
-    title: 'Delete Tag…',
+    title: (ctx) => msg(ctx).deleteTag,
     category: 'tag',
     tone: 'danger',
     palette: false,
@@ -945,9 +923,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'library.addFolder',
-    title: 'Add Photo Folder…',
+    title: (ctx) => msg(ctx).addFolder,
     category: 'library',
-    keywords: ['folder', 'root', 'import', 'add'],
+    keywords: ['folder', 'root', 'import', 'add', '添加', '文件夹'],
     targetScope: 'global',
     palettePriority: 'primary',
     enabled: (ctx) => ctx.library.wailsConnected() && !ctx.library.busy() && !ctx.library.addingRoot(),
@@ -956,9 +934,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'library.rescanAll',
-    title: 'Rescan All Folders',
+    title: (ctx) => msg(ctx).rescanAll,
     category: 'library',
-    keywords: ['rescan', 'refresh', 'index'],
+    keywords: ['rescan', 'refresh', 'index', '重新扫描'],
     targetScope: 'global',
     enabled: (ctx) => ctx.library.wailsConnected() && ctx.library.hasRoots() && !ctx.library.isScanning(),
     run: (ctx) => ctx.library.rescan([]),
@@ -966,9 +944,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'library.newLibrary',
-    title: 'New Library…',
+    title: (ctx) => msg(ctx).newLibrary,
     category: 'library',
-    keywords: ['library', 'catalog', 'create'],
+    keywords: ['library', 'catalog', 'create', '新建', '照片库'],
     targetScope: 'global',
     transfersFocus: true,
     enabled: (ctx) => ctx.library.wailsConnected() && !ctx.library.busy(),
@@ -977,9 +955,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'library.openLibrary',
-    title: 'Open Existing Library…',
+    title: (ctx) => msg(ctx).openLibrary,
     category: 'library',
-    keywords: ['library', 'catalog', 'open', 'switch'],
+    keywords: ['library', 'catalog', 'open', 'switch', '打开', '切换', '照片库'],
     targetScope: 'global',
     enabled: (ctx) => ctx.library.wailsConnected() && !ctx.library.busy(),
     run: (ctx) => ctx.library.openLibraryDialog(),
@@ -987,9 +965,9 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
 
   registry.register({
     id: 'library.purgeCache',
-    title: 'Clear Local Thumbnail Cache…',
+    title: (ctx) => msg(ctx).purgeCache,
     category: 'library',
-    keywords: ['cache', 'thumbs', 'clear', 'purge'],
+    keywords: ['cache', 'thumbs', 'clear', 'purge', '清空', '缓存'],
     tone: 'danger',
     targetScope: 'global',
     palettePriority: 'low',

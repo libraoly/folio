@@ -4,6 +4,7 @@ import { css } from 'styled-system/css'
 import { ShortcutTooltip, useHotkeyAria } from '@/features/commands'
 import { middleTruncate } from '@/lib/text'
 import type { AssetDTO } from '@/platform/bindings'
+import { useMessages } from '@/stores'
 import { Badge, Button, StarRating } from '@/ui'
 
 export interface LightboxTopBarProps {
@@ -119,6 +120,7 @@ const flagPillBtnClass = css({
 })
 
 export function LightboxTopBar(props: LightboxTopBarProps) {
+  const m = useMessages()
   const pickAria = useHotkeyAria(() => 'triage.pick')
   const rejectAria = useHotkeyAria(() => 'triage.reject')
   const zoomAria = useHotkeyAria(() => 'lightbox.toggleZoom')
@@ -157,15 +159,15 @@ export function LightboxTopBar(props: LightboxTopBarProps) {
           <StarRating
             value={props.asset.rating}
             onChange={(rating) => props.onSetRating(props.asset.id, rating)}
-            label="Lightbox rating"
+            label={m().lightbox.ratingAria}
           />
-          <ShortcutTooltip label="Pick" hotkeyId="triage.pick">
+          <ShortcutTooltip label={m().batch.pick} hotkeyId="triage.pick">
             <button
               type="button"
               class={flagPillBtnClass}
               data-tone="pick"
               data-active={props.asset.pickStatus === 'pick' ? 'true' : 'false'}
-              aria-label="Pick photo"
+              aria-label={m().lightbox.pickPhotoAria}
               aria-pressed={props.asset.pickStatus === 'pick' ? 'true' : 'false'}
               aria-keyshortcuts={pickAria()}
               onClick={() => props.onSetPickStatus(props.asset.id, props.asset.pickStatus === 'pick' ? 'none' : 'pick')}
@@ -173,13 +175,13 @@ export function LightboxTopBar(props: LightboxTopBarProps) {
               <Flag size={13} />
             </button>
           </ShortcutTooltip>
-          <ShortcutTooltip label="Reject" hotkeyId="triage.reject">
+          <ShortcutTooltip label={m().batch.reject} hotkeyId="triage.reject">
             <button
               type="button"
               class={flagPillBtnClass}
               data-tone="reject"
               data-active={props.asset.pickStatus === 'reject' ? 'true' : 'false'}
-              aria-label="Reject photo"
+              aria-label={m().lightbox.rejectPhotoAria}
               aria-pressed={props.asset.pickStatus === 'reject' ? 'true' : 'false'}
               aria-keyshortcuts={rejectAria()}
               onClick={() =>
@@ -191,12 +193,12 @@ export function LightboxTopBar(props: LightboxTopBarProps) {
           </ShortcutTooltip>
         </div>
 
-        <ShortcutTooltip label="Zoom Fit / 100% · Pinch or +/-" hotkeyId="lightbox.toggleZoom">
+        <ShortcutTooltip label={m().lightbox.zoomTooltip} hotkeyId="lightbox.toggleZoom">
           <Button
             variant="ghost"
             size="sm"
             disabled={!props.canZoom}
-            aria-label={props.isZoomed ? 'Zoom to fit' : 'Zoom to 100%'}
+            aria-label={props.isZoomed ? m().lightbox.zoomToFitAria : m().lightbox.zoomTo100Aria}
             aria-pressed={props.isZoomed ? 'true' : 'false'}
             aria-keyshortcuts={zoomAria()}
             onClick={() => props.onToggleZoom()}
@@ -208,11 +210,14 @@ export function LightboxTopBar(props: LightboxTopBarProps) {
           </Button>
         </ShortcutTooltip>
 
-        <ShortcutTooltip label={props.chromeHidden ? 'Show chrome' : 'Hide chrome'} hotkeyId="lightbox.toggleChrome">
+        <ShortcutTooltip
+          label={props.chromeHidden ? m().lightbox.showChrome : m().lightbox.hideChrome}
+          hotkeyId="lightbox.toggleChrome"
+        >
           <Button
             variant="ghost"
             size="iconSm"
-            aria-label="Toggle chrome"
+            aria-label={m().lightbox.toggleChromeAria}
             aria-pressed={!props.chromeHidden ? 'true' : 'false'}
             aria-keyshortcuts={chromeAria()}
             onClick={() => props.onToggleChrome()}
@@ -223,11 +228,11 @@ export function LightboxTopBar(props: LightboxTopBarProps) {
           </Button>
         </ShortcutTooltip>
 
-        <ShortcutTooltip label="Toggle inspector" hotkeyId="view.toggleInspector">
+        <ShortcutTooltip label={m().topBar.toggleInspector} hotkeyId="view.toggleInspector">
           <Button
             variant="ghost"
             size="iconSm"
-            aria-label="Toggle inspector"
+            aria-label={m().topBar.toggleInspector}
             aria-pressed={props.inspectorOpen ? 'true' : 'false'}
             aria-keyshortcuts={inspectorAria()}
             onClick={() => props.onToggleInspector()}
@@ -238,17 +243,17 @@ export function LightboxTopBar(props: LightboxTopBarProps) {
 
         <Show when={props.onExport}>
           {(onExport) => (
-            <ShortcutTooltip label="Export photo" hotkeyId="export.open">
+            <ShortcutTooltip label={m().lightbox.exportPhoto} hotkeyId="export.open">
               <Button
                 variant="primary"
                 size="sm"
                 disabled={props.asset.status !== 'online'}
-                aria-label="Export photo"
+                aria-label={m().lightbox.exportPhoto}
                 aria-keyshortcuts={exportAria()}
                 onClick={() => onExport()()}
               >
                 <Share size={13} />
-                <span>Export</span>
+                <span>{m().common.export}</span>
               </Button>
             </ShortcutTooltip>
           )}

@@ -53,6 +53,10 @@ This document records Folio's technical stack choices, constraints, slice verifi
 
 ## Decision Log & Alternatives
 
+### 2026-12-26: Bilingual i18n (`en` / `zh-CN` + System Auto-Detect)
+- **Zero-dependency typed TypeScript message catalogs + Go desktop locale resolution**: Added compile-time-verified message trees (`MessageTree<typeof enMessages>`) in `frontend/src/lib/i18n/` alongside `LocaleContext`, Kobalte `<I18nProvider>`, `internal/desktop/i18n.go`, macOS `NSLocale.preferredLanguages` lookup via `ebitengine/purego`, localized menus/pickers/errors, and `CFBundleLocalizations` (`en`, `zh_CN`) in `build/darwin/Info*.plist`. Rejected `i18next` and `@solid-primitives/i18n` to keep zero extra runtime dependencies, zero async bundle fetches, and static compile-time checking across both locales.
+- **Global `~/.folio/config.json` persistence over SQLite**: Stored `language` (`system` / `en` / `zh-CN`, defaulting to `system`) in `~/.folio/config.json` alongside `appearance` instead of per-library SQLite databases so language choice applies across all libraries and before any library opens.
+
 ### 2026-12-25: Separated Test & Benchmark Architecture, Go Depguard DAG, and Frontend Kebab-Case
 - **Separated Go `tests/{testkit,unit,e2e,bench}` tree & `b.Loop()` benchmarks**: Moved all Go unit tests, multi-service E2E workflows, shared fixtures (`tests/testkit`), and benchmarks out of `cmd/` and `internal/` into `tests/`. Switched unit tests to external `_test` packages (`testpackage`), enabled `thelper` and `usetesting` in `.golangci.yml`, modernized all Go benchmarks to Go 1.24+ `b.Loop()` with `b.ReportAllocs()`, and extracted `internal/media/unpremul.go` to remove duplicate LUT code between `media` and `export`.
 - **Go `depguard` package DAG & test-isolation enforcement**: Configured `depguard` rules in `.golangci.yml` to block production code (`cmd/`, `internal/`) from importing `folio/tests/...` and to enforce the internal dependency order (`cmd/folio-server`, `store`, `media`, `export`, `library`, `desktop/native`).

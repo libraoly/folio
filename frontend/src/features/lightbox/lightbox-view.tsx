@@ -16,6 +16,7 @@ import type {
   SelectionTagStateDTO,
   TagDTO,
 } from '@/platform/bindings'
+import { useAppLocale, useMessages } from '@/stores'
 import { Filmstrip } from './filmstrip'
 import { createLightboxFlipController } from './lightbox-flip'
 import { LightboxStage } from './lightbox-stage'
@@ -181,6 +182,8 @@ function LightboxHotkeys(props: {
 
 export function LightboxView(props: LightboxViewProps) {
   const parentHotkeys = useHotkeysContext()
+  const locale = useAppLocale()
+  const m = useMessages()
   let rootEl: HTMLDivElement | undefined
   let stageEl: HTMLDivElement | undefined
   let frameEl: HTMLDivElement | undefined
@@ -343,7 +346,7 @@ export function LightboxView(props: LightboxViewProps) {
   const canZoom = createMemo(() => Boolean(activeAsset() && activeAsset()?.status === 'online' && !previewFailed()))
   const zoomMetrics = createMemo(() => computeZoomMetrics(activeAsset(), fittedDimensions(), naturalSize()))
   const isZoomed = createMemo(() => isZoomedScale(zoomTarget().scale) || isZoomedScale(zoomTransform().scale))
-  const zoomLabel = createMemo(() => formatZoomLabel(zoomTarget().scale, zoomMetrics()))
+  const zoomLabel = createMemo(() => formatZoomLabel(zoomTarget().scale, zoomMetrics(), locale()))
 
   const canStepPrev = () => activeIndex() > 0
   const canStepNext = () => {
@@ -840,7 +843,7 @@ export function LightboxView(props: LightboxViewProps) {
         role="dialog"
         data-lightbox="true"
         aria-modal="true"
-        aria-label={activeAsset()?.filename ?? 'Lightbox'}
+        aria-label={activeAsset()?.filename ?? m().lightbox.fallbackAria}
         class={overlayClass}
       >
         <div class={mainColumnClass}>

@@ -5,6 +5,7 @@ import type { JSX } from '@solidjs/web'
 import { createMemo, createSignal, createUniqueId, Show } from 'solid-js'
 import { cx } from 'styled-system/css'
 import { combobox } from 'styled-system/recipes'
+import { useUiMessages } from './use-ui-messages'
 
 export interface ComboboxOption<T extends string = string> {
   value: T
@@ -35,6 +36,7 @@ function ComboboxEmpty(props: { text?: string; class: string }) {
 }
 
 export function Combobox<T extends string = string>(props: ComboboxProps<T>) {
+  const m = useUiMessages()
   const [open, setOpen] = createSignal(false)
   const [hasTyped, setHasTyped] = createSignal(false)
   const scopeId = `combobox-${createUniqueId()}`
@@ -98,7 +100,7 @@ export function Combobox<T extends string = string>(props: ComboboxProps<T>) {
         />
         <KobalteCombobox.Trigger
           class={styles().trigger}
-          aria-label={props['aria-label'] ? `${props['aria-label']} options` : 'Toggle options'}
+          aria-label={props['aria-label'] ? m().common.optionsFor(props['aria-label']) : m().common.toggleOptions}
         >
           <KobalteCombobox.Icon>
             <ChevronDown size={13} />
@@ -109,7 +111,7 @@ export function Combobox<T extends string = string>(props: ComboboxProps<T>) {
         <KobalteCombobox.Content class={styles().content} data-kb-top-layer="">
           <HotkeysProvider scope={scopeId} exclusive enabled={open()}>
             <KobalteCombobox.Listbox class={styles().listbox} />
-            <ComboboxEmpty text={props.emptyText ?? 'No matching options'} class={styles().empty} />
+            <ComboboxEmpty text={props.emptyText ?? m().common.noMatchingOptions} class={styles().empty} />
           </HotkeysProvider>
         </KobalteCombobox.Content>
       </KobalteCombobox.Portal>

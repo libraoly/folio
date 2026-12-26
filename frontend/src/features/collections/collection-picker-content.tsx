@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'so
 import { css } from 'styled-system/css'
 import { ShortcutTooltip } from '@/features/commands'
 import type { CollectionDTO, SelectionCollectionStateDTO } from '@/platform/bindings'
+import { useMessages } from '@/stores'
 
 export interface CollectionPickerContentProps {
   open: boolean
@@ -177,6 +178,7 @@ function normalizeTitleInput(raw: string): string {
 }
 
 export function CollectionPickerContent(props: CollectionPickerContentProps) {
+  const m = useMessages()
   let inputEl: HTMLInputElement | undefined
   const [query, setQuery] = createSignal('')
   const [highlightIndex, setHighlightIndex] = createSignal(0)
@@ -384,8 +386,10 @@ export function CollectionPickerContent(props: CollectionPickerContentProps) {
           }}
           type="text"
           value={query()}
-          placeholder={props.forQuickAdd ? 'Choose or create target collection…' : 'Filter or create collection…'}
-          aria-label="Filter or create collection"
+          placeholder={
+            props.forQuickAdd ? m().collections.pickerPlaceholderQuickAdd : m().collections.pickerPlaceholder
+          }
+          aria-label={m().collections.pickerInputAria}
           onInput={(e) => {
             setQuery(e.currentTarget.value)
             setHighlightIndex(0)
@@ -395,11 +399,8 @@ export function CollectionPickerContent(props: CollectionPickerContentProps) {
         />
       </div>
 
-      <div class={listClass} role="listbox" aria-label="Collections">
-        <Show
-          when={totalItems() > 0}
-          fallback={<p class={emptyHintClass}>Type a collection title and press Enter to create.</p>}
-        >
+      <div class={listClass} role="listbox" aria-label={m().sidebar.collections}>
+        <Show when={totalItems() > 0} fallback={<p class={emptyHintClass}>{m().collections.pickerEmptyHint}</p>}>
           <For each={filteredCollections()} keyed={(c) => c.id}>
             {(col, idx) => {
               const state = () => getMembershipState(col().id)
@@ -431,7 +432,7 @@ export function CollectionPickerContent(props: CollectionPickerContentProps) {
                   </button>
 
                   <ShortcutTooltip
-                    label={isTarget() ? 'Clear quick-add target' : 'Set as quick-add target'}
+                    label={isTarget() ? m().collections.clearTargetTip : m().collections.setTargetTip}
                     hotkeyId="collection.quickAdd"
                   >
                     <button
@@ -439,7 +440,7 @@ export function CollectionPickerContent(props: CollectionPickerContentProps) {
                       class={targetBtnClass}
                       data-target={isTarget() ? 'true' : 'false'}
                       aria-pressed={isTarget() ? 'true' : 'false'}
-                      aria-label={isTarget() ? 'Clear quick-add target' : 'Set as quick-add target'}
+                      aria-label={isTarget() ? m().collections.clearTargetTip : m().collections.setTargetTip}
                       onClick={(e) => {
                         e.stopPropagation()
                         props.onSetTargetCollection(isTarget() ? 0 : col().id)
@@ -475,7 +476,7 @@ export function CollectionPickerContent(props: CollectionPickerContentProps) {
                     onClick={() => void handleCreateAndAdd()}
                   >
                     <Plus size={14} class={css({ color: 'accent.default', flexShrink: 0 })} />
-                    <span class={titleSpanClass}>Create “{normalizedQuery()}”</span>
+                    <span class={titleSpanClass}>{m().collections.createQuoted(normalizedQuery())}</span>
                   </button>
                 </div>
               )

@@ -1,5 +1,7 @@
 import { createEffect, createSignal, onSettled, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
+import { detectIsMacDesktop } from '@/platform/runtime'
+import { useMessages } from '@/stores'
 import { TextField, TextFieldInput, TextFieldLabel, TextFieldTextArea } from '@/ui'
 
 export interface TextMetadataPatch {
@@ -31,6 +33,8 @@ const hintTextClass = css({
 })
 
 export function MetadataFields(props: MetadataFieldsProps) {
+  const m = useMessages()
+  const isMac = detectIsMacDesktop()
   const [titleDraft, setTitleDraft] = createSignal(untrack(() => props.title))
   const [captionDraft, setCaptionDraft] = createSignal(untrack(() => props.caption))
   const [altDraft, setAltDraft] = createSignal(untrack(() => props.alt))
@@ -173,11 +177,11 @@ export function MetadataFields(props: MetadataFieldsProps) {
   return (
     <div class={fieldsStackClass}>
       <TextField size="sm" value={titleDraft()} onChange={setTitleDraft} disabled={props.disabled}>
-        <TextFieldLabel>Title</TextFieldLabel>
+        <TextFieldLabel>{m().inspector.fieldTitle}</TextFieldLabel>
         <TextFieldInput
           size="sm"
-          placeholder="Add a title…"
-          aria-label="Title"
+          placeholder={m().inspector.titlePlaceholder}
+          aria-label={m().inspector.fieldTitle}
           onFocus={() => setEditingField('title')}
           onBlur={() => commitField('title')}
           onKeyDown={(e) => {
@@ -194,12 +198,12 @@ export function MetadataFields(props: MetadataFieldsProps) {
       </TextField>
 
       <TextField size="sm" value={captionDraft()} onChange={setCaptionDraft} disabled={props.disabled}>
-        <TextFieldLabel>Caption</TextFieldLabel>
+        <TextFieldLabel>{m().inspector.fieldCaption}</TextFieldLabel>
         <TextFieldTextArea
           size="sm"
           autoResize
-          placeholder="Add a caption…"
-          aria-label="Caption"
+          placeholder={m().inspector.captionPlaceholder}
+          aria-label={m().inspector.fieldCaption}
           onFocus={() => setEditingField('caption')}
           onBlur={() => commitField('caption')}
           onKeyDown={(e) => {
@@ -216,12 +220,12 @@ export function MetadataFields(props: MetadataFieldsProps) {
       </TextField>
 
       <TextField size="sm" value={altDraft()} onChange={setAltDraft} disabled={props.disabled}>
-        <TextFieldLabel>Alt Text</TextFieldLabel>
+        <TextFieldLabel>{m().inspector.fieldAlt}</TextFieldLabel>
         <TextFieldTextArea
           size="sm"
           autoResize
-          placeholder="Describe image for accessibility…"
-          aria-label="Alt Text"
+          placeholder={m().inspector.altPlaceholder}
+          aria-label={m().inspector.fieldAlt}
           onFocus={() => setEditingField('alt')}
           onBlur={() => commitField('alt')}
           onKeyDown={(e) => {
@@ -235,7 +239,7 @@ export function MetadataFields(props: MetadataFieldsProps) {
             }
           }}
         />
-        <span class={hintTextClass}>Saves on blur · Cmd+Enter to apply</span>
+        <span class={hintTextClass}>{m().inspector.textSaveHint(isMac)}</span>
       </TextField>
     </div>
   )

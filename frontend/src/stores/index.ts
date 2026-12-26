@@ -74,6 +74,7 @@ export {
   type ScanOutcome,
   type TransientNoticeTone,
 } from './library.store'
+export { LocaleContext, useAppLocale, useMessages } from './locale.store'
 export {
   createSettingsStore,
   SettingsContext,

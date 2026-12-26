@@ -1,7 +1,7 @@
 import { Search, X } from '@lucide/solid'
 import { createEffect, createSignal, onSettled, Show, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
-import { useLibraryStore, useWorkspaceStore } from '@/stores'
+import { useLibraryStore, useMessages, useWorkspaceStore } from '@/stores'
 import { Kbd } from '@/ui'
 
 const SEARCH_DEBOUNCE_MS = 120
@@ -83,6 +83,7 @@ const clearBtnClass = css({
 export function SearchInput() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
+  const m = useMessages()
 
   let inputEl: HTMLInputElement | undefined
   let debounceTimer: ReturnType<typeof setTimeout> | undefined
@@ -151,8 +152,8 @@ export function SearchInput() {
         type="text"
         value={draft()}
         disabled={disabled()}
-        placeholder="Search photos…"
-        aria-label="Search photos"
+        placeholder={m().filter.searchPlaceholder}
+        aria-label={m().filter.searchAria}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         onCompositionStart={() => {
@@ -210,7 +211,7 @@ export function SearchInput() {
       >
         <button
           type="button"
-          aria-label="Clear search"
+          aria-label={m().filter.clearSearch}
           class={clearBtnClass}
           onPointerDown={(e) => e.preventDefault()}
           onClick={() => {

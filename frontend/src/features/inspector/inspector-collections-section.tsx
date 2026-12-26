@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, For, Show, untrack } from 'soli
 import { css } from 'styled-system/css'
 import { CollectionPickerContent } from '@/features/collections'
 import type { CollectionDTO, CollectionSummaryDTO, SelectionCollectionStateDTO } from '@/platform/bindings'
+import { useMessages } from '@/stores'
 import { Button, Popover, PopoverContent, PopoverTrigger } from '@/ui'
 
 export interface InspectorCollectionsSectionProps {
@@ -122,6 +123,7 @@ const emptyHintClass = css({
 })
 
 export function InspectorCollectionsSection(props: InspectorCollectionsSectionProps) {
+  const m = useMessages()
   const [popoverOpen, setPopoverOpen] = createSignal(false)
   const [multiMemberships, setMultiMemberships] = createSignal<SelectionCollectionStateDTO[]>([])
 
@@ -180,9 +182,9 @@ export function InspectorCollectionsSection(props: InspectorCollectionsSectionPr
   })
 
   return (
-    <section class={sectionBlockClass} aria-label="Collections">
+    <section class={sectionBlockClass} aria-label={m().inspector.collections}>
       <div class={headerRowClass}>
-        <span class={sectionTitleClass}>Collections</span>
+        <span class={sectionTitleClass}>{m().inspector.collections}</span>
         <Popover open={popoverOpen()} onOpenChange={setPopoverOpen} placement="left-start" gutter={8}>
           <PopoverTrigger
             as={Button}
@@ -191,7 +193,7 @@ export function InspectorCollectionsSection(props: InspectorCollectionsSectionPr
             disabled={props.disabled || props.assetIds.length === 0}
           >
             <Plus size={12} />
-            <span>Add</span>
+            <span>{m().inspector.add}</span>
           </PopoverTrigger>
           <PopoverContent>
             <CollectionPickerContent
@@ -231,7 +233,7 @@ export function InspectorCollectionsSection(props: InspectorCollectionsSectionPr
 
       <Show
         when={displayedCollections().length > 0}
-        fallback={<span class={emptyHintClass}>Not in any collection.</span>}
+        fallback={<span class={emptyHintClass}>{m().inspector.notInCollection}</span>}
       >
         <div class={chipsWrapClass}>
           <For each={displayedCollections()} keyed={(c) => c.collectionId}>
@@ -242,7 +244,7 @@ export function InspectorCollectionsSection(props: InspectorCollectionsSectionPr
                   <button
                     type="button"
                     class={chipLinkBtnClass}
-                    title={`Open collection ${col().title}`}
+                    title={m().inspector.openCollectionTitle(col().title)}
                     onClick={() => props.onSelectCollection?.(col().collectionId)}
                   >
                     {col().title}
@@ -256,8 +258,8 @@ export function InspectorCollectionsSection(props: InspectorCollectionsSectionPr
                     type="button"
                     class={chipRemoveBtnClass}
                     disabled={props.disabled}
-                    aria-label={`Remove from ${col().title}`}
-                    title={`Remove from ${col().title}`}
+                    aria-label={m().inspector.removeFromCollectionAria(col().title)}
+                    title={m().inspector.removeFromCollectionAria(col().title)}
                     onClick={() => void props.onRemoveAssets(col().collectionId, props.assetIds)}
                   >
                     <X size={11} />

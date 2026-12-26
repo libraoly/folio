@@ -14,6 +14,7 @@ import type {
   SelectionTagStateDTO,
   TagDTO,
 } from '@/platform/bindings'
+import { useMessages } from '@/stores'
 import { Badge, Button, StarRating } from '@/ui'
 import { ExifSection } from './exif-section'
 import { FileDetailsSection } from './file-details-section'
@@ -214,6 +215,7 @@ const missingActionsRowClass = css({
 })
 
 export function InspectorPanel(props: InspectorPanelProps) {
+  const m = useMessages()
   const styles = createMemo(() => inspectorDrawer({ mode: props.mode }))
 
   const selectionList = createMemo<readonly AssetDTO[]>(() => {
@@ -372,7 +374,7 @@ export function InspectorPanel(props: InspectorPanelProps) {
       >
         <aside
           class={styles().panel}
-          aria-label="Inspector"
+          aria-label={m().inspector.title}
           data-open={props.open ? 'true' : 'false'}
           data-compact={props.compact ? 'true' : 'false'}
           data-instant={props.instant ? 'true' : 'false'}
@@ -385,19 +387,19 @@ export function InspectorPanel(props: InspectorPanelProps) {
               <>
                 <div class={headerClass}>
                   <div class={headerTopRowClass}>
-                    <span class={kickerClass}>Inspector</span>
+                    <span class={kickerClass}>{m().inspector.title}</span>
                     <Button
                       variant="ghost"
                       size="iconXs"
-                      aria-label="Close inspector"
-                      title="Close inspector (I)"
+                      aria-label={m().inspector.closeAria}
+                      title={m().inspector.closeTitle}
                       onClick={() => props.onClose()}
                     >
                       <X size={13} />
                     </Button>
                   </div>
                 </div>
-                <div class={emptyStateClass}>Select a photo to inspect or edit metadata.</div>
+                <div class={emptyStateClass}>{m().inspector.emptyPrompt}</div>
               </>
             }
           >
@@ -407,52 +409,52 @@ export function InspectorPanel(props: InspectorPanelProps) {
                 <>
                   <div class={headerClass}>
                     <div class={headerTopRowClass}>
-                      <span class={kickerClass}>Batch Inspector</span>
+                      <span class={kickerClass}>{m().inspector.batchTitle}</span>
                       <Button
                         variant="ghost"
                         size="iconXs"
-                        aria-label="Close inspector"
-                        title="Close inspector (I)"
+                        aria-label={m().inspector.closeAria}
+                        title={m().inspector.closeTitle}
                         onClick={() => props.onClose()}
                       >
                         <X size={13} />
                       </Button>
                     </div>
-                    <div class={filenameClass}>{selectionList().length} photos selected</div>
+                    <div class={filenameClass}>{m().inspector.selectedPhotosCount(selectionList().length)}</div>
                     <div class={metaSummaryClass}>
                       <Show when={formatBreakdown().length > 0}>
                         <span>{formatBreakdown().join(' · ')}</span>
                       </Show>
                       <Show when={missingAssets().length > 0}>
                         <Badge tone="warn" pad="sm">
-                          {missingAssets().length} missing
+                          {m().inspector.missingCount(missingAssets().length)}
                         </Badge>
                       </Show>
                     </div>
                   </div>
 
                   <div class={bodyClass}>
-                    <section class={sectionBlockClass} aria-label="Triage">
-                      <span class={sectionTitleClass}>Triage</span>
+                    <section class={sectionBlockClass} aria-label={m().inspector.triage}>
+                      <span class={sectionTitleClass}>{m().inspector.triage}</span>
                       <div class={triageRowClass}>
                         <StarRating
                           value={ratingSummary().value}
                           mixed={ratingSummary().mixed}
                           onChange={applyRating}
-                          label="Rating"
+                          label={m().common.rating}
                         />
-                        <div class={flagGroupClass} role="group" aria-label="Pick flag">
+                        <div class={flagGroupClass} role="group" aria-label={m().inspector.pickFlagAria}>
                           <button
                             type="button"
                             class={flagBtnClass}
                             data-tone="pick"
                             data-active={pickSummary() === 'pick' ? 'true' : 'false'}
                             aria-pressed={pickSummary() === 'pick' ? 'true' : 'false'}
-                            title="Pick (P)"
+                            title={m().inspector.pickTitle}
                             onClick={() => applyPick(pickSummary() === 'pick' ? 'none' : 'pick')}
                           >
                             <Flag size={11} />
-                            Pick
+                            {m().batch.pick}
                           </button>
                           <button
                             type="button"
@@ -460,11 +462,11 @@ export function InspectorPanel(props: InspectorPanelProps) {
                             data-tone="reject"
                             data-active={pickSummary() === 'reject' ? 'true' : 'false'}
                             aria-pressed={pickSummary() === 'reject' ? 'true' : 'false'}
-                            title="Reject (X)"
+                            title={m().inspector.rejectTitle}
                             onClick={() => applyPick(pickSummary() === 'reject' ? 'none' : 'reject')}
                           >
                             <Ban size={11} />
-                            Reject
+                            {m().batch.reject}
                           </button>
                           <Show when={pickSummary() !== 'none'}>
                             <button
@@ -472,10 +474,10 @@ export function InspectorPanel(props: InspectorPanelProps) {
                               class={flagBtnClass}
                               data-tone="none"
                               data-active="false"
-                              title="Unflag (U)"
+                              title={m().inspector.unflagTitle}
                               onClick={() => applyPick('none')}
                             >
-                              Clear
+                              {m().common.clear}
                             </button>
                           </Show>
                         </div>
@@ -516,8 +518,8 @@ export function InspectorPanel(props: InspectorPanelProps) {
                     </Show>
 
                     <Show when={missingIds().length > 0 && (props.onRelocateMissing || props.onPurgeMissing)}>
-                      <section class={sectionBlockClass} aria-label="Missing files">
-                        <span class={sectionTitleClass}>Missing Files</span>
+                      <section class={sectionBlockClass} aria-label={m().inspector.missingFiles}>
+                        <span class={sectionTitleClass}>{m().inspector.missingFiles}</span>
                         <div class={missingActionsRowClass}>
                           <Show when={props.onRelocateMissing}>
                             <Button
@@ -526,22 +528,20 @@ export function InspectorPanel(props: InspectorPanelProps) {
                               onClick={() => props.onRelocateMissing?.(missingIds())}
                             >
                               <FolderSearch size={13} />
-                              <span>Relocate…</span>
+                              <span>{m().inspector.relocateEllipsis}</span>
                             </Button>
                           </Show>
                           <Show when={props.onPurgeMissing}>
                             <Button variant="danger" size="sm" onClick={() => props.onPurgeMissing?.(missingIds())}>
                               <Trash2 size={13} />
-                              <span>Remove Missing…</span>
+                              <span>{m().inspector.removeMissingEllipsis}</span>
                             </Button>
                           </Show>
                         </div>
                       </section>
                     </Show>
 
-                    <p class={loadingHintClass}>
-                      Select a single photo to edit Title, Caption, Alt Text, or EXIF overrides.
-                    </p>
+                    <p class={loadingHintClass}>{m().inspector.singlePhotoHint}</p>
                   </div>
                 </>
               }
@@ -550,12 +550,12 @@ export function InspectorPanel(props: InspectorPanelProps) {
                 <>
                   <div class={headerClass}>
                     <div class={headerTopRowClass}>
-                      <span class={kickerClass}>Inspector</span>
+                      <span class={kickerClass}>{m().inspector.title}</span>
                       <Button
                         variant="ghost"
                         size="iconXs"
-                        aria-label="Close inspector"
-                        title="Close inspector (I)"
+                        aria-label={m().inspector.closeAria}
+                        title={m().inspector.closeTitle}
                         onClick={() => props.onClose()}
                       >
                         <X size={13} />
@@ -576,35 +576,35 @@ export function InspectorPanel(props: InspectorPanelProps) {
                       </Show>
                       <Show when={asset().status === 'missing' || matchedDetail()?.rootStatus === 'offline'}>
                         <Badge tone="warn" pad="sm">
-                          {asset().status === 'missing' ? 'Missing' : 'Offline'}
+                          {asset().status === 'missing' ? m().inspector.missing : m().inspector.offline}
                         </Badge>
                       </Show>
                     </div>
                   </div>
 
                   <div class={bodyClass}>
-                    <section class={sectionBlockClass} aria-label="Triage">
-                      <span class={sectionTitleClass}>Triage</span>
+                    <section class={sectionBlockClass} aria-label={m().inspector.triage}>
+                      <span class={sectionTitleClass}>{m().inspector.triage}</span>
                       <div class={triageRowClass}>
                         <StarRating
                           value={ratingSummary().value}
                           onChange={(nextRating) => props.onSetRating(asset().id, nextRating)}
-                          label="Rating"
+                          label={m().common.rating}
                         />
-                        <div class={flagGroupClass} role="group" aria-label="Pick flag">
+                        <div class={flagGroupClass} role="group" aria-label={m().inspector.pickFlagAria}>
                           <button
                             type="button"
                             class={flagBtnClass}
                             data-tone="pick"
                             data-active={pickSummary() === 'pick' ? 'true' : 'false'}
                             aria-pressed={pickSummary() === 'pick' ? 'true' : 'false'}
-                            title="Pick (P)"
+                            title={m().inspector.pickTitle}
                             onClick={() =>
                               props.onSetPickStatus(asset().id, pickSummary() === 'pick' ? 'none' : 'pick')
                             }
                           >
                             <Flag size={11} />
-                            Pick
+                            {m().batch.pick}
                           </button>
                           <button
                             type="button"
@@ -612,13 +612,13 @@ export function InspectorPanel(props: InspectorPanelProps) {
                             data-tone="reject"
                             data-active={pickSummary() === 'reject' ? 'true' : 'false'}
                             aria-pressed={pickSummary() === 'reject' ? 'true' : 'false'}
-                            title="Reject (X)"
+                            title={m().inspector.rejectTitle}
                             onClick={() =>
                               props.onSetPickStatus(asset().id, pickSummary() === 'reject' ? 'none' : 'reject')
                             }
                           >
                             <Ban size={11} />
-                            Reject
+                            {m().batch.reject}
                           </button>
                           <Show when={pickSummary() !== 'none'}>
                             <button
@@ -626,10 +626,10 @@ export function InspectorPanel(props: InspectorPanelProps) {
                               class={flagBtnClass}
                               data-tone="none"
                               data-active="false"
-                              title="Unflag (U)"
+                              title={m().inspector.unflagTitle}
                               onClick={() => props.onSetPickStatus(asset().id, 'none')}
                             >
-                              Clear
+                              {m().common.clear}
                             </button>
                           </Show>
                         </div>
@@ -637,8 +637,8 @@ export function InspectorPanel(props: InspectorPanelProps) {
                     </section>
 
                     <Show when={asset().status === 'missing' && (props.onRelocateMissing || props.onPurgeMissing)}>
-                      <section class={sectionBlockClass} aria-label="Missing file">
-                        <span class={sectionTitleClass}>Missing File</span>
+                      <section class={sectionBlockClass} aria-label={m().inspector.missingFile}>
+                        <span class={sectionTitleClass}>{m().inspector.missingFile}</span>
                         <div class={missingActionsRowClass}>
                           <Show when={props.onRelocateMissing}>
                             <Button
@@ -647,13 +647,13 @@ export function InspectorPanel(props: InspectorPanelProps) {
                               onClick={() => props.onRelocateMissing?.([asset().id])}
                             >
                               <FolderSearch size={13} />
-                              <span>Relocate…</span>
+                              <span>{m().inspector.relocateEllipsis}</span>
                             </Button>
                           </Show>
                           <Show when={props.onPurgeMissing}>
                             <Button variant="danger" size="sm" onClick={() => props.onPurgeMissing?.([asset().id])}>
                               <Trash2 size={13} />
-                              <span>Remove…</span>
+                              <span>{m().inspector.removeEllipsis}</span>
                             </Button>
                           </Show>
                         </div>
@@ -664,7 +664,7 @@ export function InspectorPanel(props: InspectorPanelProps) {
                       when={matchedDetail()}
                       fallback={
                         <Show when={props.detailLoading}>
-                          <span class={loadingHintClass}>Loading metadata…</span>
+                          <span class={loadingHintClass}>{m().inspector.loadingMetadata}</span>
                         </Show>
                       }
                     >
@@ -705,8 +705,8 @@ export function InspectorPanel(props: InspectorPanelProps) {
                             )}
                           </Show>
 
-                          <section class={sectionBlockClass} aria-label="Metadata">
-                            <span class={sectionTitleClass}>Details</span>
+                          <section class={sectionBlockClass} aria-label={m().inspector.details}>
+                            <span class={sectionTitleClass}>{m().inspector.details}</span>
                             <MetadataFields
                               assetId={detail().asset.id}
                               title={detail().title}
@@ -717,8 +717,8 @@ export function InspectorPanel(props: InspectorPanelProps) {
                             />
                           </section>
 
-                          <section class={sectionBlockClass} aria-label="Capture settings">
-                            <span class={sectionTitleClass}>Capture & EXIF</span>
+                          <section class={sectionBlockClass} aria-label={m().inspector.captureExif}>
+                            <span class={sectionTitleClass}>{m().inspector.captureExif}</span>
                             <ExifSection detail={detail()} onSaveOverride={props.onUpdateExifOverride} />
                           </section>
 

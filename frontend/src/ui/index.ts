@@ -6,6 +6,7 @@ export { Combobox, type ComboboxOption, type ComboboxProps } from './combobox'
 export { CommandDialog, type CommandDialogProps } from './command-dialog'
 export { Dialog, DialogFooter, type DialogProps } from './dialog'
 export { FolioMark, type FolioMarkProps } from './folio-mark'
+export { I18nProvider, type I18nProviderProps } from './i18n-provider'
 export { Kbd, type KbdProps } from './kbd'
 export {
   ContextMenu,

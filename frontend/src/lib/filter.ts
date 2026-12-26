@@ -1,3 +1,5 @@
+import { getMessages, type AppLocale } from './i18n'
+
 export type PickStatusValue = 'pick' | 'none' | 'reject'
 export type AssetStatusFilter = '' | 'online' | 'missing'
 
@@ -276,25 +278,27 @@ export function formatFormatLabel(format: string): string {
   }
 }
 
-export function formatPickStatusLabel(status: PickStatusValue): string {
+export function formatPickStatusLabel(status: PickStatusValue, locale: AppLocale = 'en'): string {
+  const f = getMessages(locale).filter
   switch (status) {
     case 'pick':
-      return 'Picked'
+      return f.pickPicked
     case 'none':
-      return 'Unflagged'
+      return f.pickUnflagged
     case 'reject':
-      return 'Rejected'
+      return f.pickRejected
   }
 }
 
-export function formatAssetStatusLabel(status: AssetStatusFilter): string {
+export function formatAssetStatusLabel(status: AssetStatusFilter, locale: AppLocale = 'en'): string {
+  const f = getMessages(locale).filter
   switch (status) {
     case 'missing':
-      return 'Missing'
+      return f.missing
     case 'online':
-      return 'Online'
+      return f.online
     default:
-      return 'All Files'
+      return f.allFiles
   }
 }
 

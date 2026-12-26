@@ -1,6 +1,6 @@
 import { createMemo, createSignal, Show } from 'solid-js'
 import { css } from 'styled-system/css'
-import { useLibraryStore, type RootDTO } from '@/stores'
+import { useLibraryStore, useMessages, type RootDTO } from '@/stores'
 import { AlertDialog, Button } from '@/ui'
 
 export interface RemoveRootDialogProps {
@@ -10,6 +10,7 @@ export interface RemoveRootDialogProps {
 
 export function RemoveRootDialog(props: RemoveRootDialogProps) {
   const library = useLibraryStore()
+  const m = useMessages()
   const [removing, setRemoving] = createSignal(false)
 
   const activeRoot = createMemo(() => {
@@ -42,7 +43,8 @@ export function RemoveRootDialog(props: RemoveRootDialogProps) {
   return (
     <AlertDialog
       open={props.root !== null}
-      title="Remove Folder from Library?"
+      title={m().dialogs.removeRootTitle}
+      cancelLabel={m().common.cancel}
       cancelDisabled={removing()}
       onOpenChange={(isOpen) => {
         if (!isOpen && !removing()) {
@@ -52,15 +54,14 @@ export function RemoveRootDialog(props: RemoveRootDialogProps) {
       description={
         <>
           <Show when={activeRoot()?.scanning || activeRoot()?.prewarming}>
-            {'Active indexing for this folder will be canceled. '}
+            {`${m().dialogs.removeRootActivePrefix} `}
           </Show>
-          Removing “{activeRoot()?.label}” deletes its catalog records, ratings, tags, and collection entries from
-          Folio. Your original files on disk remain untouched.
+          {m().dialogs.removeRootDesc(activeRoot()?.label ?? '')}
         </>
       }
       action={
         <Button variant="danger" size="md" disabled={removing()} onClick={() => void handleConfirmRemove()}>
-          Remove from Library
+          {m().dialogs.removeRootConfirm}
         </Button>
       }
     >

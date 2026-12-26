@@ -4,7 +4,7 @@ import { css } from 'styled-system/css'
 import { CollectionPickerContent } from '@/features/collections'
 import { ShortcutTooltip, useCommands, useHotkeyAria } from '@/features/commands'
 import { TagPickerContent } from '@/features/tags'
-import { useLibraryStore, useWorkspaceStore } from '@/stores'
+import { useLibraryStore, useMessages, useWorkspaceStore } from '@/stores'
 import { Button, Popover, PopoverContent, PopoverTrigger, StarRating } from '@/ui'
 
 const barContainerClass = css({
@@ -116,6 +116,7 @@ export function BatchActionBar() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
   const commands = useCommands()
+  const m = useMessages()
   const [tagsOpen, setTagsOpen] = createSignal(false)
   const [collectionsOpen, setCollectionsOpen] = createSignal(false)
   const clearAria = useHotkeyAria(() => 'selection.clear')
@@ -173,14 +174,14 @@ export function BatchActionBar() {
   return (
     <Show when={workspace.isMultiSelect() && !workspace.lightboxOpen() && selectedAssets().length > 1}>
       <div class={barContainerClass}>
-        <div role="toolbar" aria-label="Batch actions" class={barClass}>
-          <span class={countLabelClass}>{selectedAssets().length} selected</span>
+        <div role="toolbar" aria-label={m().batch.toolbarAria} class={barClass}>
+          <span class={countLabelClass}>{m().batch.selectedCount(selectedAssets().length)}</span>
 
-          <ShortcutTooltip label="Clear selection" hotkeyId="selection.clear">
+          <ShortcutTooltip label={m().batch.clearSelection} hotkeyId="selection.clear">
             <Button
               variant="ghost"
               size="iconXs"
-              aria-label="Clear selection"
+              aria-label={m().batch.clearSelection}
               aria-keyshortcuts={clearAria()}
               onClick={() => commands.execute('selection.clear', undefined, 'batchbar')}
             >
@@ -193,14 +194,14 @@ export function BatchActionBar() {
           <StarRating
             value={ratingSummary().value}
             mixed={ratingSummary().mixed}
-            label="Batch rating"
+            label={m().batch.batchRatingAria}
             onChange={(nextRating) => {
               commands.execute(`triage.rate.${nextRating}`, undefined, 'batchbar')
             }}
           />
 
-          <div class={flagGroupClass} role="group" aria-label="Batch pick flag">
-            <ShortcutTooltip label="Pick selected" hotkeyId="triage.pick">
+          <div class={flagGroupClass} role="group" aria-label={m().batch.batchPickFlagAria}>
+            <ShortcutTooltip label={m().batch.pickSelected} hotkeyId="triage.pick">
               <button
                 type="button"
                 class={flagBtnClass}
@@ -211,10 +212,10 @@ export function BatchActionBar() {
                 onClick={() => commands.execute('triage.pick', undefined, 'batchbar')}
               >
                 <Flag size={11} />
-                Pick
+                {m().batch.pick}
               </button>
             </ShortcutTooltip>
-            <ShortcutTooltip label="Reject selected" hotkeyId="triage.reject">
+            <ShortcutTooltip label={m().batch.rejectSelected} hotkeyId="triage.reject">
               <button
                 type="button"
                 class={flagBtnClass}
@@ -225,10 +226,10 @@ export function BatchActionBar() {
                 onClick={() => commands.execute('triage.reject', undefined, 'batchbar')}
               >
                 <Ban size={11} />
-                Reject
+                {m().batch.reject}
               </button>
             </ShortcutTooltip>
-            <ShortcutTooltip label="Unflag selected" hotkeyId="triage.unflag">
+            <ShortcutTooltip label={m().batch.unflagSelected} hotkeyId="triage.unflag">
               <button
                 type="button"
                 class={flagBtnClass}
@@ -237,7 +238,7 @@ export function BatchActionBar() {
                 aria-keyshortcuts={unflagAria()}
                 onClick={() => commands.execute('triage.unflag', undefined, 'batchbar')}
               >
-                Unflag
+                {m().batch.unflag}
               </button>
             </ShortcutTooltip>
           </div>
@@ -245,10 +246,10 @@ export function BatchActionBar() {
           <span aria-hidden="true" class={dividerClass} />
 
           <Popover open={tagsOpen()} onOpenChange={setTagsOpen} placement="top" gutter={10}>
-            <ShortcutTooltip label="Edit tags" hotkeyId="tags.editSelection">
+            <ShortcutTooltip label={m().batch.editTags} hotkeyId="tags.editSelection">
               <PopoverTrigger as={Button} variant="secondary" size="sm" aria-keyshortcuts={tagsAria()}>
                 <Tag size={13} />
-                <span>Tags</span>
+                <span>{m().batch.tags}</span>
               </PopoverTrigger>
             </ShortcutTooltip>
             <PopoverContent>
@@ -266,10 +267,10 @@ export function BatchActionBar() {
           </Popover>
 
           <Popover open={collectionsOpen()} onOpenChange={setCollectionsOpen} placement="top" gutter={10}>
-            <ShortcutTooltip label="Add to collection" hotkeyId="collection.quickAdd">
+            <ShortcutTooltip label={m().batch.addToCollection} hotkeyId="collection.quickAdd">
               <PopoverTrigger as={Button} variant="secondary" size="sm" aria-keyshortcuts={quickAddAria()}>
                 <Layers size={13} />
-                <span>Collection</span>
+                <span>{m().batch.collection}</span>
               </PopoverTrigger>
             </ShortcutTooltip>
             <PopoverContent>
@@ -291,7 +292,7 @@ export function BatchActionBar() {
           </Popover>
 
           <Show when={commands.isVisible('collection.removeSelected')}>
-            <ShortcutTooltip label="Remove selected from collection" hotkeyId="collection.removeSelected">
+            <ShortcutTooltip label={m().batch.removeFromCollection} hotkeyId="collection.removeSelected">
               <Button
                 variant="secondary"
                 size="sm"
@@ -300,7 +301,7 @@ export function BatchActionBar() {
                 onClick={() => commands.execute('collection.removeSelected', undefined, 'batchbar')}
               >
                 <Trash2 size={13} />
-                <span>Remove</span>
+                <span>{m().common.remove}</span>
               </Button>
             </ShortcutTooltip>
           </Show>
@@ -314,7 +315,7 @@ export function BatchActionBar() {
               onClick={() => commands.execute('missing.relocate', undefined, 'batchbar')}
             >
               <FolderSearch size={13} />
-              <span>Relocate ({missingCount()})</span>
+              <span>{m().batch.relocateCount(missingCount())}</span>
             </Button>
             <Button
               variant="danger"
@@ -323,12 +324,12 @@ export function BatchActionBar() {
               onClick={() => commands.execute('missing.purge', undefined, 'batchbar')}
             >
               <Trash2 size={13} />
-              <span>Purge ({missingCount()})</span>
+              <span>{m().batch.purgeCount(missingCount())}</span>
             </Button>
           </Show>
 
           <span aria-hidden="true" class={dividerClass} />
-          <ShortcutTooltip label="Export selected" hotkeyId="export.open">
+          <ShortcutTooltip label={m().batch.exportSelected} hotkeyId="export.open">
             <Button
               variant="primary"
               size="sm"
@@ -337,7 +338,7 @@ export function BatchActionBar() {
               onClick={() => commands.execute('export.open', undefined, 'batchbar')}
             >
               <Share size={13} />
-              <span>Export</span>
+              <span>{m().common.export}</span>
             </Button>
           </ShortcutTooltip>
         </div>

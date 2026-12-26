@@ -3,7 +3,7 @@ import { For, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { CommandMenuItem } from '@/features/commands'
 import { middleTruncate } from '@/lib/text'
-import { useLibraryStore, useWorkspaceStore } from '@/stores'
+import { useLibraryStore, useMessages, useWorkspaceStore } from '@/stores'
 import {
   Button,
   DropdownMenu,
@@ -19,6 +19,7 @@ import {
 export function LibrarySwitcher() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
+  const m = useMessages()
 
   return (
     <div
@@ -78,7 +79,7 @@ export function LibrarySwitcher() {
 
         <DropdownMenuContent>
           <MenuGroup>
-            <MenuGroupLabel>Libraries</MenuGroupLabel>
+            <MenuGroupLabel>{m().sidebar.libraries}</MenuGroupLabel>
             <For each={library.registeredLibraries()} keyed={(lib) => lib.dir}>
               {(lib) => (
                 <MenuItem
@@ -114,11 +115,11 @@ export function LibrarySwitcher() {
 
           <MenuItem onSelect={() => workspace.setCreateLibOpen(true)}>
             <Plus size={14} />
-            New Library…
+            {m().sidebar.newLibrary}
           </MenuItem>
           <MenuItem onSelect={() => library.openLibraryDialog()}>
             <FolderOpen size={14} />
-            Open Library Folder…
+            {m().sidebar.openLibraryFolder}
           </MenuItem>
 
           <MenuSeparator />

@@ -154,4 +154,24 @@ func TestSettingsServiceAndAppState(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(logDir, desktop.LogFileName)); err != nil {
 		t.Fatalf("expected log file: %v", err)
 	}
+
+	// UpdateLanguage validates input, persists choice, and stays safe without an active Wails app.
+	gs, err = settingsSvc.UpdateLanguage(ctx, "zh-CN")
+	if err != nil || gs.Language != "zh-CN" {
+		t.Fatalf("UpdateLanguage(zh-CN): gs=%+v err=%v", gs, err)
+	}
+	appState, err = libSvc.GetAppState(ctx)
+	if err != nil || appState.Language != "zh-CN" {
+		t.Fatalf("AppState.Language = %q err=%v, want zh-CN", appState.Language, err)
+	}
+	if _, err := settingsSvc.UpdateLanguage(ctx, "es-ES"); err == nil || !strings.Contains(err.Error(), "界面语言无效") {
+		t.Fatalf("expected localized zh-CN error for invalid language, got %v", err)
+	}
+	gs, err = settingsSvc.UpdateLanguage(ctx, "en")
+	if err != nil || gs.Language != "en" {
+		t.Fatalf("UpdateLanguage(en): gs=%+v err=%v", gs, err)
+	}
+	if _, err := settingsSvc.UpdateLanguage(ctx, "es-ES"); err == nil || !strings.Contains(err.Error(), "Invalid language") {
+		t.Fatalf("expected localized en error for invalid language, got %v", err)
+	}
 }

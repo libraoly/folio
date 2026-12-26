@@ -377,4 +377,52 @@ describe('commandRanking', () => {
     })
     expect(dRes.items[0].item.key).toBe('cmd:view.densityDecrease')
   })
+
+  it('localizes section headers, keeps sectionKind stable, and formats quick-rating for zh-CN', () => {
+    const now = 1_700_000_000_000
+    const candidates: RankablePaletteItem[] = [
+      makeItem({
+        key: 'cmd:triage.setRating',
+        commandId: 'triage.setRating',
+        targetScope: 'photo',
+        palettePriority: 'primary',
+        title: '设置评分…',
+        orderIndex: 0,
+      }),
+      makeItem({
+        key: 'nav:all',
+        baseGroup: 'navigation',
+        navSubtype: 'catalog',
+        accessoryLabel: '照片库',
+        title: '全部照片',
+        categoryLabel: '图库',
+        orderIndex: 1,
+      }),
+    ]
+
+    const emptyZh = rankPaletteItems({
+      candidates,
+      context: makeContext({ mode: 'photo-selection', targetCount: 2 }),
+      usage: EMPTY_USAGE,
+      pinnedKeys: [],
+      rawQuery: '',
+      now,
+      locale: 'zh-CN',
+    })
+    expect(emptyZh.items.some((r) => r.section === '已选 2 张照片' && r.item.key === 'cmd:triage.setRating')).toBe(true)
+    const navRow = emptyZh.items.find((r) => r.item.key === 'nav:all')
+    expect(navRow?.section).toBe('快速跳转')
+    expect(navRow?.sectionKind).toBe('navigation')
+
+    const rated = rankPaletteItems({
+      candidates,
+      context: makeContext({ mode: 'photo-selection', targetCount: 1 }),
+      usage: EMPTY_USAGE,
+      pinnedKeys: [],
+      rawQuery: '评分 3',
+      now,
+      locale: 'zh-CN',
+    })
+    expect(rated.items[0].quickRating).toEqual({ rating: 3, previewSuffix: '3 星' })
+  })
 })

@@ -1,12 +1,13 @@
 import { LoaderCircle } from '@lucide/solid'
 import { Show } from 'solid-js'
 import { css } from 'styled-system/css'
-import { useLibraryStore, useWorkspaceStore } from '@/stores'
+import { useLibraryStore, useMessages, useWorkspaceStore } from '@/stores'
 import { Button } from '@/ui'
 
 export function EmptyLibraryState() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
+  const m = useMessages()
 
   return (
     <div
@@ -124,15 +125,12 @@ export function EmptyLibraryState() {
             },
           })}
         >
-          <h1 class={css({ textStyle: 'title', color: 'fg.default' })}>Open your first contact sheet</h1>
+          <h1 class={css({ textStyle: 'title', color: 'fg.default' })}>{m().emptyLibrary.title}</h1>
           <p class={css({ textStyle: 'body', color: 'fg.secondary' })}>
-            Folio indexes JPEG, 16-bit PNG, HEIC, TIFF, and RAW files in place for “
-            {library.activeLibrary().name || 'Default Library'}” without moving or modifying your originals.
+            {m().emptyLibrary.description(library.activeLibrary().name || m().emptyLibrary.defaultLibraryFallback)}
           </p>
           {!library.wailsConnected() && (
-            <p class={css({ textStyle: 'meta', color: 'status.warn' })}>
-              Desktop backend unavailable outside the Folio app window.
-            </p>
+            <p class={css({ textStyle: 'meta', color: 'status.warn' })}>{m().emptyLibrary.backendUnavailable}</p>
           )}
         </div>
 
@@ -155,7 +153,7 @@ export function EmptyLibraryState() {
             aria-busy={library.addingRoot() ? 'true' : undefined}
             disabled={library.busy() || library.addingRoot() || !library.wailsConnected()}
           >
-            <Show when={library.addingRoot()} fallback="Add Photo Folder…">
+            <Show when={library.addingRoot()} fallback={m().emptyLibrary.addFolderCta}>
               <LoaderCircle
                 size={14}
                 aria-hidden="true"
@@ -165,7 +163,7 @@ export function EmptyLibraryState() {
                   _motionReduce: { animation: 'none' },
                 })}
               />
-              Opening Folder Picker…
+              {m().emptyLibrary.openingPicker}
             </Show>
           </Button>
         </div>
@@ -180,7 +178,7 @@ export function EmptyLibraryState() {
             },
           })}
         >
-          Read-only index · ⌘\ sidebar · [ ] density
+          {m().emptyLibrary.footerHint(workspace.isMac?.() ?? true)}
         </p>
       </div>
     </div>

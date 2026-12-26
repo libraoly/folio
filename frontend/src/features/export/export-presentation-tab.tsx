@@ -11,8 +11,10 @@ import type {
   WatermarkMode,
   WatermarkOptions,
 } from '@/lib/export-template'
+import { formatBuiltinWatermarkFontLabel } from '@/lib/i18n'
 import { middleTruncate } from '@/lib/text'
 import type { ExportExifSummaryDTO, SystemFontDTO, WatermarkLogoDTO } from '@/platform/bindings'
+import { useAppLocale, useMessages } from '@/stores'
 import {
   Button,
   Combobox,
@@ -39,53 +41,6 @@ export interface ExportPresentationTabProps {
   onPickLogo: () => void
   onClearLogo: () => void
 }
-
-const TEMPLATES: ReadonlyArray<{ id: FrameTemplate; label: string; caption: string }> = [
-  { id: 'none', label: 'Off', caption: 'Full bleed' },
-  { id: 'classic', label: 'Classic', caption: 'Bottom bar' },
-  { id: 'gallery', label: 'Gallery', caption: 'Museum mat' },
-  { id: 'darkroom', label: 'Darkroom', caption: 'Index bar' },
-  { id: 'instant', label: 'Instant', caption: 'Polaroid' },
-]
-
-const TONE_OPTIONS: readonly SelectOption<FrameTone>[] = [
-  { value: 'paper', label: 'Paper' },
-  { value: 'warm', label: 'Warm' },
-  { value: 'darkroom', label: 'Darkroom' },
-]
-
-const FIELD_TOGGLES: ReadonlyArray<{ key: keyof FrameFields; label: string }> = [
-  { key: 'camera', label: 'Camera' },
-  { key: 'lens', label: 'Lens' },
-  { key: 'settings', label: 'Settings' },
-  { key: 'date', label: 'Date' },
-  { key: 'title', label: 'Title' },
-]
-
-const MODE_OPTIONS: readonly SelectOption<WatermarkMode>[] = [
-  { value: 'none', label: 'Off' },
-  { value: 'text', label: 'Text' },
-  { value: 'logo', label: 'Logo' },
-]
-
-const COLOR_SWATCHES: ReadonlyArray<{ id: WatermarkColor; label: string }> = [
-  { id: 'white', label: 'Pure white' },
-  { id: 'warm', label: 'Warm paper' },
-  { id: 'silver', label: 'Silver gray' },
-  { id: 'black', label: 'Charcoal black' },
-]
-
-const ANCHORS: ReadonlyArray<{ id: WatermarkAnchor; label: string }> = [
-  { id: 'top-left', label: 'Top left' },
-  { id: 'top-center', label: 'Top center' },
-  { id: 'top-right', label: 'Top right' },
-  { id: 'middle-left', label: 'Middle left' },
-  { id: 'center', label: 'Center' },
-  { id: 'middle-right', label: 'Middle right' },
-  { id: 'bottom-left', label: 'Bottom left' },
-  { id: 'bottom-center', label: 'Bottom center' },
-  { id: 'bottom-right', label: 'Bottom right' },
-]
 
 interface FontComboboxOption extends ComboboxOption<string> {
   cssFamily: string
@@ -516,10 +471,59 @@ function TemplateSchematic(props: { template: FrameTemplate }) {
 }
 
 export function ExportPresentationTab(props: ExportPresentationTabProps) {
+  const locale = useAppLocale()
+  const m = useMessages()
   const [textDraft, setTextDraft] = createSignal(untrack(() => props.watermark.text))
   const templateRefs: Array<HTMLButtonElement | undefined> = []
   const anchorRefs: Array<HTMLButtonElement | undefined> = []
   const colorRefs: Array<HTMLButtonElement | undefined> = []
+
+  const templates = createMemo<ReadonlyArray<{ id: FrameTemplate; label: string; caption: string }>>(() => [
+    { id: 'none', label: m().export.frameOff, caption: m().export.frameOffCaption },
+    { id: 'classic', label: m().export.frameClassic, caption: m().export.frameClassicCaption },
+    { id: 'gallery', label: m().export.frameGallery, caption: m().export.frameGalleryCaption },
+    { id: 'darkroom', label: m().export.frameDarkroom, caption: m().export.frameDarkroomCaption },
+    { id: 'instant', label: m().export.frameInstant, caption: m().export.frameInstantCaption },
+  ])
+
+  const toneOptions = createMemo<readonly SelectOption<FrameTone>[]>(() => [
+    { value: 'paper', label: m().export.tonePaper },
+    { value: 'warm', label: m().export.toneWarm },
+    { value: 'darkroom', label: m().export.toneDarkroom },
+  ])
+
+  const fieldToggles = createMemo<ReadonlyArray<{ key: keyof FrameFields; label: string }>>(() => [
+    { key: 'camera', label: m().export.fieldCamera },
+    { key: 'lens', label: m().export.fieldLens },
+    { key: 'settings', label: m().export.fieldSettings },
+    { key: 'date', label: m().export.fieldDate },
+    { key: 'title', label: m().export.fieldTitle },
+  ])
+
+  const modeOptions = createMemo<readonly SelectOption<WatermarkMode>[]>(() => [
+    { value: 'none', label: m().export.wmOff },
+    { value: 'text', label: m().export.wmText },
+    { value: 'logo', label: m().export.wmLogo },
+  ])
+
+  const colorSwatches = createMemo<ReadonlyArray<{ id: WatermarkColor; label: string }>>(() => [
+    { id: 'white', label: m().export.colorWhite },
+    { id: 'warm', label: m().export.colorWarm },
+    { id: 'silver', label: m().export.colorSilver },
+    { id: 'black', label: m().export.colorBlack },
+  ])
+
+  const anchors = createMemo<ReadonlyArray<{ id: WatermarkAnchor; label: string }>>(() => [
+    { id: 'top-left', label: m().export.anchors['top-left'] },
+    { id: 'top-center', label: m().export.anchors['top-center'] },
+    { id: 'top-right', label: m().export.anchors['top-right'] },
+    { id: 'middle-left', label: m().export.anchors['middle-left'] },
+    { id: 'center', label: m().export.anchors.center },
+    { id: 'middle-right', label: m().export.anchors['middle-right'] },
+    { id: 'bottom-left', label: m().export.anchors['bottom-left'] },
+    { id: 'bottom-center', label: m().export.anchors['bottom-center'] },
+    { id: 'bottom-right', label: m().export.anchors['bottom-right'] },
+  ])
 
   createEffect(
     () => props.watermark.text,
@@ -531,17 +535,18 @@ export function ExportPresentationTab(props: ExportPresentationTabProps) {
   )
 
   const fontOptions = createMemo<readonly FontComboboxOption[]>(() => {
+    const loc = locale()
     if (props.systemFonts.length > 0) {
       return props.systemFonts.map((f) => ({
         value: f.id,
-        label: f.label || f.family,
+        label: formatBuiltinWatermarkFontLabel(f, loc),
         cssFamily: f.cssFamily,
       }))
     }
     return [
-      { value: 'sans', label: 'Default Sans', cssFamily: '' },
-      { value: 'mono', label: 'Default Mono', cssFamily: '' },
-      { value: 'italic', label: 'Default Italic', cssFamily: '' },
+      { value: 'sans', label: m().export.builtinFontSans, cssFamily: '' },
+      { value: 'mono', label: m().export.builtinFontMono, cssFamily: '' },
+      { value: 'italic', label: m().export.builtinFontItalic, cssFamily: '' },
     ]
   })
 
@@ -577,16 +582,17 @@ export function ExportPresentationTab(props: ExportPresentationTabProps) {
   }
 
   const handleCardKeyDown = (idx: number, e: KeyboardEvent) => {
+    const list = templates()
     let next = -1
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-      next = (idx + 1) % TEMPLATES.length
+      next = (idx + 1) % list.length
     } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-      next = (idx - 1 + TEMPLATES.length) % TEMPLATES.length
+      next = (idx - 1 + list.length) % list.length
     } else {
       return
     }
     e.preventDefault()
-    const target = TEMPLATES[next]
+    const target = list[next]
     if (target) {
       selectTemplate(target.id)
       templateRefs[next]?.focus()
@@ -646,7 +652,7 @@ export function ExportPresentationTab(props: ExportPresentationTabProps) {
     }
     e.preventDefault()
     const nextIdx = nextRow * 3 + nextCol
-    const target = ANCHORS[nextIdx]
+    const target = anchors()[nextIdx]
     if (target) {
       props.onWatermarkChange({ ...props.watermark, anchor: target.id })
       anchorRefs[nextIdx]?.focus()
@@ -654,16 +660,17 @@ export function ExportPresentationTab(props: ExportPresentationTabProps) {
   }
 
   const handleColorKeyDown = (idx: number, e: KeyboardEvent) => {
+    const swatches = colorSwatches()
     let next = -1
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-      next = (idx + 1) % COLOR_SWATCHES.length
+      next = (idx + 1) % swatches.length
     } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-      next = (idx - 1 + COLOR_SWATCHES.length) % COLOR_SWATCHES.length
+      next = (idx - 1 + swatches.length) % swatches.length
     } else {
       return
     }
     e.preventDefault()
-    const target = COLOR_SWATCHES[next]
+    const target = swatches[next]
     if (target) {
       props.onWatermarkChange({ ...props.watermark, color: target.id })
       colorRefs[next]?.focus()
@@ -674,13 +681,13 @@ export function ExportPresentationTab(props: ExportPresentationTabProps) {
     <div class={rootClass}>
       <div class={fieldGroupClass}>
         <div class={labelRowClass}>
-          <span class={labelClass}>Frame</span>
-          <span class={hintClass}>Border expands output dimensions</span>
+          <span class={labelClass}>{m().export.frame}</span>
+          <span class={hintClass}>{m().export.frameHint}</span>
         </div>
-        <div role="radiogroup" aria-label="EXIF frame template" class={templateGridClass}>
-          <For each={TEMPLATES}>
+        <div role="radiogroup" aria-label={m().export.frameTemplateAria} class={templateGridClass}>
+          <For each={templates()} keyed={(tpl) => tpl.id}>
             {(tpl, index) => {
-              const checked = () => props.frame.template === tpl.id
+              const checked = () => props.frame.template === tpl().id
               return (
                 <button
                   ref={(el) => {
@@ -691,15 +698,15 @@ export function ExportPresentationTab(props: ExportPresentationTabProps) {
                   aria-checked={checked() ? 'true' : 'false'}
                   tabindex={checked() ? 0 : -1}
                   class={templateCardClass}
-                  onClick={() => selectTemplate(tpl.id)}
+                  onClick={() => selectTemplate(tpl().id)}
                   onKeyDown={(e) => handleCardKeyDown(index(), e)}
                 >
-                  <TemplateSchematic template={tpl.id} />
+                  <TemplateSchematic template={tpl().id} />
                   <div class={css({ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0' })}>
                     <span class={css({ textStyle: 'meta', fontWeight: 'medium', color: 'fg.default' })}>
-                      {tpl.label}
+                      {tpl().label}
                     </span>
-                    <span class={css({ textStyle: 'badge', color: 'fg.muted' })}>{tpl.caption}</span>
+                    <span class={css({ textStyle: 'badge', color: 'fg.muted' })}>{tpl().caption}</span>
                   </div>
                 </button>
               )
@@ -709,26 +716,26 @@ export function ExportPresentationTab(props: ExportPresentationTabProps) {
       </div>
 
       <Show when={props.frame.template !== 'none'}>
-        <ExportFieldRow label="Tone">
+        <ExportFieldRow label={m().export.frameTone}>
           <Select<FrameTone>
-            aria-label="Frame tone"
+            aria-label={m().export.frameToneAria}
             value={props.frame.tone}
-            options={TONE_OPTIONS}
+            options={toneOptions()}
             onChange={(tone) => props.onFrameChange({ ...props.frame, tone })}
           />
         </ExportFieldRow>
 
-        <ExportFieldRow label="Fields" align="start">
+        <ExportFieldRow label={m().export.frameFields} align="start">
           <div class={chipRowClass}>
-            <For each={FIELD_TOGGLES}>
+            <For each={fieldToggles()} keyed={(item) => item.key}>
               {(item) => (
                 <button
                   type="button"
-                  aria-pressed={props.frame.fields[item.key] ? 'true' : 'false'}
+                  aria-pressed={props.frame.fields[item().key] ? 'true' : 'false'}
                   class={fieldChipClass}
-                  onClick={() => toggleField(item.key)}
+                  onClick={() => toggleField(item().key)}
                 >
-                  {item.label}
+                  {item().label}
                 </button>
               )}
             </For>
@@ -736,29 +743,27 @@ export function ExportPresentationTab(props: ExportPresentationTabProps) {
         </ExportFieldRow>
 
         <Show when={props.hasPreviewPhoto && props.exifSummary && !props.exifSummary.hasAny && !watermarkActive()}>
-          <span class={hintClass}>
-            No EXIF shooting metadata on this photo. Add overrides in the Inspector or enable a watermark below.
-          </span>
+          <span class={hintClass}>{m().export.noExifHint}</span>
         </Show>
       </Show>
 
       <div class={dividerClass} />
 
-      <ExportFieldRow label="Watermark">
+      <ExportFieldRow label={m().export.watermark}>
         <Select<WatermarkMode>
-          aria-label="Watermark mode"
+          aria-label={m().export.watermarkModeAria}
           value={props.watermark.mode}
-          options={MODE_OPTIONS}
+          options={modeOptions()}
           onChange={handleWatermarkModeChange}
         />
       </ExportFieldRow>
 
       <Show when={props.watermark.mode === 'text'}>
-        <ExportFieldRow label="Text" align="start">
+        <ExportFieldRow label={m().export.wmTextLabel} align="start">
           <TextField size="sm" value={textDraft()}>
             <TextFieldTextArea
-              aria-label="Watermark text"
-              placeholder="© Your Name"
+              aria-label={m().export.wmTextAria}
+              placeholder={m().export.wmTextPlaceholder}
               maxlength={200}
               class={textAreaClass}
               value={textDraft()}
@@ -771,13 +776,13 @@ export function ExportPresentationTab(props: ExportPresentationTabProps) {
           </TextField>
         </ExportFieldRow>
 
-        <ExportFieldRow label="Font">
+        <ExportFieldRow label={m().export.wmFont}>
           <Combobox<string>
-            aria-label="Watermark font"
+            aria-label={m().export.wmFontAria}
             value={props.watermark.font}
             options={fontOptions()}
-            placeholder="Search fonts…"
-            emptyText="No matching font"
+            placeholder={m().export.searchFonts}
+            emptyText={m().export.noMatchingFont}
             onChange={(font) => props.onWatermarkChange({ ...props.watermark, font })}
             renderOption={(opt) => {
               const cssFamily = (opt as FontComboboxOption).cssFamily
@@ -789,12 +794,12 @@ export function ExportPresentationTab(props: ExportPresentationTabProps) {
         </ExportFieldRow>
 
         <Show when={props.frame.template === 'none'}>
-          <ExportFieldRow label="Color">
+          <ExportFieldRow label={m().export.wmColor}>
             <div class={colorAndShadowRowClass}>
-              <div role="radiogroup" aria-label="Watermark color" class={swatchGroupClass}>
-                <For each={COLOR_SWATCHES}>
+              <div role="radiogroup" aria-label={m().export.wmColorAria} class={swatchGroupClass}>
+                <For each={colorSwatches()} keyed={(swatch) => swatch.id}>
                   {(swatch, index) => {
-                    const checked = () => props.watermark.color === swatch.id
+                    const checked = () => props.watermark.color === swatch().id
                     return (
                       <button
                         ref={(el) => {
@@ -802,22 +807,22 @@ export function ExportPresentationTab(props: ExportPresentationTabProps) {
                         }}
                         type="button"
                         role="radio"
-                        aria-label={swatch.label}
+                        aria-label={swatch().label}
                         aria-checked={checked() ? 'true' : 'false'}
                         tabindex={checked() ? 0 : -1}
-                        title={swatch.label}
+                        title={swatch().label}
                         class={swatchBtnClass}
-                        onClick={() => props.onWatermarkChange({ ...props.watermark, color: swatch.id })}
+                        onClick={() => props.onWatermarkChange({ ...props.watermark, color: swatch().id })}
                         onKeyDown={(e) => handleColorKeyDown(index(), e)}
                       >
-                        <span class={swatchFillClass} data-swatch={swatch.id} />
+                        <span class={swatchFillClass} data-swatch={swatch().id} />
                       </button>
                     )
                   }}
                 </For>
               </div>
               <Switch
-                label="Shadow"
+                label={m().export.wmShadow}
                 checked={props.watermark.shadow}
                 onChange={(shadow) => props.onWatermarkChange({ ...props.watermark, shadow })}
               />
@@ -827,13 +832,13 @@ export function ExportPresentationTab(props: ExportPresentationTabProps) {
       </Show>
 
       <Show when={props.watermark.mode === 'logo'}>
-        <ExportFieldRow label="Logo" align={props.logoError ? 'start' : 'center'}>
+        <ExportFieldRow label={m().export.wmLogoLabel} align={props.logoError ? 'start' : 'center'}>
           <div class={css({ display: 'flex', flexDirection: 'column', gap: '1', minW: '0' })}>
             <div class={logoRowClass}>
               <button
                 type="button"
                 class={logoTriggerClass}
-                aria-label={props.logoMeta ? 'Replace PNG logo' : 'Choose PNG logo'}
+                aria-label={props.logoMeta ? m().export.replaceLogoAria : m().export.chooseLogoAria}
                 disabled={props.pickingLogo}
                 onClick={() => props.onPickLogo()}
               >
@@ -842,7 +847,13 @@ export function ExportPresentationTab(props: ExportPresentationTabProps) {
                     when={props.logoMeta?.previewDataUrl}
                     fallback={<Image size={14} class={css({ color: 'fg.muted' })} />}
                   >
-                    {(url) => <img src={url()} alt={props.logoMeta?.filename ?? 'Logo'} class={logoThumbImgClass} />}
+                    {(url) => (
+                      <img
+                        src={url()}
+                        alt={props.logoMeta?.filename ?? m().export.wmLogoLabel}
+                        class={logoThumbImgClass}
+                      />
+                    )}
                   </Show>
                 </div>
                 <span
@@ -858,12 +869,12 @@ export function ExportPresentationTab(props: ExportPresentationTabProps) {
                   title={props.logoMeta?.path ?? props.watermark.logoPath}
                 >
                   {props.pickingLogo
-                    ? 'Choosing…'
+                    ? m().common.choosing
                     : props.logoMeta
                       ? middleTruncate(props.logoMeta.filename, 24)
                       : props.watermark.logoPath
                         ? middleTruncate(props.watermark.logoPath, 24)
-                        : 'Choose PNG logo…'}
+                        : m().export.chooseLogoPlaceholder}
                 </span>
                 <Show when={props.logoMeta}>
                   {(meta) => (
@@ -877,7 +888,7 @@ export function ExportPresentationTab(props: ExportPresentationTabProps) {
                 <Button
                   variant="ghost"
                   size="iconSm"
-                  aria-label="Clear watermark logo"
+                  aria-label={m().export.clearLogoAria}
                   onClick={() => props.onClearLogo()}
                 >
                   <X size={14} />
@@ -891,11 +902,11 @@ export function ExportPresentationTab(props: ExportPresentationTabProps) {
 
       <Show when={props.watermark.mode !== 'none'}>
         <Show when={props.frame.template === 'none'}>
-          <ExportFieldRow label="Position" align="start">
-            <div role="radiogroup" aria-label="Watermark position" class={anchorGridClass}>
-              <For each={ANCHORS}>
+          <ExportFieldRow label={m().export.wmPosition} align="start">
+            <div role="radiogroup" aria-label={m().export.wmPositionAria} class={anchorGridClass}>
+              <For each={anchors()} keyed={(anchor) => anchor.id}>
                 {(anchor, index) => {
-                  const checked = () => props.watermark.anchor === anchor.id
+                  const checked = () => props.watermark.anchor === anchor().id
                   return (
                     <button
                       ref={(el) => {
@@ -903,12 +914,12 @@ export function ExportPresentationTab(props: ExportPresentationTabProps) {
                       }}
                       type="button"
                       role="radio"
-                      aria-label={anchor.label}
+                      aria-label={anchor().label}
                       aria-checked={checked() ? 'true' : 'false'}
                       tabindex={checked() ? 0 : -1}
-                      title={anchor.label}
+                      title={anchor().label}
                       class={anchorCellClass}
-                      onClick={() => props.onWatermarkChange({ ...props.watermark, anchor: anchor.id })}
+                      onClick={() => props.onWatermarkChange({ ...props.watermark, anchor: anchor().id })}
                       onKeyDown={(e) => handleAnchorKeyDown(index(), e)}
                     >
                       <span class={anchorDotClass} data-active={checked() ? 'true' : 'false'} />
@@ -921,37 +932,37 @@ export function ExportPresentationTab(props: ExportPresentationTabProps) {
         </Show>
 
         <ExportSliderRow
-          label="Size"
+          label={m().export.wmSize}
           value={props.watermark.sizePercent}
           minValue={props.watermark.mode === 'logo' ? 2 : 1}
           maxValue={props.watermark.mode === 'logo' ? 40 : 15}
           step={props.watermark.mode === 'logo' ? 1 : 0.5}
           suffix="%"
-          aria-label="Watermark size"
+          aria-label={m().export.wmSizeAria}
           onChange={(sizePercent) => props.onWatermarkChange({ ...props.watermark, sizePercent })}
         />
 
         <Show when={props.frame.template === 'none'}>
           <ExportSliderRow
-            label="Margin"
+            label={m().export.wmMargin}
             value={props.watermark.marginPercent}
             minValue={0}
             maxValue={15}
             step={0.5}
             suffix="%"
-            aria-label="Watermark margin"
+            aria-label={m().export.wmMarginAria}
             onChange={(marginPercent) => props.onWatermarkChange({ ...props.watermark, marginPercent })}
           />
         </Show>
 
         <ExportSliderRow
-          label="Opacity"
+          label={m().export.wmOpacity}
           value={props.watermark.opacity}
           minValue={10}
           maxValue={100}
           step={1}
           suffix="%"
-          aria-label="Watermark opacity"
+          aria-label={m().export.wmOpacityAria}
           onChange={(opacity) => props.onWatermarkChange({ ...props.watermark, opacity })}
         />
       </Show>

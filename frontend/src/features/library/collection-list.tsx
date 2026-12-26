@@ -4,7 +4,7 @@ import { css, cx } from 'styled-system/css'
 import { navRow } from 'styled-system/recipes'
 import { CommandMenuItem, resolveActiveLibraryUuid, useCommands } from '@/features/commands'
 import { recordPaletteUsage } from '@/lib/command-usage'
-import { useLibraryStore, useWorkspaceStore, type CollectionDTO } from '@/stores'
+import { useLibraryStore, useMessages, useWorkspaceStore, type CollectionDTO } from '@/stores'
 import {
   Button,
   ContextMenu,
@@ -20,6 +20,7 @@ export function CollectionList() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
   const commands = useCommands()
+  const m = useMessages()
 
   const renderCollectionMenuItems = (col: () => CollectionDTO) => (
     <>
@@ -59,13 +60,13 @@ export function CollectionList() {
             color: 'fg.muted',
           })}
         >
-          Collections
+          {m().sidebar.collections}
         </span>
         <Button
           variant="ghost"
           size="iconXs"
-          aria-label="New collection"
-          title="New collection"
+          aria-label={m().sidebar.newCollection}
+          title={m().sidebar.newCollection}
           disabled={!library.wailsConnected()}
           onClick={() => commands.execute('collection.create', undefined, 'sidebar')}
         >
@@ -75,7 +76,9 @@ export function CollectionList() {
 
       <Show
         when={library.collections().length > 0}
-        fallback={<p class={css({ px: '2', py: '1', textStyle: 'meta', color: 'fg.muted' })}>No collections yet.</p>}
+        fallback={
+          <p class={css({ px: '2', py: '1', textStyle: 'meta', color: 'fg.muted' })}>{m().sidebar.noCollections}</p>
+        }
       >
         <div class={css({ display: 'flex', flexDirection: 'column', gap: '0.5', minW: '0' })}>
           <For each={library.collections()} keyed={(col) => col.id}>
@@ -208,7 +211,7 @@ export function CollectionList() {
                             as={Button}
                             variant="ghost"
                             size="iconXs"
-                            aria-label={`Actions for collection ${col().title}`}
+                            aria-label={m().sidebar.actionsForCollection(col().title)}
                           >
                             <Ellipsis size={13} />
                           </DropdownMenuTrigger>

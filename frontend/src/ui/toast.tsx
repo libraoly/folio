@@ -4,6 +4,7 @@ import { createEffect, createMemo, onSettled, Show } from 'solid-js'
 import { toast } from 'styled-system/recipes'
 import { token } from 'styled-system/tokens'
 import { Button } from './button'
+import { useUiMessages } from './use-ui-messages'
 
 export type ToastTone = 'default' | 'error' | 'warn' | 'success'
 
@@ -58,6 +59,7 @@ function ToneIcon(props: { tone: ToastTone }) {
 // Bridges a controlled notice into Kobalte's imperative toaster so stores keep owning the
 // notice state; persistent by default unless persistent={false} is passed.
 export function Toast(props: ToastProps) {
+  const m = useUiMessages()
   const shownTitle = createMemo<string>((prev) => props.title ?? prev ?? '')
   const shownDescription = createMemo<string>((prev) => {
     if (props.title) {
@@ -124,7 +126,7 @@ export function Toast(props: ToastProps) {
             as={Button}
             variant="ghost"
             size="iconXs"
-            aria-label={props.dismissLabel ?? 'Dismiss notice'}
+            aria-label={props.dismissLabel ?? m().common.dismissNotice}
           >
             <X size={13} />
           </KobalteToast.CloseButton>

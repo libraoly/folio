@@ -16,6 +16,13 @@ import {
   type GridScrollBookmark,
   type PickStatusValue,
 } from '@/lib/filter'
+import {
+  getMessages,
+  localizeStorageWarning,
+  normalizeLanguagePreference,
+  type AppLocale,
+  type LanguagePreference,
+} from '@/lib/i18n'
 import { readTargetCollectionId, writeTargetCollectionId } from '@/lib/target-collection'
 import { normalizeAppearancePreference, type AppearancePreference } from '@/lib/theme'
 import {
@@ -260,6 +267,8 @@ export interface LibraryStoreDeps {
   onPrepareFilterTransition?: (mode: 'anchor' | 'restore', restoreBookmark?: GridScrollBookmark | null) => void
   onScheduleMountScrollRestore?: (bookmark: GridScrollBookmark | null) => void
   onAppearanceSynced?: (pref: AppearancePreference) => void
+  onLanguageSynced?: (pref: LanguagePreference) => void
+  getLocale?: () => AppLocale
   onOpenSettings?: (section?: string) => void
 }
 
@@ -452,13 +461,16 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
   let batchNoticeSeq = 0
   let errorNoticeSeq = 0
 
+  const getLocale = () => deps.getLocale?.() ?? 'en'
+  const getMsg = () => getMessages(getLocale())
+
   const emitNotice = (notice: Omit<BatchNotice, 'seq'>) => {
     batchNoticeSeq += 1
     setBatchNotice({ seq: batchNoticeSeq, ...notice })
   }
 
   const reportError = (err: unknown, options?: { persistent?: boolean }) => {
-    const parsed = parseErrorNotice(err, options)
+    const parsed = parseErrorNotice(err, { ...options, locale: getLocale() })
     errorNoticeSeq += 1
     setErrorNotice({ seq: errorNoticeSeq, ...parsed })
   }
@@ -512,9 +524,17 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
   const supportedExportFormats = createMemo(() => appState().supportedExportFormats ?? EMPTY_SUPPORTED_EXPORT_FORMATS)
   const defaultExportDir = createMemo(() => appState().defaultExportDir ?? '')
   let cachedSystemFonts: SystemFontDTO[] | null = null
-  const activeWarnings = createMemo(() =>
-    warningsDismissed() ? EMPTY_WARNINGS : (appState().warnings ?? EMPTY_WARNINGS),
-  )
+  const activeWarnings = createMemo(() => {
+    if (warningsDismissed()) {
+      return EMPTY_WARNINGS
+    }
+    const raw = appState().warnings ?? EMPTY_WARNINGS
+    if (raw.length === 0) {
+      return raw
+    }
+    const locale = getLocale()
+    return raw.map((w) => localizeStorageWarning(w, locale))
+  })
 
   const baseViewTotalCount = createMemo(() => {
     const scope = baseScope()
@@ -534,20 +554,21 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
   })
 
   const currentViewTitle = createMemo(() => {
+    const v = getMsg().views
     const scope = baseScope()
     if (scope.kind === 'tag') {
       const tag = tags().find((t) => t.id === scope.tagId)
-      return tag?.name || 'Tag'
+      return tag?.name || v.tag
     }
     if (scope.kind === 'collection') {
       const col = collections().find((c) => c.id === scope.collectionId)
-      return col?.title || 'Collection'
+      return col?.title || v.collection
     }
     if (scope.kind === 'root') {
       const found = activeRoots().find((r) => r.id === scope.rootId)
-      return found?.label || 'Folder'
+      return found?.label || v.folder
     }
-    return 'All Photos'
+    return v.allPhotos
   })
 
   const currentViewScanning = createMemo(() => {
@@ -573,6 +594,10 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     const syncedAppearance = normalizeAppearancePreference(nextState.appearance)
     if (syncedAppearance) {
       deps.onAppearanceSynced?.(syncedAppearance)
+    }
+    const syncedLanguage = normalizeLanguagePreference(nextState.language)
+    if (syncedLanguage) {
+      deps.onLanguageSynced?.(syncedLanguage)
     }
     const libUUID = nextState.activeLibrary.uuid
     const validCols = nextState.collections ?? EMPTY_COLLECTIONS
@@ -722,6 +747,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
       subscribeFolioEvents: api.subscribeFolioEvents,
       getActiveLibraryUUID: () => appState().activeLibrary.uuid,
       getFilterRootId: () => currentFilter.rootId,
+      getLocale,
       isRestrictedView: () =>
         currentBaseScope.kind === 'tag' ||
         currentBaseScope.kind === 'collection' ||
@@ -742,7 +768,8 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
       emitScanWarning: (notice) => emitNotice({ ...notice, tone: 'warn', duration: 5500 }),
       onOpenSettings: deps.onOpenSettings,
       onExportSummary: (summary: ExportSummaryDTO) => {
-        const openFolderLabel = detectIsMacDesktop() ? 'Show in Finder' : 'Open Folder'
+        const n = getMsg().notices
+        const openFolderLabel = detectIsMacDesktop() ? n.showInFinder : n.openFolder
         const openFolderAction = summary.destinationDir
           ? () => {
               void api.openExportFolder(summary.destinationDir).catch((err) => reportError(err))
@@ -750,11 +777,8 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
           : undefined
         if (summary.canceled) {
           emitNotice({
-            title: 'Export canceled',
-            description:
-              summary.succeeded > 0
-                ? `${summary.succeeded} ${summary.succeeded === 1 ? 'photo was' : 'photos were'} exported before canceling.`
-                : undefined,
+            title: n.exportCanceled,
+            description: summary.succeeded > 0 ? n.exportCanceledDesc(summary.succeeded) : undefined,
             duration: 4500,
           })
           return
@@ -763,16 +787,16 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
           errorNoticeSeq += 1
           setErrorNotice({
             seq: errorNoticeSeq,
-            title: 'Export failed',
-            description: summary.failures?.[0]?.reason || 'No photos could be exported.',
+            title: n.exportFailed,
+            description: summary.failures?.[0]?.reason || n.exportFailedFallback,
             persistent: true,
           })
           return
         }
         if (summary.failed > 0) {
           emitNotice({
-            title: `Exported ${summary.succeeded} of ${summary.total} photos`,
-            description: `${summary.failed} failed${summary.skipped > 0 ? `, ${summary.skipped} skipped` : ''}.`,
+            title: n.exportPartialTitle(summary.succeeded, summary.total),
+            description: n.exportPartialDesc(summary.failed, summary.skipped),
             tone: 'warn',
             duration: 6500,
             actionLabel: openFolderAction ? openFolderLabel : undefined,
@@ -782,8 +806,8 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         }
         const totalSkipped = summary.skipped + summary.missingSkipped
         emitNotice({
-          title: `Exported ${summary.succeeded} ${summary.succeeded === 1 ? 'photo' : 'photos'}`,
-          description: totalSkipped > 0 ? `${totalSkipped} skipped.` : undefined,
+          title: n.exportSuccessTitle(summary.succeeded),
+          description: totalSkipped > 0 ? n.exportSkippedDesc(totalSkipped) : undefined,
           tone: 'success',
           duration: 6000,
           actionLabel: openFolderAction ? openFolderLabel : undefined,
@@ -801,19 +825,24 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
       return
     }
     detail.runBatchTriage(assetIDs, { rating }, (prevEntries) => {
-      const title =
-        rating === 0
-          ? `Cleared rating on ${prevEntries.length} photos`
-          : `Rated ${prevEntries.length} photos ${rating}★`
-      emitNotice({ title, onUndo: () => detail.restoreBatchTriage(prevEntries) })
+      emitNotice({
+        title: getMsg().notices.ratedPhotos(prevEntries.length, rating),
+        onUndo: () => detail.restoreBatchTriage(prevEntries),
+      })
     })
   }
 
   const applyPickStatus = (assetIDs: readonly number[], pickStatus: 'none' | 'pick' | 'reject') => {
     detail.runBatchTriage(assetIDs, { pickStatus }, (prevEntries) => {
-      const verb = pickStatus === 'pick' ? 'Picked' : pickStatus === 'reject' ? 'Rejected' : 'Cleared flag on'
+      const n = getMsg().notices
+      const title =
+        pickStatus === 'pick'
+          ? n.pickedPhotos(prevEntries.length)
+          : pickStatus === 'reject'
+            ? n.rejectedPhotos(prevEntries.length)
+            : n.unflaggedPhotos(prevEntries.length)
       emitNotice({
-        title: `${verb} ${prevEntries.length} photos`,
+        title,
         onUndo: () => detail.restoreBatchTriage(prevEntries),
       })
     })
@@ -1009,7 +1038,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
       return await runAction(async () => {
         await api.purgeThumbCache()
         setThumbEpoch((n) => n + 1)
-        emitNotice({ title: 'Thumbnail cache purged', tone: 'success', duration: 3500 })
+        emitNotice({ title: getMsg().notices.cachePurged, tone: 'success', duration: 3500 })
       })
     },
     pickExportDirectory: async () => {
@@ -1262,7 +1291,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
             }
           }
           emitNotice({
-            title: `Updated tags on ${uniqueIds.length} photos`,
+            title: getMsg().notices.updatedTags(uniqueIds.length),
             onUndo: () => {
               void (async () => {
                 try {
@@ -1317,7 +1346,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         }
         if (initialIds.length > 0) {
           emitNotice({
-            title: `Created “${created.title}” with ${initialIds.length} ${initialIds.length === 1 ? 'photo' : 'photos'}`,
+            title: getMsg().notices.createdCollection(created.title, initialIds.length),
             tone: 'success',
           })
         }
@@ -1383,7 +1412,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         }
         upsertCollectionInAppState(updated)
         emitNotice({
-          title: assetID ? `Updated cover for “${updated.title}”` : `Reset cover for “${updated.title}”`,
+          title: assetID ? getMsg().notices.updatedCover(updated.title) : getMsg().notices.resetCover(updated.title),
         })
         return updated
       } catch (err) {
@@ -1429,12 +1458,8 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         if (!options?.silent) {
           if (added.length > 0) {
             const addedSet = new Set(added)
-            const msg =
-              added.length === 1
-                ? `Added 1 photo to “${res.collection.title}”`
-                : `Added ${added.length} photos to “${res.collection.title}”`
             emitNotice({
-              title: msg,
+              title: getMsg().notices.addedToCollection(added.length, res.collection.title),
               onUndo: () => {
                 void (async () => {
                   try {
@@ -1455,10 +1480,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
             })
           } else {
             emitNotice({
-              title:
-                uniqueIds.length === 1
-                  ? `Already in “${res.collection.title}”`
-                  : `All ${uniqueIds.length} photos already in “${res.collection.title}”`,
+              title: getMsg().notices.alreadyInCollection(uniqueIds.length, res.collection.title),
             })
           }
         }
@@ -1489,10 +1511,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
             setAssets((prev) => removeAssetsByIds(prev, new Set(removedIds)))
           }
           emitNotice({
-            title:
-              removedIds.length === 1
-                ? `Removed 1 photo from “${res.collection.title}”`
-                : `Removed ${removedIds.length} photos from “${res.collection.title}”`,
+            title: getMsg().notices.removedFromCollection(removedIds.length, res.collection.title),
             onUndo: () => {
               void (async () => {
                 try {
@@ -1640,20 +1659,22 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
           setRetryFailedEpoch((n) => n + 1)
         }
         if (relocated.length > 0 && unmatchedCount > 0) {
+          const msg = getMsg().notices.relocatedSome(relocated.length, unmatchedCount)
           emitNotice({
-            title: `Relocated ${relocated.length} photos`,
-            description: `${unmatchedCount} selected ${unmatchedCount === 1 ? 'photo' : 'photos'} did not match.`,
+            title: msg.title,
+            description: msg.description,
             tone: 'warn',
           })
         } else if (relocated.length > 0) {
           emitNotice({
-            title: `Relocated ${relocated.length} ${relocated.length === 1 ? 'photo' : 'photos'}`,
+            title: getMsg().notices.relocatedAll(relocated.length),
             tone: 'success',
           })
         } else {
+          const msg = getMsg().notices.relocatedNone
           emitNotice({
-            title: 'No matching files found',
-            description: 'Select a folder containing the missing photos and try again.',
+            title: msg.title,
+            description: msg.description,
             tone: 'warn',
             duration: 5500,
           })
@@ -1677,7 +1698,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
           setAssets((prev) => removeAssetsByIds(prev, new Set(purged)))
           detail.invalidateDetails(purged)
           emitNotice({
-            title: `Removed ${purged.length} missing ${purged.length === 1 ? 'entry' : 'entries'} from library`,
+            title: getMsg().notices.purgedMissing(purged.length),
           })
         }
         return true

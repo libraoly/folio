@@ -1,11 +1,12 @@
 import { createMemo } from 'solid-js'
-import { useLibraryStore, useWorkspaceStore } from '@/stores'
+import { useLibraryStore, useMessages, useWorkspaceStore } from '@/stores'
 import { Button, Dialog, DialogFooter } from '@/ui'
 import { TagPickerContent } from './tag-picker-content'
 
 export function TagEditorDialog() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
+  const m = useMessages()
 
   const targetIds = createMemo(() => {
     if (!workspace.tagEditorOpen()) {
@@ -20,14 +21,14 @@ export function TagEditorDialog() {
 
   const title = createMemo(() => {
     const count = targetIds().length
-    return count === 1 ? 'Edit Tags' : `Edit Tags (${count} photos)`
+    return m().tags.editorTitle(count)
   })
 
   return (
     <Dialog
       open={workspace.tagEditorOpen()}
       title={title()}
-      description="Assign or remove flat tags. Changes save immediately."
+      description={m().tags.editorDesc}
       onOpenChange={(open) => workspace.setTagEditorOpen(open)}
     >
       <TagPickerContent
@@ -41,7 +42,7 @@ export function TagEditorDialog() {
 
       <DialogFooter>
         <Button variant="primary" size="md" onClick={() => workspace.setTagEditorOpen(false)}>
-          Done
+          {m().common.done}
         </Button>
       </DialogFooter>
     </Dialog>

@@ -361,6 +361,10 @@ export function updateAppearance(appearance: string): CancellablePromise<GlobalS
   return SettingsService.UpdateAppearance(appearance)
 }
 
+export function updateLanguage(language: string): CancellablePromise<GlobalSettingsDTO> {
+  return SettingsService.UpdateLanguage(language)
+}
+
 export function updateWatermarkIdentity(identity: WatermarkIdentityDTO): CancellablePromise<GlobalSettingsDTO> {
   return SettingsService.UpdateWatermarkIdentity(identity)
 }

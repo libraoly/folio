@@ -2,6 +2,7 @@ import { Check, ChevronDown, Search } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { filterChip } from 'styled-system/recipes'
+import { useMessages } from '@/stores'
 import { Button, Popover, PopoverContent, PopoverTrigger } from '@/ui'
 
 export type FacetSwatchTone = 'pick' | 'muted' | 'reject' | 'warn'
@@ -174,6 +175,7 @@ const footerClass = css({
 })
 
 export function FacetChipPopover(props: FacetChipPopoverProps) {
+  const m = useMessages()
   let searchInputEl: HTMLInputElement | undefined
   const [open, setOpen] = createSignal(false)
   const [searchQuery, setSearchQuery] = createSignal('')
@@ -279,8 +281,8 @@ export function FacetChipPopover(props: FacetChipPopoverProps) {
               }}
               type="text"
               value={searchQuery()}
-              placeholder={props.searchPlaceholder ?? 'Filter…'}
-              aria-label={props.searchPlaceholder ?? 'Filter options'}
+              placeholder={props.searchPlaceholder ?? m().filter.filterPlaceholder}
+              aria-label={props.searchPlaceholder ?? m().filter.filterOptionsAria}
               onInput={(e) => {
                 setSearchQuery(e.currentTarget.value)
                 setHighlightIdx(0)
@@ -303,7 +305,7 @@ export function FacetChipPopover(props: FacetChipPopoverProps) {
             when={visibleOptions().length > 0}
             fallback={
               <p class={css({ px: '2', py: '2', textStyle: 'meta', color: 'fg.muted' })}>
-                {props.emptyLabel ?? 'No options available.'}
+                {props.emptyLabel ?? m().filter.noOptions}
               </p>
             }
           >
@@ -377,7 +379,7 @@ export function FacetChipPopover(props: FacetChipPopoverProps) {
                 }
               }}
             >
-              {props.clearLabel ?? 'Clear'}
+              {props.clearLabel ?? m().common.clear}
             </Button>
           </div>
         </Show>

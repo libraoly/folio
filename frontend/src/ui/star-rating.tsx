@@ -1,6 +1,7 @@
 import { Star } from '@lucide/solid'
 import { createSignal, For } from 'solid-js'
 import { cva, cx } from 'styled-system/css'
+import { useUiMessages } from './use-ui-messages'
 
 export type StarRatingSize = 'md' | 'sm'
 
@@ -103,6 +104,7 @@ const starBtnRecipe = cva({
 })
 
 export function StarRating(props: StarRatingProps) {
+  const m = useUiMessages()
   const [hoverStar, setHoverStar] = createSignal(0)
   const itemRefs: Array<HTMLButtonElement | undefined> = []
 
@@ -141,7 +143,7 @@ export function StarRating(props: StarRatingProps) {
   return (
     <div
       role="radiogroup"
-      aria-label={props.label ?? 'Rating'}
+      aria-label={props.label ?? m().common.rating}
       class={cx(groupRecipe({ size: props.size }), props.class)}
       onPointerLeave={() => setHoverStar(0)}
     >
@@ -157,7 +159,7 @@ export function StarRating(props: StarRatingProps) {
               }}
               type="button"
               role="radio"
-              aria-label={`${star} ${star === 1 ? 'star' : 'stars'}`}
+              aria-label={m().common.starCount(star)}
               aria-checked={props.mixed ? 'mixed' : props.value === star ? 'true' : 'false'}
               tabindex={props.disabled ? -1 : activeTarget() === star ? 0 : -1}
               disabled={props.disabled}

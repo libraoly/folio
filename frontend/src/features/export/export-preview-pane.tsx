@@ -14,6 +14,7 @@ import {
 } from '@/lib/export-template'
 import { middleTruncate } from '@/lib/text'
 import type { AssetDTO } from '@/platform/bindings'
+import { useMessages } from '@/stores'
 import { Badge, Button, ProgressRing } from '@/ui'
 
 export interface ExportCollectionPreview {
@@ -42,14 +43,6 @@ export interface ExportPreviewPaneProps {
   compareOriginal: boolean
   onToggleCompare: () => void
   exifFingerprint?: string
-}
-
-const FRAME_LABELS: Record<FrameOptions['template'], string> = {
-  none: '',
-  classic: 'Classic Frame',
-  gallery: 'Gallery Frame',
-  darkroom: 'Darkroom Frame',
-  instant: 'Instant Frame',
 }
 
 const paneClass = css({
@@ -268,6 +261,7 @@ const filenameLineClass = css({
 })
 
 export function ExportPreviewPane(props: ExportPreviewPaneProps) {
+  const m = useMessages()
   const [imageLoaded, setImageLoaded] = createSignal(false)
   const [useFallbackThumb, setUseFallbackThumb] = createSignal(false)
   const [activeBlobUrl, setActiveBlobUrl] = createSignal('')
@@ -528,18 +522,26 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
     return computed
   })
 
+  const frameLabels = createMemo<Record<FrameOptions['template'], string>>(() => ({
+    none: '',
+    classic: m().export.specFrameClassic,
+    gallery: m().export.specFrameGallery,
+    darkroom: m().export.specFrameDarkroom,
+    instant: m().export.specFrameInstant,
+  }))
+
   const specSummary = createMemo(() => {
     const parts = ['sRGB']
     const wmOn =
       (props.watermark.mode === 'text' && props.watermark.text.trim().length > 0) ||
       (props.watermark.mode === 'logo' && Boolean(props.logoId))
     if (wmOn) {
-      parts.push('Watermark')
+      parts.push(m().export.specWatermark)
     }
     if (props.frame.template !== 'none') {
-      parts.push(FRAME_LABELS[props.frame.template])
+      parts.push(frameLabels()[props.frame.template])
     }
-    parts.push('Metadata stripped')
+    parts.push(m().export.specMetadataStripped)
     return parts.join(' · ')
   })
 
@@ -561,7 +563,7 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
   const showFramedBorder = createMemo(() => livePreviewActive() && props.frame.template !== 'none')
 
   return (
-    <section aria-label="Export preview" class={paneClass}>
+    <section aria-label={m().export.previewAria} class={paneClass}>
       <div class={stageClass} data-theme-surface="true">
         <Show
           when={currentAsset()}
@@ -579,7 +581,7 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
                   })}
                 >
                   <FolderX size={24} />
-                  <span class={css({ textStyle: 'meta' })}>No online photos available to export.</span>
+                  <span class={css({ textStyle: 'meta' })}>{m().export.noOnlineToExport}</span>
                 </div>
               }
             >
@@ -703,17 +705,14 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
         <Show when={props.missingSkippedCount > 0 || compositeActive()}>
           <div class={topOverlayClass}>
             <Show when={props.missingSkippedCount > 0}>
-              <Badge tone="warn">
-                {props.missingSkippedCount} missing/offline {props.missingSkippedCount === 1 ? 'photo' : 'photos'}{' '}
-                skipped
-              </Badge>
+              <Badge tone="warn">{m().export.missingSkippedBadge(props.missingSkippedCount)}</Badge>
             </Show>
             <Show when={compositeActive()}>
               <div class={topRightClusterClass}>
                 <Show when={renderingSlow()}>
                   <div class={renderingPillClass} aria-live="polite">
-                    <ProgressRing size={12} indeterminate aria-label="Rendering export preview" />
-                    <span>Rendering</span>
+                    <ProgressRing size={12} indeterminate aria-label={m().export.renderingAria} />
+                    <span>{m().export.rendering}</span>
                   </div>
                 </Show>
                 <button
@@ -723,7 +722,7 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
                   onClick={() => props.onToggleCompare()}
                 >
                   <Eye size={13} />
-                  <span>{props.compareOriginal ? 'Original' : 'Compare'}</span>
+                  <span>{props.compareOriginal ? m().export.compareOriginal : m().export.compareToggle}</span>
                 </button>
               </div>
             </Show>
@@ -736,7 +735,7 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
               <Button
                 variant="ghost"
                 size="iconXs"
-                aria-label="Previous export preview"
+                aria-label={m().export.prevPreviewAria}
                 disabled={props.activeIndex <= 0}
                 onClick={() => props.onChangeIndex(Math.max(0, props.activeIndex - 1))}
               >
@@ -748,7 +747,7 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
               <Button
                 variant="ghost"
                 size="iconXs"
-                aria-label="Next export preview"
+                aria-label={m().export.nextPreviewAria}
                 disabled={props.activeIndex >= props.assets.length - 1}
                 onClick={() => props.onChangeIndex(Math.min(props.assets.length - 1, props.activeIndex + 1))}
               >
@@ -768,13 +767,11 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
             {(cp) => (
               <div class={footerClass}>
                 <div class={metaRowClass}>
-                  <span class={dimReadoutClass}>
-                    {cp().itemCount} {cp().itemCount === 1 ? 'photo' : 'photos'} · Collection order
-                  </span>
+                  <span class={dimReadoutClass}>{m().export.collectionOrderMeta(cp().itemCount)}</span>
                   <span class={specTagClass}>{specSummary()}</span>
                 </div>
                 <div class={filenameLineClass} title={collectionSampleFilename()}>
-                  Example: {middleTruncate(collectionSampleFilename(), 44)}
+                  {m().export.exampleFilename(middleTruncate(collectionSampleFilename(), 44))}
                 </div>
               </div>
             )}
@@ -785,7 +782,7 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
           <div class={footerClass}>
             <div class={metaRowClass}>
               <span class={dimReadoutClass}>
-                <Show when={asset().width > 0 && asset().height > 0} fallback="Dimensions pending">
+                <Show when={asset().width > 0 && asset().height > 0} fallback={m().export.dimensionsPending}>
                   {asset().width} × {asset().height} → {outDimensions().width} × {outDimensions().height}
                 </Show>
               </span>

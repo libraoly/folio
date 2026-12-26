@@ -523,6 +523,29 @@ func (m *Manager) UpdateAppearance(raw AppearancePreference) (GlobalSettings, er
 	return out, nil
 }
 
+// UpdateLanguage validates and persists the global language preference.
+func (m *Manager) UpdateLanguage(raw LanguagePreference) (GlobalSettings, error) {
+	lang, ok := NormalizeLanguage(string(raw))
+	if !ok {
+		return GlobalSettings{}, fmt.Errorf("%w: %q", ErrInvalidLanguage, raw)
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return GlobalSettings{}, errors.New("library manager is closed")
+	}
+	prev := cloneConfig(m.config)
+	m.config.Settings.Language = lang
+	if err := writeJSONAtomic(filepath.Join(m.appDir, configFileName), m.config); err != nil {
+		m.config = prev
+		return GlobalSettings{}, err
+	}
+	out := m.config.Settings
+	out.ExportPresets = slices.Clone(out.ExportPresets)
+	return out, nil
+}
+
 // UpdateWatermarkIdentity validates and persists the global default watermark identity.
 func (m *Manager) UpdateWatermarkIdentity(id WatermarkIdentity) (GlobalSettings, error) {
 	norm, err := ValidateWatermarkIdentity(id)

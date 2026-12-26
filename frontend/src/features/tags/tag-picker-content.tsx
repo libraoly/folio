@@ -2,6 +2,7 @@ import { Check, Minus, Plus, Tag } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import type { BatchAssetTagsResultDTO, SelectionTagStateDTO, TagDTO } from '@/platform/bindings'
+import { useMessages } from '@/stores'
 
 export interface TagPickerContentProps {
   open: boolean
@@ -139,6 +140,7 @@ function normalizeTagInput(raw: string): string {
 }
 
 export function TagPickerContent(props: TagPickerContentProps) {
+  const m = useMessages()
   let inputEl: HTMLInputElement | undefined
   const [query, setQuery] = createSignal('')
   const [highlightIndex, setHighlightIndex] = createSignal(0)
@@ -332,8 +334,8 @@ export function TagPickerContent(props: TagPickerContentProps) {
           }}
           type="text"
           value={query()}
-          placeholder="Filter or create tag…"
-          aria-label="Filter or create tag"
+          placeholder={m().tags.pickerPlaceholder}
+          aria-label={m().tags.pickerInputAria}
           onInput={(e) => {
             setQuery(e.currentTarget.value)
             setHighlightIndex(0)
@@ -343,11 +345,8 @@ export function TagPickerContent(props: TagPickerContentProps) {
         />
       </div>
 
-      <div class={listClass} role="listbox" aria-label="Tags">
-        <Show
-          when={totalItems() > 0}
-          fallback={<p class={emptyHintClass}>Type a tag name and press Enter to create.</p>}
-        >
+      <div class={listClass} role="listbox" aria-label={m().sidebar.tags}>
+        <Show when={totalItems() > 0} fallback={<p class={emptyHintClass}>{m().tags.pickerEmptyHint}</p>}>
           <For each={filteredTags()} keyed={(tag) => tag.id}>
             {(tag, idx) => {
               const state = () => getTagState(tag().id)
@@ -399,7 +398,7 @@ export function TagPickerContent(props: TagPickerContentProps) {
                 >
                   <span class={rowLeftClass}>
                     <Plus size={14} class={css({ color: 'accent.default', flexShrink: 0 })} />
-                    <span class={tagNameClass}>Create “{normalizedQuery()}”</span>
+                    <span class={tagNameClass}>{m().tags.createQuoted(normalizedQuery())}</span>
                   </span>
                 </button>
               )

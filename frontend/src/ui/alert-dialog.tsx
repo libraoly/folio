@@ -4,6 +4,7 @@ import type { JSX } from '@solidjs/web'
 import { createUniqueId, Show } from 'solid-js'
 import { dialog } from 'styled-system/recipes'
 import { Button } from './button'
+import { useUiMessages } from './use-ui-messages'
 
 export interface AlertDialogProps {
   open: boolean
@@ -19,6 +20,7 @@ export interface AlertDialogProps {
 
 export function AlertDialog(props: AlertDialogProps) {
   const styles = dialog()
+  const m = useUiMessages()
   const defaultScope = `alert-dialog-${createUniqueId()}`
   return (
     <KobalteAlertDialog.Root open={props.open} onOpenChange={props.onOpenChange}>
@@ -43,7 +45,7 @@ export function AlertDialog(props: AlertDialogProps) {
                   size="md"
                   disabled={props.cancelDisabled}
                 >
-                  {props.cancelLabel ?? 'Cancel'}
+                  {props.cancelLabel ?? m().common.cancel}
                 </KobalteAlertDialog.CloseButton>
                 {props.action}
               </div>

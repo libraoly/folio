@@ -2,6 +2,7 @@ import { createMemo, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { formatCapturedAt, formatFileSize, formatGPS } from '@/lib/exif'
 import type { AssetDetailDTO } from '@/platform/bindings'
+import { useMessages } from '@/stores'
 
 export interface FileDetailsSectionProps {
   detail: AssetDetailDTO
@@ -65,38 +66,39 @@ const infoMonoValueClass = css({
 })
 
 export function FileDetailsSection(props: FileDetailsSectionProps) {
+  const m = useMessages()
   const gpsText = createMemo(() =>
     formatGPS(props.detail.exifMeta.gpsLat, props.detail.exifMeta.gpsLon, props.detail.exifMeta.gpsAlt),
   )
 
   return (
-    <section class={sectionBlockClass} aria-label="File details">
-      <span class={sectionTitleClass}>File & Device</span>
+    <section class={sectionBlockClass} aria-label={m().inspector.fileDetailsAria}>
+      <span class={sectionTitleClass}>{m().inspector.fileDevice}</span>
       <div class={infoTableClass}>
         <div class={infoRowClass}>
-          <span class={infoKeyClass}>Folder</span>
+          <span class={infoKeyClass}>{m().inspector.folder}</span>
           <span class={infoValueClass}>{props.detail.rootLabel || '—'}</span>
         </div>
         <div class={infoRowClass}>
-          <span class={infoKeyClass}>Path</span>
+          <span class={infoKeyClass}>{m().inspector.path}</span>
           <span class={infoMonoValueClass}>{props.detail.asset.relPath}</span>
         </div>
         <div class={infoRowClass}>
-          <span class={infoKeyClass}>Size</span>
+          <span class={infoKeyClass}>{m().inspector.size}</span>
           <span class={infoValueClass}>{formatFileSize(props.detail.sizeBytes)}</span>
         </div>
         <div class={infoRowClass}>
-          <span class={infoKeyClass}>File Modified</span>
+          <span class={infoKeyClass}>{m().inspector.fileModified}</span>
           <span class={infoValueClass}>{formatCapturedAt(props.detail.mtimeMs)}</span>
         </div>
         <div class={infoRowClass}>
-          <span class={infoKeyClass}>Color Space</span>
+          <span class={infoKeyClass}>{m().inspector.colorSpace}</span>
           <span class={infoValueClass}>{props.detail.exifMeta.colorSpace || '—'}</span>
         </div>
         <Show when={gpsText()}>
           {(gps) => (
             <div class={infoRowClass}>
-              <span class={infoKeyClass}>Location</span>
+              <span class={infoKeyClass}>{m().inspector.location}</span>
               <span class={infoValueClass}>{gps()}</span>
             </div>
           )}
@@ -104,7 +106,7 @@ export function FileDetailsSection(props: FileDetailsSectionProps) {
         <Show when={props.detail.exifMeta.cameraSerial}>
           {(serial) => (
             <div class={infoRowClass}>
-              <span class={infoKeyClass}>Body Serial</span>
+              <span class={infoKeyClass}>{m().inspector.bodySerial}</span>
               <span class={infoMonoValueClass}>{serial()}</span>
             </div>
           )}
@@ -112,7 +114,7 @@ export function FileDetailsSection(props: FileDetailsSectionProps) {
         <Show when={props.detail.exifMeta.lensSerial}>
           {(serial) => (
             <div class={infoRowClass}>
-              <span class={infoKeyClass}>Lens Serial</span>
+              <span class={infoKeyClass}>{m().inspector.lensSerial}</span>
               <span class={infoMonoValueClass}>{serial()}</span>
             </div>
           )}

@@ -1,6 +1,6 @@
 import { createEffect, createSignal, Show } from 'solid-js'
 import { css } from 'styled-system/css'
-import { useLibraryStore, type CollectionDTO } from '@/stores'
+import { useLibraryStore, useMessages, type CollectionDTO } from '@/stores'
 import { Button, Dialog, DialogFooter, TextField, TextFieldInput, TextFieldLabel, TextFieldTextArea } from '@/ui'
 
 export type CollectionFormState =
@@ -15,6 +15,7 @@ export interface CollectionFormDialogProps {
 
 export function CollectionFormDialog(props: CollectionFormDialogProps) {
   const library = useLibraryStore()
+  const m = useMessages()
   const [title, setTitle] = createSignal('')
   const [description, setDescription] = createSignal('')
   const [saving, setSaving] = createSignal(false)
@@ -67,13 +68,13 @@ export function CollectionFormDialog(props: CollectionFormDialogProps) {
   return (
     <Dialog
       open={props.state !== null}
-      title={isEdit() ? 'Edit Collection' : 'New Collection'}
+      title={isEdit() ? m().collections.editTitle : m().collections.newTitle}
       description={
         isEdit()
-          ? 'Update this collection’s display title and description.'
+          ? m().collections.editDesc
           : initialCount() > 0
-            ? `Group ${initialCount()} selected ${initialCount() === 1 ? 'photo' : 'photos'} into a manually ordered collection.`
-            : 'Group selected photos into an ordered collection ready for export.'
+            ? m().collections.newDescWithCount(initialCount())
+            : m().collections.newDescEmpty
       }
       onOpenChange={(open) => {
         if (!open && !saving()) {
@@ -83,27 +84,25 @@ export function CollectionFormDialog(props: CollectionFormDialogProps) {
     >
       <form onSubmit={(e) => void handleSubmit(e)} class={css({ display: 'flex', flexDirection: 'column', gap: '4' })}>
         <TextField value={title()} onChange={setTitle} disabled={saving()}>
-          <TextFieldLabel>Title</TextFieldLabel>
-          <TextFieldInput placeholder="e.g. Kyoto Autumn Finals" autofocus />
+          <TextFieldLabel>{m().collections.titleLabel}</TextFieldLabel>
+          <TextFieldInput placeholder={m().collections.titlePlaceholder} autofocus />
         </TextField>
 
         <TextField value={description()} onChange={setDescription} disabled={saving()}>
-          <TextFieldLabel>Description (optional)</TextFieldLabel>
-          <TextFieldTextArea placeholder="Notes for print, client review, or export…" />
+          <TextFieldLabel>{m().collections.descLabel}</TextFieldLabel>
+          <TextFieldTextArea placeholder={m().collections.descPlaceholder} />
         </TextField>
 
         <Show when={props.state?.mode === 'create' && props.state.setAsTarget}>
-          <p class={css({ textStyle: 'meta', color: 'fg.muted' })}>
-            This collection will also become your active quick-add target (B).
-          </p>
+          <p class={css({ textStyle: 'meta', color: 'fg.muted' })}>{m().collections.quickAddFormHint}</p>
         </Show>
 
         <DialogFooter>
           <Button variant="secondary" size="md" disabled={saving()} onClick={() => props.onClose()}>
-            Cancel
+            {m().common.cancel}
           </Button>
           <Button type="submit" variant="primary" size="md" disabled={!trimmedTitle() || saving()}>
-            {isEdit() ? 'Save' : 'Create'}
+            {isEdit() ? m().common.save : m().common.create}
           </Button>
         </DialogFooter>
       </form>

@@ -2,13 +2,14 @@ import { Plus } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch as SolidSwitch, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
 import {
-  EXPORT_TEMPLATE_TOKENS,
   formatExportFormatLabel,
+  getExportTemplateTokens,
   type ExportCollisionPolicy,
   type ExportFormatId,
   type FrameOptions,
   type WatermarkOptions,
 } from '@/lib/export-template'
+import { formatLocaleNumber } from '@/lib/i18n'
 import type {
   ExportExifSummaryDTO,
   ExportPresetDTO,
@@ -16,6 +17,7 @@ import type {
   SystemFontDTO,
   WatermarkLogoDTO,
 } from '@/platform/bindings'
+import { useAppLocale, useMessages } from '@/stores'
 import {
   Button,
   DropdownMenu,
@@ -33,13 +35,6 @@ import { ExportFieldRow, ExportSliderRow } from './export-form'
 import { ExportPresentationTab } from './export-presentation-tab'
 
 export type ExportSettingsTab = 'output' | 'presentation'
-
-const COLLISION_POLICY_OPTIONS: readonly SelectOption<ExportCollisionPolicy>[] = [
-  { value: 'ask', label: 'Ask' },
-  { value: 'suffix', label: 'Auto-rename' },
-  { value: 'skip', label: 'Skip' },
-  { value: 'overwrite', label: 'Overwrite' },
-]
 
 export interface ExportSettingsPaneProps {
   activeTab: ExportSettingsTab
@@ -157,6 +152,8 @@ const errorTextClass = css({
 })
 
 export function ExportSettingsPane(props: ExportSettingsPaneProps) {
+  const locale = useAppLocale()
+  const m = useMessages()
   const [templateDraft, setTemplateDraft] = createSignal(untrack(() => props.filenameTemplate))
   const [savingPresetMode, setSavingPresetMode] = createSignal(false)
   const [presetNameDraft, setPresetNameDraft] = createSignal('')
@@ -198,9 +195,18 @@ export function ExportSettingsPane(props: ExportSettingsPaneProps) {
   )
 
   const scopeOptions = createMemo<readonly SelectOption<'selection' | 'collection'>[]>(() => [
-    { value: 'selection', label: `Selected (${props.selectionCount})` },
-    { value: 'collection', label: `Entire Collection (${props.collectionCount})` },
+    { value: 'selection', label: m().export.scopeSelected(props.selectionCount) },
+    { value: 'collection', label: m().export.scopeCollection(props.collectionCount) },
   ])
+
+  const collisionPolicyOptions = createMemo<readonly SelectOption<ExportCollisionPolicy>[]>(() => [
+    { value: 'ask', label: m().export.policyAsk },
+    { value: 'suffix', label: m().export.policySuffix },
+    { value: 'skip', label: m().export.policySkip },
+    { value: 'overwrite', label: m().export.policyOverwrite },
+  ])
+
+  const templateTokens = createMemo(() => getExportTemplateTokens(locale()))
 
   const watermarkActive = createMemo(
     () =>
@@ -213,8 +219,8 @@ export function ExportSettingsPane(props: ExportSettingsPaneProps) {
   const presentationActive = createMemo(() => watermarkActive() || frameActive())
 
   const tabOptions = createMemo(() => [
-    { value: 'output' as const, label: 'Output' },
-    { value: 'presentation' as const, label: 'Frame & Watermark', indicator: presentationActive() },
+    { value: 'output' as const, label: m().export.tabOutput },
+    { value: 'presentation' as const, label: m().export.tabPresentation, indicator: presentationActive() },
   ])
 
   const insertToken = (token: string) => {
@@ -239,10 +245,10 @@ export function ExportSettingsPane(props: ExportSettingsPaneProps) {
   }
 
   return (
-    <section aria-label="Export settings" class={paneClass}>
+    <section aria-label={m().export.settingsAria} class={paneClass}>
       <div class={tabHeaderClass}>
         <SegmentedControl
-          aria-label="Export settings sections"
+          aria-label={m().export.tabsAria}
           value={props.activeTab}
           onChange={(tab) => props.onTabChange(tab)}
           options={tabOptions()}
@@ -263,14 +269,15 @@ export function ExportSettingsPane(props: ExportSettingsPaneProps) {
                   whiteSpace: 'nowrap',
                 })}
               >
-                {props.activeExport.label || 'Exporting photos'}
+                {props.activeExport.label || m().activity.exportingPhotos}
               </span>
               <div class={css({ display: 'inline-flex', alignItems: 'center', gap: '2', flexShrink: 0 })}>
                 <span class={css({ textStyle: 'mono', color: 'fg.secondary' })}>
-                  {props.activeExport.completed} / {props.activeExport.total}
+                  {formatLocaleNumber(props.activeExport.completed, locale())} /{' '}
+                  {formatLocaleNumber(props.activeExport.total, locale())}
                 </span>
                 <Button variant="ghost" size="sm" onClick={() => props.onCancelActiveExport()}>
-                  Cancel
+                  {m().common.cancel}
                 </Button>
               </div>
             </div>
@@ -280,7 +287,7 @@ export function ExportSettingsPane(props: ExportSettingsPaneProps) {
               value={props.activeExport.completed}
               maxValue={props.activeExport.total}
               indeterminate={props.activeExport.total <= 0}
-              aria-label="Active export progress"
+              aria-label={m().export.activeProgressAria}
             />
           </div>
         </Show>
@@ -303,8 +310,8 @@ export function ExportSettingsPane(props: ExportSettingsPaneProps) {
                     <TextFieldInput
                       autofocus
                       type="text"
-                      aria-label="New export preset name"
-                      placeholder="Preset name…"
+                      aria-label={m().export.presetNameAria}
+                      placeholder={m().export.presetNamePlaceholder}
                       maxlength={80}
                       value={presetNameDraft()}
                       onInput={(e) => setPresetNameDraft(e.currentTarget.value)}
@@ -326,7 +333,7 @@ export function ExportSettingsPane(props: ExportSettingsPaneProps) {
                     disabled={!presetNameDraft().trim() || savingPreset()}
                     onClick={() => void handleSavePresetSubmit()}
                   >
-                    Save
+                    {m().common.save}
                   </Button>
                   <Button
                     variant="ghost"
@@ -337,16 +344,16 @@ export function ExportSettingsPane(props: ExportSettingsPaneProps) {
                       setPresetNameDraft('')
                     }}
                   >
-                    Cancel
+                    {m().common.cancel}
                   </Button>
                 </>
               }
             >
               <Show when={presetOptions().length > 0}>
                 <Select<string>
-                  aria-label="Apply export preset"
+                  aria-label={m().export.applyPresetAria}
                   size="sm"
-                  placeholder="Apply preset…"
+                  placeholder={m().export.applyPresetPlaceholder}
                   value={props.selectedPresetId ?? ''}
                   options={presetOptions()}
                   class={css({ flex: '1', minW: '0' })}
@@ -360,7 +367,7 @@ export function ExportSettingsPane(props: ExportSettingsPaneProps) {
                   class={presetOptions().length === 0 ? css({ ml: 'auto' }) : undefined}
                   onClick={() => setSavingPresetMode(true)}
                 >
-                  Save Preset…
+                  {m().export.savePresetBtn}
                 </Button>
               </Show>
             </Show>
@@ -370,9 +377,9 @@ export function ExportSettingsPane(props: ExportSettingsPaneProps) {
         <SolidSwitch>
           <Match when={props.activeTab === 'output'}>
             <Show when={props.showScopeToggle}>
-              <ExportFieldRow label="Scope">
+              <ExportFieldRow label={m().export.scope}>
                 <Select<'selection' | 'collection'>
-                  aria-label="Export target"
+                  aria-label={m().export.scopeAria}
                   value={props.scopeMode}
                   options={scopeOptions()}
                   onChange={(val) => props.onScopeModeChange(val)}
@@ -380,9 +387,9 @@ export function ExportSettingsPane(props: ExportSettingsPaneProps) {
               </ExportFieldRow>
             </Show>
 
-            <ExportFieldRow label="Format">
+            <ExportFieldRow label={m().export.format}>
               <Select<ExportFormatId>
-                aria-label="Export format"
+                aria-label={m().export.formatAria}
                 value={props.format}
                 options={formatOptions()}
                 onChange={(val) => props.onFormatChange(val)}
@@ -392,35 +399,35 @@ export function ExportSettingsPane(props: ExportSettingsPaneProps) {
             <Show
               when={props.format !== 'png'}
               fallback={
-                <ExportFieldRow label="Quality">
-                  <span class={losslessValueClass}>Lossless</span>
+                <ExportFieldRow label={m().export.quality}>
+                  <span class={losslessValueClass}>{m().export.lossless}</span>
                 </ExportFieldRow>
               }
             >
               <ExportSliderRow
-                label="Quality"
+                label={m().export.quality}
                 value={props.quality}
                 minValue={1}
                 maxValue={100}
                 step={1}
                 suffix="%"
-                aria-label="Export quality"
+                aria-label={m().export.qualityAria}
                 onChange={(val) => props.onQualityChange(val)}
               />
             </Show>
 
             <ExportSliderRow
-              label="Dimensions"
+              label={m().export.dimensions}
               value={props.scalePercent}
               minValue={10}
               maxValue={100}
               step={1}
               suffix="%"
-              aria-label="Export dimensions scale"
+              aria-label={m().export.dimensionsAria}
               onChange={(val) => props.onScalePercentChange(val)}
             />
 
-            <ExportFieldRow label="Filename" align={props.templateError ? 'start' : 'center'}>
+            <ExportFieldRow label={m().export.filename} align={props.templateError ? 'start' : 'center'}>
               <div class={filenameStackClass}>
                 <div class={filenameRowClass}>
                   <TextField size="sm" value={templateDraft()} class={css({ flex: '1', minW: '0' })}>
@@ -429,7 +436,7 @@ export function ExportSettingsPane(props: ExportSettingsPaneProps) {
                         templateInputEl = el
                       }}
                       type="text"
-                      aria-label="Filename pattern"
+                      aria-label={m().export.filenameAria}
                       placeholder="{name}"
                       value={templateDraft()}
                       onInput={(e) => {
@@ -444,17 +451,17 @@ export function ExportSettingsPane(props: ExportSettingsPaneProps) {
                       as={Button}
                       variant="secondary"
                       size="iconSm"
-                      aria-label="Insert filename token"
+                      aria-label={m().export.insertTokenAria}
                     >
                       <Plus size={14} />
                     </DropdownMenuTrigger>
                     <DropdownMenuContent>
-                      <For each={EXPORT_TEMPLATE_TOKENS}>
+                      <For each={templateTokens()} keyed={(item) => item.token}>
                         {(item) => (
-                          <MenuItem class={tokenMenuItemClass} onSelect={() => insertToken(item.token)}>
-                            <span class={css({ textStyle: 'mono', color: 'fg.default' })}>{item.label}</span>
+                          <MenuItem class={tokenMenuItemClass} onSelect={() => insertToken(item().token)}>
+                            <span class={css({ textStyle: 'mono', color: 'fg.default' })}>{item().label}</span>
                             <span class={css({ textStyle: 'meta', color: 'fg.muted', ml: 'auto' })}>
-                              {item.description}
+                              {item().description}
                             </span>
                           </MenuItem>
                         )}
@@ -466,11 +473,11 @@ export function ExportSettingsPane(props: ExportSettingsPaneProps) {
               </div>
             </ExportFieldRow>
 
-            <ExportFieldRow label="Existing Files">
+            <ExportFieldRow label={m().export.existingFiles}>
               <Select<ExportCollisionPolicy>
-                aria-label="Existing files policy"
+                aria-label={m().export.existingFilesAria}
                 value={props.collisionPolicy}
-                options={COLLISION_POLICY_OPTIONS}
+                options={collisionPolicyOptions()}
                 onChange={(val) => props.onCollisionPolicyChange(val)}
               />
             </ExportFieldRow>

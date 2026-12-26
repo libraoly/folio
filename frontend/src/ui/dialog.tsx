@@ -6,11 +6,13 @@ import { createEffect, createUniqueId, Show } from 'solid-js'
 import { cx } from 'styled-system/css'
 import { dialog } from 'styled-system/recipes'
 import { Button } from './button'
+import { useUiMessages } from './use-ui-messages'
 
 export interface DialogProps {
   open: boolean
   title: string
   description?: JSX.Element
+  closeLabel?: string
   contentClass?: string
   headerClass?: string
   hotkeyScope?: string
@@ -26,6 +28,7 @@ const DEFAULT_BODY_FOCUS_SELECTOR =
 
 export function Dialog(props: DialogProps) {
   const styles = dialog()
+  const m = useUiMessages()
   const defaultScope = `dialog-${createUniqueId()}`
   let contentEl: HTMLDivElement | undefined
 
@@ -90,7 +93,7 @@ export function Dialog(props: DialogProps) {
                 as={Button}
                 variant="ghost"
                 size="iconSm"
-                aria-label="Close"
+                aria-label={props.closeLabel ?? m().common.close}
                 data-dialog-close="true"
               >
                 <X size={14} />

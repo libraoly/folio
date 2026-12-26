@@ -170,7 +170,7 @@ func (s *AssetService) RelocateMissingAssetDialog(ctx context.Context, assetID i
 	if err != nil {
 		return nil, s.rt.UserError("relocate missing", err)
 	}
-	chosen, err := s.rt.PickFile(ctx, "Relocate Missing Photo")
+	chosen, err := s.rt.PickFile(ctx, s.rt.pickerTitle("relocateMissingPhoto"))
 	if err != nil {
 		return nil, s.rt.UserError("relocate missing", err)
 	}
@@ -202,7 +202,7 @@ func (s *AssetService) BatchRelocateMissingAssetsDialog(ctx context.Context, ass
 	if err != nil {
 		return nil, s.rt.UserError("batch relocate missing assets", err)
 	}
-	chosen, err := s.rt.PickDirectory(ctx, "Choose Folder for Missing Photos")
+	chosen, err := s.rt.PickDirectory(ctx, s.rt.pickerTitle("chooseMissingFolder"))
 	if err != nil {
 		return nil, s.rt.UserError("batch relocate missing assets", err)
 	}

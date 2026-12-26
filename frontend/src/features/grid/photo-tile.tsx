@@ -1,6 +1,6 @@
 import { FolderX } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
-import type { AssetDTO } from '@/stores'
+import { useMessages, type AssetDTO } from '@/stores'
 import {
   cornerTickRecipe,
   frostedBadgeRecipe,
@@ -121,6 +121,7 @@ function ThumbImg(props: {
 }
 
 export function PhotoTile(props: PhotoTileProps) {
+  const m = useMessages()
   const baseThumbSrc = createMemo(() => buildThumbUrl(props.asset.thumbUrl, props.thumbEpoch))
   const [retryState, setRetryState] = createSignal<{ base: string; count: number }>({
     base: '',
@@ -405,9 +406,9 @@ export function PhotoTile(props: PhotoTileProps) {
         <Show when={isMissing() && !isFastScrolling()}>
           <>
             <div aria-hidden="true" class={missingBorderClass} />
-            <span class={missingBadgeClass} title="Original file missing on disk">
+            <span class={missingBadgeClass} title={m().grid.missingTitle}>
               <FolderX size={12} />
-              <span>Missing</span>
+              <span>{m().grid.missingBadge}</span>
             </span>
           </>
         </Show>
@@ -420,12 +421,12 @@ export function PhotoTile(props: PhotoTileProps) {
 
         <Show when={(props.asset.pickStatus === 'pick' || props.asset.pickStatus === 'reject') && !isFastScrolling()}>
           <span data-tone={props.asset.pickStatus} class={triagePickPillClass}>
-            {props.asset.pickStatus === 'pick' ? 'Pick' : 'Reject'}
+            {props.asset.pickStatus === 'pick' ? m().grid.pickPill : m().grid.rejectPill}
           </span>
         </Show>
 
         <Show when={props.asset.rating > 0 && !isFastScrolling()}>
-          <span class={ratingPillClass} aria-label={`${props.asset.rating} stars`}>
+          <span class={ratingPillClass} aria-label={m().grid.ratingAria(props.asset.rating)}>
             {'★'.repeat(Math.min(5, props.asset.rating))}
           </span>
         </Show>

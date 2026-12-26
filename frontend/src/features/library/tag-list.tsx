@@ -4,7 +4,7 @@ import { css, cx } from 'styled-system/css'
 import { navRow } from 'styled-system/recipes'
 import { CommandMenuItem, resolveActiveLibraryUuid, useCommands } from '@/features/commands'
 import { recordPaletteUsage } from '@/lib/command-usage'
-import { useLibraryStore, useWorkspaceStore, type TagDTO } from '@/stores'
+import { useLibraryStore, useMessages, useWorkspaceStore, type TagDTO } from '@/stores'
 import {
   Button,
   ContextMenu,
@@ -22,6 +22,7 @@ export function TagList() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
   const commands = useCommands()
+  const m = useMessages()
   const [expanded, setExpanded] = createSignal(false)
 
   const visibleTags = createMemo(() => {
@@ -68,13 +69,13 @@ export function TagList() {
             color: 'fg.muted',
           })}
         >
-          Tags
+          {m().sidebar.tags}
         </span>
         <Button
           variant="ghost"
           size="iconXs"
-          aria-label="Create tag"
-          title="Create tag"
+          aria-label={m().sidebar.createTag}
+          title={m().sidebar.createTag}
           disabled={!library.wailsConnected()}
           onClick={() => commands.execute('tag.create', undefined, 'sidebar')}
         >
@@ -84,7 +85,7 @@ export function TagList() {
 
       <Show
         when={library.tags().length > 0}
-        fallback={<p class={css({ px: '2', py: '1', textStyle: 'meta', color: 'fg.muted' })}>No tags yet.</p>}
+        fallback={<p class={css({ px: '2', py: '1', textStyle: 'meta', color: 'fg.muted' })}>{m().sidebar.noTags}</p>}
       >
         <div class={css({ display: 'flex', flexDirection: 'column', gap: '0.5', minW: '0' })}>
           <For each={visibleTags()} keyed={(tag) => tag.id}>
@@ -217,7 +218,7 @@ export function TagList() {
                             as={Button}
                             variant="ghost"
                             size="iconXs"
-                            aria-label={`Actions for tag ${tag().name}`}
+                            aria-label={m().sidebar.actionsForTag(tag().name)}
                           >
                             <Ellipsis size={13} />
                           </DropdownMenuTrigger>
@@ -240,7 +241,7 @@ export function TagList() {
               class={css({ justifyContent: 'flex-start', color: 'fg.muted' })}
               onClick={() => setExpanded((prev) => !prev)}
             >
-              {expanded() ? 'Show fewer tags' : `Show all ${library.tags().length} tags`}
+              {expanded() ? m().sidebar.showFewerTags : m().sidebar.showAllTags(library.tags().length)}
             </Button>
           </Show>
         </div>

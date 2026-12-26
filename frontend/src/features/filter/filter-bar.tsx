@@ -8,7 +8,7 @@ import {
   type PickStatusValue,
 } from '@/lib/filter'
 import { middleTruncate } from '@/lib/text'
-import { useLibraryStore, useWorkspaceStore } from '@/stores'
+import { useAppLocale, useLibraryStore, useMessages, useWorkspaceStore } from '@/stores'
 import { Button } from '@/ui'
 import { FacetChipPopover, type FacetOption } from './facet-chip-popover'
 
@@ -68,6 +68,8 @@ const PICK_OPTIONS: ReadonlyArray<{ value: PickStatusValue; tone: 'pick' | 'mute
 export function FilterBar() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
+  const locale = useAppLocale()
+  const m = useMessages()
 
   const isScrolled = createMemo(() => library.assets().length > 0 && workspace.gridScrolled())
 
@@ -77,7 +79,7 @@ export function FilterBar() {
     return [
       {
         value: '0',
-        label: 'All Folders',
+        label: m().filter.allFolders,
         count: library.totalOnline() + library.totalMissing(),
       },
       ...roots.map((r) => ({
@@ -91,10 +93,10 @@ export function FilterBar() {
   const folderLabel = createMemo(() => {
     const rid = library.filter().rootId
     if (rid <= 0) {
-      return 'Folder'
+      return m().filter.folder
     }
     const found = library.activeRoots().find((r) => r.id === rid)
-    return found ? middleTruncate(found.label || found.absPath, 16) : 'Folder'
+    return found ? middleTruncate(found.label || found.absPath, 16) : m().filter.folder
   })
 
   // Format facet
@@ -117,7 +119,7 @@ export function FilterBar() {
   const formatLabel = createMemo(() => {
     const selected = library.filter().formats
     if (selected.length === 0) {
-      return 'Format'
+      return m().filter.format
     }
     if (selected.length === 1) {
       return formatFormatLabel(selected[0])
@@ -129,59 +131,62 @@ export function FilterBar() {
   })
 
   // Rating facet
-  const ratingOptions: readonly FacetOption[] = [
-    { value: '0', label: 'Any Rating' },
+  const ratingOptions = createMemo<readonly FacetOption[]>(() => [
+    { value: '0', label: m().filter.anyRating },
     { value: '1', label: '≥ 1★', swatchTone: 'warn' },
     { value: '2', label: '≥ 2★', swatchTone: 'warn' },
     { value: '3', label: '≥ 3★', swatchTone: 'warn' },
     { value: '4', label: '≥ 4★', swatchTone: 'warn' },
     { value: '5', label: '5★', swatchTone: 'warn' },
-  ]
+  ])
 
   const ratingLabel = createMemo(() => {
     const r = library.filter().minRating
     if (r <= 0) {
-      return 'Rating'
+      return m().filter.rating
     }
     return r === 5 ? '5★' : `≥ ${r}★`
   })
 
   // Pick status facet
-  const statusOptions: readonly FacetOption[] = PICK_OPTIONS.map((opt) => ({
-    value: opt.value,
-    label: formatPickStatusLabel(opt.value),
-    swatchTone: opt.tone,
-  }))
+  const statusOptions = createMemo<readonly FacetOption[]>(() =>
+    PICK_OPTIONS.map((opt) => ({
+      value: opt.value,
+      label: formatPickStatusLabel(opt.value, locale()),
+      swatchTone: opt.tone,
+    })),
+  )
 
   const statusLabel = createMemo(() => {
     const selected = library.filter().pickStatuses
+    const loc = locale()
     if (selected.length === 0) {
-      return 'Status'
+      return m().filter.status
     }
     if (selected.length === 1) {
-      return formatPickStatusLabel(selected[0])
+      return formatPickStatusLabel(selected[0], loc)
     }
     if (selected.length === 2) {
-      return `${formatPickStatusLabel(selected[0])} / ${formatPickStatusLabel(selected[1])}`
+      return `${formatPickStatusLabel(selected[0], loc)} / ${formatPickStatusLabel(selected[1], loc)}`
     }
-    return 'All Statuses'
+    return m().filter.allStatuses
   })
 
   // File availability facet (Online / Missing)
   const fileStatusOptions = createMemo<FacetOption[]>(() => [
     {
       value: '',
-      label: 'All Files',
+      label: m().filter.allFiles,
       count: library.totalOnline() + library.totalMissing(),
     },
     {
       value: 'online',
-      label: 'Online',
+      label: m().filter.online,
       count: library.totalOnline(),
     },
     {
       value: 'missing',
-      label: 'Missing',
+      label: m().filter.missing,
       count: library.totalMissing(),
       swatchTone: 'warn',
     },
@@ -189,7 +194,7 @@ export function FilterBar() {
 
   const fileStatusLabel = createMemo(() => {
     const s = library.filter().status
-    return s ? formatAssetStatusLabel(s) : 'File'
+    return s ? formatAssetStatusLabel(s, locale()) : m().filter.file
   })
 
   // Tag facet
@@ -204,10 +209,10 @@ export function FilterBar() {
   const tagLabel = createMemo(() => {
     const ids = library.filter().tagIds
     if (ids.length === 0) {
-      return 'Tag'
+      return m().filter.tag
     }
     const first = library.tags().find((t) => t.id === ids[0])
-    const firstName = first ? first.name : 'Tag'
+    const firstName = first ? first.name : m().filter.tag
     return ids.length === 1 ? firstName : `${firstName} +${ids.length - 1}`
   })
 
@@ -215,7 +220,7 @@ export function FilterBar() {
   const yearOptions = createMemo<FacetOption[]>(() => {
     const facets = library.yearFacets()
     const seen = new Set(facets.map((y) => y.year))
-    const out: FacetOption[] = [{ value: '0', label: 'Any Year' }]
+    const out: FacetOption[] = [{ value: '0', label: m().filter.anyYear }]
     for (const y of facets) {
       out.push({ value: String(y.year), label: String(y.year), count: y.count })
     }
@@ -228,13 +233,13 @@ export function FilterBar() {
 
   const yearLabel = createMemo(() => {
     const y = library.filter().captureYear
-    return y > 0 ? String(y) : 'Year'
+    return y > 0 ? String(y) : m().filter.year
   })
 
   return (
     <div
       role="region"
-      aria-label="Photo Filters"
+      aria-label={m().filter.regionAria}
       data-filter-bar="true"
       data-scrolled={isScrolled() ? 'true' : 'false'}
       data-theme-surface="true"
@@ -244,11 +249,11 @@ export function FilterBar() {
         <Show when={library.baseScope().kind !== 'root'}>
           <FacetChipPopover
             label={folderLabel()}
-            ariaLabel="Filter by folder"
+            ariaLabel={m().filter.filterByFolder}
             active={library.filter().rootId > 0}
             options={folderOptions()}
             selectedValues={[String(library.filter().rootId)]}
-            clearLabel="Reset folder"
+            clearLabel={m().filter.resetFolder}
             onToggle={(val) => library.setFilterRootId(Number(val))}
             onClear={() => library.setFilterRootId(0)}
           />
@@ -256,47 +261,47 @@ export function FilterBar() {
 
         <FacetChipPopover
           label={formatLabel()}
-          ariaLabel="Filter by format"
+          ariaLabel={m().filter.filterByFormat}
           active={library.filter().formats.length > 0}
           multiple
           options={formatOptions()}
           selectedValues={library.filter().formats}
-          emptyLabel="No formats indexed yet."
-          clearLabel="Clear format"
+          emptyLabel={m().filter.noFormats}
+          clearLabel={m().filter.clearFormat}
           onToggle={(val) => library.toggleFilterFormat(val)}
           onClear={() => library.clearFilterFormats()}
         />
 
         <FacetChipPopover
           label={ratingLabel()}
-          ariaLabel="Filter by rating"
+          ariaLabel={m().filter.filterByRating}
           active={library.filter().minRating > 0}
-          options={ratingOptions}
+          options={ratingOptions()}
           selectedValues={[String(library.filter().minRating)]}
-          clearLabel="Clear rating"
+          clearLabel={m().filter.clearRating}
           onToggle={(val) => library.setFilterMinRating(Number(val))}
           onClear={() => library.setFilterMinRating(0)}
         />
 
         <FacetChipPopover
           label={statusLabel()}
-          ariaLabel="Filter by pick status"
+          ariaLabel={m().filter.filterByPickStatus}
           active={library.filter().pickStatuses.length > 0}
           multiple
-          options={statusOptions}
+          options={statusOptions()}
           selectedValues={library.filter().pickStatuses}
-          clearLabel="Clear status"
+          clearLabel={m().filter.clearStatus}
           onToggle={(val) => library.toggleFilterPickStatus(val as PickStatusValue)}
           onClear={() => library.clearFilterPickStatuses()}
         />
 
         <FacetChipPopover
           label={fileStatusLabel()}
-          ariaLabel="Filter by file status"
+          ariaLabel={m().filter.filterByFileStatus}
           active={library.filter().status !== ''}
           options={fileStatusOptions()}
           selectedValues={[library.filter().status]}
-          clearLabel="Clear file status"
+          clearLabel={m().filter.clearFileStatus}
           onToggle={(val) => library.setFilterAssetStatus(val as AssetStatusFilter)}
           onClear={() => library.setFilterAssetStatus('')}
         />
@@ -304,15 +309,15 @@ export function FilterBar() {
         <Show when={library.baseScope().kind !== 'tag'}>
           <FacetChipPopover
             label={tagLabel()}
-            ariaLabel="Filter by tags"
+            ariaLabel={m().filter.filterByTags}
             active={library.filter().tagIds.length > 0}
             multiple
             searchable={library.tags().length > 6}
-            searchPlaceholder="Filter tags…"
+            searchPlaceholder={m().filter.searchTagsPlaceholder}
             options={tagOptions()}
             selectedValues={library.filter().tagIds.map(String)}
-            emptyLabel="No tags yet."
-            clearLabel="Clear tags"
+            emptyLabel={m().filter.noTags}
+            clearLabel={m().filter.clearTags}
             onToggle={(val) => library.toggleFilterTagId(Number(val))}
             onClear={() => library.clearFilterTags()}
           />
@@ -320,11 +325,11 @@ export function FilterBar() {
 
         <FacetChipPopover
           label={yearLabel()}
-          ariaLabel="Filter by capture year"
+          ariaLabel={m().filter.filterByYear}
           active={library.filter().captureYear > 0}
           options={yearOptions()}
           selectedValues={[String(library.filter().captureYear)]}
-          clearLabel="Clear year"
+          clearLabel={m().filter.clearYear}
           onToggle={(val) => library.setFilterCaptureYear(Number(val))}
           onClear={() => library.setFilterCaptureYear(0)}
         />
@@ -332,7 +337,7 @@ export function FilterBar() {
 
       <Show when={library.hasActiveFilters()}>
         <Button variant="ghost" size="sm" onClick={() => library.clearFilters()}>
-          Clear
+          {m().common.clear}
         </Button>
       </Show>
     </div>
