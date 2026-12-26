@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, FolderX } from '@lucide/solid'
 import { createEffect, For, onCleanup, onSettled, Show } from 'solid-js'
 import { css } from 'styled-system/css'
-import { abortImageLoad } from '@/lib/thumb-cache'
+import { releaseImageElement } from '@/lib/thumb-cache'
 import { middleTruncate } from '@/lib/text'
 import type { AssetDTO } from '@/platform/bindings'
 import { useMessages } from '@/stores'
@@ -523,27 +523,39 @@ export function LightboxStage(props: LightboxStageProps) {
           }}
         >
           <Show when={props.showFallback && props.thumbUrl}>
-            {(src) => (
-              <img
-                src={src()}
-                alt=""
-                aria-hidden="true"
-                data-lightbox-fallback="true"
-                data-blurred={props.fallbackBlurred ? 'true' : 'false'}
-                data-fading-out={props.fallbackFadingOut ? 'true' : 'false'}
-                class={fallbackLayerImgClass}
-                draggable="false"
-              />
-            )}
+            {(src) => {
+              let fallbackImgEl: HTMLImageElement | undefined
+              onCleanup(() => {
+                releaseImageElement(fallbackImgEl)
+                fallbackImgEl = undefined
+              })
+              return (
+                <img
+                  ref={(el) => {
+                    fallbackImgEl = el
+                  }}
+                  src={src()}
+                  alt=""
+                  aria-hidden="true"
+                  data-lightbox-fallback="true"
+                  data-blurred={props.fallbackBlurred ? 'true' : 'false'}
+                  data-fading-out={props.fallbackFadingOut ? 'true' : 'false'}
+                  class={fallbackLayerImgClass}
+                  draggable="false"
+                />
+              )
+            }}
           </Show>
 
           <For each={props.previewUrl ? [props.previewUrl] : []}>
             {(src) => {
               let previewImgEl: HTMLImageElement | undefined
+              let disposed = false
               onCleanup(() => {
+                disposed = true
                 const stale = previewImgEl
                 previewImgEl = undefined
-                abortImageLoad(stale)
+                releaseImageElement(stale)
                 props.onPreviewImgEl?.(undefined, stale)
               })
               return (
@@ -560,8 +572,16 @@ export function LightboxStage(props: LightboxStageProps) {
                   class={stageImageClass}
                   draggable="false"
                   decoding={props.previewInstant ? 'sync' : 'async'}
-                  onLoad={(e) => props.onPreviewLoad(src, e.currentTarget)}
-                  onError={() => props.onPreviewError(src)}
+                  onLoad={(e) => {
+                    if (!disposed) {
+                      props.onPreviewLoad(src, e.currentTarget)
+                    }
+                  }}
+                  onError={() => {
+                    if (!disposed) {
+                      props.onPreviewError(src)
+                    }
+                  }}
                 />
               )
             }}

@@ -3,8 +3,8 @@ import type { AssetDTO } from '@/stores'
 import { getVisibleRowRange, type LayoutRow } from './justified-layout'
 import { buildThumbUrl, clearThumbCache, peekThumbDecoded, setPredecodeTargets } from '@/lib/thumb-cache'
 
-const PREDECODE_AHEAD_PX = 1600
-const PREDECODE_BEHIND_PX = 800
+const PREDECODE_AHEAD_PX = 800
+const PREDECODE_BEHIND_PX = 320
 
 export function collectPredecodeUrls(
   rows: readonly LayoutRow[],

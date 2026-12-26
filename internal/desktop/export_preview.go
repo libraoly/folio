@@ -33,10 +33,10 @@ const (
 	exportPreviewURLPrefix      = "/export-preview/"
 	exportPreviewMaxEdge        = 1280
 	exportPreviewLogoMax        = 2048
-	exportPreviewBaseCap        = 4
+	exportPreviewBaseCap        = 2
 	exportPreviewLogoCap        = 2
-	exportPreviewOutCap         = 12
-	exportPreviewIdleEvictDelay = 60 * time.Second
+	exportPreviewOutCap         = 6
+	exportPreviewIdleEvictDelay = 30 * time.Second
 	logoThumbMaxEdge            = 96
 )
 
@@ -119,6 +119,7 @@ type ExportPreviewService struct {
 	logos     *lruCache[string, logoCacheEntry]
 	rendered  *lruCache[exportRenderKey, renderedPreviewEntry]
 	idleTimer *time.Timer
+	onIdle    func()
 	closed    bool
 	baseGroup singleflight.Group
 }
@@ -128,43 +129,13 @@ func (s *ExportPreviewService) touchIdleTimerLocked() {
 		return
 	}
 	if s.idleTimer == nil {
-		s.idleTimer = time.AfterFunc(exportPreviewIdleEvictDelay, func() {
-			s.ClearLibrary("")
-		})
+		s.idleTimer = time.AfterFunc(exportPreviewIdleEvictDelay, s.EvictIdle)
 		return
 	}
 	s.idleTimer.Reset(exportPreviewIdleEvictDelay)
 }
 
-func (s *ExportPreviewService) Close() {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	s.closed = true
-	if s.idleTimer != nil {
-		s.idleTimer.Stop()
-		s.idleTimer = nil
-	}
-	s.mu.Unlock()
-	s.ClearLibrary("")
-	s.mu.Lock()
-	for el := s.logos.order.Front(); el != nil; {
-		next := el.Next()
-		ent := el.Value.(lruEntry[string, logoCacheEntry])
-		s.logos.order.Remove(el)
-		delete(s.logos.items, ent.key)
-		el = next
-	}
-	s.mu.Unlock()
-}
-
-func (s *ExportPreviewService) ClearLibrary(libUUID string) {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *ExportPreviewService) clearTransientLocked(libUUID string) {
 	for el := s.bases.order.Front(); el != nil; {
 		next := el.Next()
 		ent := el.Value.(lruEntry[exportBaseKey, media.DecodedImage])
@@ -185,11 +156,69 @@ func (s *ExportPreviewService) ClearLibrary(libUUID string) {
 	}
 }
 
+// EvictIdle drops cached base images, rendered previews, and decoded logo pixel buffers
+// while preserving logo metadata so active watermark IDs re-decode lazily on demand.
+func (s *ExportPreviewService) EvictIdle() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	closed := s.closed
+	onIdle := s.onIdle
+	s.clearTransientLocked("")
+	for el := s.logos.order.Front(); el != nil; el = el.Next() {
+		ent := el.Value.(lruEntry[string, logoCacheEntry])
+		if ent.val.img != nil {
+			ent.val.img = nil
+			el.Value = ent
+		}
+	}
+	s.mu.Unlock()
+	if !closed && onIdle != nil {
+		onIdle()
+	}
+}
+
+func (s *ExportPreviewService) Close() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.closed = true
+	if s.idleTimer != nil {
+		s.idleTimer.Stop()
+		s.idleTimer = nil
+	}
+	s.clearTransientLocked("")
+	for el := s.logos.order.Front(); el != nil; {
+		next := el.Next()
+		ent := el.Value.(lruEntry[string, logoCacheEntry])
+		s.logos.order.Remove(el)
+		delete(s.logos.items, ent.key)
+		el = next
+	}
+	s.mu.Unlock()
+}
+
+func (s *ExportPreviewService) ClearLibrary(libUUID string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.clearTransientLocked(libUUID)
+}
+
 func newExportPreviewService() *ExportPreviewService {
+	return newExportPreviewServiceWithOnIdle(nil)
+}
+
+func newExportPreviewServiceWithOnIdle(onIdle func()) *ExportPreviewService {
 	return &ExportPreviewService{
 		bases:    newLRUCache[exportBaseKey, media.DecodedImage](exportPreviewBaseCap),
 		logos:    newLRUCache[string, logoCacheEntry](exportPreviewLogoCap),
 		rendered: newLRUCache[exportRenderKey, renderedPreviewEntry](exportPreviewOutCap),
+		onIdle:   onIdle,
 	}
 }
 
@@ -251,9 +280,21 @@ func (s *ExportPreviewService) RegisterLogo(ctx context.Context, backend media.B
 		img:  img,
 		path: clean,
 	})
+	s.touchIdleTimerLocked()
 	s.mu.Unlock()
 
 	return &dto, nil
+}
+
+func (s *ExportPreviewService) setLogoImage(logoID string, img *image.NRGBA) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if el, ok := s.logos.items[logoID]; ok {
+		ent := el.Value.(lruEntry[string, logoCacheEntry])
+		ent.val.img = img
+		el.Value = ent
+		s.logos.order.MoveToFront(el)
+	}
 }
 
 func (s *ExportPreviewService) getLogo(logoID string) (*image.NRGBA, string, bool) {
@@ -477,6 +518,21 @@ func newExportPreviewHandlerWithProvider(mgrProvider func() *library.Manager, sv
 				baseDecoded = res.Val.(media.DecodedImage)
 			}
 
+			if reqParams.wm.Mode == export.WatermarkLogo && logoImg == nil {
+				redecoded, logoErr := export.DecodeWatermarkLogo(r.Context(), sess.Backend(), reqParams.wm.LogoPath, exportPreviewLogoMax)
+				if logoErr != nil {
+					releaseJob()
+					if errors.Is(logoErr, context.Canceled) {
+						http.NotFound(w, r)
+						return
+					}
+					http.Error(w, "watermark logo unavailable", http.StatusBadRequest)
+					return
+				}
+				logoImg = redecoded
+				svc.setLogoImage(reqParams.logoID, logoImg)
+			}
+
 			composited, compErr := export.Composite(r.Context(), export.CompositeInput{
 				Decoded: baseDecoded,
 				Item: export.Item{
@@ -533,6 +589,9 @@ func newExportPreviewHandlerWithProvider(mgrProvider func() *library.Manager, sv
 		// Release the session job before writing to w because Wails asset responses
 		// hop synchronously to the main thread, which may be blocked in Shutdown.
 		releaseJob()
+		if r.Context().Err() != nil {
+			return
+		}
 
 		w.Header().Set("Content-Type", entry.contentType)
 		w.Header().Set("X-Folio-Export-Width", strconv.Itoa(entry.outW))
@@ -540,10 +599,11 @@ func newExportPreviewHandlerWithProvider(mgrProvider func() *library.Manager, sv
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Length", strconv.Itoa(len(entry.data)))
-		w.WriteHeader(http.StatusOK)
+		var body []byte
 		if r.Method != http.MethodHead {
-			_, _ = w.Write(entry.data)
+			body = entry.data
 		}
+		writeBufferedResponse(w, http.StatusOK, body)
 	})
 }
 

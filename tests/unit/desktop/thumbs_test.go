@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -652,5 +653,160 @@ func TestThumbMiddlewareLightboxPreviewsAndDirectCopy(t *testing.T) {
 	handler.ServeHTTP(recDirect, httptest.NewRequest(http.MethodGet, directPreviewURL, nil))
 	if recDirect.Code != http.StatusOK || !bytes.Equal(recDirect.Body.Bytes(), jpgBuf.Bytes()) {
 		t.Fatalf("expected byte-identical direct copy preview, code=%d len=%d want=%d", recDirect.Code, recDirect.Body.Len(), jpgBuf.Len())
+	}
+}
+
+type serialProbeWriter struct {
+	header      http.Header
+	inFlight    atomic.Int32
+	maxInFlight atomic.Int32
+	writes      atomic.Int32
+	onWriteHead func()
+	gate        chan struct{}
+}
+
+func (w *serialProbeWriter) Header() http.Header {
+	return w.header
+}
+
+func (w *serialProbeWriter) WriteHeader(code int) {
+	if code == 0 {
+		return
+	}
+	cur := w.inFlight.Add(1)
+	for {
+		prev := w.maxInFlight.Load()
+		if cur <= prev || w.maxInFlight.CompareAndSwap(prev, cur) {
+			break
+		}
+	}
+	if w.onWriteHead != nil {
+		w.onWriteHead()
+	}
+	if w.gate != nil {
+		<-w.gate
+	}
+	w.writes.Add(1)
+	w.inFlight.Add(-1)
+}
+
+func (w *serialProbeWriter) Write(p []byte) (int, error) {
+	cur := w.inFlight.Add(1)
+	for {
+		prev := w.maxInFlight.Load()
+		if cur <= prev || w.maxInFlight.CompareAndSwap(prev, cur) {
+			break
+		}
+	}
+	w.inFlight.Add(-1)
+	return len(p), nil
+}
+
+func TestAssetMiddlewareSerializesResponseWritesAndSkipsCanceled(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	appDir := filepath.Join(t.TempDir(), "app")
+	mgr, err := library.NewManager(ctx, appDir, library.WithAutoPrewarmBudget(0))
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() {
+		if closeErr := mgr.Close(ctx); closeErr != nil {
+			t.Errorf("Manager.Close: %v", closeErr)
+		}
+	}()
+
+	sess := mgr.ActiveSession()
+	rootDir := filepath.Join(t.TempDir(), "Photos")
+	if err := os.MkdirAll(rootDir, 0o750); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if _, err := sess.AddRoot(ctx, rootDir, "Photos"); err != nil {
+		t.Fatalf("AddRoot: %v", err)
+	}
+	testkit.WriteTestPNGFile(t, filepath.Join(rootDir, "sample.png"), false)
+	backend := media.NewBackend()
+	if _, err := sess.Scan(ctx, library.NewMediaProber(backend), library.ScanOptions{}); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	assets, err := sess.QueryAssets(ctx, store.AssetFilter{})
+	if err != nil || len(assets) != 1 {
+		t.Fatalf("QueryAssets: got %d err=%v", len(assets), err)
+	}
+	cache := media.NewThumbCache(sess.ThumbsDir)
+	if _, err := cache.GenerateGridThumb(ctx, backend, filepath.Join(rootDir, "sample.png"), assets[0].Uuid, 1); err != nil {
+		t.Fatalf("GenerateGridThumb: %v", err)
+	}
+
+	mw := desktop.NewAssetMiddleware(mgr, nil, nil)(http.NotFoundHandler())
+	thumbURL := "/thumbs/" + sess.Meta.UUID + "/" + assets[0].Uuid + "/1/grid"
+
+	started1 := make(chan struct{})
+	var once1 sync.Once
+	gate1 := make(chan struct{})
+	w1 := &serialProbeWriter{
+		header: make(http.Header),
+		gate:   gate1,
+		onWriteHead: func() {
+			once1.Do(func() { close(started1) })
+		},
+	}
+
+	done1 := make(chan struct{})
+	go func() {
+		defer close(done1)
+		mw.ServeHTTP(w1, httptest.NewRequest(http.MethodGet, thumbURL, nil))
+	}()
+
+	select {
+	case <-started1:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for writer 1")
+	}
+
+	// Start a second request with a shared counter probe that gets canceled while waiting on the write lock.
+	wCanceled := &serialProbeWriter{header: make(http.Header)}
+	reqCanceledCtx, cancelReq := context.WithCancel(ctx)
+	doneCanceled := make(chan struct{})
+	go func() {
+		defer close(doneCanceled)
+		mw.ServeHTTP(wCanceled, httptest.NewRequest(http.MethodGet, thumbURL, nil).WithContext(reqCanceledCtx))
+	}()
+
+	// Start a third healthy request to confirm serialization releases cleanly.
+	w3 := &serialProbeWriter{header: make(http.Header)}
+	done3 := make(chan struct{})
+	go func() {
+		defer close(done3)
+		mw.ServeHTTP(w3, httptest.NewRequest(http.MethodGet, thumbURL, nil))
+	}()
+
+	time.Sleep(20 * time.Millisecond)
+	cancelReq()
+
+	select {
+	case <-doneCanceled:
+	case <-ctx.Done():
+		t.Fatal("canceled request blocked on busy response writer")
+	}
+	if wCanceled.writes.Load() != 0 {
+		t.Fatalf("expected canceled waiting request to skip writing, got %d writes", wCanceled.writes.Load())
+	}
+
+	close(gate1)
+	select {
+	case <-done1:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for writer 1")
+	}
+	select {
+	case <-done3:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for writer 3")
+	}
+
+	if w1.maxInFlight.Load() != 1 || w3.writes.Load() != 1 {
+		t.Fatalf("expected serialized writes (w1.max=%d, w3.writes=%d)", w1.maxInFlight.Load(), w3.writes.Load())
 	}
 }

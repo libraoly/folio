@@ -27,7 +27,7 @@ export interface AssetDetailControllerDeps {
   reportError: (err: unknown, options?: { persistent?: boolean }) => void
 }
 
-const MAX_CACHED_DETAILS = 128
+const MAX_CACHED_DETAILS = 64
 
 function sameAssetSummaryRow(a: AssetDTO, b: AssetDTO): boolean {
   return (

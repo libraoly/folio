@@ -10,8 +10,8 @@ import { ExportDialog } from '@/features/export'
 import { FilterBar } from '@/features/filter'
 import { PhotoGrid } from '@/features/grid'
 import type { TileClickModifiers } from '@/features/grid'
-import { clearPreviewCache } from '@/lib/preview-cache'
-import { clearThumbCache } from '@/lib/thumb-cache'
+import { clearPreviewCache, releasePreviewBitmaps } from '@/lib/preview-cache'
+import { clearThumbCache, releaseThumbBitmaps } from '@/lib/thumb-cache'
 import { clearThumbHashCache } from '@/lib/thumbhash'
 import { InspectorPanel } from '@/features/inspector'
 import { CreateLibraryDialog, EmptyLibraryState, Sidebar } from '@/features/library'
@@ -166,6 +166,23 @@ export function AppShell() {
     },
     { defer: true },
   )
+
+  onSettled(() => {
+    if (typeof document === 'undefined') {
+      return
+    }
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        releaseThumbBitmaps()
+        releasePreviewBitmaps()
+        clearThumbHashCache()
+      }
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
+  })
 
   let prevOrderedAssetIds: number[] = []
   createEffect(

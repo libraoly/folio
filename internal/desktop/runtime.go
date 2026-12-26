@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ const (
 	libStatCacheTTL      = 15 * time.Second
 	libStatTimeout       = 250 * time.Millisecond
 	thumbTouchQueueDepth = 256
+	memoryReleaseDelay   = 2 * time.Second
 )
 
 var errNoActiveSession = errors.New("no active library session")
@@ -63,6 +65,10 @@ type Runtime struct {
 
 	libExistsMu sync.Mutex
 	libExists   map[string]libExistsCacheEntry
+
+	freeMemMu     sync.Mutex
+	freeMemTimer  *time.Timer
+	freeMemClosed bool
 }
 
 // NewRuntime creates a desktop runtime wired to mgr and installs session hooks.
@@ -71,13 +77,31 @@ func NewRuntime(mgr *library.Manager, logger *slog.Logger) *Runtime {
 		logger = slog.Default()
 	}
 	rt := &Runtime{
-		logger:        logger,
-		exportPreview: newExportPreviewService(),
-		touchStop:     make(chan struct{}),
-		libExists:     make(map[string]libExistsCacheEntry),
+		logger:    logger,
+		touchStop: make(chan struct{}),
+		libExists: make(map[string]libExistsCacheEntry),
 	}
+	rt.exportPreview = newExportPreviewServiceWithOnIdle(rt.scheduleMemoryRelease)
 	rt.AttachManager(mgr)
 	return rt
+}
+
+func (rt *Runtime) scheduleMemoryRelease() {
+	if rt == nil {
+		return
+	}
+	rt.freeMemMu.Lock()
+	defer rt.freeMemMu.Unlock()
+	if rt.freeMemClosed {
+		return
+	}
+	if rt.freeMemTimer == nil {
+		rt.freeMemTimer = time.AfterFunc(memoryReleaseDelay, func() {
+			debug.FreeOSMemory()
+		})
+		return
+	}
+	rt.freeMemTimer.Reset(memoryReleaseDelay)
 }
 
 // AttachManager binds mgr to the runtime and installs library session hooks.
@@ -99,12 +123,19 @@ func (rt *Runtime) AttachManager(mgr *library.Manager) {
 		OnScanCompleted: func(summary library.ScanSummary) {
 			rt.LogScanSummary(summary)
 			rt.EmitEvent(EventScanCompleted, ToScanSummaryDTOForLocale(summary, rt.Locale()))
+			rt.scheduleMemoryRelease()
 		},
 		OnPrewarmChanged: func(st library.ThumbPrewarmState) {
 			rt.EmitEvent(EventPrewarmChanged, ToPrewarmStateDTO(st))
+			if !st.Active {
+				rt.scheduleMemoryRelease()
+			}
 		},
 		OnThumbhashChanged: func(st library.ThumbhashState) {
 			rt.EmitEvent(EventThumbhashProgress, toThumbhashStateDTO(st))
+			if !st.Active {
+				rt.scheduleMemoryRelease()
+			}
 		},
 		OnThumbhashesUpdated: func(batch library.ThumbhashBatchEvent) {
 			rt.EmitEvent(EventThumbhashesUpdated, toThumbhashBatchDTO(batch))
@@ -115,6 +146,7 @@ func (rt *Runtime) AttachManager(mgr *library.Manager) {
 		OnExportCompleted: func(summary export.Summary) {
 			rt.logExportSummary(summary)
 			rt.EmitEvent(EventExportCompleted, toExportSummaryDTO(summary))
+			rt.scheduleMemoryRelease()
 		},
 	})
 }
@@ -152,39 +184,25 @@ func (rt *Runtime) touchThumbAsync(sess *library.Session, relPath string, ts tim
 // Attach binds the live Wails application and main window to the runtime.
 func (rt *Runtime) Attach(app *application.App, win application.Window) {
 	rt.mu.Lock()
-	oldPicker := rt.picker
 	rt.picker = nil
 	rt.app = app
 	rt.win = win
-	var nextPicker native.DirectoryPicker
 	if app != nil {
-		nextPicker = native.NewDirectoryPicker(app, win)
-		rt.picker = nextPicker
+		rt.picker = native.NewDirectoryPicker(app, win)
 	}
 	rt.mu.Unlock()
-
-	if oldPicker != nil {
-		oldPicker.Close()
-	}
-	if nextPicker != nil {
-		nextPicker.AttachLifecycle()
-	}
 }
 
-// ApplyWindowAppearance updates native window appearance and invalidates cached pickers.
+// ApplyWindowAppearance updates native window appearance.
 func (rt *Runtime) ApplyWindowAppearance(appearance string) {
 	if rt == nil {
 		return
 	}
 	rt.mu.RLock()
 	win := rt.win
-	picker := rt.picker
 	rt.mu.RUnlock()
 
 	native.SetWindowAppearance(win, appearance)
-	if picker != nil {
-		picker.Invalidate()
-	}
 }
 
 // SetRunContext stores the Wails service lifecycle context for background calls.
@@ -257,14 +275,21 @@ func (rt *Runtime) Diagnostics() (library.AppDirSource, string) {
 	return src, rt.logDir
 }
 
-// Shutdown closes the native directory picker and library manager at most once.
+// Shutdown closes the export preview service and library manager at most once.
 func (rt *Runtime) Shutdown() {
 	rt.closeOnce.Do(func() {
+		rt.freeMemMu.Lock()
+		rt.freeMemClosed = true
+		if rt.freeMemTimer != nil {
+			rt.freeMemTimer.Stop()
+			rt.freeMemTimer = nil
+		}
+		rt.freeMemMu.Unlock()
+
 		close(rt.touchStop)
 		rt.touchWg.Wait()
 
 		rt.mu.Lock()
-		picker := rt.picker
 		rt.picker = nil
 		mgr := rt.mgr
 		closeLog := rt.closeLog
@@ -273,9 +298,6 @@ func (rt *Runtime) Shutdown() {
 
 		if rt.exportPreview != nil {
 			rt.exportPreview.Close()
-		}
-		if picker != nil {
-			picker.Close()
 		}
 		if mgr != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), shutdownWaitTimeout)

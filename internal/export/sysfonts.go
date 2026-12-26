@@ -26,8 +26,8 @@ type discoveredFontEntry struct {
 }
 
 const (
-	maxInMemoryFontBytes = 8 << 20
-	maxCachedSysFonts    = 16
+	maxInMemoryFontBytes = 2 << 20
+	maxCachedSysFonts    = 6
 )
 
 var (

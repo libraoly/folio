@@ -30,7 +30,7 @@ type Config struct {
 func Run(cfg Config) error {
 	// Keep a soft Go heap target when GOMEMLIMIT is unset so decode/export spikes reclaim promptly.
 	if debug.SetMemoryLimit(-1) == math.MaxInt64 {
-		debug.SetMemoryLimit(768 << 20)
+		debug.SetMemoryLimit(384 << 20)
 	}
 
 	appDir, appDirSource, err := library.ResolveAppDirWithSource(cfg.DataDir)
@@ -221,17 +221,17 @@ func bindMainWindowEvents(
 			mu.Unlock()
 			return
 		}
-		ws := snapshotState()
 		if saveTimer != nil {
 			saveTimer.Stop()
 		}
 		saveTimer = time.AfterFunc(windowSaveDebounceMS*time.Millisecond, func() {
 			mu.Lock()
-			isClosing := closing
-			mu.Unlock()
-			if isClosing {
+			if closing {
+				mu.Unlock()
 				return
 			}
+			ws := snapshotState()
+			mu.Unlock()
 			if err := mgr.UpdateWindowState(ws); err != nil && rt != nil && rt.logger != nil {
 				rt.logger.Warn("save window state failed", "err", err)
 			}

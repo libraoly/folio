@@ -12,17 +12,17 @@ This specification is the single source of truth for per-library SQLite connecti
 
 ### Writer (`cmd/folio` — sole writer)
 - DSN:
-  `file:<libraryDir>/library.db?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(67108864)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=cache_size(-16000)&_pragma=temp_store(MEMORY)`
+  `file:<libraryDir>/library.db?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(67108864)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=cache_size(-8000)&_pragma=temp_store(MEMORY)`
 - Pool settings: `db.SetMaxOpenConns(1)` (`SetMaxIdleConns(1)`) to serialize writes inside the desktop process, running `PRAGMA optimize=0x10002` only when migrations advance `user_version` and `PRAGMA optimize` inside a bounded close sequence.
 - Write transactions: open with `BEGIN IMMEDIATE` so write-lock acquisition fails fast instead of deadlocking on read-to-write upgrades.
-- Read-only companion pool: each desktop session also opens a read-only WAL pool via `store.OpenReader` (`SetMaxOpenConns(4)`, `SetMaxIdleConns(1)`) for grid asset listing, catalog snapshots, and thumbnail source resolution so read queries do not queue behind scanner or ThumbHash write transactions.
+- Read-only companion pool: each desktop session also opens a read-only WAL pool via `store.OpenReader` (`SetMaxOpenConns(4)`, `SetMaxIdleConns(1)`, `SetConnMaxIdleTime(30s)`) for grid asset listing, catalog snapshots, and thumbnail source resolution so read queries do not queue behind scanner or ThumbHash write transactions.
 - Library lifecycle: each open library session owns its writer and reader pools (`db.Close()` on session close). Switching the active UI library leaves the previous library's pools open while its in-flight background jobs (scan, thumbnail, export) complete, then closes them once idle or on application shutdown.
 
 ### Reader (`store.OpenReader` & deferred `cmd/folio-server`, strictly read-only)
 - DSN:
-  `file:<libraryDir>/library.db?mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(1)&_pragma=foreign_keys(1)&_pragma=cache_size(-8000)&_pragma=temp_store(MEMORY)`
+  `file:<libraryDir>/library.db?mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(1)&_pragma=foreign_keys(1)&_pragma=cache_size(-4000)&_pragma=temp_store(MEMORY)`
 - Never pass `immutable=1` while `cmd/folio` may write concurrently.
-- Pool settings: `db.SetMaxOpenConns(4)`, `db.SetMaxIdleConns(1)` to bound per-session page-cache retention while keeping `-shm` read marks stable.
+- Pool settings: `db.SetMaxOpenConns(4)`, `db.SetMaxIdleConns(1)`, `db.SetConnMaxIdleTime(30s)` to bound per-session page-cache retention while keeping `-shm` read marks stable.
 - OS permission requirement: under WAL mode, `mode=ro` readers write read marks to `-shm` and may need to create `-shm` when no writer is open, so the OS user running the reader process must have write permission on `<libraryDir>`.
 
 ---

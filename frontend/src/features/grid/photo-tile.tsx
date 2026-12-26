@@ -15,12 +15,12 @@ import {
   tileFrameClass,
 } from './photo-tile.styles'
 import {
-  abortImageLoad,
   buildThumbUrl,
   evictThumbDecoded,
   isThumbDecoded,
   markThumbDecoded,
   peekThumbDecoded,
+  releaseImageElement,
 } from '@/lib/thumb-cache'
 import { decodeThumbHashAverageColor, decodeThumbHashDataURL } from '@/lib/thumbhash'
 
@@ -116,7 +116,7 @@ function ThumbImg(props: {
 }) {
   let el: HTMLImageElement | undefined
   onCleanup(() => {
-    abortImageLoad(el)
+    releaseImageElement(el)
     if (el) {
       props.onRef(undefined)
       el = undefined

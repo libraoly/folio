@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createProjection, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 import { css } from 'styled-system/css'
-import { abortImageLoad, buildThumbUrl, peekThumbDecoded } from '@/lib/thumb-cache'
+import { buildThumbUrl, peekThumbDecoded, releaseImageElement } from '@/lib/thumb-cache'
 import { decodeThumbHashDataURL } from '@/lib/thumbhash'
 import type { AssetDTO } from '@/platform/bindings'
 import { useMessages } from '@/stores'
@@ -124,7 +124,7 @@ function sameLayoutGeometry(a: readonly AssetDTO[], b: readonly AssetDTO[]): boo
 function FilmstripThumbImg(props: { src: string; alt: string }) {
   let imgEl: HTMLImageElement | undefined
   onCleanup(() => {
-    abortImageLoad(imgEl)
+    releaseImageElement(imgEl)
     imgEl = undefined
   })
   return (

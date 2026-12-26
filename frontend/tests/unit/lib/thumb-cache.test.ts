@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { buildThumbUrl, CANCEL_IMAGE_SRC, createThumbCache } from '@/lib/thumb-cache'
+import {
+  abortImageLoad,
+  buildThumbUrl,
+  CANCEL_IMAGE_SRC,
+  createThumbCache,
+  releaseImageElement,
+} from '@/lib/thumb-cache'
 
 interface FakeImageControl {
   img: HTMLImageElement
@@ -217,5 +223,21 @@ describe('thumbCache', () => {
     expect(cache.isPinned('/thumbs/2.jpg')).toBe(false)
     expect(cache.isDecoded('/thumbs/2.jpg')).toBe(true)
     expect(cache.isDecoded('/thumbs/3.jpg')).toBe(true)
+  })
+
+  it('releases completed images on releaseImageElement while abortImageLoad preserves completed images', async () => {
+    const { created, createImage } = makeFakeImageFactory(false)
+    const img = createImage()
+    img.src = '/thumbs/loaded.jpg'
+    created[0].resolve(800)
+    await flushPromises()
+
+    abortImageLoad(img)
+    expect(created[0].removedSrc()).toBe(false)
+    expect(img.src).toBe('/thumbs/loaded.jpg')
+
+    releaseImageElement(img)
+    expect(created[0].removedSrc()).toBe(true)
+    expect(img.src).toBe('')
   })
 })

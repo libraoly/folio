@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, Eye, FolderX, ImageOff, Layers } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
-import { abortImageLoad, buildThumbUrl } from '@/lib/thumb-cache'
+import { buildThumbUrl, releaseImageElement } from '@/lib/thumb-cache'
 import { decodeThumbHashDataURL } from '@/lib/thumbhash'
 import {
   buildExportPreviewUrl,
@@ -278,6 +278,7 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
   const [headerDims, setHeaderDims] = createSignal<{ width: number; height: number } | null>(null)
   let previewImgEl: HTMLImageElement | undefined
   let coverImgEl: HTMLImageElement | undefined
+  let pendingImgEl: HTMLImageElement | undefined
   let debounceTimer: ReturnType<typeof setTimeout> | undefined
   let slowTimer: ReturnType<typeof setTimeout> | undefined
   let abortCtrl: AbortController | undefined
@@ -356,10 +357,12 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
 
   onCleanup(() => {
     clearTimersAndAbort()
-    abortImageLoad(previewImgEl)
-    abortImageLoad(coverImgEl)
+    releaseImageElement(previewImgEl)
+    releaseImageElement(coverImgEl)
+    releaseImageElement(pendingImgEl)
     previewImgEl = undefined
     coverImgEl = undefined
+    pendingImgEl = undefined
     revokeUrl(activeBlobUrl())
     revokeUrl(pendingBlobUrl())
   })
@@ -618,24 +621,45 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
                     </div>
                   }
                 >
-                  {(url) => (
-                    <div class={imageWrapClass}>
-                      <Show when={!imageLoaded() ? collectionPlaceholderUrl() : null}>
-                        {(ph) => <img src={ph()} alt="" aria-hidden="true" class={thumbhashImgClass} />}
-                      </Show>
-                      <img
-                        ref={(el) => {
-                          coverImgEl = el
-                        }}
-                        src={url()}
-                        alt={cp().title}
-                        data-loaded={imageLoaded() ? 'true' : 'false'}
-                        class={previewImgClass}
-                        onLoad={() => setImageLoaded(true)}
-                        onError={() => setImageLoaded(false)}
-                      />
-                    </div>
-                  )}
+                  {(url) => {
+                    let localCoverEl: HTMLImageElement | undefined
+                    let disposed = false
+                    onCleanup(() => {
+                      disposed = true
+                      releaseImageElement(localCoverEl)
+                      if (coverImgEl === localCoverEl) {
+                        coverImgEl = undefined
+                      }
+                      localCoverEl = undefined
+                    })
+                    return (
+                      <div class={imageWrapClass}>
+                        <Show when={!imageLoaded() ? collectionPlaceholderUrl() : null}>
+                          {(ph) => <img src={ph()} alt="" aria-hidden="true" class={thumbhashImgClass} />}
+                        </Show>
+                        <img
+                          ref={(el) => {
+                            localCoverEl = el
+                            coverImgEl = el
+                          }}
+                          src={url()}
+                          alt={cp().title}
+                          data-loaded={imageLoaded() ? 'true' : 'false'}
+                          class={previewImgClass}
+                          onLoad={() => {
+                            if (!disposed) {
+                              setImageLoaded(true)
+                            }
+                          }}
+                          onError={() => {
+                            if (!disposed) {
+                              setImageLoaded(false)
+                            }
+                          }}
+                        />
+                      </div>
+                    )
+                  }}
                 </Show>
               )}
             </Show>
@@ -663,30 +687,49 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
                 )}
               </Show>
               <Show when={displayedImageUrl()}>
-                {(url) => (
-                  <img
-                    ref={(el) => {
-                      previewImgEl = el
-                    }}
-                    src={url()}
-                    alt={asset().filename}
-                    data-loaded={imageLoaded() || activeBlobUrl() ? 'true' : 'false'}
-                    data-framed={showFramedBorder() ? 'true' : 'false'}
-                    class={previewImgClass}
-                    onLoad={() => {
-                      setImageLoaded(true)
-                      setImageFailed(false)
-                    }}
-                    onError={() => {
-                      if (!livePreviewActive() && !useFallbackThumb() && asset().thumbUrl) {
-                        setUseFallbackThumb(true)
-                        return
-                      }
-                      setImageLoaded(false)
-                      setImageFailed(true)
-                    }}
-                  />
-                )}
+                {(url) => {
+                  let localPreviewEl: HTMLImageElement | undefined
+                  let disposed = false
+                  onCleanup(() => {
+                    disposed = true
+                    releaseImageElement(localPreviewEl)
+                    if (previewImgEl === localPreviewEl) {
+                      previewImgEl = undefined
+                    }
+                    localPreviewEl = undefined
+                  })
+                  return (
+                    <img
+                      ref={(el) => {
+                        localPreviewEl = el
+                        previewImgEl = el
+                      }}
+                      src={url()}
+                      alt={asset().filename}
+                      data-loaded={imageLoaded() || activeBlobUrl() ? 'true' : 'false'}
+                      data-framed={showFramedBorder() ? 'true' : 'false'}
+                      class={previewImgClass}
+                      onLoad={() => {
+                        if (disposed) {
+                          return
+                        }
+                        setImageLoaded(true)
+                        setImageFailed(false)
+                      }}
+                      onError={() => {
+                        if (disposed) {
+                          return
+                        }
+                        if (!livePreviewActive() && !useFallbackThumb() && asset().thumbUrl) {
+                          setUseFallbackThumb(true)
+                          return
+                        }
+                        setImageLoaded(false)
+                        setImageFailed(true)
+                      }}
+                    />
+                  )
+                }}
               </Show>
               <Show when={imageFailed()}>
                 <div
@@ -706,31 +749,53 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
                 </div>
               </Show>
               <Show when={pendingBlobUrl()}>
-                {(pendingUrl) => (
-                  <img
-                    src={pendingUrl()}
-                    alt=""
-                    aria-hidden="true"
-                    class={pendingOverlayImgClass}
-                    onLoad={() => {
-                      const nextUrl = pendingUrl()
-                      const prevActive = activeBlobUrl()
-                      setActiveBlobUrl(nextUrl)
-                      setPendingBlobUrl('')
-                      setImageLoaded(true)
-                      setRenderingSlow(false)
-                      if (prevActive && prevActive !== nextUrl) {
-                        revokeUrl(prevActive)
-                      }
-                    }}
-                    onError={() => {
-                      const failedUrl = pendingUrl()
-                      setPendingBlobUrl('')
-                      setRenderingSlow(false)
-                      revokeUrl(failedUrl)
-                    }}
-                  />
-                )}
+                {(pendingUrl) => {
+                  let localPendingEl: HTMLImageElement | undefined
+                  let disposed = false
+                  onCleanup(() => {
+                    disposed = true
+                    releaseImageElement(localPendingEl)
+                    if (pendingImgEl === localPendingEl) {
+                      pendingImgEl = undefined
+                    }
+                    localPendingEl = undefined
+                  })
+                  return (
+                    <img
+                      ref={(el) => {
+                        localPendingEl = el
+                        pendingImgEl = el
+                      }}
+                      src={pendingUrl()}
+                      alt=""
+                      aria-hidden="true"
+                      class={pendingOverlayImgClass}
+                      onLoad={() => {
+                        if (disposed) {
+                          return
+                        }
+                        const nextUrl = pendingUrl()
+                        const prevActive = activeBlobUrl()
+                        setActiveBlobUrl(nextUrl)
+                        setPendingBlobUrl('')
+                        setImageLoaded(true)
+                        setRenderingSlow(false)
+                        if (prevActive && prevActive !== nextUrl) {
+                          revokeUrl(prevActive)
+                        }
+                      }}
+                      onError={() => {
+                        if (disposed) {
+                          return
+                        }
+                        const failedUrl = pendingUrl()
+                        setPendingBlobUrl('')
+                        setRenderingSlow(false)
+                        revokeUrl(failedUrl)
+                      }}
+                    />
+                  )
+                }}
               </Show>
             </div>
           )}

@@ -263,3 +263,77 @@ func TestExportPreviewReleasesJobBeforeResponseWrite(t *testing.T) {
 		t.Fatalf("expected 200, got %d", bw.code)
 	}
 }
+
+func TestExportPreviewEvictIdleReDecodesLogoOnDemand(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	appDir := filepath.Join(t.TempDir(), "app")
+	mgr, err := library.NewManager(ctx, appDir, library.WithAutoPrewarmBudget(0))
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() {
+		if closeErr := mgr.Close(ctx); closeErr != nil {
+			t.Errorf("Manager.Close: %v", closeErr)
+		}
+	}()
+
+	sess := mgr.ActiveSession()
+	rootDir := filepath.Join(t.TempDir(), "Photos")
+	if err := os.MkdirAll(rootDir, 0o750); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if _, err := sess.AddRoot(ctx, rootDir, "Photos"); err != nil {
+		t.Fatalf("AddRoot: %v", err)
+	}
+	testkit.WriteTestPNGFile(t, filepath.Join(rootDir, "opaque.png"), false)
+	logoPath := filepath.Join(t.TempDir(), "logo.png")
+	if err := png.Encode(&bytes.Buffer{}, testkit.MakeWhiteCircleLogo(128)); err != nil {
+		t.Fatalf("png.Encode check: %v", err)
+	}
+	logoBytes := bytes.NewBuffer(nil)
+	if err := png.Encode(logoBytes, testkit.MakeWhiteCircleLogo(128)); err != nil {
+		t.Fatalf("png.Encode logo: %v", err)
+	}
+	if err := os.WriteFile(logoPath, logoBytes.Bytes(), 0o600); err != nil {
+		t.Fatalf("WriteFile logo: %v", err)
+	}
+
+	if _, err := sess.Scan(ctx, library.NewMediaProber(media.NewBackend()), library.ScanOptions{}); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	assets, err := sess.QueryAssets(ctx, store.AssetFilter{})
+	if err != nil || len(assets) != 1 {
+		t.Fatalf("QueryAssets: got %d err=%v", len(assets), err)
+	}
+
+	rt := desktop.NewRuntime(mgr, nil)
+	svc := desktop.NewExportService(rt)
+	mux := desktop.NewAssetMiddleware(mgr, rt.ExportPreview(), nil)(http.NotFoundHandler())
+
+	logoDTO, err := svc.InspectWatermarkLogo(ctx, logoPath)
+	if err != nil || logoDTO == nil {
+		t.Fatalf("InspectWatermarkLogo: %v", err)
+	}
+
+	plainURL := "/export-preview/" + sess.Meta.UUID + "/" + assets[0].Uuid + "/1?wmMode=none&frame=none"
+	recPlain := httptest.NewRecorder()
+	mux.ServeHTTP(recPlain, httptest.NewRequest(http.MethodGet, plainURL, nil))
+	if recPlain.Code != http.StatusOK {
+		t.Fatalf("plain preview got %d", recPlain.Code)
+	}
+
+	// Simulate idle eviction dropping decoded base images, rendered cache, and logo pixel buffer.
+	rt.ExportPreview().EvictIdle()
+
+	logoURL := "/export-preview/" + sess.Meta.UUID + "/" + assets[0].Uuid + "/1?wmMode=logo&wmLogoId=" + logoDTO.LogoID + "&wmSize=20&wmAnchor=bottom-right&wmMargin=4&wmOpacity=100&frame=none"
+	recLogo := httptest.NewRecorder()
+	mux.ServeHTTP(recLogo, httptest.NewRequest(http.MethodGet, logoURL, nil))
+	if recLogo.Code != http.StatusOK || recLogo.Body.Len() == 0 {
+		t.Fatalf("expected 200 after EvictIdle lazy logo re-decode, got %d body=%q", recLogo.Code, recLogo.Body.String())
+	}
+	if bytes.Equal(recLogo.Body.Bytes(), recPlain.Body.Bytes()) {
+		t.Fatal("expected lazily re-decoded logo to modify preview output")
+	}
+}

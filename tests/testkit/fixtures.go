@@ -21,10 +21,6 @@ type StubDirectoryPicker struct {
 	Err        error
 }
 
-func (s *StubDirectoryPicker) AttachLifecycle() {}
-
-func (s *StubDirectoryPicker) Invalidate() {}
-
 func (s *StubDirectoryPicker) Pick(_ context.Context, _ string) (string, error) {
 	return s.Chosen, s.Err
 }
@@ -32,8 +28,6 @@ func (s *StubDirectoryPicker) Pick(_ context.Context, _ string) (string, error) 
 func (s *StubDirectoryPicker) PickFile(_ context.Context, _ string) (string, error) {
 	return s.ChosenFile, s.Err
 }
-
-func (s *StubDirectoryPicker) Close() {}
 
 // WriteTestPNGFile writes a 120x80 PNG fixture (opaque or with an alpha region).
 func WriteTestPNGFile(tb testing.TB, path string, withAlpha bool) {

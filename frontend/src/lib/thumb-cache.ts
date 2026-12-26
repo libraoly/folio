@@ -1,6 +1,6 @@
-export const MAX_DECODED_THUMBS = 384
-export const MAX_PINNED_THUMBS = 32
-export const MAX_PREDECODE_CONCURRENCY = 4
+export const MAX_DECODED_THUMBS = 256
+export const MAX_PINNED_THUMBS = 12
+export const MAX_PREDECODE_CONCURRENCY = 2
 export const CANCEL_IMAGE_SRC = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
 
 function releaseImageBitmap(img: HTMLImageElement): void {
@@ -8,6 +8,13 @@ function releaseImageBitmap(img: HTMLImageElement): void {
   img.onerror = null
   img.src = CANCEL_IMAGE_SRC
   img.removeAttribute?.('src')
+}
+
+export function releaseImageElement(img: HTMLImageElement | undefined): void {
+  if (!img) {
+    return
+  }
+  releaseImageBitmap(img)
 }
 
 export function abortImageLoad(img: HTMLImageElement | undefined): void {

@@ -77,8 +77,8 @@ func OpenReader(ctx context.Context, dbPath string) (*Store, error) {
 		return nil, fmt.Errorf("open reader sqlite: %w", err)
 	}
 	db.SetMaxOpenConns(4)
-	db.SetMaxIdleConns(2)
-	db.SetConnMaxIdleTime(2 * time.Minute)
+	db.SetMaxIdleConns(1)
+	db.SetConnMaxIdleTime(30 * time.Second)
 
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
@@ -109,7 +109,7 @@ func buildDSN(dbPath string, readOnly bool) (string, error) {
 		q.Add("_pragma", "busy_timeout(5000)")
 		q.Add("_pragma", "query_only(1)")
 		q.Add("_pragma", "foreign_keys(1)")
-		q.Add("_pragma", "cache_size(-8000)")
+		q.Add("_pragma", "cache_size(-4000)")
 		q.Add("_pragma", "temp_store(MEMORY)")
 	} else {
 		q.Add("_pragma", "journal_mode(WAL)")
@@ -117,7 +117,7 @@ func buildDSN(dbPath string, readOnly bool) (string, error) {
 		q.Add("_pragma", "journal_size_limit(67108864)")
 		q.Add("_pragma", "busy_timeout(5000)")
 		q.Add("_pragma", "foreign_keys(1)")
-		q.Add("_pragma", "cache_size(-16000)")
+		q.Add("_pragma", "cache_size(-8000)")
 		q.Add("_pragma", "temp_store(MEMORY)")
 	}
 

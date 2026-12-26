@@ -28,7 +28,105 @@ const (
 	thumbSmallBufMaxSize  = 64 << 10
 	thumbLargeBufMaxSize  = 512 << 10
 	thumbSingleWriteLimit = 16 << 20
+	thumbReadConcurrency  = 8
 )
+
+type serialResponseWriter struct {
+	rw  http.ResponseWriter
+	ctx context.Context
+	sem chan struct{}
+}
+
+func newSerialResponseWriter(rw http.ResponseWriter, ctx context.Context, sem chan struct{}) *serialResponseWriter {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return &serialResponseWriter{
+		rw:  rw,
+		ctx: ctx,
+		sem: sem,
+	}
+}
+
+func (sw *serialResponseWriter) Unwrap() http.ResponseWriter {
+	return sw.rw
+}
+
+func (sw *serialResponseWriter) Header() http.Header {
+	return sw.rw.Header()
+}
+
+func (sw *serialResponseWriter) acquire() bool {
+	if sw.ctx.Err() != nil {
+		return false
+	}
+	if sw.sem == nil {
+		return true
+	}
+	select {
+	case sw.sem <- struct{}{}:
+		if sw.ctx.Err() != nil {
+			<-sw.sem
+			return false
+		}
+		return true
+	case <-sw.ctx.Done():
+		return false
+	}
+}
+
+func (sw *serialResponseWriter) release() {
+	if sw.sem != nil {
+		<-sw.sem
+	}
+}
+
+func (sw *serialResponseWriter) WriteHeader(code int) {
+	if !sw.acquire() {
+		return
+	}
+	defer sw.release()
+	sw.rw.WriteHeader(code)
+}
+
+func (sw *serialResponseWriter) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if !sw.acquire() {
+		return len(p), nil
+	}
+	defer sw.release()
+	return sw.rw.Write(p)
+}
+
+func (sw *serialResponseWriter) Flush() {
+	if !sw.acquire() {
+		return
+	}
+	defer sw.release()
+	if flusher, ok := sw.rw.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func writeBufferedResponse(w http.ResponseWriter, code int, body []byte) {
+	if sw, ok := w.(*serialResponseWriter); ok {
+		if !sw.acquire() {
+			return
+		}
+		defer sw.release()
+		sw.rw.WriteHeader(code)
+		if len(body) > 0 {
+			_, _ = sw.rw.Write(body)
+		}
+		return
+	}
+	w.WriteHeader(code)
+	if len(body) > 0 {
+		_, _ = w.Write(body)
+	}
+}
 
 var (
 	thumbSmallBufPool = sync.Pool{
@@ -52,12 +150,14 @@ func NewAssetMiddleware(mgr *library.Manager, exportPreview *ExportPreviewServic
 	return func(next http.Handler) http.Handler {
 		thumbH := NewThumbHandler(mgr, logger, next)
 		previewH := newExportPreviewHandler(mgr, exportPreview, logger)
+		writeSem := make(chan struct{}, 1)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sw := newSerialResponseWriter(w, r.Context(), writeSem)
 			if strings.HasPrefix(r.URL.Path, exportPreviewURLPrefix) {
-				previewH.ServeHTTP(w, r)
+				previewH.ServeHTTP(sw, r)
 				return
 			}
-			thumbH.ServeHTTP(w, r)
+			thumbH.ServeHTTP(sw, r)
 		})
 	}
 }
@@ -68,12 +168,14 @@ func NewRuntimeAssetMiddleware(rt *Runtime, logger *slog.Logger) application.Mid
 		wrappedNext := wrapStaticAssetHeaders(next)
 		thumbH := newThumbHandlerWithOptions(rt.Manager, logger, wrappedNext, rt.touchThumbAsync)
 		previewH := newExportPreviewHandlerWithProvider(rt.Manager, rt.ExportPreview(), logger)
+		writeSem := make(chan struct{}, 1)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sw := newSerialResponseWriter(w, r.Context(), writeSem)
 			if strings.HasPrefix(r.URL.Path, exportPreviewURLPrefix) {
-				previewH.ServeHTTP(w, r)
+				previewH.ServeHTTP(sw, r)
 				return
 			}
-			thumbH.ServeHTTP(w, r)
+			thumbH.ServeHTTP(sw, r)
 		})
 	}
 }
@@ -110,6 +212,7 @@ func newThumbHandlerWithOptions(
 	if logger == nil {
 		logger = slog.Default()
 	}
+	readSem := make(chan struct{}, thumbReadConcurrency)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, thumbURLPrefix) {
 			if next != nil {
@@ -117,6 +220,9 @@ func newThumbHandlerWithOptions(
 				return
 			}
 			http.NotFound(w, r)
+			return
+		}
+		if r.Context().Err() != nil {
 			return
 		}
 
@@ -163,8 +269,31 @@ func newThumbHandlerWithOptions(
 		baseRel := assetUUID[:2] + "/" + assetUUID + "_" + revStr + "_" + variant
 		candidates := thumbCandidatesForVariant(baseRel, variant)
 
+		readAcquired := false
+		releaseReadSlot := func() {
+			if readAcquired {
+				readAcquired = false
+				<-readSem
+			}
+		}
+		defer releaseReadSlot()
+
+		select {
+		case readSem <- struct{}{}:
+			if r.Context().Err() != nil {
+				<-readSem
+				releaseJob()
+				return
+			}
+			readAcquired = true
+		case <-r.Context().Done():
+			releaseJob()
+			return
+		}
+
 		f, stat, relPath, contentType, ok := openCachedThumb(sess, candidates)
 		if !ok {
+			releaseReadSlot()
 			if retiring {
 				releaseJob()
 				http.NotFound(w, r)
@@ -200,8 +329,12 @@ func newThumbHandlerWithOptions(
 		if r.Header.Get("Range") == "" && size >= 0 && size <= thumbSingleWriteLimit {
 			if etagMatchesIfNoneMatch(r.Header.Get("If-None-Match"), etag) {
 				closeThumbFile()
+				releaseReadSlot()
 				// Release session job before writing to w (Wails WKURLSchemeTask hops synchronously to main thread).
 				releaseJob()
+				if r.Context().Err() != nil {
+					return
+				}
 				w.Header().Set("ETag", etag)
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 				w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -212,7 +345,11 @@ func newThumbHandlerWithOptions(
 
 			if r.Method == http.MethodHead {
 				closeThumbFile()
+				releaseReadSlot()
 				releaseJob()
+				if r.Context().Err() != nil {
+					return
+				}
 				w.Header().Set("Content-Type", contentType)
 				w.Header().Set("ETag", etag)
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
@@ -242,6 +379,7 @@ func newThumbHandlerWithOptions(
 
 			n, readErr := io.ReadFull(f, data)
 			closeThumbFile()
+			releaseReadSlot()
 			if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
 				if bufPtr != nil {
 					bufPool.Put(bufPtr)
@@ -267,6 +405,12 @@ func newThumbHandlerWithOptions(
 			// Release the session job before writing to w because Wails asset responses
 			// hop synchronously to the main thread per w.Write() call.
 			releaseJob()
+			if r.Context().Err() != nil {
+				if bufPtr != nil {
+					bufPool.Put(bufPtr)
+				}
+				return
+			}
 
 			w.Header().Set("Content-Type", contentType)
 			w.Header().Set("ETag", etag)
@@ -275,10 +419,7 @@ func newThumbHandlerWithOptions(
 			w.Header().Set("Last-Modified", lastModified)
 			w.Header().Set("Accept-Ranges", "bytes")
 			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-			w.WriteHeader(http.StatusOK)
-			if len(data) > 0 {
-				_, _ = w.Write(data)
-			}
+			writeBufferedResponse(w, http.StatusOK, data)
 			if bufPtr != nil {
 				bufPool.Put(bufPtr)
 			}
@@ -299,6 +440,9 @@ func newThumbHandlerWithOptions(
 			}
 		}
 		releaseJob()
+		if r.Context().Err() != nil {
+			return
+		}
 
 		w.Header().Set("Content-Type", contentType)
 		w.Header().Set("ETag", etag)

@@ -645,4 +645,47 @@ describe('PhotoGrid thumbnail loading, caching, and scroll deferral', () => {
     expect(fadeImg.getAttribute('data-fade')).toBe('false')
     expect(tileView.getByLabelText('IMG_3.JPG').querySelectorAll('img')).toHaveLength(1)
   })
+
+  it('releases already-loaded tile image src when unmounting off-screen', () => {
+    const assets = Array.from({ length: 120 }, (_, i) => makeAsset(i + 1))
+
+    const view = render(() => (
+      <div style={{ width: '1120px', height: '420px' }}>
+        <div style={{ width: '900px', height: '420px' }}>
+          <PhotoGrid
+            assets={assets}
+            targetRowHeight={200}
+            selectedAssetIds={new Set()}
+            showBadges={true}
+            thumbEpoch={0}
+            sidebarOpenOnDesktop={true}
+            viewKey="lib-1:0"
+            onSelectAsset={vi.fn()}
+          />
+        </div>
+      </div>
+    ))
+
+    const rootEl = view.container.firstElementChild as HTMLDivElement
+    const gridOuter = rootEl.firstElementChild as HTMLDivElement
+    const scrollEl = gridOuter.firstElementChild as HTMLDivElement
+    setupScrollMetrics(scrollEl, 900, 420)
+    flush()
+
+    const firstImg = view.getByLabelText('IMG_1.JPG').querySelector("img[alt='IMG_1.JPG']") as HTMLImageElement
+    Object.defineProperty(firstImg, 'complete', { configurable: true, value: true })
+    Object.defineProperty(firstImg, 'naturalWidth', { configurable: true, value: 800 })
+    fireEvent.load(firstImg)
+    flush()
+
+    expect(firstImg.getAttribute('data-loaded')).toBe('true')
+    expect(firstImg.getAttribute('src')).toBe('/thumbs/1.jpg')
+
+    scrollEl.scrollTop = 4500
+    fireEvent.scroll(scrollEl)
+    flush()
+
+    expect(view.queryByLabelText('IMG_1.JPG')).toBeNull()
+    expect(firstImg.getAttribute('src')).toBeNull()
+  })
 })

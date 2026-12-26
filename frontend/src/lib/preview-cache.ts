@@ -1,8 +1,8 @@
 import { buildThumbUrl, createThumbCache, type ThumbCache, type ThumbCacheOptions } from '@/lib/thumb-cache'
 
-export const MAX_DECODED_PREVIEWS = 16
-export const MAX_PINNED_PREVIEWS = 4
-export const MAX_PREVIEW_PREDECODE_CONCURRENCY = 2
+export const MAX_DECODED_PREVIEWS = 12
+export const MAX_PINNED_PREVIEWS = 2
+export const MAX_PREVIEW_PREDECODE_CONCURRENCY = 1
 
 export function collectNeighborPreviewUrls(
   assets: readonly { status: string; previewUrl: string }[],

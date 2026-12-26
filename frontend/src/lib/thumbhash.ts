@@ -1,6 +1,6 @@
 import { thumbHashToAverageRGBA, thumbHashToDataURL } from 'thumbhash'
 
-const MAX_CACHE_ENTRIES = 1024
+const MAX_CACHE_ENTRIES = 512
 const decodedCache = new Map<string, string>()
 const avgColorCache = new Map<string, string>()
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/
