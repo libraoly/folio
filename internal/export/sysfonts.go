@@ -282,6 +282,12 @@ func ListSystemFonts() []SystemFont {
 	return slices.Clone(sysFontsList)
 }
 
+// ScanSystemFonts performs an uncached OS system font discovery pass.
+func ScanSystemFonts() []SystemFont {
+	list, _ := scanSystemFonts()
+	return list
+}
+
 // IsValidWatermarkFont reports whether id identifies a builtin or discovered system font.
 func IsValidWatermarkFont(id WatermarkFont) bool {
 	trimmed := strings.TrimSpace(string(id))

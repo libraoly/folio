@@ -16,7 +16,7 @@ import {
   type GridScrollBookmark,
   type PickStatusValue,
 } from '@/lib/filter'
-import { readTargetCollectionId, writeTargetCollectionId } from '@/lib/targetCollection'
+import { readTargetCollectionId, writeTargetCollectionId } from '@/lib/target-collection'
 import { normalizeAppearancePreference, type AppearancePreference } from '@/lib/theme'
 import {
   addAssetsToCollection,
@@ -108,9 +108,9 @@ import {
   type YearFacetDTO,
 } from '@/platform/bindings'
 import { detectIsMacDesktop, isWailsRuntime } from '@/platform/runtime'
-import { createAssetDetailController } from './assetDetail'
-import { patchAssetsBatch, removeAssetsByIds } from './assetMerge'
-import { subscribeLibraryEvents, type ExportOutcomeState, type ScanOutcomeState } from './libraryEvents'
+import { createAssetDetailController } from './asset-detail'
+import { patchAssetsBatch, removeAssetsByIds } from './asset-merge'
+import { subscribeLibraryEvents, type ExportOutcomeState, type ScanOutcomeState } from './library-events'
 import {
   createLibrarySnapshotCoordinator,
   EMPTY_APP_STATE,
@@ -127,7 +127,7 @@ import {
   EMPTY_WARNINGS,
   EMPTY_YEARS,
   type QueryAssetsPromise,
-} from './librarySnapshot'
+} from './library-snapshot'
 
 export { EMPTY_APP_STATE }
 

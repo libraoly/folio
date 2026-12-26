@@ -564,7 +564,8 @@ func assetThumbAndPreviewURLs(libUUID, assetUUID string, rev int64) (string, str
 	return combined[:thumbEnd], combined[thumbEnd:]
 }
 
-func assetToDTO(libUUID string, a sqlcgen.Asset) AssetDTO {
+// AssetToDTO converts a SQLite asset row into the frontend AssetDTO.
+func AssetToDTO(libUUID string, a sqlcgen.Asset) AssetDTO {
 	thumb, preview := assetThumbAndPreviewURLs(libUUID, a.Uuid, a.Rev)
 	return AssetDTO{
 		ID:         a.ID,
@@ -702,7 +703,7 @@ func assetDetailToDTO(libUUID string, d library.AssetDetail) AssetDetailDTO {
 	}
 
 	return AssetDetailDTO{
-		Asset:         assetToDTO(libUUID, d.Asset),
+		Asset:         AssetToDTO(libUUID, d.Asset),
 		Title:         d.Asset.Title,
 		Caption:       d.Asset.Caption,
 		Alt:           d.Asset.Alt,
@@ -772,7 +773,7 @@ func nullableUnixNanoToMilli(v sql.NullInt64) int64 {
 func toScanBatchDTO(batch library.ScanBatchEvent) ScanBatchDTO {
 	assets := make([]AssetDTO, len(batch.Assets))
 	for i := range batch.Assets {
-		assets[i] = assetToDTO(batch.LibraryUUID, batch.Assets[i])
+		assets[i] = AssetToDTO(batch.LibraryUUID, batch.Assets[i])
 	}
 	roots := make([]RootCountDTO, 0, len(batch.Roots))
 	for _, r := range batch.Roots {
@@ -795,7 +796,8 @@ func toScanBatchDTO(batch library.ScanBatchEvent) ScanBatchDTO {
 	}
 }
 
-func toPrewarmStateDTO(st library.ThumbPrewarmState) PrewarmStateDTO {
+// ToPrewarmStateDTO converts a library prewarm progress snapshot into PrewarmStateDTO.
+func ToPrewarmStateDTO(st library.ThumbPrewarmState) PrewarmStateDTO {
 	return PrewarmStateDTO{
 		LibraryUUID: st.LibraryUUID,
 		Active:      st.Active,
@@ -830,7 +832,7 @@ func toThumbhashBatchDTO(batch library.ThumbhashBatchEvent) ThumbhashBatchDTO {
 }
 
 func formatScanSummaryErrorsOrEmpty(raw []string) []string {
-	return formatScanSummaryErrors(raw)
+	return FormatScanSummaryErrors(raw)
 }
 
 func collectionToDTO(libUUID string, c library.CollectionMeta) CollectionDTO {
@@ -860,7 +862,8 @@ func collectionsToDTO(libUUID string, rows []library.CollectionMeta) []Collectio
 	return out
 }
 
-func toScanSummaryDTO(summary library.ScanSummary) ScanSummaryDTO {
+// ToScanSummaryDTO converts a library scan summary into the frontend ScanSummaryDTO.
+func ToScanSummaryDTO(summary library.ScanSummary) ScanSummaryDTO {
 	return ScanSummaryDTO{
 		LibraryUUID:           summary.LibraryUUID,
 		OnlineRoots:           summary.OnlineRoots,

@@ -21,7 +21,7 @@ import {
   type AppearanceMode,
   type AppearancePreference,
 } from '@/lib/theme'
-import { readViewPrefs, writeViewPrefs } from '@/lib/viewPrefs'
+import { readViewPrefs, writeViewPrefs } from '@/lib/view-prefs'
 import { detectIsMacDesktop } from '@/platform/runtime'
 import { shouldReserveTrafficLights, subscribeWindowChrome, syncWindowBackground } from '@/platform/window'
 

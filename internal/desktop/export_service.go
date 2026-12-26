@@ -26,7 +26,7 @@ func (s *ExportService) PickExportDirectory(ctx context.Context) (string, error)
 
 	chosen, err := s.rt.PickDirectory(ctx, "Choose Export Folder")
 	if err != nil {
-		return "", s.rt.userError("pick export folder", err)
+		return "", s.rt.UserError("pick export folder", err)
 	}
 	return chosen, nil
 }
@@ -39,7 +39,7 @@ func (s *ExportService) PickWatermarkLogo(ctx context.Context) (*WatermarkLogoDT
 
 	chosen, err := s.rt.PickFile(ctx, "Choose PNG Watermark Logo")
 	if err != nil {
-		return nil, s.rt.userError("pick watermark logo", err)
+		return nil, s.rt.UserError("pick watermark logo", err)
 	}
 	if chosen == "" {
 		return nil, nil
@@ -59,7 +59,7 @@ func (s *ExportService) InspectWatermarkLogo(ctx context.Context, path string) (
 	}
 	dto, err := s.rt.ExportPreview().RegisterLogo(ctx, backend, path)
 	if err != nil {
-		return nil, s.rt.userError("inspect watermark logo", err)
+		return nil, s.rt.UserError("inspect watermark logo", err)
 	}
 	return dto, nil
 }
@@ -71,11 +71,11 @@ func (s *ExportService) GetExportCollectionPreview(ctx context.Context, collecti
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return nil, s.rt.userError("load export preview", err)
+		return nil, s.rt.UserError("load export preview", err)
 	}
 	row, allJPEG, err := sess.ExportCollectionPreview(ctx, collectionID)
 	if err != nil {
-		return nil, s.rt.userError("load export preview", err)
+		return nil, s.rt.UserError("load export preview", err)
 	}
 	var assetPtr *AssetDTO
 	if row != nil {
@@ -95,7 +95,7 @@ func (s *ExportService) CheckExportConflicts(ctx context.Context, req ExportConf
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return ExportConflictCheckResultDTO{}, s.rt.userError("check export conflicts", err)
+		return ExportConflictCheckResultDTO{}, s.rt.UserError("check export conflicts", err)
 	}
 	res, err := sess.CheckExportConflicts(ctx, library.ExportConflictCheckRequest{
 		AssetIDs:         req.AssetIDs,
@@ -105,7 +105,7 @@ func (s *ExportService) CheckExportConflicts(ctx context.Context, req ExportConf
 		DestinationDir:   req.DestinationDir,
 	})
 	if err != nil {
-		return ExportConflictCheckResultDTO{}, s.rt.userError("check export conflicts", err)
+		return ExportConflictCheckResultDTO{}, s.rt.UserError("check export conflicts", err)
 	}
 	return ExportConflictCheckResultDTO{
 		ConflictCount: res.ConflictCount,
@@ -143,11 +143,11 @@ func (s *ExportService) GetExportExifSummary(ctx context.Context, assetID int64)
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return ExportExifSummaryDTO{}, s.rt.userError("load export preview", err)
+		return ExportExifSummaryDTO{}, s.rt.UserError("load export preview", err)
 	}
 	title, exifMeta, err := sess.ResolveAssetExportExif(ctx, assetID)
 	if err != nil {
-		return ExportExifSummaryDTO{}, s.rt.userError("load export preview", err)
+		return ExportExifSummaryDTO{}, s.rt.UserError("load export preview", err)
 	}
 	formatted := export.FormatExifForFrame(exifMeta, title, export.FrameFields{
 		Camera:   true,
@@ -177,7 +177,7 @@ func (s *ExportService) StartExport(ctx context.Context, req StartExportRequestD
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return ExportProgressDTO{}, s.rt.userError("start export", err)
+		return ExportProgressDTO{}, s.rt.UserError("start export", err)
 	}
 
 	progress, err := sess.StartExport(ctx, library.ExportRequest{
@@ -217,7 +217,7 @@ func (s *ExportService) StartExport(ctx context.Context, req StartExportRequestD
 		},
 	})
 	if err != nil {
-		return ExportProgressDTO{}, s.rt.userError("start export", err)
+		return ExportProgressDTO{}, s.rt.UserError("start export", err)
 	}
 	return toExportProgressDTO(progress), nil
 }
@@ -232,7 +232,7 @@ func (s *ExportService) CancelExport(ctx context.Context) error {
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return s.rt.userError("cancel export", err)
+		return s.rt.UserError("cancel export", err)
 	}
 	sess.CancelExport()
 	return nil
@@ -247,7 +247,7 @@ func (s *ExportService) OpenExportFolder(ctx context.Context, dir string) error 
 	}
 
 	if err := s.rt.OpenDirectory(dir); err != nil {
-		return s.rt.userError("open export folder", err)
+		return s.rt.UserError("open export folder", err)
 	}
 	return nil
 }

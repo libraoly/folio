@@ -1,2 +1,2 @@
-export { PurgeCacheDialog } from './PurgeCacheDialog'
-export { SettingsDialog } from './SettingsDialog'
+export { PurgeCacheDialog } from './purge-cache-dialog'
+export { SettingsDialog } from './settings-dialog'

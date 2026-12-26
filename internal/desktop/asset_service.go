@@ -25,7 +25,7 @@ func (s *AssetService) QueryAssets(ctx context.Context, filter AssetFilterDTO) (
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return nil, s.rt.userError("query assets", err)
+		return nil, s.rt.UserError("query assets", err)
 	}
 
 	rows, err := sess.QueryAssets(ctx, store.AssetFilter{
@@ -41,7 +41,7 @@ func (s *AssetService) QueryAssets(ctx context.Context, filter AssetFilterDTO) (
 		Location:     time.Local,
 	})
 	if err != nil {
-		return nil, s.rt.userError("query assets", err)
+		return nil, s.rt.UserError("query assets", err)
 	}
 
 	return gridAssetsToDTOs(sess.Meta.UUID, rows), nil
@@ -54,12 +54,12 @@ func (s *AssetService) GetAssetDetail(ctx context.Context, assetID int64) (Asset
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return AssetDetailDTO{}, s.rt.userError("get asset detail", err)
+		return AssetDetailDTO{}, s.rt.UserError("get asset detail", err)
 	}
 
 	detail, err := sess.GetAssetDetail(ctx, assetID)
 	if err != nil {
-		return AssetDetailDTO{}, s.rt.userError("get asset detail", err)
+		return AssetDetailDTO{}, s.rt.UserError("get asset detail", err)
 	}
 	return assetDetailToDTO(sess.Meta.UUID, detail), nil
 }
@@ -71,7 +71,7 @@ func (s *AssetService) UpdateAssetMetadata(ctx context.Context, assetID int64, p
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return AssetDetailDTO{}, s.rt.userError("update metadata", err)
+		return AssetDetailDTO{}, s.rt.UserError("update metadata", err)
 	}
 
 	detail, err := sess.UpdateAssetMetadata(ctx, assetID, library.AssetMetadataPatch{
@@ -82,7 +82,7 @@ func (s *AssetService) UpdateAssetMetadata(ctx context.Context, assetID int64, p
 		PickStatus: patch.PickStatus,
 	})
 	if err != nil {
-		return AssetDetailDTO{}, s.rt.userError("update metadata", err)
+		return AssetDetailDTO{}, s.rt.UserError("update metadata", err)
 	}
 	return assetDetailToDTO(sess.Meta.UUID, detail), nil
 }
@@ -94,7 +94,7 @@ func (s *AssetService) UpdateAssetExifOverride(ctx context.Context, assetID int6
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return AssetDetailDTO{}, s.rt.userError("update EXIF", err)
+		return AssetDetailDTO{}, s.rt.UserError("update EXIF", err)
 	}
 
 	var capturedAtNS *int64
@@ -113,7 +113,7 @@ func (s *AssetService) UpdateAssetExifOverride(ctx context.Context, assetID int6
 		CapturedAtNS: capturedAtNS,
 	})
 	if err != nil {
-		return AssetDetailDTO{}, s.rt.userError("update EXIF", err)
+		return AssetDetailDTO{}, s.rt.UserError("update EXIF", err)
 	}
 	return assetDetailToDTO(sess.Meta.UUID, detail), nil
 }
@@ -125,14 +125,14 @@ func (s *AssetService) BatchUpdateTriage(ctx context.Context, req BatchTriageReq
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return BatchTriageResultDTO{}, s.rt.userError("update triage", err)
+		return BatchTriageResultDTO{}, s.rt.UserError("update triage", err)
 	}
 	updated, err := sess.BatchUpdateTriage(ctx, req.AssetIDs, library.BatchTriagePatch{
 		Rating:     req.Rating,
 		PickStatus: req.PickStatus,
 	})
 	if err != nil {
-		return BatchTriageResultDTO{}, s.rt.userError("update triage", err)
+		return BatchTriageResultDTO{}, s.rt.UserError("update triage", err)
 	}
 	return BatchTriageResultDTO{Updated: updated}, nil
 }
@@ -144,7 +144,7 @@ func (s *AssetService) RestoreAssetsTriage(ctx context.Context, entries []AssetT
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return s.rt.userError("restore triage", err)
+		return s.rt.UserError("restore triage", err)
 	}
 	libEntries := make([]library.AssetTriageEntry, 0, len(entries))
 	for _, e := range entries {
@@ -155,7 +155,7 @@ func (s *AssetService) RestoreAssetsTriage(ctx context.Context, entries []AssetT
 		})
 	}
 	if err := sess.RestoreAssetsTriage(ctx, libEntries); err != nil {
-		return s.rt.userError("restore triage", err)
+		return s.rt.UserError("restore triage", err)
 	}
 	return nil
 }
@@ -168,25 +168,25 @@ func (s *AssetService) RelocateMissingAssetDialog(ctx context.Context, assetID i
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return nil, s.rt.userError("relocate missing", err)
+		return nil, s.rt.UserError("relocate missing", err)
 	}
 	chosen, err := s.rt.PickFile(ctx, "Relocate Missing Photo")
 	if err != nil {
-		return nil, s.rt.userError("relocate missing", err)
+		return nil, s.rt.UserError("relocate missing", err)
 	}
 	if chosen == "" {
 		return nil, nil
 	}
 	updated, err := sess.RelocateMissingAssetToPath(ctx, assetID, chosen)
 	if err != nil {
-		return nil, s.rt.userError("relocate missing", err)
+		return nil, s.rt.UserError("relocate missing", err)
 	}
 	state, err := s.rt.AppState(ctx)
 	if err != nil {
-		return nil, s.rt.userError("relocate missing", err)
+		return nil, s.rt.UserError("relocate missing", err)
 	}
 	return &RelocateMissingResultDTO{
-		Relocated:    []AssetDTO{assetToDTO(sess.Meta.UUID, updated)},
+		Relocated:    []AssetDTO{AssetToDTO(sess.Meta.UUID, updated)},
 		UnmatchedIDs: []int64{},
 		State:        state,
 	}, nil
@@ -200,26 +200,26 @@ func (s *AssetService) BatchRelocateMissingAssetsDialog(ctx context.Context, ass
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return nil, s.rt.userError("batch relocate missing assets", err)
+		return nil, s.rt.UserError("batch relocate missing assets", err)
 	}
 	chosen, err := s.rt.PickDirectory(ctx, "Choose Folder for Missing Photos")
 	if err != nil {
-		return nil, s.rt.userError("batch relocate missing assets", err)
+		return nil, s.rt.UserError("batch relocate missing assets", err)
 	}
 	if chosen == "" {
 		return nil, nil
 	}
 	res, err := sess.BatchRelocateMissingAssets(ctx, assetIDs, chosen)
 	if err != nil {
-		return nil, s.rt.userError("batch relocate missing assets", err)
+		return nil, s.rt.UserError("batch relocate missing assets", err)
 	}
 	state, err := s.rt.AppState(ctx)
 	if err != nil {
-		return nil, s.rt.userError("batch relocate missing assets", err)
+		return nil, s.rt.UserError("batch relocate missing assets", err)
 	}
 	relocated := make([]AssetDTO, 0, len(res.Relocated))
 	for _, a := range res.Relocated {
-		relocated = append(relocated, assetToDTO(sess.Meta.UUID, a))
+		relocated = append(relocated, AssetToDTO(sess.Meta.UUID, a))
 	}
 	unmatched := res.UnmatchedIDs
 	if unmatched == nil {
@@ -239,15 +239,15 @@ func (s *AssetService) PurgeMissingAssets(ctx context.Context, assetIDs []int64)
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return PurgeMissingResultDTO{}, s.rt.userError("purge missing", err)
+		return PurgeMissingResultDTO{}, s.rt.UserError("purge missing", err)
 	}
 	res, err := sess.PurgeMissingAssets(ctx, assetIDs)
 	if err != nil {
-		return PurgeMissingResultDTO{}, s.rt.userError("purge missing", err)
+		return PurgeMissingResultDTO{}, s.rt.UserError("purge missing", err)
 	}
 	state, err := s.rt.AppState(ctx)
 	if err != nil {
-		return PurgeMissingResultDTO{}, s.rt.userError("purge missing", err)
+		return PurgeMissingResultDTO{}, s.rt.UserError("purge missing", err)
 	}
 	purged := res.PurgedIDs
 	if purged == nil {

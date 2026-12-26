@@ -421,7 +421,9 @@ func (c *ThumbCache) createTempInShard(dir string) (*os.File, error) {
 	return tmp, err
 }
 
-func (c *ThumbCache) writeBytesAtomic(path string, data []byte) error {
+// WriteBytesAtomic writes data to a temporary file inside the target shard directory
+// and atomically renames it into path.
+func (c *ThumbCache) WriteBytesAtomic(path string, data []byte) error {
 	tmp, err := c.createTempInShard(filepath.Dir(path))
 	if err != nil {
 		return fmt.Errorf("create temp thumb: %w", err)

@@ -3,14 +3,8 @@
   "explorer.fileNesting.enabled": true,
   "explorer.fileNesting.expand": false,
   "explorer.fileNesting.patterns": {
-    "*.go": "${capture}_test.go, ${capture}_gen.go, ${capture}.pb.go, ${capture}_string.go",
-    "*.ts": "${capture}.test.ts, ${capture}.spec.ts, ${capture}.test.tsx, ${capture}.spec.tsx, ${capture}.d.ts, ${capture}.js, ${capture}.js.map, ${capture}.d.ts.map",
-    "*.tsx": "${capture}.test.tsx, ${capture}.spec.tsx, ${capture}.test.ts, ${capture}.spec.ts, ${capture}.css, ${capture}.module.css, ${capture}.stories.tsx",
-    "*.js": "${capture}.test.js, ${capture}.spec.js, ${capture}.js.map, ${capture}.d.ts",
-    "*.jsx": "${capture}.test.jsx, ${capture}.spec.jsx, ${capture}.css, ${capture}.module.css",
-    "*.css": "${capture}.css.map, ${capture}.d.ts",
     "go.mod": "go.sum, go.work, go.work.sum, .golangci.yml, .golangci.yaml",
-    "package.json": "pnpm-lock.yaml, pnpm-workspace.yaml, package-lock.json, yarn.lock, tsconfig.json, tsconfig.*.json, vite.config.*, vitest.config.*, panda.config.*, .npmrc, .nvmrc, .node-version, .env, .env.*",
+    "package.json": "pnpm-lock.yaml, pnpm-workspace.yaml, tsconfig.json, tsconfig.*.json, vite.config.*, panda.config.*",
     "tsconfig.json": "tsconfig.*.json",
     "Info.plist": "Info.*.plist",
     ".env": ".env.*, .envrc"

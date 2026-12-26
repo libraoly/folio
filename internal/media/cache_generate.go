@@ -175,7 +175,7 @@ func (c *ThumbCache) decodeEncodeAndWrite(
 		if pathErr != nil {
 			return "", "", "", 0, 0, 0, pathErr
 		}
-		if writeErr := c.writeBytesAtomic(resolvedPath, encoded); writeErr != nil {
+		if writeErr := c.WriteBytesAtomic(resolvedPath, encoded); writeErr != nil {
 			return "", "", "", 0, 0, 0, writeErr
 		}
 		return resolvedPath, resolvedFormat, hash, int64(len(encoded)), w, h, nil
@@ -214,7 +214,7 @@ func (c *ThumbCache) decodeEncodeAndWrite(
 		return "", "", "", 0, 0, 0, err
 	}
 
-	if err := c.writeBytesAtomic(resolvedPath, encoded); err != nil {
+	if err := c.WriteBytesAtomic(resolvedPath, encoded); err != nil {
 		return "", "", "", 0, 0, 0, err
 	}
 

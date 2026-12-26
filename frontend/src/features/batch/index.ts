@@ -1,1 +1,1 @@
-export { BatchActionBar } from './BatchActionBar'
+export { BatchActionBar } from './batch-action-bar'

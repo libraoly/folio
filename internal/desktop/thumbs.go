@@ -36,9 +36,10 @@ var thumbRespBufPool = sync.Pool{
 	},
 }
 
-func newAssetMiddleware(mgr *library.Manager, exportPreview *exportPreviewService, logger *slog.Logger) application.Middleware {
+// NewAssetMiddleware constructs the Wails asset middleware routing /thumbs/ and /export-preview/ requests.
+func NewAssetMiddleware(mgr *library.Manager, exportPreview *ExportPreviewService, logger *slog.Logger) application.Middleware {
 	return func(next http.Handler) http.Handler {
-		thumbH := newThumbHandler(mgr, logger, next)
+		thumbH := NewThumbHandler(mgr, logger, next)
 		previewH := newExportPreviewHandler(mgr, exportPreview, logger)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if strings.HasPrefix(r.URL.Path, exportPreviewURLPrefix) {
@@ -50,7 +51,8 @@ func newAssetMiddleware(mgr *library.Manager, exportPreview *exportPreviewServic
 	}
 }
 
-func newThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handler) http.Handler {
+// NewThumbHandler serves cached /thumbs/ grid and Lightbox preview images with range, ETag, and regeneration support.
+func NewThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handler) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}

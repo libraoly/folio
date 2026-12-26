@@ -26,6 +26,7 @@ dev_mode:
       - .git
       - node_modules
       - frontend
+      - tests
       - bin
     file:
       - .DS_Store

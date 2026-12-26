@@ -5,6 +5,8 @@ import (
 	"image/color"
 	"math"
 
+	"folio/internal/media"
+
 	xdraw "golang.org/x/image/draw"
 )
 
@@ -259,22 +261,6 @@ func blendMaskOverNRGBA(dst *image.NRGBA, dr image.Rectangle, mask *image.Alpha,
 	}
 }
 
-var unpremulScaleLUT = func() [256]uint32 {
-	var t [256]uint32
-	for a := 1; a < 255; a++ {
-		t[a] = ((255 << 24) + uint32(a) - 1) / uint32(a)
-	}
-	return t
-}()
-
-var unpremulBiasLUT = func() [256]uint32 {
-	var t [256]uint32
-	for a := 1; a < 255; a++ {
-		t[a] = ((uint32(a/2) << 24) + uint32(a) - 1) / uint32(a)
-	}
-	return t
-}()
-
 // ScaleNRGBA resizes straight-alpha src to dstW x dstH using premultiplied CatmullRom scaling.
 func ScaleNRGBA(src *image.NRGBA, dstW, dstH int) *image.NRGBA {
 	return scaleNRGBA(src, dstW, dstH)
@@ -374,8 +360,8 @@ func scaleNRGBA(src *image.NRGBA, dstW, dstH int) *image.NRGBA {
 	premulDst := image.NewRGBA(image.Rect(0, 0, dstW, dstH))
 	xdraw.CatmullRom.Scale(premulDst, premulDst.Bounds(), scaleSrc, scaleRect, xdraw.Src, nil)
 
-	lut := &unpremulScaleLUT
-	biasLut := &unpremulBiasLUT
+	lut := &media.UnpremulScaleLUT
+	biasLut := &media.UnpremulBiasLUT
 	rowBytes := dstW * 4
 	for y := range dstH {
 		row := premulDst.Pix[y*premulDst.Stride : y*premulDst.Stride+rowBytes]

@@ -12,7 +12,10 @@
     "check": "panda codegen && vp check",
     "fmt": "vp fmt --write",
     "lint": "vp lint",
-    "test": "vp test run"
+    "test": "vp test run --project unit-node --project unit-dom --project e2e",
+    "test:unit": "vp test run --project unit-node --project unit-dom",
+    "test:e2e": "vp test run --project e2e",
+    "bench": "vp test bench --project 'bench (bench)' --run"
   },
   "dependencies": {
     "@kobalte/core": "^2.1.0",

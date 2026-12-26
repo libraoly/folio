@@ -17,6 +17,7 @@ Each contract has a single source of truth. Read the relevant document before ch
 - [docs/product.md](docs/product.md) — audience, LR/PS downstream workflow, product boundaries, and runtime-environment boundaries
 - [docs/architecture.md](docs/architecture.md) — process boundaries, package topology, platform isolation, and frontend structure
 - [docs/technology.md](docs/technology.md) — stack choices, verification targets, decision log, and alternatives
+- [docs/testing.md](docs/testing.md) — Go and frontend unit, E2E, and benchmark layout, linters, and commands
 - [docs/roadmap.md](docs/roadmap.md) — current status and thin vertical slices (`S1`–`S6`, plus deferred `S7+`)
 - [docs/ideas.md](docs/ideas.md) — deferred and unrefined ideas outside the active roadmap
 - [docs/spec/database.md](docs/spec/database.md) — per-library SQLite DSN/pragmas, `001_init.sql` schema, FTS5 `trigram` search, and migration rules
@@ -31,9 +32,11 @@ Each contract has a single source of truth. Read the relevant document before ch
 - `wails3 dev` — run desktop app with hot reload
 - `wails3 task build` — build desktop binary in `bin/`
 - `wails3 task build:server` / `wails3 task run:server` — build or run deferred public server (`CGO_ENABLED=0`)
-- `wails3 task check` — frontend format/lint/typecheck/tests, `go vet`, `golangci-lint`, `go test`, and `folio-server` dependency boundary check
+- `wails3 task check` — frontend format/lint/typecheck/tests, `go vet`, `golangci-lint`, `go test` (`unit`, `e2e`, and `bench` compile check), and `folio-server` dependency boundary check
 - `wails3 task lint` — run frontend `vp check` and `golangci-lint`
-- `CGO_ENABLED=0 go test -tags purego ./...` — run Go unit/integration tests (`-tags purego` is required by Wails v3 `buildguard` under `CGO_ENABLED=0`)
+- `wails3 task test` / `wails3 task test:unit` / `wails3 task test:e2e` — run separated unit and E2E suites across Go and frontend
+- `wails3 task bench` / `wails3 task bench:go` / `wails3 task bench:frontend` — compile/run Go benchmarks (`./tests/bench/...`) and frontend benchmarks (`*.bench.ts`)
+- `CGO_ENABLED=0 go test -tags purego ./tests/unit/... ./tests/e2e/...` — run Go unit/integration tests (`-tags purego` is required by Wails v3 `buildguard` under `CGO_ENABLED=0`)
 - `wails3 task common:generate:bindings` — regenerate `frontend/bindings/` after changing exposed Wails Go service methods
 - `wails3 task sqlc:generate` — regenerate SQL query code via `tools/go.mod` after changing `sqlc` schemas or queries
 
@@ -49,17 +52,24 @@ internal/              flat domain packages; never create common, util, or core
   ├── media/           [writer] platform-isolated decode, metadata extraction, and encoding
   ├── export/          [writer] pure-Go multi-format export, watermarks, and EXIF frames
   └── publish/         [writer, deferred S7+] public derivatives and OS service lifecycle
-frontend/              Wails desktop UI (SolidJS + Panda CSS in theme/ and src/{app,ui,stores,features,platform,lib,devtools}/) + embed.go
+tests/                 separated Go test and benchmark suites (zero `*_test.go` in `cmd/` or `internal/`)
+  ├── testkit/         shared fixtures and purego Darwin test helpers
+  ├── unit/            external `_test` unit suites mirroring `internal/`
+  ├── e2e/             multi-service library lifecycle, curation, export, and media pipeline flows
+  └── bench/           Go 1.24+ `b.Loop()` microbenchmarks mirroring `internal/`
+frontend/              Wails desktop UI (SolidJS + Panda CSS in theme/ and src/{app,ui,stores,features,platform,lib,devtools}/) + embed.go + tests/{setup,unit,e2e,bench}/
 build/                 Wails build assets and platform Taskfiles
 ```
 
 - `cmd/folio-server` may import only `internal/store` and the Go standard library. Never import `internal/desktop`, `internal/library`, `internal/media`, `internal/export`, `internal/publish`, `folio/frontend`, or `wailsapp` into `cmd/folio-server`.
+- Production code never imports `folio/tests/...` or `@tests/*`. Cross-feature frontend imports must go through feature `index.ts` barrels (`@/features/<slice>`).
 
 ## Hard Constraints
 
 - **`CGO_ENABLED=0`** for every Go binary. Desktop builds use the Wails `purego` tag. Never add a dependency that requires cgo.
 - **Generated code is read-only**: never edit `frontend/bindings/`, `frontend/styled-system/`, or `sqlc` generated files.
 - **Strict design tokens**: frontend styles use Panda tokens from `frontend/panda.config.ts` and `frontend/theme/` only (`strictTokens: true`). No raw colors, sizes, or spacing.
+- **Strict frontend `kebab-case` & test isolation**: every file in `frontend/src/`, `frontend/theme/`, and `frontend/tests/` uses `kebab-case` (`xxx-yyy.zzz.ts`, enforced by Oxlint `unicorn/filename-case`). All tests and benchmarks live under `tests/` (Go) and `frontend/tests/` (frontend), never inside `cmd/`, `internal/`, or `frontend/src/`.
 - **Forward-only SQLite migrations**: SQLite schema changes use numbered `00N_*.sql` migrations so user curation data persists; never modify committed migration files.
 
 ## Ask First

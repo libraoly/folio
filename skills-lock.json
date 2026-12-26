@@ -42,10 +42,24 @@
       "source": "emilkowalski/skills",
       "sourceType": "github"
     },
+    "golang-benchmark": {
+      "commit": "545e9d9aaf00df6a5ac8ff6c7bb3f977a6621bbf",
+      "computedHash": "fbe3a79a9459ab233c8cac5a815cf7b3ad560bda28e842c1bb0ea4fa7a988c97",
+      "skillPath": "skills/golang-benchmark/SKILL.md",
+      "source": "samber/cc-skills-golang",
+      "sourceType": "github"
+    },
     "golang-performance": {
       "commit": "545e9d9aaf00df6a5ac8ff6c7bb3f977a6621bbf",
       "computedHash": "d27f7392a17e63117abd26def53f53bf1b8e3e551fa9f89e8b46303f5813847c",
       "skillPath": "skills/golang-performance/SKILL.md",
+      "source": "samber/cc-skills-golang",
+      "sourceType": "github"
+    },
+    "golang-testing": {
+      "commit": "545e9d9aaf00df6a5ac8ff6c7bb3f977a6621bbf",
+      "computedHash": "adfaf95d45383e8e579de1770ea0f25d0729b3e94e0b003ea08d1646646f7247",
+      "skillPath": "skills/golang-testing/SKILL.md",
       "source": "samber/cc-skills-golang",
       "sourceType": "github"
     },

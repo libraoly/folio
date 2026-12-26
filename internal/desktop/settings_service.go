@@ -27,12 +27,12 @@ func (s *SettingsService) GetSettings(ctx context.Context) (SettingsSnapshotDTO,
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return SettingsSnapshotDTO{}, s.rt.userError("load settings", err)
+		return SettingsSnapshotDTO{}, s.rt.UserError("load settings", err)
 	}
 
 	schemaVer, err := sess.SchemaVersion(ctx)
 	if err != nil {
-		return SettingsSnapshotDTO{}, s.rt.userError("load settings", err)
+		return SettingsSnapshotDTO{}, s.rt.UserError("load settings", err)
 	}
 
 	meta := sess.MetaSnapshot()
@@ -66,11 +66,11 @@ func (s *SettingsService) GetStorageStats(ctx context.Context) (StorageStatsDTO,
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return StorageStatsDTO{}, s.rt.userError("load storage stats", err)
+		return StorageStatsDTO{}, s.rt.UserError("load storage stats", err)
 	}
 	stats, err := sess.ThumbCacheStats(ctx)
 	if err != nil {
-		return StorageStatsDTO{}, s.rt.userError("load storage stats", err)
+		return StorageStatsDTO{}, s.rt.UserError("load storage stats", err)
 	}
 	meta := sess.MetaSnapshot()
 	return StorageStatsDTO{
@@ -91,7 +91,7 @@ func (s *SettingsService) UpdateAppearance(ctx context.Context, appearance strin
 
 	updated, err := s.rt.Manager().UpdateAppearance(library.AppearancePreference(appearance))
 	if err != nil {
-		return GlobalSettingsDTO{}, s.rt.userError("update appearance", err)
+		return GlobalSettingsDTO{}, s.rt.UserError("update appearance", err)
 	}
 	return toGlobalSettingsDTO(updated), nil
 }
@@ -110,7 +110,7 @@ func (s *SettingsService) UpdateWatermarkIdentity(ctx context.Context, identity 
 		LogoPath: identity.LogoPath,
 	})
 	if err != nil {
-		return GlobalSettingsDTO{}, s.rt.userError("update watermark identity", err)
+		return GlobalSettingsDTO{}, s.rt.UserError("update watermark identity", err)
 	}
 	return toGlobalSettingsDTO(updated), nil
 }
@@ -125,7 +125,7 @@ func (s *SettingsService) SaveExportPreset(ctx context.Context, preset ExportPre
 
 	updated, err := s.rt.Manager().SaveExportPreset(fromExportPresetDTO(preset))
 	if err != nil {
-		return GlobalSettingsDTO{}, s.rt.userError("save export preset", err)
+		return GlobalSettingsDTO{}, s.rt.UserError("save export preset", err)
 	}
 	return toGlobalSettingsDTO(updated), nil
 }
@@ -140,7 +140,7 @@ func (s *SettingsService) DeleteExportPreset(ctx context.Context, presetID strin
 
 	updated, err := s.rt.Manager().DeleteExportPreset(presetID)
 	if err != nil {
-		return GlobalSettingsDTO{}, s.rt.userError("delete export preset", err)
+		return GlobalSettingsDTO{}, s.rt.UserError("delete export preset", err)
 	}
 	return toGlobalSettingsDTO(updated), nil
 }
@@ -156,16 +156,16 @@ func (s *SettingsService) UpdateLibrarySettings(ctx context.Context, req UpdateL
 		DefaultExportDir: req.DefaultExportDir,
 	})
 	if err != nil {
-		return LibrarySettingsDTO{}, s.rt.userError("update library settings", err)
+		return LibrarySettingsDTO{}, s.rt.UserError("update library settings", err)
 	}
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return LibrarySettingsDTO{}, s.rt.userError("update library settings", err)
+		return LibrarySettingsDTO{}, s.rt.UserError("update library settings", err)
 	}
 	schemaVer, err := sess.SchemaVersion(ctx)
 	if err != nil {
-		return LibrarySettingsDTO{}, s.rt.userError("update library settings", err)
+		return LibrarySettingsDTO{}, s.rt.UserError("update library settings", err)
 	}
 	return toLibrarySettingsDTO(meta, sess.Dir, schemaVer), nil
 }
@@ -176,11 +176,11 @@ func (s *SettingsService) RemoveRegisteredLibrary(ctx context.Context, dir strin
 	defer cancel()
 
 	if err := s.rt.Manager().RemoveRegisteredLibrary(dir); err != nil {
-		return AppStateDTO{}, s.rt.userError("remove registered library", err)
+		return AppStateDTO{}, s.rt.UserError("remove registered library", err)
 	}
 	state, err := s.rt.AppState(ctx)
 	if err != nil {
-		return AppStateDTO{}, s.rt.userError("remove registered library", err)
+		return AppStateDTO{}, s.rt.UserError("remove registered library", err)
 	}
 	return state, nil
 }
@@ -192,7 +192,7 @@ func (s *SettingsService) PickDefaultExportDir(ctx context.Context) (string, err
 
 	chosen, err := s.rt.PickDirectory(ctx, "Choose Default Export Folder")
 	if err != nil {
-		return "", s.rt.userError("pick default export folder", err)
+		return "", s.rt.UserError("pick default export folder", err)
 	}
 	return chosen, nil
 }
@@ -206,7 +206,7 @@ func (s *SettingsService) RevealPath(ctx context.Context, path string) error {
 	}
 
 	if err := s.rt.RevealPath(path); err != nil {
-		return s.rt.userError("reveal path", err)
+		return s.rt.UserError("reveal path", err)
 	}
 	return nil
 }
@@ -221,10 +221,10 @@ func (s *SettingsService) OpenLogDirectory(ctx context.Context) error {
 
 	_, logDir := s.rt.Diagnostics()
 	if logDir == "" {
-		return s.rt.userError("open log directory", errors.New("log directory unavailable"))
+		return s.rt.UserError("open log directory", errors.New("log directory unavailable"))
 	}
 	if err := s.rt.RevealPath(logDir); err != nil {
-		return s.rt.userError("open log directory", err)
+		return s.rt.UserError("open log directory", err)
 	}
 	return nil
 }

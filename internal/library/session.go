@@ -348,7 +348,8 @@ func (s *Session) MediaMutationSeq() uint64 {
 	return s.media.mutationSeq()
 }
 
-func (s *Session) startResumeBackgroundWork() {
+// StartResumeBackgroundWork resumes incomplete scans and ThumbHash backfills asynchronously.
+func (s *Session) StartResumeBackgroundWork() {
 	if err := s.acquireFollowOnJob(); err != nil {
 		return
 	}
@@ -385,6 +386,14 @@ func (s *Session) startResumeBackgroundWork() {
 		}
 		s.resumeBackgroundWork(bgCtx, watermarks)
 	}()
+}
+
+// EnqueueThumbhashBackfill queues missing ThumbHash generation for assets in rootID.
+func (s *Session) EnqueueThumbhashBackfill(ctx context.Context, rootID int64) error {
+	if s.media == nil {
+		return nil
+	}
+	return s.media.enqueueThumbhashBackfill(ctx, rootID)
 }
 
 func (s *Session) waitResumeIdle(ctx context.Context) error {

@@ -23,11 +23,11 @@ func (s *CollectionService) ListCollections(ctx context.Context) ([]CollectionDT
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return nil, s.rt.userError("list collections", err)
+		return nil, s.rt.UserError("list collections", err)
 	}
 	rows, err := sess.ListCollections(ctx)
 	if err != nil {
-		return nil, s.rt.userError("list collections", err)
+		return nil, s.rt.UserError("list collections", err)
 	}
 	return collectionsToDTO(sess.Meta.UUID, rows), nil
 }
@@ -39,11 +39,11 @@ func (s *CollectionService) CreateCollection(ctx context.Context, req CreateColl
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return CollectionDTO{}, s.rt.userError("create collection", err)
+		return CollectionDTO{}, s.rt.UserError("create collection", err)
 	}
 	created, err := sess.CreateCollection(ctx, req.Title, req.Description, req.InitialAssetIDs)
 	if err != nil {
-		return CollectionDTO{}, s.rt.userError("create collection", err)
+		return CollectionDTO{}, s.rt.UserError("create collection", err)
 	}
 	return collectionToDTO(sess.Meta.UUID, created), nil
 }
@@ -55,11 +55,11 @@ func (s *CollectionService) UpdateCollection(ctx context.Context, req UpdateColl
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return CollectionDTO{}, s.rt.userError("update collection", err)
+		return CollectionDTO{}, s.rt.UserError("update collection", err)
 	}
 	updated, err := sess.UpdateCollection(ctx, req.CollectionID, req.Title, req.Description)
 	if err != nil {
-		return CollectionDTO{}, s.rt.userError("update collection", err)
+		return CollectionDTO{}, s.rt.UserError("update collection", err)
 	}
 	return collectionToDTO(sess.Meta.UUID, updated), nil
 }
@@ -71,10 +71,10 @@ func (s *CollectionService) DeleteCollection(ctx context.Context, collectionID i
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return s.rt.userError("delete collection", err)
+		return s.rt.UserError("delete collection", err)
 	}
 	if err := sess.DeleteCollection(ctx, collectionID); err != nil {
-		return s.rt.userError("delete collection", err)
+		return s.rt.UserError("delete collection", err)
 	}
 	return nil
 }
@@ -86,11 +86,11 @@ func (s *CollectionService) SetCollectionCover(ctx context.Context, collectionID
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return CollectionDTO{}, s.rt.userError("set collection cover", err)
+		return CollectionDTO{}, s.rt.UserError("set collection cover", err)
 	}
 	updated, err := sess.SetCollectionCover(ctx, collectionID, assetID)
 	if err != nil {
-		return CollectionDTO{}, s.rt.userError("set collection cover", err)
+		return CollectionDTO{}, s.rt.UserError("set collection cover", err)
 	}
 	return collectionToDTO(sess.Meta.UUID, updated), nil
 }
@@ -106,11 +106,11 @@ func (s *CollectionService) AddAssetsToCollection(
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return AddCollectionItemsResultDTO{}, s.rt.userError("add to collection", err)
+		return AddCollectionItemsResultDTO{}, s.rt.UserError("add to collection", err)
 	}
 	res, err := sess.AddAssetsToCollection(ctx, collectionID, assetIDs)
 	if err != nil {
-		return AddCollectionItemsResultDTO{}, s.rt.userError("add to collection", err)
+		return AddCollectionItemsResultDTO{}, s.rt.UserError("add to collection", err)
 	}
 	added := res.AddedIDs
 	if added == nil {
@@ -134,11 +134,11 @@ func (s *CollectionService) RemoveAssetsFromCollection(
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return RemoveCollectionItemsResultDTO{}, s.rt.userError("remove from collection", err)
+		return RemoveCollectionItemsResultDTO{}, s.rt.UserError("remove from collection", err)
 	}
 	res, err := sess.RemoveAssetsFromCollection(ctx, collectionID, assetIDs)
 	if err != nil {
-		return RemoveCollectionItemsResultDTO{}, s.rt.userError("remove from collection", err)
+		return RemoveCollectionItemsResultDTO{}, s.rt.UserError("remove from collection", err)
 	}
 	removed := make([]RemovedCollectionItemDTO, 0, len(res.Removed))
 	for _, item := range res.Removed {
@@ -161,7 +161,7 @@ func (s *CollectionService) RestoreCollectionItems(
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return CollectionDTO{}, s.rt.userError("restore collection items", err)
+		return CollectionDTO{}, s.rt.UserError("restore collection items", err)
 	}
 	libItems := make([]library.RemovedCollectionItem, 0, len(req.Items))
 	for _, item := range req.Items {
@@ -169,7 +169,7 @@ func (s *CollectionService) RestoreCollectionItems(
 	}
 	restored, err := sess.RestoreCollectionItems(ctx, req.CollectionID, libItems, req.RestoreCoverID)
 	if err != nil {
-		return CollectionDTO{}, s.rt.userError("restore collection items", err)
+		return CollectionDTO{}, s.rt.UserError("restore collection items", err)
 	}
 	return collectionToDTO(sess.Meta.UUID, restored), nil
 }
@@ -185,11 +185,11 @@ func (s *CollectionService) ReorderCollectionItems(
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return CollectionDTO{}, s.rt.userError("reorder collection", err)
+		return CollectionDTO{}, s.rt.UserError("reorder collection", err)
 	}
 	updated, err := sess.ReorderCollectionItems(ctx, collectionID, orderedAssetIDs)
 	if err != nil {
-		return CollectionDTO{}, s.rt.userError("reorder collection", err)
+		return CollectionDTO{}, s.rt.UserError("reorder collection", err)
 	}
 	return collectionToDTO(sess.Meta.UUID, updated), nil
 }
@@ -204,11 +204,11 @@ func (s *CollectionService) GetSelectionCollections(
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return nil, s.rt.userError("get selection collections", err)
+		return nil, s.rt.UserError("get selection collections", err)
 	}
 	rows, err := sess.GetSelectionCollections(ctx, assetIDs)
 	if err != nil {
-		return nil, s.rt.userError("get selection collections", err)
+		return nil, s.rt.UserError("get selection collections", err)
 	}
 	out := make([]SelectionCollectionStateDTO, 0, len(rows))
 	for _, r := range rows {

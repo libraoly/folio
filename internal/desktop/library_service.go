@@ -36,7 +36,7 @@ func (s *LibraryService) GetAppState(ctx context.Context) (AppStateDTO, error) {
 	defer cancel()
 	state, err := s.rt.AppState(ctx)
 	if err != nil {
-		return AppStateDTO{}, s.rt.userError("load library", err)
+		return AppStateDTO{}, s.rt.UserError("load library", err)
 	}
 	return state, nil
 }
@@ -48,14 +48,14 @@ func (s *LibraryService) SwitchLibrary(ctx context.Context, dir string) (AppStat
 	prevUUID := s.rt.ActiveLibraryUUID()
 	sess, err := s.rt.Manager().SwitchLibrary(ctx, dir)
 	if err != nil {
-		return AppStateDTO{}, s.rt.userError("switch library", err)
+		return AppStateDTO{}, s.rt.UserError("switch library", err)
 	}
 	if prevUUID != "" && sess != nil && sess.Meta.UUID != prevUUID {
 		s.rt.ExportPreview().ClearLibrary(prevUUID)
 	}
 	state, err := s.rt.AppState(ctx)
 	if err != nil {
-		return AppStateDTO{}, s.rt.userError("switch library", err)
+		return AppStateDTO{}, s.rt.UserError("switch library", err)
 	}
 	return state, nil
 }
@@ -75,7 +75,7 @@ func (s *LibraryService) CreateLibrary(ctx context.Context, name string, useCust
 	if useCustomDir {
 		chosen, err := s.rt.PickDirectory(ctx, "Choose Library Folder")
 		if err != nil {
-			return nil, s.rt.userError("create library", err)
+			return nil, s.rt.UserError("create library", err)
 		}
 		if chosen == "" {
 			return nil, nil
@@ -88,14 +88,14 @@ func (s *LibraryService) CreateLibrary(ctx context.Context, name string, useCust
 	prevUUID := s.rt.ActiveLibraryUUID()
 	sess, err := s.rt.Manager().CreateLibrary(ctx, targetDir, trimmed)
 	if err != nil {
-		return nil, s.rt.userError("create library", err)
+		return nil, s.rt.UserError("create library", err)
 	}
 	if prevUUID != "" && sess != nil && sess.Meta.UUID != prevUUID {
 		s.rt.ExportPreview().ClearLibrary(prevUUID)
 	}
 	state, err := s.rt.AppState(ctx)
 	if err != nil {
-		return nil, s.rt.userError("create library", err)
+		return nil, s.rt.UserError("create library", err)
 	}
 	return &state, nil
 }
@@ -108,7 +108,7 @@ func (s *LibraryService) OpenLibraryDialog(ctx context.Context) (*AppStateDTO, e
 
 	chosen, err := s.rt.PickDirectory(ctx, "Open Folio Library Folder")
 	if err != nil {
-		return nil, s.rt.userError("open library", err)
+		return nil, s.rt.UserError("open library", err)
 	}
 	if chosen == "" {
 		return nil, nil
@@ -116,14 +116,14 @@ func (s *LibraryService) OpenLibraryDialog(ctx context.Context) (*AppStateDTO, e
 	prevUUID := s.rt.ActiveLibraryUUID()
 	sess, err := s.rt.Manager().SwitchLibrary(ctx, chosen)
 	if err != nil {
-		return nil, s.rt.userError("open library", err)
+		return nil, s.rt.UserError("open library", err)
 	}
 	if prevUUID != "" && sess != nil && sess.Meta.UUID != prevUUID {
 		s.rt.ExportPreview().ClearLibrary(prevUUID)
 	}
 	state, err := s.rt.AppState(ctx)
 	if err != nil {
-		return nil, s.rt.userError("open library", err)
+		return nil, s.rt.UserError("open library", err)
 	}
 	return &state, nil
 }
@@ -135,10 +135,10 @@ func (s *LibraryService) PurgeThumbCache(ctx context.Context) error {
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return s.rt.userError("purge cache", err)
+		return s.rt.UserError("purge cache", err)
 	}
 	if err := sess.PurgeThumbCache(ctx); err != nil {
-		return s.rt.userError("purge cache", err)
+		return s.rt.UserError("purge cache", err)
 	}
 	return nil
 }

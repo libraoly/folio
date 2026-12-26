@@ -21,7 +21,18 @@ const (
 	nsModalResponseOK         = 1
 )
 
-type directoryPicker struct {
+// DirectoryPickerHooks overrides AppKit and Wails dispatch primitives for deterministic tests.
+type DirectoryPickerHooks struct {
+	CreatePanel   func() objc.ID
+	ReleasePanel  func(objc.ID)
+	PresentPanel  func(panel objc.ID, message string, chooseFiles bool, onComplete func(chosen string))
+	CancelPanel   func(objc.ID)
+	DispatchAsync func(func())
+	DispatchSync  func(func())
+}
+
+// DarwinDirectoryPicker manages a macOS NSOpenPanel directory picker backed by a pre-warmed standby panel.
+type DarwinDirectoryPicker struct {
 	app    *application.App
 	window application.Window
 
@@ -44,11 +55,12 @@ type directoryPicker struct {
 
 // NewDirectoryPicker creates a macOS NSOpenPanel directory picker backed by a pre-warmed standby panel.
 func NewDirectoryPicker(app *application.App, win application.Window) DirectoryPicker {
-	return newDirectoryPicker(app, win)
+	return NewDirectoryPickerWithHooks(app, win, DirectoryPickerHooks{})
 }
 
-func newDirectoryPicker(app *application.App, win application.Window) *directoryPicker {
-	p := &directoryPicker{
+// NewDirectoryPickerWithHooks creates a DarwinDirectoryPicker with optional hook overrides.
+func NewDirectoryPickerWithHooks(app *application.App, win application.Window, hooks DirectoryPickerHooks) *DarwinDirectoryPicker {
+	p := &DarwinDirectoryPicker{
 		app:           app,
 		window:        win,
 		closedCh:      make(chan struct{}),
@@ -59,6 +71,24 @@ func newDirectoryPicker(app *application.App, win application.Window) *directory
 		dispatchSync:  application.InvokeSync,
 	}
 	p.presentPanel = p.presentOpenPanel
+	if hooks.CreatePanel != nil {
+		p.createPanel = hooks.CreatePanel
+	}
+	if hooks.ReleasePanel != nil {
+		p.releasePanel = hooks.ReleasePanel
+	}
+	if hooks.PresentPanel != nil {
+		p.presentPanel = hooks.PresentPanel
+	}
+	if hooks.CancelPanel != nil {
+		p.cancelPanel = hooks.CancelPanel
+	}
+	if hooks.DispatchAsync != nil {
+		p.dispatchAsync = hooks.DispatchAsync
+	}
+	if hooks.DispatchSync != nil {
+		p.dispatchSync = hooks.DispatchSync
+	}
 	return p
 }
 
@@ -83,7 +113,8 @@ func releaseOpenPanel(panel objc.ID) {
 	}
 }
 
-func (p *directoryPicker) AttachLifecycle() {
+// AttachLifecycle subscribes to window navigation and theme change events for panel pre-warming.
+func (p *DarwinDirectoryPicker) AttachLifecycle() {
 	if p == nil || p.app == nil {
 		return
 	}
@@ -118,7 +149,43 @@ func (p *directoryPicker) AttachLifecycle() {
 	p.mu.Unlock()
 }
 
-func (p *directoryPicker) scheduleWarmup(delay time.Duration) {
+// ScheduleWarmup schedules creation of a standby NSOpenPanel after delay.
+func (p *DarwinDirectoryPicker) ScheduleWarmup(delay time.Duration) {
+	p.scheduleWarmup(delay)
+}
+
+// Standby returns the current cached standby panel handle without consuming it.
+func (p *DarwinDirectoryPicker) Standby() objc.ID {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.standby
+}
+
+// SetStandby stores id as the standby panel handle (intended for tests).
+func (p *DarwinDirectoryPicker) SetStandby(id objc.ID) {
+	p.mu.Lock()
+	p.standby = id
+	p.mu.Unlock()
+}
+
+// AddEventUnsub registers an event unsubscriber callback (intended for tests).
+func (p *DarwinDirectoryPicker) AddEventUnsub(fn func()) {
+	p.mu.Lock()
+	p.unsubEvents = append(p.unsubEvents, fn)
+	p.mu.Unlock()
+}
+
+// PopStandby removes and returns the cached standby panel handle if open.
+func (p *DarwinDirectoryPicker) PopStandby() (objc.ID, bool) {
+	return p.popStandby()
+}
+
+// InvalidateAndRewarm releases any cached standby panel and schedules a fresh warmup.
+func (p *DarwinDirectoryPicker) InvalidateAndRewarm() {
+	p.invalidateAndRewarm()
+}
+
+func (p *DarwinDirectoryPicker) scheduleWarmup(delay time.Duration) {
 	if p == nil {
 		return
 	}
@@ -130,7 +197,7 @@ func (p *directoryPicker) scheduleWarmup(delay time.Duration) {
 	p.scheduleWarmupLocked(delay)
 }
 
-func (p *directoryPicker) stopWarmTimerLocked() {
+func (p *DarwinDirectoryPicker) stopWarmTimerLocked() {
 	if p.warmTimer != nil {
 		p.warmTimer.Stop()
 		p.warmTimer = nil
@@ -138,7 +205,7 @@ func (p *directoryPicker) stopWarmTimerLocked() {
 	p.warmTimerSeq++
 }
 
-func (p *directoryPicker) scheduleWarmupLocked(delay time.Duration) {
+func (p *DarwinDirectoryPicker) scheduleWarmupLocked(delay time.Duration) {
 	p.stopWarmTimerLocked()
 	timerSeq := p.warmTimerSeq
 	gen := p.gen
@@ -147,7 +214,7 @@ func (p *directoryPicker) scheduleWarmupLocked(delay time.Duration) {
 	})
 }
 
-func (p *directoryPicker) warmStandby(expectedTimerSeq uint64, expectedGen uint64) {
+func (p *DarwinDirectoryPicker) warmStandby(expectedTimerSeq uint64, expectedGen uint64) {
 	p.mu.Lock()
 	if p.closed || p.standby != 0 || p.warmTimer == nil || p.warmTimerSeq != expectedTimerSeq || p.gen != expectedGen {
 		p.mu.Unlock()
@@ -184,7 +251,7 @@ func (p *directoryPicker) warmStandby(expectedTimerSeq uint64, expectedGen uint6
 	})
 }
 
-func (p *directoryPicker) invalidateAndRewarm() {
+func (p *DarwinDirectoryPicker) invalidateAndRewarm() {
 	if p == nil {
 		return
 	}
@@ -206,7 +273,7 @@ func (p *directoryPicker) invalidateAndRewarm() {
 	}
 }
 
-func (p *directoryPicker) popStandby() (objc.ID, bool) {
+func (p *DarwinDirectoryPicker) popStandby() (objc.ID, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
@@ -218,13 +285,13 @@ func (p *directoryPicker) popStandby() (objc.ID, bool) {
 	return panel, true
 }
 
-func (p *directoryPicker) isClosed() bool {
+func (p *DarwinDirectoryPicker) isClosed() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.closed
 }
 
-func (p *directoryPicker) presentOpenPanel(panel objc.ID, message string, chooseFiles bool, onComplete func(chosen string)) {
+func (p *DarwinDirectoryPicker) presentOpenPanel(panel objc.ID, message string, chooseFiles bool, onComplete func(chosen string)) {
 	panel.Send(objcSel("setCanChooseFiles:"), chooseFiles)
 	panel.Send(objcSel("setCanChooseDirectories:"), !chooseFiles)
 	panel.Send(objcSel("setCanCreateDirectories:"), !chooseFiles)
@@ -254,15 +321,17 @@ func (p *directoryPicker) presentOpenPanel(panel objc.ID, message string, choose
 	block.Release()
 }
 
-func (p *directoryPicker) Pick(ctx context.Context, message string) (string, error) {
+// Pick prompts the user to select a directory.
+func (p *DarwinDirectoryPicker) Pick(ctx context.Context, message string) (string, error) {
 	return p.pickPath(ctx, message, false)
 }
 
-func (p *directoryPicker) PickFile(ctx context.Context, message string) (string, error) {
+// PickFile prompts the user to select a file.
+func (p *DarwinDirectoryPicker) PickFile(ctx context.Context, message string) (string, error) {
 	return p.pickPath(ctx, message, true)
 }
 
-func (p *directoryPicker) pickPath(ctx context.Context, message string, chooseFiles bool) (string, error) {
+func (p *DarwinDirectoryPicker) pickPath(ctx context.Context, message string, chooseFiles bool) (string, error) {
 	if p == nil || p.app == nil {
 		return "", errors.New("application dialog unavailable")
 	}
@@ -332,7 +401,7 @@ func (p *directoryPicker) pickPath(ctx context.Context, message string, chooseFi
 	}
 }
 
-func (p *directoryPicker) parentNSWindow() objc.ID {
+func (p *DarwinDirectoryPicker) parentNSWindow() objc.ID {
 	if p.window != nil {
 		if raw := p.window.NativeWindow(); raw != nil {
 			// #nosec G103 -- Window.NativeWindow returns an NSWindow* pointer as unsafe.Pointer.
@@ -361,7 +430,8 @@ func selectedPanelPath(panel objc.ID) string {
 	return ""
 }
 
-func (p *directoryPicker) Close() {
+// Close tears down timers, event subscriptions, and any cached standby panel.
+func (p *DarwinDirectoryPicker) Close() {
 	if p == nil {
 		return
 	}

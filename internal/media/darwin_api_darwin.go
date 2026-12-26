@@ -87,7 +87,6 @@ type darwinAPIs struct {
 	fnCFDataGetLength                 uintptr
 
 	fnCGColorSpaceCreateWithName    uintptr
-	fnCGColorSpaceRelease           uintptr
 	fnCGColorSpaceGetName           uintptr
 	fnCGBitmapContextCreate         uintptr
 	fnCGBitmapContextCreateImage    uintptr
@@ -263,7 +262,6 @@ var loadDarwinAPIs = sync.OnceValues(func() (*darwinAPIs, error) {
 		{cf, "CFDataGetLength", &api.fnCFDataGetLength},
 
 		{cg, "CGColorSpaceCreateWithName", &api.fnCGColorSpaceCreateWithName},
-		{cg, "CGColorSpaceRelease", &api.fnCGColorSpaceRelease},
 		{cg, "CGColorSpaceGetName", &api.fnCGColorSpaceGetName},
 		{cg, "CGBitmapContextCreate", &api.fnCGBitmapContextCreate},
 		{cg, "CGBitmapContextCreateImage", &api.fnCGBitmapContextCreateImage},
@@ -630,10 +628,6 @@ func (api *darwinAPIs) cfDataGetLength(data uintptr) int {
 func (api *darwinAPIs) cgColorSpaceCreateWithName(name uintptr) uintptr {
 	r, _, _ := purego.SyscallN(api.fnCGColorSpaceCreateWithName, name)
 	return r
-}
-
-func (api *darwinAPIs) cgColorSpaceRelease(cs uintptr) {
-	purego.SyscallN(api.fnCGColorSpaceRelease, cs)
 }
 
 func (api *darwinAPIs) cgColorSpaceGetName(cs uintptr) uintptr {

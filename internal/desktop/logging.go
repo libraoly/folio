@@ -8,13 +8,18 @@ import (
 )
 
 const (
-	logsDirName        = "logs"
-	logFileName        = "folio.log"
-	rotatedLogFileName = "folio.1.log"
-	maxLogFileBytes    = 5 << 20 // 5 MiB
+	// LogsDirName is the subdirectory under appDir storing runtime log files.
+	LogsDirName = "logs"
+	// LogFileName is the active runtime log file name.
+	LogFileName = "folio.log"
+	// RotatedLogFileName is the previous rotated log file name.
+	RotatedLogFileName = "folio.1.log"
+	// MaxLogFileBytes is the threshold above which folio.log rotates on startup.
+	MaxLogFileBytes = 5 << 20 // 5 MiB
 )
 
-func openAppLogger(appDir string) (logger *slog.Logger, logDir string, closeFn func()) {
+// OpenAppLogger opens the rotating desktop log file under appDir/logs and returns a stderr+file logger.
+func OpenAppLogger(appDir string) (logger *slog.Logger, logDir string, closeFn func()) {
 	fallback := func() (*slog.Logger, string, func()) {
 		return slog.New(slog.NewTextHandler(os.Stderr, nil)), "", func() {}
 	}
@@ -22,14 +27,14 @@ func openAppLogger(appDir string) (logger *slog.Logger, logDir string, closeFn f
 		return fallback()
 	}
 
-	dir := filepath.Join(filepath.Clean(appDir), logsDirName)
+	dir := filepath.Join(filepath.Clean(appDir), LogsDirName)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return fallback()
 	}
 
-	logPath := filepath.Join(dir, logFileName)
-	if info, err := os.Stat(logPath); err == nil && !info.IsDir() && info.Size() > maxLogFileBytes {
-		backupPath := filepath.Join(dir, rotatedLogFileName)
+	logPath := filepath.Join(dir, LogFileName)
+	if info, err := os.Stat(logPath); err == nil && !info.IsDir() && info.Size() > MaxLogFileBytes {
+		backupPath := filepath.Join(dir, RotatedLogFileName)
 		// Best-effort rotation; proceed to append if previous backup cannot be replaced.
 		_ = os.Remove(backupPath)
 		_ = os.Rename(logPath, backupPath)

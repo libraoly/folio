@@ -71,15 +71,76 @@ tasks:
     env:
       CGO_ENABLED: "0"
 
+  test:unit:go:
+    summary: Runs separated Go unit tests
+    cmds:
+      - go test -tags purego ./tests/unit/...
+    env:
+      CGO_ENABLED: "0"
+
+  test:e2e:go:
+    summary: Runs Go end-to-end tests
+    cmds:
+      - go test -tags purego ./tests/e2e/...
+    env:
+      CGO_ENABLED: "0"
+
+  test:unit:frontend:
+    summary: Runs frontend unit tests
+    cmds:
+      - pnpm --dir frontend run test:unit
+
+  test:e2e:frontend:
+    summary: Runs frontend end-to-end tests
+    cmds:
+      - pnpm --dir frontend run test:e2e
+
+  test:unit:
+    summary: Runs all frontend and Go unit tests
+    cmds:
+      - task: test:unit:frontend
+      - task: test:unit:go
+
+  test:e2e:
+    summary: Runs all frontend and Go end-to-end tests
+    cmds:
+      - task: test:e2e:frontend
+      - task: test:e2e:go
+
+  test:
+    summary: Runs all unit and end-to-end test suites
+    cmds:
+      - task: test:unit
+      - task: test:e2e
+
+  bench:go:
+    summary: Runs Go benchmark suites
+    cmds:
+      - go test -tags purego -run=^$ -bench=. -benchmem ./tests/bench/... {{.CLI_ARGS}}
+    env:
+      CGO_ENABLED: "0"
+
+  bench:frontend:
+    summary: Runs frontend Vitest benchmark suites
+    cmds:
+      - pnpm --dir frontend run bench
+
+  bench:
+    summary: Runs all Go and frontend benchmark suites
+    cmds:
+      - task: bench:go
+      - task: bench:frontend
+
   check:
-    summary: Runs frontend checks, tests, Go vet/lint/tests, and boundary checks
+    summary: Runs frontend checks, tests, Go vet/lint/tests, benchmark compile checks, and boundary checks
     cmds:
       - pnpm --dir frontend run check
       - pnpm --dir frontend run typecheck
       - pnpm --dir frontend run test
       - go vet -tags purego ./...
       - go tool -modfile=tools/go.mod golangci-lint run
-      - go test -tags purego ./...
+      - go test -tags purego ./tests/unit/... ./tests/e2e/...
+      - go test -tags purego -run=^$ ./tests/bench/...
       - |
         go list -deps ./cmd/folio-server | awk '
           /^folio\// && $0 != "folio/cmd/folio-server" && $0 !~ /^folio\/internal\/store(\/|$)/ { print > "/dev/stderr"; bad=1 }

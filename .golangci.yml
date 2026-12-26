@@ -9,13 +9,116 @@ linters:
   default: standard
   enable:
     - bodyclose
+    - depguard
     - errorlint
     - gocritic
     - gosec
     - misspell
     - nilerr
+    - testpackage
+    - thelper
     - unconvert
     - unparam
+    - usetesting
+  settings:
+    depguard:
+      rules:
+        no-test-imports-in-prod:
+          files:
+            - "$all"
+            - "!$test"
+            - "!**/tests/**"
+          deny:
+            - pkg: folio/tests
+              desc: production packages must not import test helpers or suites
+        folio-server-boundary:
+          files:
+            - "**/cmd/folio-server/**"
+          deny:
+            - pkg: folio/internal/desktop
+              desc: folio-server must only depend on internal/store and stdlib
+            - pkg: folio/internal/library
+              desc: folio-server must only depend on internal/store and stdlib
+            - pkg: folio/internal/media
+              desc: folio-server must only depend on internal/store and stdlib
+            - pkg: folio/internal/export
+              desc: folio-server must only depend on internal/store and stdlib
+            - pkg: folio/internal/publish
+              desc: folio-server must only depend on internal/store and stdlib
+            - pkg: folio/frontend
+              desc: folio-server must only depend on internal/store and stdlib
+            - pkg: github.com/wailsapp
+              desc: folio-server must only depend on internal/store and stdlib
+        store-boundary:
+          files:
+            - "**/internal/store/**"
+          deny:
+            - pkg: folio/internal/library
+              desc: internal/store is a leaf domain package
+            - pkg: folio/internal/media
+              desc: internal/store is a leaf domain package
+            - pkg: folio/internal/export
+              desc: internal/store is a leaf domain package
+            - pkg: folio/internal/desktop
+              desc: internal/store cannot import internal/desktop
+            - pkg: folio/frontend
+              desc: internal/store cannot import frontend
+            - pkg: github.com/wailsapp
+              desc: internal/store cannot import Wails runtime
+        media-boundary:
+          files:
+            - "**/internal/media/**"
+          deny:
+            - pkg: folio/internal/store
+              desc: internal/media is a leaf domain package
+            - pkg: folio/internal/library
+              desc: internal/media cannot import internal/library
+            - pkg: folio/internal/export
+              desc: internal/media cannot import internal/export
+            - pkg: folio/internal/desktop
+              desc: internal/media cannot import internal/desktop
+            - pkg: folio/frontend
+              desc: internal/media cannot import frontend
+            - pkg: github.com/wailsapp
+              desc: internal/media cannot import Wails runtime
+        export-boundary:
+          files:
+            - "**/internal/export/**"
+          deny:
+            - pkg: folio/internal/store
+              desc: internal/export cannot import internal/store
+            - pkg: folio/internal/library
+              desc: internal/export cannot import internal/library
+            - pkg: folio/internal/desktop
+              desc: internal/export cannot import internal/desktop
+            - pkg: folio/frontend
+              desc: internal/export cannot import frontend
+            - pkg: github.com/wailsapp
+              desc: internal/export cannot import Wails runtime
+        library-boundary:
+          files:
+            - "**/internal/library/**"
+          deny:
+            - pkg: folio/internal/desktop
+              desc: internal/library cannot import internal/desktop
+            - pkg: folio/frontend
+              desc: internal/library cannot import frontend
+            - pkg: github.com/wailsapp
+              desc: internal/library cannot import Wails runtime
+        native-boundary:
+          files:
+            - "**/internal/desktop/native/**"
+          deny:
+            - pkg: folio/internal/store
+              desc: internal/desktop/native only wraps OS UI primitives
+            - pkg: folio/internal/library
+              desc: internal/desktop/native only wraps OS UI primitives
+            - pkg: folio/internal/media
+              desc: internal/desktop/native only wraps OS UI primitives
+            - pkg: folio/internal/export
+              desc: internal/desktop/native only wraps OS UI primitives
+            - pkg: folio/frontend
+              desc: internal/desktop/native cannot import frontend
   exclusions:
     generated: strict
     paths:

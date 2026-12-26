@@ -21,7 +21,8 @@ type userFacingError struct {
 func (e *userFacingError) Error() string { return e.message }
 func (e *userFacingError) Unwrap() error { return e.cause }
 
-func (rt *Runtime) userError(op string, err error) error {
+// UserError maps an internal error to a sanitized user-facing error and logs unexpected failures.
+func (rt *Runtime) UserError(op string, err error) error {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return err
 	}
@@ -346,7 +347,8 @@ func ensureSentence(s string) string {
 	return out
 }
 
-func formatScanSummaryErrors(raw []string) []string {
+// FormatScanSummaryErrors sanitizes internal scan error strings for user-facing summaries.
+func FormatScanSummaryErrors(raw []string) []string {
 	if len(raw) == 0 {
 		return raw
 	}

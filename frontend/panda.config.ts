@@ -1,7 +1,7 @@
 import { defineConfig } from '@pandacss/dev'
 import { recipes } from './theme/recipes'
-import { semanticTokens } from './theme/semanticTokens'
-import { slotRecipes } from './theme/slotRecipes'
+import { semanticTokens } from './theme/semantic-tokens'
+import { slotRecipes } from './theme/slot-recipes'
 import { keyframes, textStyles, tokens } from './theme/tokens'
 
 export default defineConfig({

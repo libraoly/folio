@@ -36,7 +36,7 @@ func Run(cfg Config) error {
 		return err
 	}
 
-	logger, logDir, closeLog := openAppLogger(appDir)
+	logger, logDir, closeLog := OpenAppLogger(appDir)
 
 	ctx := context.Background()
 	backend := media.NewBackend()
@@ -70,7 +70,7 @@ func Run(cfg Config) error {
 		},
 		Assets: application.AssetOptions{
 			Handler:    application.AssetFileServerFS(frontend.FS()),
-			Middleware: newAssetMiddleware(mgr, rt.ExportPreview(), logger),
+			Middleware: NewAssetMiddleware(mgr, rt.ExportPreview(), logger),
 		},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
@@ -97,7 +97,7 @@ func Run(cfg Config) error {
 	app.Menu.SetApplicationMenu(buildApplicationMenu(rt))
 
 	startDark := resolveStartupDarkMode(mgr.GlobalSettings().Appearance)
-	win := app.Window.NewWithOptions(mainWindowOptionsForTheme(startDark))
+	win := app.Window.NewWithOptions(MainWindowOptionsForTheme(startDark))
 	mainWinMu.Lock()
 	mainWin = win
 	mainWinMu.Unlock()
@@ -117,11 +117,13 @@ func resolveStartupDarkMode(pref library.AppearancePreference) bool {
 	}
 }
 
-func mainWindowOptions() application.WebviewWindowOptions {
-	return mainWindowOptionsForTheme(true)
+// MainWindowOptions returns the default dark-mode Wails window configuration.
+func MainWindowOptions() application.WebviewWindowOptions {
+	return MainWindowOptionsForTheme(true)
 }
 
-func mainWindowOptionsForTheme(dark bool) application.WebviewWindowOptions {
+// MainWindowOptionsForTheme returns Wails window configuration matching dark or light startup theme.
+func MainWindowOptionsForTheme(dark bool) application.WebviewWindowOptions {
 	titleBar := application.MacTitleBarHiddenInset
 	titleBar.ToolbarStyle = application.MacToolbarStyleUnifiedCompact
 

@@ -80,6 +80,26 @@ func nsStringToGo(s objc.ID) string {
 	return string(buf[:n])
 }
 
+// NSStringToGo converts an Objective-C NSString handle to a Go string.
+func NSStringToGo(s objc.ID) string {
+	return nsStringToGo(s)
+}
+
+// NSStringRoundTrip converts s to an Objective-C NSString and back inside an autorelease pool.
+func NSStringRoundTrip(s string) string {
+	var out string
+	withAutoreleasePool(func() {
+		out = nsStringToGo(nsString(s))
+	})
+	return out
+}
+
+// WithAutoreleasePool locks the current goroutine to its OS thread, drains an
+// Objective-C NSAutoreleasePool around fn, and unlocks on return.
+func WithAutoreleasePool(fn func()) {
+	withAutoreleasePool(fn)
+}
+
 func withAutoreleasePool(fn func()) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()

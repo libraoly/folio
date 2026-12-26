@@ -20,20 +20,27 @@ internal/              flat domain packages (no common, util, or core packages)
   ├── media/           [writer] platform-isolated decode, EXIF/XMP extraction, and image encoding
   ├── export/          [writer] pure-Go multi-format export orchestration, watermarks, and EXIF frames (S5–S6)
   └── publish/         [writer, deferred S7+] public derivative generation/GC and OS service lifecycle
+tests/                 separated Go test and benchmark suites (zero `*_test.go` inside `internal/` or `cmd/`)
+  ├── testkit/         shared fixtures, temporary SQLite libraries, purego test images (`darwin`)
+  ├── unit/            external package tests (`package <name>_test`) mirroring `internal/`
+  ├── e2e/             multi-service library lifecycle, curation, export, and media pipeline flows
+  └── bench/           microbenchmarks mirroring `internal/` (`b.Loop()`, `b.ReportAllocs()`)
 frontend/              Wails desktop UI (SolidJS + Panda CSS) + embed.go
-  ├── theme/           split Panda CSS tokens, semantic tokens, recipes, and slot recipes
-  └── src/
-      ├── app/         root App, AppShell layout, and global shortcut handlers
-      ├── ui/          design-system primitives (Button, Dialog, AlertDialog, Menu, Badge, Banner, Toast, TextField, Switch, StarRating, Tooltip, RadioGroup, ProgressRing, FolioMark)
-      ├── stores/      SolidJS 2.0 context stores (library catalog state, workspace UI state)
-      ├── features/    vertical domain slices (library, chrome, grid, inspector, lightbox)
-      ├── platform/    Wails runtime detection, typed bindings/events, window chrome sync
-      ├── lib/         pure utilities (text truncation, EXIF formatting/override patch math, error formatting, theme transition, media queries)
-      └── devtools/    design-system TokenGallery and token catalog
+  ├── theme/           split Panda CSS tokens, semantic tokens, recipes, and slot recipes (strict `kebab-case`)
+  ├── src/
+  │   ├── app/         root App, AppShell layout, and global shortcut handlers
+  │   ├── ui/          design-system primitives (Button, Dialog, AlertDialog, Menu, Badge, Banner, Toast, TextField, Switch, StarRating, Tooltip, RadioGroup, ProgressRing, FolioMark)
+  │   ├── stores/      SolidJS 2.0 context stores (library catalog state, workspace UI state, settings state)
+  │   ├── features/    vertical domain slices (`commands/`, `library/`, `chrome/`, `filter/`, `grid/`, `tags/`, `batch/`, `inspector/`, `lightbox/`, `collections/`, `export/`, `settings/`) with `index.ts` public barrels
+  │   ├── platform/    Wails runtime detection, typed bindings/events, window chrome sync
+  │   ├── lib/         pure utilities (text truncation, EXIF formatting/override patch math, error formatting, theme transition, media queries, ThumbHash decoding, bounded thumb cache, command registry/usage/ranking)
+  │   └── devtools/    design-system TokenGallery and token catalog
+  └── tests/           separated Vitest 5 suites (`setup/`, `unit/`, `e2e/`, `bench/`)
 build/                 Wails build assets and platform Taskfiles
 ```
 
-- `cmd/folio-server` may import only `internal/store` (read-only queries and allow-list DTOs) and the Go standard library. It never imports `internal/desktop`, `internal/library`, `internal/media`, `internal/export`, `internal/publish`, `folio/frontend`, or `wailsapp` (enforced by a module-package whitelist in `wails3 task check`).
+- `cmd/folio-server` may import only `internal/store` (read-only queries and allow-list DTOs) and the Go standard library. It never imports `internal/desktop`, `internal/library`, `internal/media`, `internal/export`, `internal/publish`, `folio/frontend`, or `wailsapp` (enforced by a module-package whitelist in `wails3 task check` and `.golangci.yml` `depguard`).
+- `.golangci.yml` `depguard` enforces the internal package DAG (`store`, `media`, `export`, `library`, `desktop/native`) and blocks all production packages (`cmd/`, `internal/`) from importing `folio/tests/...`.
 - Core domain packages (`store`, `library`, `export`) are pure Go and platform-agnostic.
 
 ## Platform Isolation (`CGO_ENABLED=0`)
@@ -56,9 +63,10 @@ Exact schemas, SQLite connection rules, scan state transitions, ignore lists, an
 ## Frontend
 
 - Single Wails desktop frontend in `frontend/` using `pnpm`, Vite+ (Vite 8 / Rolldown, Vitest 5, Oxlint, Oxfmt), TypeScript 7.0, SolidJS 2.0 (`@solidjs/vite-plugin`), `@kobalte/core`, `@lucide/solid`, and Panda CSS (`@pandacss/vite`, `strictTokens: true`, neutral monochrome palette and recipes split under `frontend/theme/` and assembled by `frontend/panda.config.ts`).
-- `frontend/src/` enforces downward layer boundaries via `@/` and `@bindings/` path aliases and Oxlint `no-restricted-imports` overrides (`lib/` → pure utilities; `ui/` → stateless design-system primitives encapsulating `@kobalte/core`; `platform/` → Wails runtime and typed event/service bindings; `stores/` → SolidJS 2.0 context stores including `settings.store.ts`; `features/` → vertical slices including `commands/`, `library/`, `chrome/`, `filter/`, `grid/`, `tags/`, `batch/`, `inspector/`, `lightbox/`, `export/`, and `settings/`; `app/` → root shell and command shortcut attachment; `devtools/` → `TokenGallery`).
+- `frontend/src/` enforces downward layer boundaries via `@/` and `@bindings/` path aliases and Oxlint `no-restricted-imports` overrides (`lib/` → pure utilities including `thumbhash.ts` and `thumb-cache.ts`; `ui/` → stateless design-system primitives encapsulating `@kobalte/core`; `platform/` → Wails runtime and typed event/service bindings; `stores/` → SolidJS 2.0 context stores including `settings.store.ts`; `features/` → vertical slices importing sibling features only through public `index.ts` barrels with `@/features/*/*` disallowed; `app/` → root shell and command shortcut attachment; `devtools/` → `TokenGallery`).
+- Oxlint enforces strict `kebab-case` file naming across `frontend/theme/`, `frontend/src/`, and `frontend/tests/` (`unicorn/filename-case`), disallows cyclic imports (`import/no-cycle`), bans `@tests/*` imports from `frontend/src/`, and restricts test and benchmark files to `frontend/tests/` (`unit-node`, `unit-dom`, `e2e`, `bench` Vitest 5 projects).
 - Pure-TypeScript justified virtual grid (unit-tested with Vitest) with density control and ThumbHash (`thumbhash`) placeholders; Lightbox viewer backed by cached sRGB previews; inspector panel for metadata, flat tags, and EXIF overrides; collection management with drag-and-drop ordering; export dialog with live watermark and EXIF frame preview.
-- Navigation uses a view stack (`push` / `present` / `window`) keeping background views alive while hidden. A single command registry (`lib/commandRegistry`, `lib/commandUsage`, `lib/commandRanking`) drives the context-aware `Cmd+K` palette (with sub-views, Frecency/Query Affinity ranking, and entity actions), keyboard shortcuts, and context menus.
+- Navigation uses a view stack (`push` / `present` / `window`) keeping background views alive while hidden. A single command registry (`lib/command-registry`, `lib/command-usage`, `lib/command-ranking`) drives the context-aware `Cmd+K` palette (with sub-views, Frecency/Query Affinity ranking, and entity actions), keyboard shortcuts, and context menus.
 - State uses SolidJS 2.0 signals, stores, and `createContext` providers directly without a router or external state library.
 
 ## Contracts & Planning
@@ -67,6 +75,7 @@ Exact schemas, SQLite connection rules, scan state transitions, ignore lists, an
 - Database contract: [docs/spec/database.md](spec/database.md)
 - Storage, scanning, media & export contract: [docs/spec/storage-and-media.md](spec/storage-and-media.md)
 - Deferred public API contract: [docs/spec/public-api.md](spec/public-api.md)
+- Testing & benchmarking architecture: [docs/testing.md](testing.md)
 - Tech choices & decision log: [docs/technology.md](technology.md)
 - Slice roadmap: [docs/roadmap.md](roadmap.md)
 - Deferred ideas backlog: [docs/ideas.md](ideas.md)

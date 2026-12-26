@@ -112,7 +112,7 @@ func (c *lruCache[K, V]) put(key K, val V) {
 	c.items[key] = el
 }
 
-type exportPreviewService struct {
+type ExportPreviewService struct {
 	mu        sync.Mutex
 	bases     *lruCache[exportBaseKey, media.DecodedImage]
 	logos     *lruCache[string, logoCacheEntry]
@@ -120,7 +120,7 @@ type exportPreviewService struct {
 	baseGroup singleflight.Group
 }
 
-func (s *exportPreviewService) ClearLibrary(libUUID string) {
+func (s *ExportPreviewService) ClearLibrary(libUUID string) {
 	if s == nil {
 		return
 	}
@@ -146,8 +146,8 @@ func (s *exportPreviewService) ClearLibrary(libUUID string) {
 	}
 }
 
-func newExportPreviewService() *exportPreviewService {
-	return &exportPreviewService{
+func newExportPreviewService() *ExportPreviewService {
+	return &ExportPreviewService{
 		bases:    newLRUCache[exportBaseKey, media.DecodedImage](exportPreviewBaseCap),
 		logos:    newLRUCache[string, logoCacheEntry](exportPreviewLogoCap),
 		rendered: newLRUCache[exportRenderKey, renderedPreviewEntry](exportPreviewOutCap),
@@ -156,7 +156,7 @@ func newExportPreviewService() *exportPreviewService {
 
 // RegisterLogo validates a PNG watermark logo, decodes it to sRGB, caches it under
 // an opaque logoId, and returns metadata + a small data URL thumbnail for the UI.
-func (s *exportPreviewService) RegisterLogo(ctx context.Context, backend media.Backend, rawPath string) (*WatermarkLogoDTO, error) {
+func (s *ExportPreviewService) RegisterLogo(ctx context.Context, backend media.Backend, rawPath string) (*WatermarkLogoDTO, error) {
 	clean := filepath.Clean(strings.TrimSpace(rawPath))
 	if clean == "" || !filepath.IsAbs(clean) {
 		return nil, fmt.Errorf("%w: choose a PNG watermark logo file", export.ErrInvalidWatermarkLogo)
@@ -217,7 +217,7 @@ func (s *exportPreviewService) RegisterLogo(ctx context.Context, backend media.B
 	return &dto, nil
 }
 
-func (s *exportPreviewService) getLogo(logoID string) (*image.NRGBA, string, bool) {
+func (s *ExportPreviewService) getLogo(logoID string) (*image.NRGBA, string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry, ok := s.logos.get(logoID)
@@ -227,25 +227,25 @@ func (s *exportPreviewService) getLogo(logoID string) (*image.NRGBA, string, boo
 	return entry.img, entry.path, true
 }
 
-func (s *exportPreviewService) getRendered(key exportRenderKey) (renderedPreviewEntry, bool) {
+func (s *ExportPreviewService) getRendered(key exportRenderKey) (renderedPreviewEntry, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.rendered.get(key)
 }
 
-func (s *exportPreviewService) putRendered(key exportRenderKey, val renderedPreviewEntry) {
+func (s *ExportPreviewService) putRendered(key exportRenderKey, val renderedPreviewEntry) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.rendered.put(key, val)
 }
 
-func (s *exportPreviewService) getBase(key exportBaseKey) (media.DecodedImage, bool) {
+func (s *ExportPreviewService) getBase(key exportBaseKey) (media.DecodedImage, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.bases.get(key)
 }
 
-func (s *exportPreviewService) putBase(key exportBaseKey, val media.DecodedImage) {
+func (s *ExportPreviewService) putBase(key exportBaseKey, val media.DecodedImage) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.bases.put(key, val)
@@ -277,7 +277,7 @@ func encodeLogoThumbDataURL(img *image.NRGBA) (string, error) {
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes()), nil
 }
 
-func newExportPreviewHandler(mgr *library.Manager, svc *exportPreviewService, logger *slog.Logger) http.Handler {
+func newExportPreviewHandler(mgr *library.Manager, svc *ExportPreviewService, logger *slog.Logger) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}

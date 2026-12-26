@@ -319,7 +319,7 @@ func (m *Manager) openOrSwitch(ctx context.Context, dir string, makeActive bool)
 				_ = retirePrev.Retire()
 			}
 			if wasRetiring {
-				existing.startResumeBackgroundWork()
+				existing.StartResumeBackgroundWork()
 			}
 			return existing, nil
 		}
@@ -433,7 +433,7 @@ func (m *Manager) openOrSwitch(ctx context.Context, dir string, makeActive bool)
 		_ = retirePrev.Retire()
 	}
 
-	sess.startResumeBackgroundWork()
+	sess.StartResumeBackgroundWork()
 
 	return sess, nil
 }

@@ -23,12 +23,12 @@ func (s *RootService) AddRootDialog(ctx context.Context) (*AppStateDTO, error) {
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return nil, s.rt.userError("add folder", err)
+		return nil, s.rt.UserError("add folder", err)
 	}
 
 	chosen, err := s.rt.PickDirectory(ctx, "Add Photo Folder")
 	if err != nil {
-		return nil, s.rt.userError("add folder", err)
+		return nil, s.rt.UserError("add folder", err)
 	}
 	if chosen == "" {
 		return nil, nil
@@ -36,15 +36,15 @@ func (s *RootService) AddRootDialog(ctx context.Context) (*AppStateDTO, error) {
 
 	root, err := sess.AddRoot(ctx, chosen, filepath.Base(filepath.Clean(chosen)))
 	if err != nil {
-		return nil, s.rt.userError("add folder", err)
+		return nil, s.rt.UserError("add folder", err)
 	}
 
 	if err := sess.EnqueueScan([]int64{root.ID}); err != nil {
-		return nil, s.rt.userError("add folder", err)
+		return nil, s.rt.UserError("add folder", err)
 	}
 	state, err := s.rt.AppState(ctx)
 	if err != nil {
-		return nil, s.rt.userError("add folder", err)
+		return nil, s.rt.UserError("add folder", err)
 	}
 	return &state, nil
 }
@@ -57,27 +57,27 @@ func (s *RootService) RelocateRootDialog(ctx context.Context, rootID int64) (*Ap
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return nil, s.rt.userError("relocate folder", err)
+		return nil, s.rt.UserError("relocate folder", err)
 	}
 
 	chosen, err := s.rt.PickDirectory(ctx, "Relocate Photo Folder")
 	if err != nil {
-		return nil, s.rt.userError("relocate folder", err)
+		return nil, s.rt.UserError("relocate folder", err)
 	}
 	if chosen == "" {
 		return nil, nil
 	}
 
 	if _, err := sess.RelocateRoot(ctx, rootID, chosen); err != nil {
-		return nil, s.rt.userError("relocate folder", err)
+		return nil, s.rt.UserError("relocate folder", err)
 	}
 
 	if err := sess.EnqueueScan([]int64{rootID}); err != nil {
-		return nil, s.rt.userError("relocate folder", err)
+		return nil, s.rt.UserError("relocate folder", err)
 	}
 	state, err := s.rt.AppState(ctx)
 	if err != nil {
-		return nil, s.rt.userError("relocate folder", err)
+		return nil, s.rt.UserError("relocate folder", err)
 	}
 	return &state, nil
 }
@@ -90,14 +90,14 @@ func (s *RootService) RemoveRoot(ctx context.Context, rootID int64) (AppStateDTO
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return AppStateDTO{}, s.rt.userError("remove folder", err)
+		return AppStateDTO{}, s.rt.UserError("remove folder", err)
 	}
 	if err := sess.RemoveRoot(ctx, rootID); err != nil {
-		return AppStateDTO{}, s.rt.userError("remove folder", err)
+		return AppStateDTO{}, s.rt.UserError("remove folder", err)
 	}
 	state, err := s.rt.AppState(ctx)
 	if err != nil {
-		return AppStateDTO{}, s.rt.userError("remove folder", err)
+		return AppStateDTO{}, s.rt.UserError("remove folder", err)
 	}
 	return state, nil
 }
@@ -112,10 +112,10 @@ func (s *RootService) TriggerScan(ctx context.Context, rootIDs []int64) error {
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return s.rt.userError("trigger scan", err)
+		return s.rt.UserError("trigger scan", err)
 	}
 	if err := sess.EnqueueScan(rootIDs); err != nil {
-		return s.rt.userError("trigger scan", err)
+		return s.rt.UserError("trigger scan", err)
 	}
 	return nil
 }
@@ -128,10 +128,10 @@ func (s *RootService) PrewarmRootThumbs(ctx context.Context, rootID int64) error
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return s.rt.userError("prewarm thumbs", err)
+		return s.rt.UserError("prewarm thumbs", err)
 	}
 	if err := sess.PrewarmRootThumbs(ctx, rootID); err != nil {
-		return s.rt.userError("prewarm thumbs", err)
+		return s.rt.UserError("prewarm thumbs", err)
 	}
 	return nil
 }
@@ -146,7 +146,7 @@ func (s *RootService) CancelPrewarm(ctx context.Context) error {
 
 	sess, err := s.rt.ActiveSession()
 	if err != nil {
-		return s.rt.userError("cancel prewarm", err)
+		return s.rt.UserError("cancel prewarm", err)
 	}
 	sess.CancelPrewarm()
 	return nil

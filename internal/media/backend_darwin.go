@@ -17,23 +17,6 @@ import (
 
 type darwinBackend struct{}
 
-var unpremulScaleLUT = func() [256]uint32 {
-	var t [256]uint32
-	for a := 1; a < 255; a++ {
-		// Fixed-point 24-bit ceil(255 * 2^24 / a) matches (v*255 + a/2)/a for all v<=255, a in [1..254].
-		t[a] = ((255 << 24) + uint32(a) - 1) / uint32(a)
-	}
-	return t
-}()
-
-var unpremulBiasLUT = func() [256]uint32 {
-	var t [256]uint32
-	for a := 1; a < 255; a++ {
-		t[a] = ((uint32(a/2) << 24) + uint32(a) - 1) / uint32(a)
-	}
-	return t
-}()
-
 const thumbHashScratchBytes = ThumbHashMaxEdge * ThumbHashMaxEdge * 4
 
 var thumbHashScratchPool = sync.Pool{
@@ -619,8 +602,8 @@ func unpremultiplyInPlace(img *image.NRGBA) bool {
 	}
 	hasAlpha := false
 	rowBytes := w * 4
-	lut := &unpremulScaleLUT
-	biasLut := &unpremulBiasLUT
+	lut := &UnpremulScaleLUT
+	biasLut := &UnpremulBiasLUT
 	for y := 0; y < h; y++ {
 		row := img.Pix[y*img.Stride : y*img.Stride+rowBytes]
 		_ = row[rowBytes-1]

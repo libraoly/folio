@@ -4,8 +4,8 @@ export {
   SHORTCUT_GROUP_ORDER,
   type FolioHotkeyId,
   type ShortcutGroupName,
-} from './appHotkeys'
-export { CommandPalette } from './CommandPalette'
+} from './app-hotkeys'
+export { CommandPalette } from './command-palette'
 export {
   CommandContext,
   CommandDialogsContext,
@@ -15,8 +15,8 @@ export {
   useRegisterCommandDialogs,
   type CommandMenuItemProps,
   type CommandProviderProps,
-} from './CommandContext'
-export { BrowseHotkeys, GlobalHotkeys, PhotoHotkeys } from './FolioHotkeys'
+} from './command-context'
+export { BrowseHotkeys, GlobalHotkeys, PhotoHotkeys } from './folio-hotkeys'
 export {
   createFolioCommandRegistry,
   resolveActiveLibraryUuid,
@@ -25,8 +25,8 @@ export {
   type FolioCommandContext,
   type FolioCommandDialogs,
   type FolioCommandRegistry,
-} from './folioCommands'
-export { ShortcutKbd, type ShortcutKbdProps } from './ShortcutKbd'
-export { ShortcutReferenceList, type ShortcutReferenceListProps } from './ShortcutReferenceList'
-export { ShortcutsDialog } from './ShortcutsDialog'
-export { ShortcutTooltip, useHotkeyAria, type ShortcutTooltipProps } from './ShortcutTooltip'
+} from './folio-commands'
+export { ShortcutKbd, type ShortcutKbdProps } from './shortcut-kbd'
+export { ShortcutReferenceList, type ShortcutReferenceListProps } from './shortcut-reference-list'
+export { ShortcutsDialog } from './shortcuts-dialog'
+export { ShortcutTooltip, useHotkeyAria, type ShortcutTooltipProps } from './shortcut-tooltip'

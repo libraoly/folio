@@ -18,9 +18,10 @@
     "noFallthroughCasesInSwitch": true,
     "paths": {
       "@/*": ["./src/*"],
+      "@tests/*": ["./tests/*"],
       "@bindings/*": ["./bindings/*"],
       "styled-system/*": ["./styled-system/*"]
     }
   },
-  "include": ["src", "theme", "bindings", "styled-system"]
+  "include": ["src", "theme", "tests", "bindings", "styled-system"]
 }

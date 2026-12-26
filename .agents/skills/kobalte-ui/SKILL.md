@@ -149,7 +149,7 @@ When implementing UI primitives in Folio (`frontend/src/ui/` and `frontend/theme
    - Keep `src/ui/` generic: expose props like `tone`, `size`, `variant`, `class`, `children` — keep business logic, domain copy, and store imports in `frontend/src/features/`.
    - Use `omit(props, ...)` from `'solid-js'`, `type { JSX } from '@solidjs/web'`, and `cx(...)` from `'styled-system/css'`.
 2. **Panda CSS recipes with `strictTokens: true`**:
-   - Define recipes in `frontend/theme/recipes.ts` (`defineRecipe`) or `frontend/theme/slotRecipes.ts` (`defineSlotRecipe`).
+   - Define recipes in `frontend/theme/recipes.ts` (`defineRecipe`) or `frontend/theme/slot-recipes/` (`defineSlotRecipe`).
    - **Zero raw `#hex`, `rgb()`, `rgba()`, or unregistered `px` literals** — reference tokens only (`bg.float`, `border.hairline`, `accent.default`, `spacing.2`, `radii.panel`, `durations.popover`, `easings.out`, `zIndex.popover`).
    - Use Folio's built-in Panda conditions (`_starting`, `_closed`, `_highlighted`, `_disabled`, `_focusVisible`, `_hover`, `_motionReduce`) alongside Kobalte attributes (`&[data-checked]`, `&[data-expanded]`, `&[data-placeholder-shown]`) and CSS variables (`transformOrigin: 'var(--kb-select-content-transform-origin, var(--kb-popper-content-transform-origin, center))'`).
    - Respect Folio motion rules: animate only composite properties (`opacity`, `transform`, `background-color`, `border-color`) and flatten transform motion inside `_motionReduce`.

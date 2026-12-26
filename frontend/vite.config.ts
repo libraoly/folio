@@ -16,6 +16,7 @@ export default defineConfig(({ mode }) => ({
   resolve: {
     alias: {
       '@': path.resolve(frontendDir, 'src'),
+      '@tests': path.resolve(frontendDir, 'tests'),
       '@bindings': path.resolve(frontendDir, 'bindings'),
       'styled-system': path.resolve(frontendDir, 'styled-system'),
     },
@@ -29,9 +30,61 @@ export default defineConfig(({ mode }) => ({
     ...(!isTest ? [wails(path.resolve(frontendDir, 'bindings'))] : []),
   ],
   test: {
-    environment: 'happy-dom',
-    setupFiles: ['src/test-setup.ts'],
-    include: ['src/**/*.test.{ts,tsx}'],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'unit-node',
+          environment: 'node',
+          include: ['tests/unit/**/*.test.ts'],
+          exclude: ['tests/unit/**/*.dom.test.ts'],
+          benchmark: {
+            enabled: false,
+            include: [],
+          },
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'unit-dom',
+          environment: 'happy-dom',
+          setupFiles: ['tests/setup/dom-setup.ts'],
+          include: ['tests/unit/**/*.test.tsx', 'tests/unit/**/*.dom.test.ts'],
+          benchmark: {
+            enabled: false,
+            include: [],
+          },
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'e2e',
+          environment: 'happy-dom',
+          setupFiles: ['tests/setup/dom-setup.ts'],
+          include: ['tests/e2e/**/*.e2e.test.{ts,tsx}'],
+          passWithNoTests: true,
+          benchmark: {
+            enabled: false,
+            include: [],
+          },
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'bench',
+          environment: 'node',
+          include: [],
+          passWithNoTests: true,
+          benchmark: {
+            enabled: true,
+            include: ['tests/bench/**/*.bench.ts'],
+          },
+        },
+      },
+    ],
   },
   fmt: {
     ignorePatterns: ['dist/**', 'bindings/**', 'styled-system/**'],
@@ -41,12 +94,15 @@ export default defineConfig(({ mode }) => ({
   },
   lint: {
     ignorePatterns: ['dist/**', 'bindings/**', 'styled-system/**'],
+    plugins: ['unicorn', 'typescript', 'oxc', 'import'],
     options: {
       typeAware: true,
       typeCheck: true,
     },
     rules: {
       'typescript/no-non-null-assertion': 'error',
+      'unicorn/filename-case': ['error', { case: 'kebabCase' }],
+      'import/no-cycle': 'error',
     },
     overrides: [
       {
@@ -70,6 +126,8 @@ export default defineConfig(({ mode }) => ({
                     '@/app/**',
                     '@/devtools/*',
                     '@/devtools/**',
+                    '@tests/*',
+                    '@tests/**',
                     '@bindings/*',
                     '@bindings/**',
                     '@kobalte/core',
@@ -110,6 +168,8 @@ export default defineConfig(({ mode }) => ({
                     '@/app/**',
                     '@/devtools/*',
                     '@/devtools/**',
+                    '@tests/*',
+                    '@tests/**',
                     '@bindings/*',
                     '@bindings/**',
                     '@wailsio/runtime',
@@ -119,7 +179,23 @@ export default defineConfig(({ mode }) => ({
                     '../app/*',
                     '../devtools/*',
                   ],
-                  message: 'src/ui primitives cannot depend on stores, features, platform, or bindings.',
+                  message: 'src/ui primitives cannot depend on stores, features, platform, tests, or bindings.',
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ['src/platform/**/*.{ts,tsx}'],
+        rules: {
+          'no-restricted-imports': [
+            'error',
+            {
+              patterns: [
+                {
+                  group: ['@tests/*', '@tests/**'],
+                  message: 'Production code cannot import from tests/.',
                 },
               ],
             },
@@ -143,6 +219,8 @@ export default defineConfig(({ mode }) => ({
                     '@/app/**',
                     '@/devtools/*',
                     '@/devtools/**',
+                    '@tests/*',
+                    '@tests/**',
                     '@bindings/*',
                     '@bindings/**',
                     '@kobalte/core',
@@ -153,7 +231,7 @@ export default defineConfig(({ mode }) => ({
                     '../app/*',
                     '../devtools/*',
                   ],
-                  message: 'src/stores cannot depend on UI components, features, app, or raw Wails bindings.',
+                  message: 'src/stores cannot depend on UI components, features, app, tests, or raw Wails bindings.',
                 },
               ],
             },
@@ -173,6 +251,8 @@ export default defineConfig(({ mode }) => ({
                     '@/app/**',
                     '@/devtools/*',
                     '@/devtools/**',
+                    '@tests/*',
+                    '@tests/**',
                     '@bindings/*',
                     '@bindings/**',
                     '@wailsio/runtime',
@@ -181,7 +261,11 @@ export default defineConfig(({ mode }) => ({
                     '../devtools/*',
                     '../../devtools/*',
                   ],
-                  message: 'src/features cannot depend on app shell, devtools, or raw Wails bindings.',
+                  message: 'src/features cannot depend on app shell, devtools, tests, or raw Wails bindings.',
+                },
+                {
+                  group: ['@/features/*/*', '@/features/*/**'],
+                  message: 'Import other features through their @/features/<slice> index barrel only.',
                 },
                 {
                   group: ['@kobalte/core', '@kobalte/core/*'],
@@ -200,8 +284,12 @@ export default defineConfig(({ mode }) => ({
             {
               patterns: [
                 {
-                  group: ['@bindings/*', '@bindings/**', '@wailsio/runtime'],
-                  message: 'src/app must consume Wails via src/platform or src/stores.',
+                  group: ['@tests/*', '@tests/**', '@bindings/*', '@bindings/**', '@wailsio/runtime'],
+                  message: 'src/app must consume Wails via src/platform or src/stores and cannot import tests.',
+                },
+                {
+                  group: ['@/features/*/*', '@/features/*/**'],
+                  message: 'Import features through their @/features/<slice> index barrel only.',
                 },
                 {
                   group: ['@kobalte/core', '@kobalte/core/*'],
@@ -229,6 +317,8 @@ export default defineConfig(({ mode }) => ({
                     '@/platform/**',
                     '@/app/*',
                     '@/app/**',
+                    '@tests/*',
+                    '@tests/**',
                     '@bindings/*',
                     '@bindings/**',
                     '@wailsio/runtime',
@@ -246,6 +336,13 @@ export default defineConfig(({ mode }) => ({
               ],
             },
           ],
+        },
+      },
+      {
+        files: ['tests/**/*.{ts,tsx}'],
+        plugins: ['vitest'],
+        rules: {
+          'vitest/require-mock-type-parameters': 'off',
         },
       },
     ],

@@ -1,4 +1,4 @@
-export { Filmstrip, type FilmstripProps } from './Filmstrip'
+export { Filmstrip, type FilmstripProps } from './filmstrip'
 export {
   computeFilmstripItemWidth,
   computeFilmstripLayout,
@@ -12,8 +12,8 @@ export {
   type FilmstripLayout,
   type FilmstripLayoutItem,
   type VisibleFilmstripRange,
-} from './filmstripLayout'
-export { LightboxView, type LightboxViewProps } from './LightboxView'
+} from './filmstrip-layout'
+export { LightboxView, type LightboxViewProps } from './lightbox-view'
 export {
   clearPreviewCache,
   collectNeighborPreviewUrls,
@@ -25,4 +25,4 @@ export {
   MAX_PREVIEW_PREDECODE_CONCURRENCY,
   markPreviewDecoded,
   setPreviewPredecodeTargets,
-} from './previewCache'
+} from './preview-cache'

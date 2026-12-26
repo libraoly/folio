@@ -27,7 +27,7 @@ var errNoActiveSession = errors.New("no active library session")
 type Runtime struct {
 	mgr           *library.Manager
 	logger        *slog.Logger
-	exportPreview *exportPreviewService
+	exportPreview *ExportPreviewService
 
 	mu           sync.RWMutex
 	app          *application.App
@@ -58,11 +58,11 @@ func NewRuntime(mgr *library.Manager, logger *slog.Logger) *Runtime {
 				rt.EmitEvent(EventScanBatch, toScanBatchDTO(batch))
 			},
 			OnScanCompleted: func(summary library.ScanSummary) {
-				rt.logScanSummary(summary)
-				rt.EmitEvent(EventScanCompleted, toScanSummaryDTO(summary))
+				rt.LogScanSummary(summary)
+				rt.EmitEvent(EventScanCompleted, ToScanSummaryDTO(summary))
 			},
 			OnPrewarmChanged: func(st library.ThumbPrewarmState) {
-				rt.EmitEvent(EventPrewarmChanged, toPrewarmStateDTO(st))
+				rt.EmitEvent(EventPrewarmChanged, ToPrewarmStateDTO(st))
 			},
 			OnThumbhashChanged: func(st library.ThumbhashState) {
 				rt.EmitEvent(EventThumbhashProgress, toThumbhashStateDTO(st))
@@ -162,7 +162,7 @@ func (rt *Runtime) Manager() *library.Manager {
 }
 
 // ExportPreview returns the runtime's shared export preview cache and logo registry.
-func (rt *Runtime) ExportPreview() *exportPreviewService {
+func (rt *Runtime) ExportPreview() *ExportPreviewService {
 	if rt == nil {
 		return nil
 	}
@@ -226,6 +226,13 @@ func (rt *Runtime) CallContext(callCtx context.Context) (context.Context, contex
 		stop()
 		cancel()
 	}
+}
+
+// SetPicker injects a directory picker implementation (intended for tests).
+func (rt *Runtime) SetPicker(p native.DirectoryPicker) {
+	rt.mu.Lock()
+	rt.picker = p
+	rt.mu.Unlock()
 }
 
 // PickDirectory prompts the user to choose a directory via the attached OS picker.
@@ -461,7 +468,8 @@ func (rt *Runtime) logExportSummary(summary export.Summary) {
 	)
 }
 
-func (rt *Runtime) logScanSummary(summary library.ScanSummary) {
+// LogScanSummary writes detailed scan errors and unreadable-file diagnostics to the runtime logger.
+func (rt *Runtime) LogScanSummary(summary library.ScanSummary) {
 	if summary.Canceled || rt.logger == nil {
 		return
 	}
