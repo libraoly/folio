@@ -128,7 +128,7 @@ tasks:
     dir: build
     sources:
       - "appicon.png"
-      - "appicon.icon"
+      - "appicon.icon/**/*"
     generates:
       - "darwin/icons.icns"
       - "windows/icon.ico"
@@ -137,7 +137,7 @@ tasks:
         if [ ! -f darwin/icons.icns ] || [ ! -f windows/icon.ico ]; then
           wails3 generate icons -input appicon.png -macfilename darwin/icons.icns -windowsfilename windows/icon.ico -iconcomposerinput appicon.icon -macassetdir darwin
         elif [ "$(uname -s)" = "Darwin" ] && command -v actool >/dev/null 2>&1 && actool --version >/dev/null 2>&1; then
-          wails3 generate icons -input appicon.png -macfilename darwin/icons.icns -windowsfilename windows/icon.ico -iconcomposerinput appicon.icon -macassetdir darwin
+          wails3 generate icons -input "" -iconcomposerinput appicon.icon -macassetdir darwin
         else
           true
         fi

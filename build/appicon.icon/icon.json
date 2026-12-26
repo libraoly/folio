@@ -21,13 +21,17 @@
       "name": "Vermilion Seal",
       "lighting": "individual",
       "specular": true,
+      "position": {
+        "scale": 1.06,
+        "translation-in-points": [0.0, 0.0]
+      },
       "shadow": {
         "kind": "layer-color",
-        "opacity": 0.4
+        "opacity": 0.42
       },
       "translucency": {
         "enabled": true,
-        "value": 0.18
+        "value": 0.08
       },
       "layers": [
         {
@@ -42,7 +46,9 @@
             },
             {
               "appearance": "tinted",
-              "value": "automatic"
+              "value": {
+                "solid": "extended-gray:0.98000,1.00000"
+              }
             }
           ]
         }
@@ -52,13 +58,17 @@
       "name": "Front Gallery Mat",
       "lighting": "individual",
       "specular": true,
+      "position": {
+        "scale": 1.06,
+        "translation-in-points": [0.0, 0.0]
+      },
       "shadow": {
         "kind": "neutral",
         "opacity": 0.45
       },
       "translucency": {
         "enabled": true,
-        "value": 0.25
+        "value": 0.22
       },
       "layers": [
         {
@@ -89,6 +99,10 @@
       "name": "Back Archival Plate",
       "lighting": "individual",
       "specular": true,
+      "position": {
+        "scale": 1.06,
+        "translation-in-points": [0.0, 0.0]
+      },
       "shadow": {
         "kind": "neutral",
         "opacity": 0.35
