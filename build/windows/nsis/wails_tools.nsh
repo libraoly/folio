@@ -8,7 +8,7 @@
     !define INFO_PROJECTNAME "folio"
 !endif
 !ifndef INFO_COMPANYNAME
-    !define INFO_COMPANYNAME "Uyloal"
+    !define INFO_COMPANYNAME "libraoly"
 !endif
 !ifndef INFO_PRODUCTNAME
     !define INFO_PRODUCTNAME "Folio"
@@ -17,7 +17,7 @@
     !define INFO_PRODUCTVERSION "0.6.1"
 !endif
 !ifndef INFO_COPYRIGHT
-    !define INFO_COPYRIGHT "(c) 2026 Uyloal"
+    !define INFO_COPYRIGHT "(c) 2026 libraoly"
 !endif
 !ifndef PRODUCT_EXECUTABLE
     !define PRODUCT_EXECUTABLE "${INFO_PROJECTNAME}.exe"

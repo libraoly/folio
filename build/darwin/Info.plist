@@ -13,7 +13,7 @@
 		<key>CFBundleIconName</key>
 		<string>appicon</string>
 		<key>CFBundleIdentifier</key>
-		<string>com.uyloal.folio</string>
+		<string>com.libraoly.folio</string>
 		<key>CFBundleName</key>
 		<string>Folio</string>
 		<key>CFBundleLocalizations</key>
@@ -38,6 +38,6 @@
 		<key>NSSupportsAutomaticGraphicsSwitching</key>
 		<true/>
 		<key>NSHumanReadableCopyright</key>
-		<string>(c) 2026 Uyloal</string>
+		<string>(c) 2026 libraoly</string>
 	</dict>
 </plist>

@@ -8,14 +8,14 @@
   IgnorableNamespaces="uap3">
   
   <Identity 
-    Name="com.uyloal.folio"
-    Publisher="CN=Uyloal"
+    Name="com.libraoly.folio"
+    Publisher="CN=libraoly"
     Version="0.6.1.0"
     ProcessorArchitecture="arm64" />
   
   <Properties>
     <DisplayName>Folio</DisplayName>
-    <PublisherDisplayName>Uyloal</PublisherDisplayName>
+    <PublisherDisplayName>libraoly</PublisherDisplayName>
     <Description>Local-first media manager and gallery publisher</Description>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
@@ -29,7 +29,7 @@
   </Resources>
   
   <Applications>
-    <Application Id="com.uyloal.folio" Executable="folio" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="com.libraoly.folio" Executable="folio" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
         DisplayName="Folio"
         Description="Local-first media manager and gallery publisher"

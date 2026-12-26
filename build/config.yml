@@ -5,11 +5,11 @@ version: '3'
 
 # This information is used to generate the build assets.
 info:
-  companyName: "Uyloal" # The name of the company
+  companyName: "libraoly" # The name of the company
   productName: "Folio" # The name of the application
-  productIdentifier: "com.uyloal.folio" # The unique product identifier
+  productIdentifier: "com.libraoly.folio" # The unique product identifier
   description: "Local-first media manager and gallery publisher" # The application description
-  copyright: "(c) 2026 Uyloal" # Copyright text
+  copyright: "(c) 2026 libraoly" # Copyright text
   comments: "" # Comments
   version: "0.6.1" # The application version
   # cfBundleIconName: "appicon" # The macOS icon name in Assets.car icon bundles (optional)

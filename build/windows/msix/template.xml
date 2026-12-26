@@ -10,13 +10,13 @@
     <Installer
         Path="folio"
         Arguments=""
-        InstallLocation="C:\Program Files\Uyloal\Folio">
+        InstallLocation="C:\Program Files\libraoly\Folio">
     </Installer>
     <PackageInformation
         PackageName="Folio"
         PackageDisplayName="Folio"
-        PublisherName="CN=Uyloal"
-        PublisherDisplayName="Uyloal"
+        PublisherName="CN=libraoly"
+        PublisherDisplayName="libraoly"
         Version="0.6.1.0"
         PackageDescription="Local-first media manager and gallery publisher">
         <Capabilities>
@@ -25,7 +25,7 @@
         </Capabilities>
         <Applications>
             <Application
-                Id="com.uyloal.folio"
+                Id="com.libraoly.folio"
                 Description="Local-first media manager and gallery publisher"
                 DisplayName="Folio"
                 ExecutableName="folio"
@@ -42,7 +42,7 @@
         <Properties>
             <Framework>false</Framework>
             <DisplayName>Folio</DisplayName>
-            <PublisherDisplayName>Uyloal</PublisherDisplayName>
+            <PublisherDisplayName>libraoly</PublisherDisplayName>
             <Description>Local-first media manager and gallery publisher</Description>
             <Logo>Assets\StoreLogo.png</Logo>
         </Properties>
