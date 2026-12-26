@@ -11,6 +11,7 @@ Folio supports multiple independent libraries (similar to Lightroom Catalogs or 
 ### Global App Directory (`~/.folio`)
 - **Default path**: `filepath.Join(os.UserHomeDir(), ".folio")`.
 - **Overrides**: `--data-dir <path>` CLI flag takes precedence over the `FOLIO_DATA_DIR` environment variable.
+- **Local dev isolation**: Taskfile `run` targets (including `wails3 dev` and `wails3 task run`) default `FOLIO_DATA_DIR` to `<project>/.folio` (git-ignored) so development runs stay isolated from `~/.folio`.
 
 ```text
 ~/.folio/

@@ -8,7 +8,7 @@
   IgnorableNamespaces="uap3">
   
   <Identity 
-    Name="com.libraoly.folio"
+    Name="app.libraoly.folio"
     Publisher="CN=libraoly"
     Version="0.6.1.0"
     ProcessorArchitecture="arm64" />
@@ -29,7 +29,7 @@
   </Resources>
   
   <Applications>
-    <Application Id="com.libraoly.folio" Executable="folio" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="app.libraoly.folio" Executable="folio" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
         DisplayName="Folio"
         Description="Local-first media manager and gallery publisher"

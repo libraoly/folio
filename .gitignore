@@ -201,6 +201,7 @@ Temporary Items
 .task/
 .wails/
 .artideck/
+.folio/
 bin/
 
 # Generated code

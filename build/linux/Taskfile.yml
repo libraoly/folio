@@ -137,6 +137,8 @@ tasks:
       OUTPUTFILE: '{{.ROOT_DIR}}/build/linux/{{.APP_NAME}}.desktop'
 
   run:
+    env:
+      FOLIO_DATA_DIR: '{{.FOLIO_DATA_DIR | default (joinPath .ROOT_DIR ".folio")}}'
     cmds:
       - '{{.BIN_DIR}}/{{.APP_NAME}}'
 

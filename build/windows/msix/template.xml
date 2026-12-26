@@ -25,7 +25,7 @@
         </Capabilities>
         <Applications>
             <Application
-                Id="com.libraoly.folio"
+                Id="app.libraoly.folio"
                 Description="Local-first media manager and gallery publisher"
                 DisplayName="Folio"
                 ExecutableName="folio"

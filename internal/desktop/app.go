@@ -53,7 +53,7 @@ func Run(cfg Config) error {
 	var mainWin application.Window
 
 	sum := sha256.Sum256([]byte(filepath.Clean(appDir)))
-	uniqueID := "com.libraoly.folio.d" + hex.EncodeToString(sum[:6])
+	uniqueID := "app.libraoly.folio.d" + hex.EncodeToString(sum[:6])
 
 	app := application.New(application.Options{
 		Name:   "Folio",
@@ -76,7 +76,7 @@ func Run(cfg Config) error {
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
 		Linux: application.LinuxOptions{
-			ApplicationID: "com.libraoly.folio",
+			ApplicationID: "app.libraoly.folio",
 		},
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: uniqueID,

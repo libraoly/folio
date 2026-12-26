@@ -13,7 +13,7 @@
 		<key>CFBundleIconName</key>
 		<string>appicon</string>
 		<key>CFBundleIdentifier</key>
-		<string>com.libraoly.folio</string>
+		<string>app.libraoly.folio</string>
 		<key>CFBundleName</key>
 		<string>Folio</string>
 		<key>CFBundleLocalizations</key>

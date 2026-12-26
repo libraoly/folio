@@ -7,7 +7,7 @@ version: '3'
 info:
   companyName: "libraoly" # The name of the company
   productName: "Folio" # The name of the application
-  productIdentifier: "com.libraoly.folio" # The unique product identifier
+  productIdentifier: "app.libraoly.folio" # The unique product identifier
   description: "Local-first media manager and gallery publisher" # The application description
   copyright: "(c) 2026 libraoly" # Copyright text
   comments: "" # Comments
@@ -28,6 +28,7 @@ dev_mode:
       - frontend
       - tests
       - bin
+      - .folio
     file:
       - .DS_Store
       - .gitignore

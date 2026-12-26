@@ -155,6 +155,8 @@ tasks:
       - 'echo "Skipping codesign (not available on {{OS}}). Sign the .app on macOS before distribution."'
 
   run:
+    env:
+      FOLIO_DATA_DIR: '{{.FOLIO_DATA_DIR | default (joinPath .ROOT_DIR ".folio")}}'
     cmds:
       - wails3 tool prepare-macos-output --dir "{{.BIN_DIR}}"
       - test -n "{{.BIN_DIR}}" && test -n "{{.APP_NAME}}" && rm -rf -- "{{.BIN_DIR}}/{{.APP_NAME}}.dev.app"
