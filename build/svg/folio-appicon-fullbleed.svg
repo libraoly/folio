@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-labelledby="title">
+  <title id="title">Folio Application Icon (Full Bleed)</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E1E1E"/>
+      <stop offset="100%" stop-color="#111111"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="1024" height="1024" fill="url(#bg)"/>
+    <rect x="280.88" y="192.32" width="544.32" height="576.72" rx="38.88" fill="#6A6A6A"/>
+    <rect x="213.92" y="259.28" width="542.16" height="581.04" rx="38.88" fill="#0A0A0A" opacity="0.48"/>
+    <rect x="198.8" y="248.48" width="542.16" height="581.04" rx="38.88" fill="#F4F4F4"/>
+    <rect x="254.96" y="304.64" width="429.84" height="403.92" rx="17.28" fill="#151515"/>
+    <circle cx="604.88" cy="388.88" r="56.16" fill="#E0524D"/>
+</svg>

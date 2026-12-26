@@ -37,6 +37,11 @@ tasks:
     cmds:
       - wails3 dev -config ./build/config.yml -port {{.VITE_PORT}}
 
+  icons:generate:
+    summary: Regenerates all cross-platform icons and DMG assets from build/svg/
+    cmds:
+      - task: common:generate:icons:svg
+
   install:msix:tools:
     summary: Installs tools required for Windows MSIX packaging
     cmds:

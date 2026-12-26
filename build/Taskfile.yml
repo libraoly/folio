@@ -104,6 +104,24 @@ tasks:
     cmds:
       - wails3 generate bindings -d frontend/bindings -f '{{.BUILD_FLAGS}}' -clean=true{{if eq .OBFUSCATED "true"}} -obfuscated{{end}} -ts -i ./cmd/folio ./internal/desktop/...
 
+  generate:icons:svg:
+    summary: Generates all cross-platform icon, DMG, and hicolor assets from build/svg/
+    dir: build
+    sources:
+      - "svg/*.svg"
+      - "scripts/generate-icons.py"
+      - "appicon.icon/**/*"
+    generates:
+      - "appicon.png"
+      - "darwin/icons.icns"
+      - "darwin/dmg-background.png"
+      - "darwin/dmg-file-icon.png"
+      - "darwin/dmg-file-icon.icns"
+      - "windows/icon.ico"
+      - "linux/icons/hicolor/**/*"
+    cmds:
+      - python3 scripts/generate-icons.py
+
   generate:icons:
     summary: Generates Windows `.ico` and Mac `.icns` from an image; on macOS, `-iconcomposerinput appicon.icon -macassetdir darwin` also produces `Assets.car` from a `.icon` file (skipped on other platforms).
     run: once
@@ -115,7 +133,14 @@ tasks:
       - "darwin/icons.icns"
       - "windows/icon.ico"
     cmds:
-      - wails3 generate icons -input appicon.png -macfilename darwin/icons.icns -windowsfilename windows/icon.ico -iconcomposerinput appicon.icon -macassetdir darwin
+      - |
+        if [ ! -f darwin/icons.icns ] || [ ! -f windows/icon.ico ]; then
+          wails3 generate icons -input appicon.png -macfilename darwin/icons.icns -windowsfilename windows/icon.ico -iconcomposerinput appicon.icon -macassetdir darwin
+        elif [ "$(uname -s)" = "Darwin" ] && command -v actool >/dev/null 2>&1 && actool --version >/dev/null 2>&1; then
+          wails3 generate icons -input appicon.png -macfilename darwin/icons.icns -windowsfilename windows/icon.ico -iconcomposerinput appicon.icon -macassetdir darwin
+        else
+          true
+        fi
 
   dev:frontend:
     summary: Runs the frontend in development mode

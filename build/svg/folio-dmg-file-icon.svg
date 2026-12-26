@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-labelledby="title">
+  <title id="title">Folio Disk Image Volume Icon</title>
+  <defs>
+    <linearGradient id="deck" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F2F2F2"/>
+      <stop offset="55%" stop-color="#DCDCDC"/>
+      <stop offset="100%" stop-color="#BEBEBE"/>
+    </linearGradient>
+    <linearGradient id="front" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#282828"/>
+      <stop offset="100%" stop-color="#141414"/>
+    </linearGradient>
+    <linearGradient id="bezel" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#9E9E9E"/>
+      <stop offset="50%" stop-color="#ECECEC"/>
+      <stop offset="100%" stop-color="#9A9A9A"/>
+    </linearGradient>
+    <filter id="drive-shadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="26" stdDeviation="24" flood-color="#000000" flood-opacity="0.34"/>
+    </filter>
+  </defs>
+
+  <!-- Ground shadow under drive enclosure -->
+  <path d="M 104 740 L 104 824 Q 104 888 172 888 L 852 888 Q 920 888 920 824 L 920 740 Z" fill="#141414" filter="url(#drive-shadow)"/>
+
+  <!-- Top aluminum deck in clean 3D perspective -->
+  <path d="M 216 140 Q 226 122 252 122 L 772 122 Q 798 122 808 140 L 916 708 Q 924 756 864 756 L 160 756 Q 100 756 108 708 Z" fill="url(#deck)" stroke="#C6C6C6" stroke-width="2"/>
+
+  <!-- Chamfered silver front lip -->
+  <path d="M 106 728 Q 106 764 166 764 L 858 764 Q 918 764 918 728 L 918 746 Q 918 782 858 782 L 166 782 Q 106 782 106 746 Z" fill="url(#bezel)"/>
+
+  <!-- Anodized graphite front panel -->
+  <path d="M 106 754 Q 106 776 164 776 L 860 776 Q 918 776 918 754 L 918 824 Q 918 886 854 886 L 170 886 Q 106 886 106 824 Z" fill="url(#front)"/>
+  <path d="M 170 886 L 854 886" stroke="#363636" stroke-width="3"/>
+
+  <!-- Precision front grill slots + vermilion status LED -->
+  <g fill="#0A0A0A">
+    <rect x="176" y="806" width="16" height="46" rx="6"/>
+    <rect x="206" y="806" width="16" height="46" rx="6"/>
+    <rect x="236" y="806" width="16" height="46" rx="6"/>
+    <rect x="266" y="806" width="16" height="46" rx="6"/>
+    <rect x="296" y="806" width="16" height="46" rx="6"/>
+    <rect x="326" y="806" width="16" height="46" rx="6"/>
+  </g>
+  <circle cx="826" cy="829" r="14" fill="#E0524D"/>
+
+  <!-- Perspective-foreshortened Archival Plates emblem engraved onto top deck -->
+  <g transform="translate(512, 434) scale(1.0, 0.72) translate(-512, -480)">
+    <!-- Back plate -->
+    <rect x="332" y="218" width="420" height="444" rx="30" fill="#9E9E9E"/>
+    <!-- Front plate (darkroom slate engraved card) -->
+    <rect x="272" y="268" width="420" height="448" rx="30" fill="#1C1C1C"/>
+    <!-- Inner silver well -->
+    <rect x="316" y="312" width="332" height="312" rx="14" fill="#EAEAEA"/>
+    <!-- Vermilion seal -->
+    <circle cx="586" cy="378" r="42" fill="#C8342E"/>
+  </g>
+</svg>

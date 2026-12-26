@@ -10,24 +10,24 @@
     <Installer
         Path="folio"
         Arguments=""
-        InstallLocation="C:\Program Files\My Company\My Product">
+        InstallLocation="C:\Program Files\Uyloal\Folio">
     </Installer>
     <PackageInformation
-        PackageName="My Product"
-        PackageDisplayName="My Product"
-        PublisherName="CN=My Company"
-        PublisherDisplayName="My Company"
-        Version="0.1.0.0"
-        PackageDescription="A folio application">
+        PackageName="Folio"
+        PackageDisplayName="Folio"
+        PublisherName="CN=Uyloal"
+        PublisherDisplayName="Uyloal"
+        Version="0.6.1.0"
+        PackageDescription="Local-first media manager and gallery publisher">
         <Capabilities>
             <Capability Name="runFullTrust" />
             
         </Capabilities>
         <Applications>
             <Application
-                Id="com.example.folio"
-                Description="A folio application"
-                DisplayName="My Product"
+                Id="com.uyloal.folio"
+                Description="Local-first media manager and gallery publisher"
+                DisplayName="Folio"
                 ExecutableName="folio"
                 EntryPoint="Windows.FullTrustApplication">
                 
@@ -41,10 +41,10 @@
         </Dependencies>
         <Properties>
             <Framework>false</Framework>
-            <DisplayName>My Product</DisplayName>
-            <PublisherDisplayName>My Company</PublisherDisplayName>
-            <Description>A folio application</Description>
-            <Logo>Assets\AppIcon.png</Logo>
+            <DisplayName>Folio</DisplayName>
+            <PublisherDisplayName>Uyloal</PublisherDisplayName>
+            <Description>Local-first media manager and gallery publisher</Description>
+            <Logo>Assets\StoreLogo.png</Logo>
         </Properties>
     </PackageInformation>
     <SaveLocation PackagePath="folio.msix" />

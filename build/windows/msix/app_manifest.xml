@@ -8,15 +8,15 @@
   IgnorableNamespaces="uap3">
   
   <Identity 
-    Name="com.example.folio"
-    Publisher="CN=My Company"
-    Version="0.1.0.0"
+    Name="com.uyloal.folio"
+    Publisher="CN=Uyloal"
+    Version="0.6.1.0"
     ProcessorArchitecture="arm64" />
   
   <Properties>
-    <DisplayName>My Product</DisplayName>
-    <PublisherDisplayName>My Company</PublisherDisplayName>
-    <Description>A folio application</Description>
+    <DisplayName>Folio</DisplayName>
+    <PublisherDisplayName>Uyloal</PublisherDisplayName>
+    <Description>Local-first media manager and gallery publisher</Description>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
   
@@ -29,10 +29,10 @@
   </Resources>
   
   <Applications>
-    <Application Id="com.example.folio" Executable="folio" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="com.uyloal.folio" Executable="folio" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="My Product"
-        Description="A folio application"
+        DisplayName="Folio"
+        Description="Local-first media manager and gallery publisher"
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png">

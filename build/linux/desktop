@@ -7,7 +7,7 @@ Exec=/usr/local/bin/folio %u
 Terminal=false
 Type=Application
 Icon=folio
-Categories=Utility;
+Categories=Graphics;Photography;
 StartupWMClass=folio
 
  
