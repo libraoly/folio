@@ -254,6 +254,7 @@ vi.mock('@/platform/bindings', () => ({
   pickDefaultExportDir: vi.fn(async () => ''),
   revealPath: vi.fn(async () => {}),
   openLogDirectory: vi.fn(async () => {}),
+  triggerHaptic: vi.fn(async () => {}),
   subscribeFolioEvents: () => () => {},
 }))
 
@@ -406,6 +407,31 @@ describe('Folio App end-to-end workflows', () => {
     flush()
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull()
+    })
+    // 6. Launch contextual Compare (C) from multi-select BatchActionBar and switch to Curtain (W).
+    fireEvent.keyDown(window, { key: 'a', code: 'KeyA', metaKey: true })
+    fireEvent.keyUp(window, { key: 'a', code: 'KeyA', metaKey: true })
+    flush()
+    await waitFor(() => {
+      expect(screen.getByText(/2 selected/i)).toBeTruthy()
+    })
+    fireEvent.keyDown(window, { key: 'c', code: 'KeyC' })
+    fireEvent.keyUp(window, { key: 'c', code: 'KeyC' })
+    flush()
+    await waitFor(() => {
+      expect(screen.getByRole('dialog', { name: /Compare 2 Photos/i })).toBeTruthy()
+    })
+    fireEvent.keyDown(window, { key: 'w', code: 'KeyW' })
+    fireEvent.keyUp(window, { key: 'w', code: 'KeyW' })
+    flush()
+    await waitFor(() => {
+      expect(screen.getByRole('slider', { name: /curtain/i })).toBeTruthy()
+    })
+    fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' })
+    fireEvent.keyUp(window, { key: 'Escape', code: 'Escape' })
+    flush()
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /Compare 2 Photos/i })).toBeNull()
     })
   })
 

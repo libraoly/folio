@@ -4,6 +4,10 @@ export const CollectionFormDialog = lazy(() => import('./collection-form-dialog'
 export type { CollectionFormState } from './collection-form-dialog'
 export const CollectionHeader = lazy(() => import('./collection-header'), { export: 'CollectionHeader' })
 export type { CollectionHeaderProps } from './collection-header'
+export const CollectionGalleryWall = lazy(() => import('./collection-gallery-wall'), {
+  export: 'CollectionGalleryWall',
+})
+export type { CollectionGalleryWallProps } from './collection-gallery-wall'
 export { CollectionPickerContent, type CollectionPickerContentProps } from './collection-picker-content'
 export const CollectionPickerDialog = lazy(() => import('./collection-picker-dialog'), {
   export: 'CollectionPickerDialog',

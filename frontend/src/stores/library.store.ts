@@ -343,6 +343,7 @@ export interface LibraryStore {
   hasRoots: Accessor<boolean>
   registeredLibraries: Accessor<LibraryDTO[]>
   activeWarnings: Accessor<string[]>
+  isPicksView: Accessor<boolean>
   currentViewTitle: Accessor<string>
   currentViewScanning: Accessor<boolean>
   start: () => () => void
@@ -350,6 +351,7 @@ export interface LibraryStore {
   selectRoot: (rootID: number) => void
   selectTag: (tagID: number) => void
   selectCollection: (collectionID: number) => void
+  selectPicks: () => void
   selectMissing: () => void
   setSearchQuery: (query: string) => void
   setFilterRootId: (rootID: number) => void
@@ -583,6 +585,12 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     return totalOnline() + totalMissing()
   })
 
+  const isPicksView = createMemo(() => {
+    const scope = baseScope()
+    const f = filter()
+    return scope.kind === 'all' && f.status !== 'missing' && f.pickStatuses.length === 1 && f.pickStatuses[0] === 'pick'
+  })
+
   const currentViewTitle = createMemo(() => {
     const v = getMsg().views
     const scope = baseScope()
@@ -597,6 +605,9 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     if (scope.kind === 'root') {
       const found = activeRoots().find((r) => r.id === scope.rootId)
       return found?.label || v.folder
+    }
+    if (isPicksView()) {
+      return v.picks
     }
     return v.allPhotos
   })
@@ -993,6 +1004,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     hasRoots,
     registeredLibraries,
     activeWarnings,
+    isPicksView,
     currentViewTitle,
     currentViewScanning,
     start,
@@ -1009,6 +1021,23 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         return
       }
       swapScope({ kind: 'collection', collectionId: collectionID })
+    },
+    selectPicks: () => {
+      const nextScope: BaseScope = { kind: 'all' }
+      const nextFilter: AssetFilterState = { ...createFilterForScope(nextScope), pickStatuses: ['pick'] }
+      if (currentBaseScope.kind === 'all' && areFiltersEqual(currentFilter, nextFilter)) {
+        return
+      }
+      if (currentBaseScope.kind === 'all') {
+        applyFilterChange(nextFilter)
+        return
+      }
+      clearPreFilterBookmark()
+      deps.onViewWillChange?.()
+      updateBaseScope(nextScope)
+      updateFilter(nextFilter)
+      deps.onViewReset?.()
+      void snapshot.refreshData({ isViewSwap: true, scope: nextScope, filter: nextFilter })
     },
     selectMissing: () => {
       const nextScope: BaseScope = { kind: 'all' }

@@ -1,12 +1,24 @@
-import { Ellipsis, Layers, Pencil, RotateCcw, Share, Target, Trash2 } from '@lucide/solid'
-import { createMemo, createSignal, Show } from 'solid-js'
+import { Ellipsis, Frame, Layers, LayoutGrid, Pencil, RotateCcw, Share, Target, Trash2 } from '@lucide/solid'
+import { createEffect, createMemo, createSignal, Show, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
 import { CommandMenuItem, ShortcutTooltip, useCommands } from '@/features/commands'
+import type { FrameTemplate } from '@/lib/export-template'
 import { buildThumbUrl } from '@/lib/thumb-cache'
 import { decodeThumbHashDataURL } from '@/lib/thumbhash'
 import { detectIsMacDesktop } from '@/platform/runtime'
-import { useLibraryStore, useMessages, type CollectionDTO } from '@/stores'
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, MenuSeparator } from '@/ui'
+import { useLibraryStore, useMessages, useWorkspaceStore, type CollectionDTO } from '@/stores'
+import {
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+  MenuSeparator,
+  Select,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+  type SelectOption,
+} from '@/ui'
 
 export interface CollectionHeaderProps {
   collection: CollectionDTO
@@ -17,7 +29,7 @@ export interface CollectionHeaderProps {
 const headerCardClass = css({
   minH: 'collectionHeaderH',
   py: '3',
-  borderBottom: 'hairline',
+  borderBottom: 'subtle',
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'space-between',
@@ -39,7 +51,7 @@ const coverBoxClass = css({
   h: 'collectionCover',
   borderRadius: 'photo',
   bg: 'bg.raised',
-  border: 'hairline',
+  border: 'subtle',
   overflow: 'hidden',
   flexShrink: 0,
   display: 'flex',
@@ -71,22 +83,89 @@ const titleRowClass = css({
   minW: '0',
 })
 
-const titleTextClass = css({
+const titleTextBtnClass = css({
   textStyle: 'lightboxTitle',
   color: 'fg.default',
+  bg: 'transparent',
+  border: 'none',
+  p: '0',
+  px: '1',
+  mx: '-1',
+  borderRadius: 'control',
+  textAlign: 'left',
   overflow: 'hidden',
   textOverflow: 'ellipsis',
   whiteSpace: 'nowrap',
   minW: '0',
+  cursor: 'text',
+  transitionProperty: 'background-color',
+  transitionDuration: 'press',
+  transitionTimingFunction: 'out',
+  _hover: {
+    bg: 'bg.fill',
+  },
+  _focusVisible: {
+    outlineStyle: 'solid',
+    outlineWidth: 'selection',
+    outlineColor: 'accent.default',
+  },
 })
 
-const descTextClass = css({
+const titleInlineInputClass = css({
+  textStyle: 'lightboxTitle',
+  color: 'fg.default',
+  bg: 'bg.surface',
+  border: 'accent',
+  borderRadius: 'control',
+  px: '1.5',
+  py: '0',
+  outline: 'none',
+  w: 'full',
+  maxW: 'modalSm',
+})
+
+const descTextBtnClass = css({
   textStyle: 'meta',
   color: 'fg.secondary',
+  bg: 'transparent',
+  border: 'none',
+  p: '0',
+  px: '1',
+  mx: '-1',
+  borderRadius: 'badge',
+  textAlign: 'left',
   overflow: 'hidden',
   textOverflow: 'ellipsis',
   whiteSpace: 'nowrap',
   minW: '0',
+  cursor: 'text',
+  transitionProperty: 'background-color',
+  transitionDuration: 'press',
+  transitionTimingFunction: 'out',
+  "&[data-empty='true']": {
+    color: 'fg.muted',
+  },
+  _hover: {
+    bg: 'bg.fill',
+  },
+  _focusVisible: {
+    outlineStyle: 'solid',
+    outlineWidth: 'selection',
+    outlineColor: 'accent.default',
+  },
+})
+
+const descInlineInputClass = css({
+  textStyle: 'meta',
+  color: 'fg.default',
+  bg: 'bg.surface',
+  border: 'accent',
+  borderRadius: 'control',
+  px: '1.5',
+  py: '0.5',
+  outline: 'none',
+  w: 'full',
+  maxW: 'modalSm',
 })
 
 const metaRowClass = css({
@@ -103,6 +182,16 @@ const actionsClusterClass = css({
   alignItems: 'center',
   gap: '1.5',
   flexShrink: 0,
+})
+
+const viewModeGroupClass = css({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '0.5',
+  p: '0.5',
+  borderRadius: 'control',
+  bg: 'bg.fill',
+  border: 'subtle',
 })
 
 const quickAddBtnClass = css({
@@ -131,12 +220,52 @@ const filterClearLinkClass = css({
 
 export function CollectionHeader(props: CollectionHeaderProps) {
   const library = useLibraryStore()
+  const workspace = useWorkspaceStore()
   const commands = useCommands()
   const m = useMessages()
   const isMac = detectIsMacDesktop()
   const [menuOpen, setMenuOpen] = createSignal(false)
+  const [editingTitle, setEditingTitle] = createSignal(false)
+  const [titleDraft, setTitleDraft] = createSignal('')
+  const [editingDesc, setEditingDesc] = createSignal(false)
+  const [descDraft, setDescDraft] = createSignal('')
+
+  createEffect(
+    () => props.collection.id,
+    () => {
+      setEditingTitle(false)
+      setEditingDesc(false)
+    },
+  )
+
+  const commitTitle = async () => {
+    setEditingTitle(false)
+    const trimmed = titleDraft().trim()
+    if (!trimmed || trimmed === props.collection.title) {
+      return
+    }
+    await library.updateCollection(props.collection.id, trimmed, props.collection.description)
+  }
+
+  const commitDesc = async () => {
+    setEditingDesc(false)
+    const nextDesc = descDraft().trim()
+    if (nextDesc === props.collection.description) {
+      return
+    }
+    await library.updateCollection(props.collection.id, props.collection.title, nextDesc)
+  }
+
+  const frameOptions = createMemo<readonly SelectOption<FrameTemplate>[]>(() => [
+    { value: 'none', label: m().export.frameOff },
+    { value: 'classic', label: m().export.frameClassic },
+    { value: 'gallery', label: m().export.frameGallery },
+    { value: 'darkroom', label: m().export.frameDarkroom },
+    { value: 'instant', label: m().export.frameInstant },
+  ])
 
   const isTarget = createMemo(() => library.targetCollectionId() === props.collection.id)
+  const isGalleryWall = createMemo(() => (workspace.collectionViewMode?.() ?? 'grid') === 'gallery')
   const coverUrl = createMemo(() => buildThumbUrl(props.collection.coverThumbUrl, library.thumbEpoch()))
   const placeholderUrl = createMemo(() => decodeThumbHashDataURL(props.collection.coverThumbhash))
 
@@ -161,15 +290,81 @@ export function CollectionHeader(props: CollectionHeaderProps) {
 
         <div class={textStackClass}>
           <div class={titleRowClass}>
-            <h1 class={titleTextClass} title={props.collection.title}>
-              {props.collection.title}
-            </h1>
+            <Show
+              when={!editingTitle()}
+              fallback={
+                <input
+                  autofocus
+                  type="text"
+                  aria-label={m().collections.inlineEditTitleAria}
+                  maxlength={120}
+                  value={titleDraft()}
+                  class={titleInlineInputClass}
+                  onInput={(e) => setTitleDraft(e.currentTarget.value)}
+                  onBlur={() => void commitTitle()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      e.currentTarget.blur()
+                    } else if (e.key === 'Escape') {
+                      e.stopPropagation()
+                      setEditingTitle(false)
+                    }
+                  }}
+                />
+              }
+            >
+              <button
+                type="button"
+                class={titleTextBtnClass}
+                aria-label={m().collections.inlineEditTitleAria}
+                onClick={() => {
+                  setTitleDraft(untrack(() => props.collection.title))
+                  setEditingTitle(true)
+                }}
+              >
+                {props.collection.title}
+              </button>
+            </Show>
           </div>
 
-          <Show when={props.collection.description}>
-            <p class={descTextClass} title={props.collection.description}>
-              {props.collection.description}
-            </p>
+          <Show
+            when={!editingDesc()}
+            fallback={
+              <input
+                autofocus
+                type="text"
+                aria-label={m().collections.inlineEditDescAria}
+                placeholder={m().collections.inlineAddDescPlaceholder}
+                maxlength={400}
+                value={descDraft()}
+                class={descInlineInputClass}
+                onInput={(e) => setDescDraft(e.currentTarget.value)}
+                onBlur={() => void commitDesc()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    e.currentTarget.blur()
+                  } else if (e.key === 'Escape') {
+                    e.stopPropagation()
+                    setEditingDesc(false)
+                  }
+                }}
+              />
+            }
+          >
+            <button
+              type="button"
+              class={descTextBtnClass}
+              data-empty={!props.collection.description ? 'true' : 'false'}
+              aria-label={m().collections.inlineEditDescAria}
+              onClick={() => {
+                setDescDraft(untrack(() => props.collection.description))
+                setEditingDesc(true)
+              }}
+            >
+              {props.collection.description || m().collections.inlineAddDescPlaceholder}
+            </button>
           </Show>
 
           <div class={metaRowClass}>
@@ -179,7 +374,7 @@ export function CollectionHeader(props: CollectionHeaderProps) {
               </Show>
             </span>
 
-            <Show when={props.collection.itemCount > 1}>
+            <Show when={props.collection.itemCount > 1 && !isGalleryWall()}>
               <span aria-hidden="true">·</span>
               <Show
                 when={!props.hasActiveFilters}
@@ -200,6 +395,45 @@ export function CollectionHeader(props: CollectionHeaderProps) {
       </div>
 
       <div class={actionsClusterClass}>
+        <Show when={isGalleryWall()}>
+          <Select<FrameTemplate>
+            aria-label={m().collections.frameStyleAria}
+            size="sm"
+            value={workspace.galleryFrameTemplate?.() ?? 'classic'}
+            options={frameOptions()}
+            onChange={(tpl) => workspace.setGalleryFrameTemplate?.(tpl)}
+          />
+        </Show>
+
+        <div class={viewModeGroupClass} role="group" aria-label={m().collections.viewGallery}>
+          <Tooltip>
+            <TooltipTrigger
+              as={Button}
+              variant={!isGalleryWall() ? 'secondary' : 'ghost'}
+              size="iconXs"
+              aria-label={m().collections.viewGrid}
+              aria-pressed={!isGalleryWall() ? 'true' : 'false'}
+              onClick={() => workspace.setCollectionViewMode?.('grid')}
+            >
+              <LayoutGrid size={13} />
+            </TooltipTrigger>
+            <TooltipContent>{m().collections.viewGrid}</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger
+              as={Button}
+              variant={isGalleryWall() ? 'secondary' : 'ghost'}
+              size="iconXs"
+              aria-label={m().collections.viewGallery}
+              aria-pressed={isGalleryWall() ? 'true' : 'false'}
+              onClick={() => workspace.setCollectionViewMode?.('gallery')}
+            >
+              <Frame size={13} />
+            </TooltipTrigger>
+            <TooltipContent>{m().collections.viewGallery}</TooltipContent>
+          </Tooltip>
+        </div>
+
         <ShortcutTooltip
           label={isTarget() ? m().collections.quickAddActiveTip : m().collections.quickAddInactiveTip}
           hotkeyId="collection.quickAdd"

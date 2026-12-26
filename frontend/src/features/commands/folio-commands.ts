@@ -333,6 +333,36 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
   })
 
   registry.register({
+    id: 'view.compare',
+    title: (ctx) => msg(ctx).compare,
+    category: 'view',
+    keywords: ['compare', 'side by side', 'curtain', 'diff', '对比', '并排', '卷帘'],
+    targetScope: 'photo',
+    palettePriority: 'primary',
+    hotkeyId: 'view.compare',
+    scope: 'browse',
+    when: (ctx) => {
+      if (ctx.workspace.lightboxOpen() || ctx.workspace.compareOpen?.()) {
+        return false
+      }
+      const onlineCount = resolveTargetAssets(ctx).filter((a) => a.status === 'online').length
+      return onlineCount >= 2 && onlineCount <= 4
+    },
+    enabled: (ctx) => {
+      const onlineCount = resolveTargetAssets(ctx).filter((a) => a.status === 'online').length
+      return onlineCount >= 2 && onlineCount <= 4
+    },
+    run: (ctx) => {
+      const ids = resolveTargetAssets(ctx)
+        .filter((a) => a.status === 'online')
+        .map((a) => a.id)
+      if (ids.length >= 2 && ids.length <= 4) {
+        ctx.workspace.openCompare(ids)
+      }
+    },
+  })
+
+  registry.register({
     id: 'asset.revealInFinder',
     title: (ctx) => msg(ctx).revealInFinder(ctx.workspace.isMac?.() ?? detectIsMacDesktop()),
     category: 'view',
@@ -731,10 +761,12 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
     enabled: (ctx, col) => Boolean(ctx.library.wailsConnected() && col && col.itemCount > 0),
     run: (ctx, col) => {
       if (col) {
+        const isGallery = ctx.workspace.collectionViewMode?.() === 'gallery'
         ctx.workspace.openExportDialog({
           kind: 'collection',
           collectionId: col.id,
           selectedAssetIds: [],
+          initialFrameTemplate: isGallery ? ctx.workspace.galleryFrameTemplate?.() : undefined,
         })
       }
     },

@@ -44,6 +44,7 @@ export { SegmentedControl, type SegmentedControlProps, type SegmentedOption } fr
 export { Select, type SelectOption, type SelectProps } from './select'
 export { Slider, type SliderProps } from './slider'
 export { StarRating, type StarRatingProps } from './star-rating'
+export { SurfaceGroup, type SurfaceGroupProps } from './surface-group'
 export { Switch, type SwitchProps } from './switch'
 export {
   TextField,

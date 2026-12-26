@@ -210,17 +210,17 @@ export const popover = defineSlotRecipe({
 
 export const tooltip = defineSlotRecipe({
   className: 'folio-tooltip',
-  description: 'Compact floating tooltip with monospace value hint',
+  description: 'Compact floating tooltip with sans action prose and monospace shortcut keycaps',
   slots: ['content'],
   base: {
     content: {
       bg: 'bg.float',
       border: 'floatTop',
-      borderRadius: 'badge',
+      borderRadius: 'control',
       boxShadow: 'float',
       px: '2',
       py: '1',
-      textStyle: 'mono',
+      textStyle: 'meta',
       color: 'fg.default',
       zIndex: 'toast',
       pointerEvents: 'none',

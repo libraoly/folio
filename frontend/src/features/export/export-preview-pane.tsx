@@ -49,13 +49,13 @@ const paneClass = css({
   minW: '0',
   minH: '0',
   bg: 'bg.canvas',
-  borderRight: 'hairline',
+  borderRight: 'subtle',
   display: 'flex',
   flexDirection: 'column',
   overflow: 'hidden',
   _compactSidebar: {
     borderRight: 'none',
-    borderBottom: 'hairline',
+    borderBottom: 'subtle',
     minH: 'emptyStageH',
   },
 })
@@ -229,7 +229,7 @@ const footerClass = css({
   px: '3',
   py: '2.5',
   bg: 'bg.surface',
-  borderTop: 'hairline',
+  borderTop: 'subtle',
   display: 'flex',
   flexDirection: 'column',
   gap: '1',
@@ -275,6 +275,7 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
   const [activeBlobUrl, setActiveBlobUrl] = createSignal('')
   const [pendingBlobUrl, setPendingBlobUrl] = createSignal('')
   const [renderingSlow, setRenderingSlow] = createSignal(false)
+  const [holdingOriginal, setHoldingOriginal] = createSignal(false)
   const [headerDims, setHeaderDims] = createSignal<{ width: number; height: number } | null>(null)
   let previewImgEl: HTMLImageElement | undefined
   let coverImgEl: HTMLImageElement | undefined
@@ -296,7 +297,8 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
 
   const compositeActive = createMemo(() => isCompositeActive(props.watermark, props.frame, Boolean(props.logoId)))
 
-  const livePreviewActive = createMemo(() => compositeActive() && !props.compareOriginal && currentAsset() !== null)
+  const showingOriginal = createMemo(() => props.compareOriginal || holdingOriginal())
+  const livePreviewActive = createMemo(() => compositeActive() && !showingOriginal() && currentAsset() !== null)
 
   const staticImageUrl = createMemo(() => {
     const asset = currentAsset()
@@ -578,9 +580,21 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
 
   const showFramedBorder = createMemo(() => livePreviewActive() && props.frame.template !== 'none')
 
+  const releaseHoldOriginal = () => {
+    if (holdingOriginal()) {
+      setHoldingOriginal(false)
+    }
+  }
+
   return (
     <section aria-label={m().export.previewAria} class={paneClass}>
-      <div class={stageClass} data-theme-surface="true">
+      <div
+        class={stageClass}
+        data-theme-surface="true"
+        onPointerUp={releaseHoldOriginal}
+        onPointerCancel={releaseHoldOriginal}
+        onPointerLeave={releaseHoldOriginal}
+      >
         <Show
           when={currentAsset()}
           fallback={
@@ -709,6 +723,13 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
                       data-loaded={imageLoaded() || activeBlobUrl() ? 'true' : 'false'}
                       data-framed={showFramedBorder() ? 'true' : 'false'}
                       class={previewImgClass}
+                      draggable="false"
+                      style={compositeActive() ? { cursor: 'pointer' } : undefined}
+                      onPointerDown={(e) => {
+                        if (compositeActive() && e.button === 0) {
+                          setHoldingOriginal(true)
+                        }
+                      }}
                       onLoad={() => {
                         if (disposed) {
                           return
@@ -816,12 +837,12 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
                 </Show>
                 <button
                   type="button"
-                  aria-pressed={props.compareOriginal ? 'true' : 'false'}
+                  aria-pressed={showingOriginal() ? 'true' : 'false'}
                   class={overlayPillClass}
                   onClick={() => props.onToggleCompare()}
                 >
                   <Eye size={13} />
-                  <span>{props.compareOriginal ? m().export.compareOriginal : m().export.compareToggle}</span>
+                  <span>{showingOriginal() ? m().export.compareOriginal : m().export.compareToggle}</span>
                 </button>
               </div>
             </Show>

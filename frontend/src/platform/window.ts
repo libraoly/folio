@@ -19,7 +19,7 @@ export function shouldReserveTrafficLights(state: TrafficLightState): boolean {
 }
 
 export function windowBackgroundRGBA(mode: AppearanceMode): WindowRGBA {
-  return mode === 'dark' ? { r: 17, g: 17, b: 17, a: 255 } : { r: 245, g: 245, b: 245, a: 255 }
+  return mode === 'dark' ? { r: 21, g: 21, b: 21, a: 255 } : { r: 239, g: 239, b: 239, a: 255 }
 }
 
 let lastSyncedBackgroundMode: AppearanceMode | null =

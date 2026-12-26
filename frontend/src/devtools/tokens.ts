@@ -13,10 +13,22 @@ export const DESIGN_TOKENS: readonly TokenEntry[] = [
     use: 'App backdrop, photo grid, and lightbox stage',
   },
   {
+    key: 'bg.sidebar',
+    cssVar: '--colors-bg-sidebar',
+    group: 'surface',
+    use: 'Outer window shell, sidebar backdrop, and settings rail',
+  },
+  {
     key: 'bg.surface',
     cssVar: '--colors-bg-surface',
     group: 'surface',
-    use: 'Sidebar, inspector, top bar, and standard panels',
+    use: 'Inspector, export pane, and standard panels',
+  },
+  {
+    key: 'bg.card',
+    cssVar: '--colors-bg-card',
+    group: 'surface',
+    use: 'Grouped inset settings cards, inspector sections, and quiet stage containers',
   },
   {
     key: 'bg.chrome',
@@ -28,13 +40,13 @@ export const DESIGN_TOKENS: readonly TokenEntry[] = [
     key: 'bg.raised',
     cssVar: '--colors-bg-raised',
     group: 'surface',
-    use: 'Active nav rows, secondary buttons, segmented wells',
+    use: 'Active nav rows, active ⌘K row, secondary buttons, segmented wells',
   },
   {
     key: 'bg.float',
     cssVar: '--colors-bg-float',
     group: 'surface',
-    use: 'Popovers, ⌘K palette, batch bar, toasts, and modals',
+    use: 'Popovers, ⌘K palette, auto-peek sidebar, batch bar, toasts, and modals',
   },
   {
     key: 'bg.fill',
@@ -46,7 +58,7 @@ export const DESIGN_TOKENS: readonly TokenEntry[] = [
     key: 'bg.scrim',
     cssVar: '--colors-bg-scrim',
     group: 'surface',
-    use: 'Modal and ⌘K command palette backdrop scrim',
+    use: 'Modal, quick peek, and ⌘K command palette backdrop scrim',
   },
   {
     key: 'bg.badge',
@@ -90,7 +102,13 @@ export const DESIGN_TOKENS: readonly TokenEntry[] = [
     key: 'border.hairline',
     cssVar: '--colors-border-hairline',
     group: 'border',
-    use: 'Region dividers, control borders, table separators',
+    use: 'Control borders, focus boundaries, and high-contrast dividers',
+  },
+  {
+    key: 'border.subtle',
+    cssVar: '--colors-border-subtle',
+    group: 'border',
+    use: 'Inset card outlines, grouped list dividers, and quiet canvas edges',
   },
   {
     key: 'border.floatTop',
@@ -103,13 +121,13 @@ export const DESIGN_TOKENS: readonly TokenEntry[] = [
     key: 'accent.default',
     cssVar: '--colors-accent-default',
     group: 'accent',
-    use: 'Primary Export CTA, selection ring, EXIF override marker',
+    use: 'Active dialog commit CTA, selection ring, EXIF override marker',
   },
   {
     key: 'accent.soft',
     cssVar: '--colors-accent-soft',
     group: 'accent',
-    use: '⌘K active item, quick-add target toggle, EXIF override badge bg',
+    use: 'Quick-add target toggle and EXIF override badge bg',
   },
 
   {

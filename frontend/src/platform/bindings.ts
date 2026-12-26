@@ -409,6 +409,12 @@ export function openLogDirectory(): CancellablePromise<void> {
   return SettingsService.OpenLogDirectory()
 }
 
+export type HapticPattern = 'alignment' | 'level' | 'generic'
+
+export function triggerHaptic(pattern: HapticPattern): CancellablePromise<void> {
+  return SettingsService.TriggerHaptic(pattern)
+}
+
 export interface FolioEventHandlers {
   onStateChanged: (libraryUUID?: string) => void
   onScanBatch: (batch?: ScanBatchDTO) => void

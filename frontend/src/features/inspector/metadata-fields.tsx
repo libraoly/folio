@@ -24,7 +24,25 @@ type EditableField = 'title' | 'caption' | 'alt'
 const fieldsStackClass = css({
   display: 'flex',
   flexDirection: 'column',
-  gap: '3',
+  gap: '2.5',
+})
+
+const quietInputClass = css({
+  bg: 'transparent',
+  borderColor: 'transparent',
+  px: '1.5',
+  mx: '-1.5',
+  borderRadius: 'control',
+  transitionProperty: 'background-color, border-color',
+  transitionDuration: 'press',
+  transitionTimingFunction: 'out',
+  _hover: {
+    bg: 'bg.fill',
+  },
+  _focus: {
+    bg: 'bg.surface',
+    borderColor: 'accent.default',
+  },
 })
 
 const hintTextClass = css({
@@ -180,6 +198,7 @@ export function MetadataFields(props: MetadataFieldsProps) {
         <TextFieldLabel>{m().inspector.fieldTitle}</TextFieldLabel>
         <TextFieldInput
           size="sm"
+          class={quietInputClass}
           placeholder={m().inspector.titlePlaceholder}
           aria-label={m().inspector.fieldTitle}
           onFocus={() => setEditingField('title')}
@@ -202,6 +221,7 @@ export function MetadataFields(props: MetadataFieldsProps) {
         <TextFieldTextArea
           size="sm"
           autoResize
+          class={quietInputClass}
           placeholder={m().inspector.captionPlaceholder}
           aria-label={m().inspector.fieldCaption}
           onFocus={() => setEditingField('caption')}
@@ -224,6 +244,7 @@ export function MetadataFields(props: MetadataFieldsProps) {
         <TextFieldTextArea
           size="sm"
           autoResize
+          class={quietInputClass}
           placeholder={m().inspector.altPlaceholder}
           aria-label={m().inspector.fieldAlt}
           onFocus={() => setEditingField('alt')}

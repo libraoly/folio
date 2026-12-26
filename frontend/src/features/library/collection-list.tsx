@@ -1,9 +1,11 @@
 import { Ellipsis, Layers, Pencil, Plus, RotateCcw, Share, Target, Trash2 } from '@lucide/solid'
-import { createSignal, For, Show } from 'solid-js'
+import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { css, cx } from 'styled-system/css'
 import { navRow } from 'styled-system/recipes'
 import { CommandMenuItem, resolveActiveLibraryUuid, useCommands } from '@/features/commands'
 import { recordPaletteUsage } from '@/lib/command-usage'
+import { buildThumbUrl, releaseImageElement } from '@/lib/thumb-cache'
+import { decodeThumbHashDataURL } from '@/lib/thumbhash'
 import { useLibraryStore, useMessages, useWorkspaceStore, type CollectionDTO } from '@/stores'
 import {
   Button,
@@ -14,7 +16,65 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
   MenuSeparator,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
 } from '@/ui'
+
+function CollectionCoverThumb(props: { thumbUrl: string; thumbhash: string; thumbEpoch: number }) {
+  const url = createMemo(() => buildThumbUrl(props.thumbUrl, props.thumbEpoch))
+  const placeholder = createMemo(() => decodeThumbHashDataURL(props.thumbhash))
+  let imgEl: HTMLImageElement | undefined
+
+  onCleanup(() => {
+    releaseImageElement(imgEl)
+    imgEl = undefined
+  })
+
+  return (
+    <Show when={url() || placeholder()} fallback={<Layers size={15} class={css({ flexShrink: 0 })} />}>
+      <span
+        aria-hidden="true"
+        class={css({
+          position: 'relative',
+          w: 'colThumb',
+          h: 'colThumb',
+          borderRadius: 'photo',
+          bg: 'bg.raised',
+          overflow: 'hidden',
+          flexShrink: 0,
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+        })}
+      >
+        <Show when={placeholder()}>
+          {(ph) => (
+            <img
+              src={ph()}
+              alt=""
+              draggable="false"
+              class={css({ position: 'absolute', inset: '0', w: 'full', h: 'full', objectFit: 'cover' })}
+            />
+          )}
+        </Show>
+        <Show when={url()}>
+          {(src) => (
+            <img
+              ref={(el) => {
+                imgEl = el
+              }}
+              src={src()}
+              alt=""
+              draggable="false"
+              class={css({ position: 'relative', w: 'full', h: 'full', objectFit: 'cover', display: 'block' })}
+            />
+          )}
+        </Show>
+      </span>
+    </Show>
+  )
+}
 
 export function CollectionList() {
   const library = useLibraryStore()
@@ -62,16 +122,19 @@ export function CollectionList() {
         >
           {m().sidebar.collections}
         </span>
-        <Button
-          variant="ghost"
-          size="iconXs"
-          aria-label={m().sidebar.newCollection}
-          title={m().sidebar.newCollection}
-          disabled={!library.wailsConnected()}
-          onClick={() => commands.execute('collection.create', undefined, 'sidebar')}
-        >
-          <Plus size={14} />
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            as={Button}
+            variant="ghost"
+            size="iconXs"
+            aria-label={m().sidebar.newCollection}
+            disabled={!library.wailsConnected()}
+            onClick={() => commands.execute('collection.create', undefined, 'sidebar')}
+          >
+            <Plus size={14} />
+          </TooltipTrigger>
+          <TooltipContent>{m().sidebar.newCollection}</TooltipContent>
+        </Tooltip>
       </div>
 
       <Show
@@ -132,7 +195,11 @@ export function CollectionList() {
                         },
                       })}
                     >
-                      <Layers size={15} class={css({ flexShrink: 0 })} />
+                      <CollectionCoverThumb
+                        thumbUrl={col().coverThumbUrl}
+                        thumbhash={col().coverThumbhash}
+                        thumbEpoch={library.thumbEpoch()}
+                      />
                       <span
                         class={css({
                           overflow: 'hidden',

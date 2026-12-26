@@ -6,7 +6,17 @@ import { formatBuiltinWatermarkFontLabel, getMessages, type AppLocale } from '@/
 import { middleTruncate } from '@/lib/text'
 import type { ExportPresetDTO, SystemFontDTO, WatermarkLogoDTO } from '@/platform/bindings'
 import { useAppLocale, useLibraryStore, useMessages, useSettingsStore } from '@/stores'
-import { AlertDialog, Button, Combobox, TextField, TextFieldInput, type ComboboxOption } from '@/ui'
+import {
+  AlertDialog,
+  Button,
+  Combobox,
+  TextField,
+  TextFieldInput,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+  type ComboboxOption,
+} from '@/ui'
 import { SettingsBlockRow, SettingsGroup, SettingsRow } from './settings-rows'
 
 interface FontComboboxOption extends ComboboxOption<string> {
@@ -78,8 +88,45 @@ const presetListClass = css({
   display: 'flex',
   flexDirection: 'column',
   '& > *:not(:last-child)': {
-    borderBottom: 'hairline',
+    borderBottom: 'subtle',
   },
+})
+
+const signaturePreviewBoxClass = css({
+  w: 'full',
+  h: 'signaturePreviewH',
+  borderRadius: 'control',
+  border: 'subtle',
+  overflow: 'hidden',
+  display: 'grid',
+  gridTemplateColumns: '1fr 1fr',
+})
+
+const signaturePreviewPaperClass = css({
+  bg: 'swatch.paper',
+  color: 'swatch.darkroom',
+  px: '3',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  overflow: 'hidden',
+})
+
+const signaturePreviewDarkClass = css({
+  bg: 'swatch.darkroom',
+  color: 'swatch.paper',
+  px: '3',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  overflow: 'hidden',
+})
+
+const signaturePreviewTextClass = css({
+  textStyle: 'control',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
 })
 
 const presetItemClass = css({
@@ -265,9 +312,44 @@ export function ExportSettingsSection() {
     }
   }
 
+  const activeFontStyle = createMemo(() => {
+    const id = identity().font || 'sans'
+    if (id === 'mono') {
+      return { 'font-family': 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace' }
+    }
+    if (id === 'italic') {
+      return { 'font-style': 'italic', 'font-family': 'Georgia, serif' }
+    }
+    const found = systemFonts().find((f) => f.id === id)
+    if (found?.cssFamily) {
+      return { 'font-family': `"${found.cssFamily}", sans-serif` }
+    }
+    return undefined
+  })
+
   return (
     <div class={css({ display: 'flex', flexDirection: 'column', gap: '6' })}>
       <SettingsGroup title={m().settings.export.identityGroup} description={m().settings.export.identityDesc}>
+        <SettingsBlockRow>
+          <div class={css({ display: 'flex', flexDirection: 'column', gap: '1.5' })}>
+            <span class={css({ textStyle: 'meta', color: 'fg.muted' })}>
+              {m().settings.export.signaturePreviewLabel}
+            </span>
+            <div class={signaturePreviewBoxClass} aria-label={m().settings.export.signaturePreviewLabel}>
+              <div class={signaturePreviewPaperClass}>
+                <span class={signaturePreviewTextClass} style={activeFontStyle()}>
+                  {textDraft().trim() || m().settings.export.signaturePreviewSample}
+                </span>
+              </div>
+              <div class={signaturePreviewDarkClass}>
+                <span class={signaturePreviewTextClass} style={activeFontStyle()}>
+                  {textDraft().trim() || m().settings.export.signaturePreviewSample}
+                </span>
+              </div>
+            </div>
+          </div>
+        </SettingsBlockRow>
+
         <SettingsRow label={m().settings.export.signatureLabel}>
           <TextField size="sm" value={textDraft()} class={css({ w: 'settingsControlW' })}>
             <TextFieldInput
@@ -350,15 +432,18 @@ export function ExportSettingsSection() {
                 </span>
               </button>
               <Show when={identity().logoPath.length > 0}>
-                <Button
-                  variant="ghost"
-                  size="iconSm"
-                  aria-label={m().settings.export.clearLogoAria}
-                  title={m().settings.export.clearLogoTitle}
-                  onClick={handleClearLogo}
-                >
-                  <X size={13} />
-                </Button>
+                <Tooltip>
+                  <TooltipTrigger
+                    as={Button}
+                    variant="ghost"
+                    size="iconSm"
+                    aria-label={m().settings.export.clearLogoAria}
+                    onClick={handleClearLogo}
+                  >
+                    <X size={13} />
+                  </TooltipTrigger>
+                  <TooltipContent>{m().settings.export.clearLogoTitle}</TooltipContent>
+                </Tooltip>
               </Show>
             </div>
             <Show when={logoError()}>
@@ -385,12 +470,17 @@ export function ExportSettingsSection() {
                         when={renamingID() === preset().id}
                         fallback={
                           <span
+                            onDblClick={() => {
+                              setRenamingID(preset().id)
+                              setRenameDraft(preset().name)
+                            }}
                             class={css({
                               textStyle: 'control',
                               color: 'fg.default',
                               overflow: 'hidden',
                               textOverflow: 'ellipsis',
                               whiteSpace: 'nowrap',
+                              cursor: 'text',
                             })}
                           >
                             {preset().name}
@@ -422,36 +512,45 @@ export function ExportSettingsSection() {
                     </div>
 
                     <div class={css({ display: 'inline-flex', alignItems: 'center', gap: '1', flexShrink: 0 })}>
-                      <Button
-                        variant="ghost"
-                        size="iconSm"
-                        aria-label={m().settings.export.renamePresetBtnAria(preset().name)}
-                        title={m().settings.export.renamePresetTitle}
-                        onClick={() => {
-                          setRenamingID(preset().id)
-                          setRenameDraft(preset().name)
-                        }}
-                      >
-                        <Pencil size={13} />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="iconSm"
-                        aria-label={m().settings.export.duplicatePresetBtnAria(preset().name)}
-                        title={m().settings.export.duplicatePresetTitle}
-                        onClick={() => void handleDuplicate(preset())}
-                      >
-                        <Copy size={13} />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="iconSm"
-                        aria-label={m().settings.export.deletePresetBtnAria(preset().name)}
-                        title={m().settings.export.deletePresetTitle}
-                        onClick={() => setConfirmDelete(preset())}
-                      >
-                        <Trash2 size={13} />
-                      </Button>
+                      <Tooltip>
+                        <TooltipTrigger
+                          as={Button}
+                          variant="ghost"
+                          size="iconSm"
+                          aria-label={m().settings.export.renamePresetBtnAria(preset().name)}
+                          onClick={() => {
+                            setRenamingID(preset().id)
+                            setRenameDraft(preset().name)
+                          }}
+                        >
+                          <Pencil size={13} />
+                        </TooltipTrigger>
+                        <TooltipContent>{m().settings.export.renamePresetTitle}</TooltipContent>
+                      </Tooltip>
+                      <Tooltip>
+                        <TooltipTrigger
+                          as={Button}
+                          variant="ghost"
+                          size="iconSm"
+                          aria-label={m().settings.export.duplicatePresetBtnAria(preset().name)}
+                          onClick={() => void handleDuplicate(preset())}
+                        >
+                          <Copy size={13} />
+                        </TooltipTrigger>
+                        <TooltipContent>{m().settings.export.duplicatePresetTitle}</TooltipContent>
+                      </Tooltip>
+                      <Tooltip>
+                        <TooltipTrigger
+                          as={Button}
+                          variant="ghost"
+                          size="iconSm"
+                          aria-label={m().settings.export.deletePresetBtnAria(preset().name)}
+                          onClick={() => setConfirmDelete(preset())}
+                        >
+                          <Trash2 size={13} />
+                        </TooltipTrigger>
+                        <TooltipContent>{m().settings.export.deletePresetTitle}</TooltipContent>
+                      </Tooltip>
                     </div>
                   </div>
                 )}

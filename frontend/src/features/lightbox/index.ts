@@ -17,6 +17,10 @@ export {
 } from './filmstrip-layout'
 export const LightboxView = lazy(() => import('./lightbox-view'), { export: 'LightboxView' })
 export type { LightboxViewProps } from './lightbox-view'
+export const CompareView = lazy(() => import('./compare-view'), { export: 'CompareView' })
+export type { CompareViewProps } from './compare-view'
+export { OpticalLoupe, type OpticalLoupeProps } from './optical-loupe'
+export { PeekOverlay, type PeekOverlayProps } from './peek-overlay'
 export {
   clearPreviewCache,
   collectNeighborPreviewUrls,

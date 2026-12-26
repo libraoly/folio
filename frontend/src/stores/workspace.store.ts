@@ -1,5 +1,7 @@
 import { createContext, createEffect, createMemo, createSignal, useContext, type Accessor } from 'solid-js'
 import { clampTargetRowHeight, stepTargetRowHeightFallback } from '@/lib/density'
+import type { FrameTemplate } from '@/lib/export-template'
+import { triggerDetent } from '@/platform/feedback'
 import type { GridFilterTransitionRequest, GridScrollBookmark } from '@/lib/filter'
 import {
   clearSelection,
@@ -29,7 +31,8 @@ import {
   type AppearanceMode,
   type AppearancePreference,
 } from '@/lib/theme'
-import { readViewPrefs, writeViewPrefs } from '@/lib/view-prefs'
+import { readViewPrefs, writeViewPrefs, type CollectionViewMode } from '@/lib/view-prefs'
+import type { HapticPattern } from '@/platform/bindings'
 import { detectIsMacDesktop } from '@/platform/runtime'
 import { shouldReserveTrafficLights, subscribeWindowChrome, syncWindowBackground } from '@/platform/window'
 
@@ -71,7 +74,7 @@ export interface GridBridgeHooks {
 
 export type ExportDialogTarget =
   | { kind: 'selection'; assetIds: number[] }
-  | { kind: 'collection'; collectionId: number; selectedAssetIds: number[] }
+  | { kind: 'collection'; collectionId: number; selectedAssetIds: number[]; initialFrameTemplate?: FrameTemplate }
   | { kind: 'view'; assetIds: number[] }
 
 export interface WorkspaceStoreDeps {
@@ -108,10 +111,28 @@ export interface WorkspaceStore {
   lightboxAssetId: Accessor<number | null>
   lightboxOpen: Accessor<boolean>
   lightboxChromeHidden: Accessor<boolean>
-  openLightbox: (id: number) => void
+  openLightbox: (id: number, options?: { fromSpaceKey?: boolean }) => void
+  consumeSpaceHeldClose: () => boolean
   selectLightboxAsset: (id: number) => void
   closeLightbox: () => void
   toggleLightboxChrome: () => void
+  peekAssetId: Accessor<number | null>
+  peekOpen: Accessor<boolean>
+  openPeek: (id: number) => void
+  closePeek: () => void
+  compareAssetIds: Accessor<readonly number[]>
+  compareOpen: Accessor<boolean>
+  openCompare: (ids: readonly number[]) => void
+  closeCompare: () => void
+  hapticsEnabled: Accessor<boolean>
+  setHapticsEnabled: (enabled: boolean) => void
+  soundEffectsEnabled: Accessor<boolean>
+  setSoundEffectsEnabled: (enabled: boolean) => void
+  triggerHapticDetent: (pattern: HapticPattern) => void
+  collectionViewMode: Accessor<CollectionViewMode>
+  setCollectionViewMode: (mode: CollectionViewMode) => void
+  galleryFrameTemplate: Accessor<FrameTemplate>
+  setGalleryFrameTemplate: (template: FrameTemplate) => void
   targetRowHeight: Accessor<number>
   setTargetRowHeight: (height: number) => void
   stepDensity: (direction: -1 | 1) => void
@@ -212,6 +233,17 @@ export function createWorkspaceStore(deps: WorkspaceStoreDeps = {}): WorkspaceSt
   const [lightboxAssetId, setLightboxAssetId] = createSignal<number | null>(null)
   const [lightboxChromeHidden, setLightboxChromeHidden] = createSignal(false)
   const [lightboxInspectorOpen, setLightboxInspectorOpen] = createSignal(false)
+  let spaceOpenedAtTs: number | null = null
+  const [peekAssetId, setPeekAssetId] = createSignal<number | null>(null)
+  const [compareAssetIds, setCompareAssetIds] = createSignal<number[]>([])
+  const [hapticsEnabled, setHapticsEnabledSignal] = createSignal(initialViewPrefs.hapticsEnabled)
+  const [soundEffectsEnabled, setSoundEffectsEnabledSignal] = createSignal(initialViewPrefs.soundEffectsEnabled)
+  const [collectionViewMode, setCollectionViewModeSignal] = createSignal<CollectionViewMode>(
+    initialViewPrefs.collectionViewMode,
+  )
+  const [galleryFrameTemplate, setGalleryFrameTemplateSignal] = createSignal<FrameTemplate>(
+    initialViewPrefs.galleryFrameTemplate,
+  )
   const [targetRowHeight, setTargetRowHeightSignal] = createSignal(initialViewPrefs.targetRowHeight)
   let densityStepper: ((direction: -1 | 1) => void) | null = null
   let viewSwapHooks: ViewSwapHooks | null = null
@@ -423,20 +455,30 @@ export function createWorkspaceStore(deps: WorkspaceStoreDeps = {}): WorkspaceSt
     lightboxAssetId,
     lightboxOpen,
     lightboxChromeHidden,
-    openLightbox: (id: number) => {
+    openLightbox: (id: number, options?: { fromSpaceKey?: boolean }) => {
+      spaceOpenedAtTs = options?.fromSpaceKey ? Date.now() : null
+      setPeekAssetId(null)
+      setCompareAssetIds([])
       setSelection(selectSingle(id))
       setLightboxAssetId(id)
       setLightboxChromeHidden(false)
       setLightboxInspectorOpen(false)
     },
+    consumeSpaceHeldClose: () => {
+      const openedAt = spaceOpenedAtTs
+      spaceOpenedAtTs = null
+      return openedAt !== null && Date.now() - openedAt >= 240
+    },
     selectLightboxAsset: (id: number) => {
       if (lightboxAssetId() === null) {
         return
       }
+      spaceOpenedAtTs = null
       setSelection(selectSingle(id))
       setLightboxAssetId(id)
     },
     closeLightbox: () => {
+      spaceOpenedAtTs = null
       setLightboxAssetId(null)
       setLightboxChromeHidden(false)
       setLightboxInspectorOpen(false)
@@ -447,9 +489,55 @@ export function createWorkspaceStore(deps: WorkspaceStoreDeps = {}): WorkspaceSt
       }
       setLightboxChromeHidden((prev) => !prev)
     },
+    peekAssetId,
+    peekOpen: () => peekAssetId() !== null,
+    openPeek: (id: number) => {
+      setSelection(selectSingle(id))
+      setPeekAssetId(id)
+    },
+    closePeek: () => {
+      setPeekAssetId(null)
+    },
+    compareAssetIds,
+    compareOpen: () => compareAssetIds().length >= 2,
+    openCompare: (ids: readonly number[]) => {
+      const clamped = ids.slice(0, 4)
+      if (clamped.length >= 2) {
+        setPeekAssetId(null)
+        setLightboxAssetId(null)
+        setCompareAssetIds(clamped)
+      }
+    },
+    closeCompare: () => {
+      setCompareAssetIds([])
+    },
+    hapticsEnabled,
+    setHapticsEnabled: (enabled: boolean) => {
+      setHapticsEnabledSignal(enabled)
+      writeViewPrefs({ hapticsEnabled: enabled })
+    },
+    soundEffectsEnabled,
+    setSoundEffectsEnabled: (enabled: boolean) => {
+      setSoundEffectsEnabledSignal(enabled)
+      writeViewPrefs({ soundEffectsEnabled: enabled })
+    },
+    triggerHapticDetent: (pattern: HapticPattern) => {
+      triggerDetent(pattern, hapticsEnabled())
+    },
+    collectionViewMode,
+    setCollectionViewMode: (nextMode: CollectionViewMode) => {
+      setCollectionViewModeSignal(nextMode)
+      writeViewPrefs({ collectionViewMode: nextMode })
+    },
+    galleryFrameTemplate,
+    setGalleryFrameTemplate: (template: FrameTemplate) => {
+      setGalleryFrameTemplateSignal(template)
+      writeViewPrefs({ galleryFrameTemplate: template })
+    },
     targetRowHeight,
     setTargetRowHeight: updateTargetRowHeight,
     stepDensity: (direction: -1 | 1) => {
+      triggerDetent('level', hapticsEnabled())
       if (densityStepper) {
         densityStepper(direction)
         return

@@ -8,9 +8,9 @@ Each slice's Deliverables define its scope; every deliverable must be implemente
 
 | Field | State |
 | :--- | :--- |
-| **Active Stage** | **S6 Complete (Desktop S1–S6 Complete → S7+ Public Publishing Deferred)** |
-| **Next Immediate Work** | Desktop curation & export slices S1–S6 complete; S7+ (`folio-server`) or S8+ (WebGL/Canvas high-speed grid) ready when prioritized |
-| **Last Updated** | 2026-12-25 |
+| **Active Stage** | **S6 + Calm Craft v2 Complete (Desktop Complete → S7+ Public Publishing Deferred)** |
+| **Next Immediate Work** | Desktop curation, optical inspection, and export slices complete; S7+ (`folio-server`) or S8+ (WebGL/Canvas high-speed grid) ready when prioritized |
+| **Last Updated** | 2026-12-26 |
 
 ---
 
@@ -140,6 +140,23 @@ Each slice's Deliverables define its scope; every deliverable must be implemente
   - [x] Live watermark and EXIF frame preview inside the export dialog rendered by the same Go compositor at preview size and streamed through `AssetOptions.Middleware`, so preview and full-resolution output share one layout implementation (no separate frontend Canvas layout).
 
 **Done when**: You can preview and batch-export photos with text watermarks, PNG logos, or shooting-parameter frames (including PNGs whose missing EXIF was manually filled in S2) with consistent layout across portrait, landscape, and resized exports. Rapid option changes update the preview without stale frames or UI stalls.
+
+---
+
+## S6.5: Calm Personal Gallery & Optical Craft
+
+**Goal**: Elevate Folio's spatial feel, supporting surfaces, and zero-chrome optical inspection into a quiet personal gallery without heavy workstation modes or template clutter.
+
+### Deliverables
+- **Full-Surface Craft & Consistency (`frontend/theme/`, `frontend/src/`)**
+  - [x] Neutral `bg.sidebar` outer shell and softly inset rounded `bg.canvas` frame (`0px` in fullscreen/compact), `navRow` without side accent bars, single tile selection outlines, sentence-case section headers, `fonts.sans` tooltips, and neutral `⌘K` row highlights.
+  - [x] Quiet TopBar (Rescan/Theme/Settings moved to sidebar bottom utility strip; resting Export demoted), clean EmptyLibraryState stage, grouped inset Settings cards across all 6 tabs (including General miniature appearance previews, Export live signature preview, and collapsible About diagnostics), borderless Inspector text fields + single-line EXIF summary + collapsible file details, borderless Lightbox top bar with centered floating Filmstrip, and press-to-compare Export preview.
+- **Contextual Optical Inspection & Native Haptics (`internal/desktop/native`, `frontend/src/`)**
+  - [x] Curatorial sidebar order (`All Photos`, `Picks`, `Missing`, `Collections` with `16px` cover thumbnails, collapsible `Folders`/`Tags`), collapsed sidebar left-edge Auto-Peek below macOS traffic lights.
+  - [x] Zero-chrome optical inspection: spring-loaded `Space` release-on-hold Lightbox & `⌥+Click` Peek, hold-`L` circular optical Loupe over cached `2560px` previews, and contextual `Compare (C)` / `clip-path` Curtain (`W`) for 2–4 selected photos in `BatchActionBar`.
+  - [x] Pure-Go `ebitengine/purego` `NSHapticFeedbackManager` detents (`SettingsService.TriggerHaptic`) gated by user preference and `prefers-reduced-motion`.
+- **Collection Gallery Wall (`frontend/src/features/collections/`)**
+  - [x] Inline-editable collection title & description, plus quiet `Grid` ↔ `Gallery Wall` presentation toggle reusing cached `800px` thumbnails and CSS EXIF mat/frame styling synced to Export presets.
 
 ---
 

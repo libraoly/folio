@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import {
   buildExifOverridePatch,
+  formatExifSummaryLine,
   getExifFieldDescriptors,
   type ExifFieldDescriptor,
   type ExifFieldKey,
@@ -10,7 +11,17 @@ import {
 } from '@/lib/exif'
 import type { AssetDetailDTO, ExifOverridePatchDTO } from '@/platform/bindings'
 import { useAppLocale, useMessages } from '@/stores'
-import { Badge, Button, Switch, TextField, TextFieldInput, Tooltip, TooltipContent, TooltipTrigger } from '@/ui'
+import {
+  Badge,
+  Button,
+  SurfaceGroup,
+  Switch,
+  TextField,
+  TextFieldInput,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/ui'
 
 export interface ExifSectionProps {
   detail: AssetDetailDTO
@@ -18,20 +29,21 @@ export interface ExifSectionProps {
   onSaveOverride: (assetId: number, patch: ExifOverridePatchDTO) => Promise<boolean | void> | void
 }
 
-const sectionListClass = css({
-  display: 'flex',
-  flexDirection: 'column',
-  borderTop: 'hairline',
+const summaryLineClass = css({
+  textStyle: 'meta',
+  color: 'fg.secondary',
+  lineHeight: 'control',
+  px: '0.5',
 })
 
 const rowWrapClass = css({
-  borderBottom: 'hairline',
+  minW: '0',
 })
 
 const rowTriggerClass = css({
   w: 'full',
   minH: 'row',
-  px: '1',
+  px: '2.5',
   py: '1.5',
   bg: 'transparent',
   border: 'none',
@@ -41,7 +53,6 @@ const rowTriggerClass = css({
   gap: '2',
   textAlign: 'left',
   cursor: 'pointer',
-  borderRadius: 'photo',
   transitionProperty: 'background-color',
   transitionDuration: 'press',
   transitionTimingFunction: 'out',
@@ -225,149 +236,161 @@ export function ExifSection(props: ExifSectionProps) {
     }
   }
 
+  const summaryLine = createMemo(() =>
+    formatExifSummaryLine(props.detail.exif, props.detail.overrides, props.detail.clearedFields, locale()),
+  )
+
   return (
-    <div class={sectionListClass}>
-      <For each={descriptors()} keyed={(desc) => desc.key}>
-        {(desc) => {
-          const resolved = () =>
-            resolveExifField(
-              desc().key,
-              props.detail.exif,
-              props.detail.overrides,
-              props.detail.clearedFields,
-              locale(),
-            )
-          const isEditing = () => editingKey() === desc().key
+    <div class={css({ display: 'flex', flexDirection: 'column', gap: '2' })}>
+      <Show when={summaryLine()}>{(line) => <p class={summaryLineClass}>{line()}</p>}</Show>
+      <SurfaceGroup divided>
+        <For each={descriptors()} keyed={(desc) => desc.key}>
+          {(desc) => {
+            const resolved = () =>
+              resolveExifField(
+                desc().key,
+                props.detail.exif,
+                props.detail.overrides,
+                props.detail.clearedFields,
+                locale(),
+              )
+            const isEditing = () => editingKey() === desc().key
 
-          return (
-            <div class={rowWrapClass}>
-              <Tooltip openDelay={300} disabled={resolved().state === 'exif' || resolved().state === 'empty'}>
-                <TooltipTrigger
-                  type="button"
-                  class={rowTriggerClass}
-                  aria-expanded={isEditing() ? 'true' : 'false'}
-                  onClick={() => openEditor(desc())}
-                >
-                  <span class={rowKeyClass}>{desc().label}</span>
-                  <span class={rowValueWrapClass}>
-                    <Show when={resolved().state === 'override'}>
-                      <span class={overrideDotClass} aria-label={m().inspector.editedValueAria} />
-                    </Show>
-                    <Show
-                      when={resolved().state === 'hidden'}
-                      fallback={
-                        <span class={rowValueClass} data-state={resolved().state}>
-                          {resolved().effectiveDisplay}
-                        </span>
-                      }
-                    >
-                      <Show when={resolved().exifDisplay !== '—'}>
-                        <span class={rowValueClass} data-state="hidden">
-                          {resolved().exifDisplay}
-                        </span>
+            return (
+              <div class={rowWrapClass}>
+                <Tooltip openDelay={300} disabled={resolved().state === 'exif' || resolved().state === 'empty'}>
+                  <TooltipTrigger
+                    type="button"
+                    class={rowTriggerClass}
+                    aria-expanded={isEditing() ? 'true' : 'false'}
+                    onClick={() => openEditor(desc())}
+                  >
+                    <span class={rowKeyClass}>{desc().label}</span>
+                    <span class={rowValueWrapClass}>
+                      <Show when={resolved().state === 'override'}>
+                        <span class={overrideDotClass} aria-label={m().inspector.editedValueAria} />
                       </Show>
-                      <Badge tone="neutral" pad="sm">
-                        {m().inspector.hiddenBadge}
-                      </Badge>
-                    </Show>
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <Show
-                    when={resolved().state === 'hidden'}
-                    fallback={<span>{m().inspector.tooltipEdited(resolved().exifDisplay)}</span>}
-                  >
-                    <span>{m().inspector.tooltipHidden(resolved().exifDisplay)}</span>
-                  </Show>
-                </TooltipContent>
-              </Tooltip>
-
-              <Show when={isEditing()}>
-                <div class={editorCardClass}>
-                  <TextField
-                    size="sm"
-                    value={inputDraft()}
-                    onChange={(val) => {
-                      setInputDraft(val)
-                      setErrorText('')
-                    }}
-                  >
-                    <TextFieldInput
-                      size="sm"
-                      type={desc().kind === 'datetime' ? 'datetime-local' : 'text'}
-                      step={desc().kind === 'datetime' ? '1' : undefined}
-                      placeholder={desc().placeholder}
-                      aria-label={m().inspector.editFieldAria(desc().label)}
-                      autofocus
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault()
-                          void saveEditor(desc())
-                        } else if (e.key === 'Escape') {
-                          e.preventDefault()
-                          e.stopPropagation()
-                          closeEditor()
+                      <Show
+                        when={resolved().state === 'hidden'}
+                        fallback={
+                          <span class={rowValueClass} data-state={resolved().state}>
+                            {resolved().effectiveDisplay}
+                          </span>
                         }
-                      }}
-                    />
-                  </TextField>
-
-                  <Show when={resolved().exifDisplay !== '—' || resolved().hasOverride}>
-                    <div class={editorHeaderRowClass}>
-                      <Show when={resolved().exifDisplay !== '—'} fallback={<span />}>
-                        <span class={originalHintClass}>{m().inspector.originalExif(resolved().exifDisplay)}</span>
-                      </Show>
-                      <Show when={resolved().hasOverride}>
-                        <Badge tone="accent" pad="sm">
-                          {m().inspector.overrideBadge}
+                      >
+                        <Show when={resolved().exifDisplay !== '—'}>
+                          <span class={rowValueClass} data-state="hidden">
+                            {resolved().exifDisplay}
+                          </span>
+                        </Show>
+                        <Badge tone="neutral" pad="sm">
+                          {m().inspector.hiddenBadge}
                         </Badge>
                       </Show>
-                    </div>
-                  </Show>
-
-                  <Switch
-                    checked={hiddenDraft()}
-                    onChange={setHiddenDraft}
-                    label={m().inspector.hideInFrame}
-                    aria-label={m().inspector.hideFieldInFrameAria(desc().label)}
-                  />
-
-                  <Show when={errorText()}>
-                    {(msg) => (
-                      <span class={errorTextClass} role="alert">
-                        {msg()}
-                      </span>
-                    )}
-                  </Show>
-
-                  <div class={editorActionsClass}>
-                    <div class={editorPrimaryGroupClass}>
-                      <Button variant="primary" size="sm" disabled={props.busy} onClick={() => void saveEditor(desc())}>
-                        {m().common.save}
-                      </Button>
-                      <Button variant="ghost" size="sm" onClick={closeEditor}>
-                        {m().common.cancel}
-                      </Button>
-                    </div>
-                    <Show when={resolved().hasOverride || resolved().isHidden}>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={props.busy}
-                        onClick={() => void restoreField(desc())}
-                        title={m().inspector.restoreOriginalTitle}
-                      >
-                        <RotateCcw size={12} />
-                        {m().inspector.restore}
-                      </Button>
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    <Show
+                      when={resolved().state === 'hidden'}
+                      fallback={<span>{m().inspector.tooltipEdited(resolved().exifDisplay)}</span>}
+                    >
+                      <span>{m().inspector.tooltipHidden(resolved().exifDisplay)}</span>
                     </Show>
+                  </TooltipContent>
+                </Tooltip>
+
+                <Show when={isEditing()}>
+                  <div class={editorCardClass}>
+                    <TextField
+                      size="sm"
+                      value={inputDraft()}
+                      onChange={(val) => {
+                        setInputDraft(val)
+                        setErrorText('')
+                      }}
+                    >
+                      <TextFieldInput
+                        size="sm"
+                        type={desc().kind === 'datetime' ? 'datetime-local' : 'text'}
+                        step={desc().kind === 'datetime' ? '1' : undefined}
+                        placeholder={desc().placeholder}
+                        aria-label={m().inspector.editFieldAria(desc().label)}
+                        autofocus
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            void saveEditor(desc())
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            closeEditor()
+                          }
+                        }}
+                      />
+                    </TextField>
+
+                    <Show when={resolved().exifDisplay !== '—' || resolved().hasOverride}>
+                      <div class={editorHeaderRowClass}>
+                        <Show when={resolved().exifDisplay !== '—'} fallback={<span />}>
+                          <span class={originalHintClass}>{m().inspector.originalExif(resolved().exifDisplay)}</span>
+                        </Show>
+                        <Show when={resolved().hasOverride}>
+                          <Badge tone="accent" pad="sm">
+                            {m().inspector.overrideBadge}
+                          </Badge>
+                        </Show>
+                      </div>
+                    </Show>
+
+                    <Switch
+                      checked={hiddenDraft()}
+                      onChange={setHiddenDraft}
+                      label={m().inspector.hideInFrame}
+                      aria-label={m().inspector.hideFieldInFrameAria(desc().label)}
+                    />
+
+                    <Show when={errorText()}>
+                      {(msg) => (
+                        <span class={errorTextClass} role="alert">
+                          {msg()}
+                        </span>
+                      )}
+                    </Show>
+
+                    <div class={editorActionsClass}>
+                      <div class={editorPrimaryGroupClass}>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          disabled={props.busy}
+                          onClick={() => void saveEditor(desc())}
+                        >
+                          {m().common.save}
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={closeEditor}>
+                          {m().common.cancel}
+                        </Button>
+                      </div>
+                      <Show when={resolved().hasOverride || resolved().isHidden}>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={props.busy}
+                          onClick={() => void restoreField(desc())}
+                          title={m().inspector.restoreOriginalTitle}
+                        >
+                          <RotateCcw size={12} />
+                          {m().inspector.restore}
+                        </Button>
+                      </Show>
+                    </div>
                   </div>
-                </div>
-              </Show>
-            </div>
-          )
-        }}
-      </For>
+                </Show>
+              </div>
+            )
+          }}
+        </For>
+      </SurfaceGroup>
     </div>
   )
 }

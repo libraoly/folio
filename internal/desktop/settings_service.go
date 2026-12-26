@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"folio/internal/desktop/native"
 	"folio/internal/export"
 	"folio/internal/library"
 	"folio/internal/media"
@@ -242,6 +243,18 @@ func (s *SettingsService) OpenLogDirectory(ctx context.Context) error {
 	}
 	if err := s.rt.RevealPath(logDir); err != nil {
 		return s.rt.UserError("open log directory", err)
+	}
+	return nil
+}
+
+// TriggerHaptic fires a native haptic detent ("alignment", "level", or "generic") when supported.
+func (s *SettingsService) TriggerHaptic(ctx context.Context, pattern string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	switch pattern {
+	case "alignment", "level", "generic":
+		native.PerformHapticFeedback(pattern)
 	}
 	return nil
 }

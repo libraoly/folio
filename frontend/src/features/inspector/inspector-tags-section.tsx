@@ -30,10 +30,8 @@ const headerRowClass = css({
 
 const sectionTitleClass = css({
   textStyle: 'meta',
-  letterSpacing: 'kicker',
   fontWeight: 'medium',
   color: 'fg.muted',
-  textTransform: 'uppercase',
 })
 
 const chipsWrapClass = css({

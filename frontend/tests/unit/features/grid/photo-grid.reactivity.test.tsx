@@ -46,7 +46,7 @@ describe('PhotoGrid reactivity, tile DOM isolation, and predecode gating', () =>
     expect(tile.querySelector('svg')).toBeNull()
   })
 
-  it('renders all four optical corner ticks only on selected tiles', () => {
+  it('renders clean selection ring without corner ticks only on selected tiles', () => {
     const [selectedIds, setSelectedIds] = createSignal<ReadonlySet<number>>(new Set([1]))
     const view = render(() => (
       <div style={{ width: '1120px', height: '720px' }}>
@@ -76,10 +76,7 @@ describe('PhotoGrid reactivity, tile DOM isolation, and predecode gating', () =>
     expect(tileCheckClass).toContain("button[data-multi-active='true'][data-selected='true']")
     expect(tileCheckClass).not.toMatch(/\[button\[data-selected='true'\]_/)
     expect(tileCheckClass).not.toContain(':hover')
-    const ticks = Array.from(overlay?.querySelectorAll('[data-corner-tick]') ?? []).map((el) =>
-      el.getAttribute('data-corner-tick'),
-    )
-    expect(ticks).toEqual(['top-left', 'top-right', 'bottom-left', 'bottom-right'])
+    expect(overlay?.querySelectorAll('[data-corner-tick]').length).toBe(0)
     expect(unselectedTile.querySelector("[data-selection-overlay='true']")).toBeNull()
 
     setSelectedIds(new Set([1, 2]))

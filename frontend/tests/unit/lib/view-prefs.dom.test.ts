@@ -19,13 +19,27 @@ describe('viewPrefs', () => {
       targetRowHeight: 420,
       showBadges: true,
       sidebarCollapsed: false,
+      hapticsEnabled: true,
+      soundEffectsEnabled: false,
+      collectionViewMode: 'grid',
+      galleryFrameTemplate: 'classic',
     })
 
-    writeViewPrefs({ sidebarCollapsed: true })
+    writeViewPrefs({
+      sidebarCollapsed: true,
+      hapticsEnabled: false,
+      soundEffectsEnabled: true,
+      collectionViewMode: 'gallery',
+      galleryFrameTemplate: 'darkroom',
+    })
     expect(readViewPrefs()).toEqual({
       targetRowHeight: 420,
       showBadges: true,
       sidebarCollapsed: true,
+      hapticsEnabled: false,
+      soundEffectsEnabled: true,
+      collectionViewMode: 'gallery',
+      galleryFrameTemplate: 'darkroom',
     })
   })
 })

@@ -29,7 +29,7 @@ const dialogContentClass = css({
 const dialogHeaderClass = css({
   px: '4',
   h: 'topbar',
-  borderBottom: 'hairline',
+  bg: 'bg.sidebar',
   flexShrink: 0,
 })
 
@@ -47,8 +47,7 @@ const bodyLayoutClass = css({
 const navRailClass = css({
   w: 'settingsNavW',
   flexShrink: 0,
-  bg: 'bg.surface',
-  borderRight: 'hairline',
+  bg: 'bg.sidebar',
   p: '3',
   display: 'flex',
   flexDirection: 'column',
@@ -57,8 +56,7 @@ const navRailClass = css({
   _compactSidebar: {
     w: 'full',
     flexDirection: 'row',
-    borderRight: 'none',
-    borderBottom: 'hairline',
+    borderBottom: 'subtle',
     overflowY: 'hidden',
     overflowX: 'auto',
     py: '2',
@@ -78,11 +76,12 @@ const navTabClass = cx(
 )
 
 const contentPaneClass = css({
+  flex: '1',
   minH: '0',
   minW: '0',
   overflowY: 'auto',
   p: '6',
-  bg: 'bg.float',
+  bg: 'bg.canvas',
 })
 
 export function SettingsDialog() {
@@ -160,7 +159,13 @@ export function SettingsDialog() {
       hotkeyScope="settings-dialog"
     >
       <div class={bodyLayoutClass}>
-        <nav role="tablist" aria-label={m().settings.sectionsAria} aria-orientation="vertical" class={navRailClass}>
+        <nav
+          role="tablist"
+          aria-label={m().settings.sectionsAria}
+          aria-orientation="vertical"
+          data-theme-surface="true"
+          class={navRailClass}
+        >
           <For each={navItems()}>
             {(item, index) => {
               const Icon = item.icon
@@ -190,6 +195,7 @@ export function SettingsDialog() {
         <div
           role="tabpanel"
           aria-label={navItems().find((n) => n.id === activeSection())?.label ?? activeSection()}
+          data-theme-surface="true"
           class={contentPaneClass}
         >
           <Switch>

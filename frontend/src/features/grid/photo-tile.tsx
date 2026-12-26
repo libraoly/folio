@@ -3,7 +3,6 @@ import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from
 import { css } from 'styled-system/css'
 import { useMessages, type AssetDTO } from '@/stores'
 import {
-  cornerTickRecipe,
   frostedBadgeRecipe,
   missingBadgeClass,
   missingBorderClass,
@@ -28,6 +27,7 @@ export interface TileClickModifiers {
   shiftKey: boolean
   metaKey: boolean
   ctrlKey: boolean
+  altKey?: boolean
 }
 
 export interface PhotoTileLabels {
@@ -69,10 +69,6 @@ const RAW_FORMATS = new Set(['cr3', 'raf', 'arw', 'nef', 'dng', 'cr2', 'raw'])
 const PLACEHOLDER_REVEAL_MS = 48
 const FADE_SETTLE_MS = 180
 
-const topLeftTickClass = cornerTickRecipe({ corner: 'topLeft' })
-const topRightTickClass = cornerTickRecipe({ corner: 'topRight' })
-const bottomLeftTickClass = cornerTickRecipe({ corner: 'bottomLeft' })
-const bottomRightTickClass = cornerTickRecipe({ corner: 'bottomRight' })
 const formatBadgeClass = frostedBadgeRecipe({ kind: 'format' })
 const triagePickPillClass = frostedBadgeRecipe({ kind: 'triagePick' })
 const ratingPillClass = frostedBadgeRecipe({ kind: 'rating' })
@@ -340,6 +336,7 @@ export function PhotoTile(props: PhotoTileProps) {
           shiftKey: e.shiftKey,
           metaKey: e.metaKey,
           ctrlKey: e.ctrlKey,
+          altKey: e.altKey,
         })
       }
       onDblClick={() => props.onOpenLightbox?.(props.asset.id)}
@@ -435,14 +432,7 @@ export function PhotoTile(props: PhotoTileProps) {
         </Show>
 
         <Show when={props.selected}>
-          <div aria-hidden="true" data-selection-overlay="true" class={selectionOverlayClass}>
-            <Show when={props.isPrimary ?? true}>
-              <span data-corner-tick="top-left" class={topLeftTickClass} />
-              <span data-corner-tick="top-right" class={topRightTickClass} />
-              <span data-corner-tick="bottom-left" class={bottomLeftTickClass} />
-              <span data-corner-tick="bottom-right" class={bottomRightTickClass} />
-            </Show>
-          </div>
+          <div aria-hidden="true" data-selection-overlay="true" class={selectionOverlayClass} />
         </Show>
 
         <span

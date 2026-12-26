@@ -101,8 +101,15 @@ describe('InspectorPanel', () => {
     expect(onLoadDetail).toHaveBeenCalledTimes(1)
     expect(onLoadDetail).toHaveBeenCalledWith(2)
 
-    expect(view.getByText('File Modified')).toBeTruthy()
     expect(view.getByText('Captured')).toBeTruthy()
+    expect(view.queryByText('File Modified')).toBeNull()
+
+    const moreBtn = view.getByRole('button', { name: 'More file info' })
+    expect(moreBtn.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(moreBtn)
+    flush()
+    expect(moreBtn.getAttribute('aria-expanded')).toBe('true')
+    expect(view.getByText('File Modified')).toBeTruthy()
 
     fireEvent.click(view.getByRole('radio', { name: '5 stars' }))
     expect(onSetRating).toHaveBeenCalledWith(2, 5)

@@ -1,4 +1,4 @@
-import { Moon, PanelLeft, PanelRight, RefreshCw, Share, SlidersHorizontal, Sun } from '@lucide/solid'
+import { PanelLeft, PanelRight, Share, SlidersHorizontal } from '@lucide/solid'
 import { createMemo, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { ShortcutTooltip, useHotkeyAria } from '@/features/commands'
@@ -57,7 +57,6 @@ export function TopBar() {
         bg: 'bg.chrome',
         backdropFilter: 'auto',
         backdropBlur: 'chrome',
-        backdropSaturate: '140%',
         borderBottomWidth: 'hairline',
         borderBottomStyle: 'solid',
         borderBottomColor: 'transparent',
@@ -73,7 +72,7 @@ export function TopBar() {
         transitionDuration: 'popover',
         transitionTimingFunction: 'out',
         "&[data-scrolled='true']": {
-          borderBottomColor: 'border.hairline',
+          borderBottomColor: 'border.subtle',
         },
         _reducedTransparency: {
           bg: 'bg.surface',
@@ -212,108 +211,6 @@ export function TopBar() {
           </ShortcutTooltip>
         </Show>
         <ActivityControl />
-        <Button
-          variant="ghost"
-          size="iconSm"
-          disabled={!library.wailsConnected() || !library.hasRoots() || library.isScanning()}
-          aria-busy={library.isScanning() ? 'true' : undefined}
-          data-scanning={library.isScanning() ? 'true' : 'false'}
-          onClick={() => {
-            if (!library.isScanning()) {
-              library.rescan([])
-            }
-          }}
-          aria-label={m().topBar.rescanFolders}
-          title={library.isScanning() ? m().topBar.scanningFolders : m().topBar.rescanFolders}
-        >
-          <RefreshCw size={14} />
-        </Button>
-
-        <Button
-          variant="ghost"
-          size="iconSm"
-          onClick={() => workspace.toggleMode()}
-          aria-label={m().topBar.toggleThemeAria}
-          title={workspace.mode() === 'dark' ? m().topBar.switchToLight : m().topBar.switchToDark}
-        >
-          <span
-            class={css({
-              position: 'relative',
-              w: 'icon',
-              h: 'icon',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            })}
-          >
-            <span
-              aria-hidden={workspace.mode() === 'dark' ? undefined : 'true'}
-              data-active={workspace.mode() === 'dark' ? 'true' : 'false'}
-              class={css({
-                position: 'absolute',
-                inset: '0',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                opacity: 0,
-                transform: 'scale(0.82)',
-                filter: 'auto',
-                blur: 'icon',
-                transitionProperty: 'opacity, transform, filter',
-                transitionDuration: 'popover',
-                transitionTimingFunction: 'out',
-                "&[data-active='true']": {
-                  opacity: 1,
-                  transform: 'scale(1)',
-                  blur: 'none',
-                },
-                _motionReduce: {
-                  transitionProperty: 'opacity',
-                  transform: 'none',
-                  blur: 'none',
-                  "&[data-active='true']": {
-                    transform: 'none',
-                  },
-                },
-              })}
-            >
-              <Sun size={14} />
-            </span>
-            <span
-              aria-hidden={workspace.mode() === 'light' ? undefined : 'true'}
-              data-active={workspace.mode() === 'light' ? 'true' : 'false'}
-              class={css({
-                position: 'absolute',
-                inset: '0',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                opacity: 0,
-                transform: 'scale(0.82)',
-                filter: 'auto',
-                blur: 'icon',
-                transitionProperty: 'opacity, transform, filter',
-                transitionDuration: 'popover',
-                transitionTimingFunction: 'out',
-                "&[data-active='true']": {
-                  opacity: 1,
-                  transform: 'scale(1)',
-                  blur: 'none',
-                },
-                _motionReduce: {
-                  transitionProperty: 'opacity',
-                  transform: 'none',
-                  blur: 'none',
-                  "&[data-active='true']": {
-                    transform: 'none',
-                  },
-                },
-              })}
-            >
-              <Moon size={14} />
-            </span>
-          </span>
-        </Button>
 
         <ShortcutTooltip label={m().topBar.toggleInspector} hotkeyId="view.toggleInspector">
           <Button
@@ -332,7 +229,7 @@ export function TopBar() {
         <Show when={library.hasRoots() || library.assets().length > 0}>
           <ShortcutTooltip label={m().topBar.exportPhotos} hotkeyId="export.open">
             <Button
-              variant={workspace.isMultiSelect() ? 'secondary' : 'primary'}
+              variant="ghost"
               size={workspace.isCompact() ? 'iconSm' : 'sm'}
               disabled={!library.wailsConnected() || !hasExportableOnline()}
               aria-label={m().topBar.exportPhotos}

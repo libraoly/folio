@@ -40,3 +40,6 @@ func SystemPreferredLanguage() string {
 	}
 	return ""
 }
+
+// PerformHapticFeedback is a no-op outside macOS.
+func PerformHapticFeedback(_ string) {}

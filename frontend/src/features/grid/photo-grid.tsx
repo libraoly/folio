@@ -67,7 +67,7 @@ export interface PhotoGridProps {
   onSelectAsset: (id: number | null, modifiers?: TileClickModifiers) => void
   onToggleSelectAsset?: (id: number) => void
   onExtendSelection?: (targetId: number) => void
-  onOpenLightbox?: (id: number) => void
+  onOpenLightbox?: (id: number, options?: { fromSpaceKey?: boolean }) => void
 }
 
 const scrollContainerClass = css({

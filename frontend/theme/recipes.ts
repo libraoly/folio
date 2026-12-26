@@ -158,18 +158,6 @@ const navRow = defineRecipe({
       bg: 'bg.raised',
       color: 'fg.default',
       fontWeight: 'medium',
-      _before: {
-        content: '""',
-        position: 'absolute',
-        left: '0.5',
-        top: '50%',
-        transform: 'translateY(-50%)',
-        w: 'accentBarW',
-        h: 'accentBarH',
-        borderRadius: 'full',
-        bg: 'accent.default',
-        pointerEvents: 'none',
-      },
       _hover: {
         bg: 'bg.raised',
         color: 'fg.default',

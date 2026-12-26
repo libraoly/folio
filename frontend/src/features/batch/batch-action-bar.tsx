@@ -1,4 +1,4 @@
-import { Ban, Flag, FolderSearch, Layers, Share, Tag, Trash2, X } from '@lucide/solid'
+import { Ban, Columns2, Flag, FolderSearch, Layers, Share, Tag, Trash2, X } from '@lucide/solid'
 import { createMemo, createSignal, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { CollectionPickerContent } from '@/features/collections'
@@ -137,6 +137,7 @@ export function BatchActionBar() {
   const tagsAria = useHotkeyAria(() => 'tags.editSelection')
   const quickAddAria = useHotkeyAria(() => 'collection.quickAdd')
   const removeAria = useHotkeyAria(() => 'collection.removeSelected')
+  const compareAria = useHotkeyAria(() => 'view.compare')
   const exportAria = useHotkeyAria(() => 'export.open')
 
   const selectedAssets = createMemo(() => {
@@ -181,6 +182,8 @@ export function BatchActionBar() {
   })
 
   const missingCount = createMemo(() => selectedAssets().filter((a) => a.status === 'missing').length)
+  const onlineCount = createMemo(() => selectedAssets().filter((a) => a.status === 'online').length)
+  const canCompare = createMemo(() => onlineCount() >= 2 && onlineCount() <= 4)
 
   return (
     <Show when={workspace.isMultiSelect() && !workspace.lightboxOpen() && selectedAssets().length > 1}>
@@ -199,6 +202,21 @@ export function BatchActionBar() {
               <X size={13} />
             </Button>
           </ShortcutTooltip>
+
+          <Show when={canCompare()}>
+            <span aria-hidden="true" class={dividerClass} />
+            <ShortcutTooltip label={m().batch.compareSelected} hotkeyId="view.compare">
+              <Button
+                variant="secondary"
+                size="sm"
+                aria-keyshortcuts={compareAria()}
+                onClick={() => commands.execute('view.compare', undefined, 'batchbar')}
+              >
+                <Columns2 size={13} />
+                <span>{m().batch.compare}</span>
+              </Button>
+            </ShortcutTooltip>
+          </Show>
 
           <span aria-hidden="true" class={dividerClass} />
 
@@ -253,6 +271,21 @@ export function BatchActionBar() {
               </button>
             </ShortcutTooltip>
           </div>
+
+          <Show when={canCompare()}>
+            <span aria-hidden="true" class={dividerClass} />
+            <ShortcutTooltip label={m().batch.compareSelected} hotkeyId="view.compare">
+              <Button
+                variant="secondary"
+                size="sm"
+                aria-keyshortcuts={compareAria()}
+                onClick={() => commands.execute('view.compare', undefined, 'batchbar')}
+              >
+                <Columns2 size={13} />
+                <span>{m().batch.compare}</span>
+              </Button>
+            </ShortcutTooltip>
+          </Show>
 
           <span aria-hidden="true" class={dividerClass} />
 
@@ -318,6 +351,21 @@ export function BatchActionBar() {
           </Show>
 
           <Show when={missingCount() > 0}>
+            <Show when={canCompare()}>
+              <span aria-hidden="true" class={dividerClass} />
+              <ShortcutTooltip label={m().batch.compareSelected} hotkeyId="view.compare">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-keyshortcuts={compareAria()}
+                  onClick={() => commands.execute('view.compare', undefined, 'batchbar')}
+                >
+                  <Columns2 size={13} />
+                  <span>{m().batch.compare}</span>
+                </Button>
+              </ShortcutTooltip>
+            </Show>
+
             <span aria-hidden="true" class={dividerClass} />
             <Button
               variant="secondary"
@@ -337,6 +385,21 @@ export function BatchActionBar() {
               <Trash2 size={13} />
               <span>{m().batch.purgeCount(missingCount())}</span>
             </Button>
+          </Show>
+
+          <Show when={canCompare()}>
+            <span aria-hidden="true" class={dividerClass} />
+            <ShortcutTooltip label={m().batch.compareSelected} hotkeyId="view.compare">
+              <Button
+                variant="secondary"
+                size="sm"
+                aria-keyshortcuts={compareAria()}
+                onClick={() => commands.execute('view.compare', undefined, 'batchbar')}
+              >
+                <Columns2 size={13} />
+                <span>{m().batch.compare}</span>
+              </Button>
+            </ShortcutTooltip>
           </Show>
 
           <span aria-hidden="true" class={dividerClass} />

@@ -1,6 +1,7 @@
 import type { JSX } from '@solidjs/web'
 import { Show } from 'solid-js'
 import { css } from 'styled-system/css'
+import { SurfaceGroup } from '@/ui'
 
 const groupClass = css({
   display: 'flex',
@@ -14,8 +15,7 @@ const groupHeaderClass = css({
   alignItems: 'center',
   justifyContent: 'space-between',
   gap: '3',
-  pb: '1',
-  borderBottom: 'hairline',
+  px: '1',
 })
 
 const groupTitleWrapClass = css({
@@ -26,9 +26,8 @@ const groupTitleWrapClass = css({
 })
 
 const groupTitleClass = css({
-  textStyle: 'badge',
-  letterSpacing: 'kicker',
-  textTransform: 'uppercase',
+  textStyle: 'meta',
+  fontWeight: 'medium',
   color: 'fg.muted',
 })
 
@@ -37,19 +36,12 @@ const groupDescClass = css({
   color: 'fg.secondary',
 })
 
-const groupListClass = css({
-  display: 'flex',
-  flexDirection: 'column',
-  '& > *:not(:last-child)': {
-    borderBottom: 'hairline',
-  },
-})
-
 const rowClass = css({
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'space-between',
   gap: '4',
+  px: '4',
   py: '3',
   minH: 'control',
   minW: '0',
@@ -89,6 +81,7 @@ const blockRowClass = css({
   display: 'flex',
   flexDirection: 'column',
   gap: '2.5',
+  px: '4',
   py: '3',
   minW: '0',
 })
@@ -110,7 +103,7 @@ export function SettingsGroup(props: SettingsGroupProps) {
         </div>
         <Show when={props.action}>{(act) => <div>{act()}</div>}</Show>
       </div>
-      <div class={groupListClass}>{props.children}</div>
+      <SurfaceGroup divided>{props.children}</SurfaceGroup>
     </section>
   )
 }

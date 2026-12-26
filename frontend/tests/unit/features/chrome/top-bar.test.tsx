@@ -122,6 +122,8 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     selectRoot: vi.fn(),
     selectTag: vi.fn(),
     selectCollection: vi.fn(),
+    isPicksView: () => false,
+    selectPicks: vi.fn(),
     selectMissing: vi.fn(),
     setSearchQuery: overrides.onSetSearchQuery ?? vi.fn(),
     setFilterRootId: vi.fn(),
@@ -237,9 +239,27 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     lightboxOpen: () => false,
     lightboxChromeHidden: () => false,
     openLightbox: vi.fn(),
+    consumeSpaceHeldClose: () => false,
     selectLightboxAsset: vi.fn(),
     closeLightbox: vi.fn(),
     toggleLightboxChrome: vi.fn(),
+    peekAssetId: () => null,
+    peekOpen: () => false,
+    openPeek: vi.fn(),
+    closePeek: vi.fn(),
+    compareAssetIds: () => [],
+    compareOpen: () => false,
+    openCompare: vi.fn(),
+    closeCompare: vi.fn(),
+    hapticsEnabled: () => true,
+    setHapticsEnabled: vi.fn(),
+    soundEffectsEnabled: () => false,
+    setSoundEffectsEnabled: vi.fn(),
+    triggerHapticDetent: vi.fn(),
+    collectionViewMode: () => 'grid',
+    setCollectionViewMode: vi.fn(),
+    galleryFrameTemplate: () => 'classic',
+    setGalleryFrameTemplate: vi.fn(),
     targetRowHeight: () => 220,
     setTargetRowHeight: vi.fn(),
     stepDensity: vi.fn(),
@@ -347,8 +367,8 @@ describe('TopBar minimal browse chrome', () => {
     expect(inspectorBtn.getAttribute('aria-pressed')).toBe('false')
     expect(view.getByText('Wallpaper')).toBeTruthy()
     expect(view.getByText('4')).toBeTruthy()
-    expect(view.getByLabelText('Rescan folders')).toBeTruthy()
-    expect(view.getByLabelText('Toggle Darkroom / Paper Light theme')).toBeTruthy()
+    expect(view.queryByLabelText('Rescan folders')).toBeNull()
+    expect(view.queryByLabelText('Toggle Darkroom / Paper Light theme')).toBeNull()
 
     const header = view.container.querySelector('header')
     expect(header?.getAttribute('data-scrolled')).toBe('false')
@@ -390,8 +410,6 @@ describe('TopBar minimal browse chrome', () => {
     const sidebarToggle = collapsedFullscreen.getByLabelText('Toggle sidebar')
     expect(sidebarToggle).toBeTruthy()
     expect(sidebarToggle.className).toContain('folio-btn')
-    expect(collapsedFullscreen.getByLabelText('Rescan folders').className).toContain('folio-btn')
-    expect(collapsedFullscreen.getByLabelText('Toggle Darkroom / Paper Light theme').className).toContain('folio-btn')
   })
 
   it('toggles Browse Inspector from TopBar button and disables it when no photos exist', () => {
@@ -413,14 +431,12 @@ describe('TopBar minimal browse chrome', () => {
     expect(btn.getAttribute('aria-pressed')).toBe('true')
   })
 
-  it('disables Rescan button with aria-busy during active scan and shows unified Activity control', () => {
-    const onRescanAll = vi.fn()
+  it('renders unified Activity control without Rescan clutter in TopBar', () => {
     const onCancelPrewarm = vi.fn()
     const view = renderTopBar({
       scanning: () => true,
       scanProgress: { active: true, scanned: 12, total: 50 },
       prewarm: () => ({ active: true, manual: true, completed: 3, total: 10 }),
-      onRescanAll,
       onCancelPrewarm,
     })
 
@@ -438,55 +454,13 @@ describe('TopBar minimal browse chrome', () => {
     fireEvent.click(cancelPrewarmBtn)
     expect(onCancelPrewarm).toHaveBeenCalledTimes(1)
 
-    const rescanBtn = view.getByLabelText('Rescan folders') as HTMLButtonElement
-    expect(rescanBtn.disabled).toBe(true)
-    expect(rescanBtn.getAttribute('aria-busy')).toBe('true')
-    expect(rescanBtn.getAttribute('data-scanning')).toBe('true')
-    expect(rescanBtn.querySelector("[data-rescan-spinner='true']")).toBeNull()
-    fireEvent.click(rescanBtn)
-    expect(onRescanAll).not.toHaveBeenCalled()
-
     cleanup()
 
-    const onRescanDuringPrewarm = vi.fn()
     const prewarmOnly = renderTopBar({
       scanning: () => false,
       prewarm: () => ({ active: true, manual: false, completed: 3, total: 10 }),
-      onRescanAll: onRescanDuringPrewarm,
     })
     expect(prewarmOnly.getByLabelText('Activity').getAttribute('data-activity-mode')).toBe('ring')
-    const rescanPrewarm = prewarmOnly.getByLabelText('Rescan folders') as HTMLButtonElement
-    expect(rescanPrewarm.disabled).toBe(false)
-    expect(rescanPrewarm.getAttribute('data-scanning')).toBe('false')
-    fireEvent.click(rescanPrewarm)
-    expect(onRescanDuringPrewarm).toHaveBeenCalledTimes(1)
-  })
-
-  it('keeps Rescan icon static across trigger, active scan, and scan completion', () => {
-    const [scanning, setScanning] = createSignal(false)
-    const onRescanAll = vi.fn()
-    const view = renderTopBar({ scanning, onRescanAll })
-
-    const rescanBtn = view.getByLabelText('Rescan folders') as HTMLButtonElement
-    expect(rescanBtn.disabled).toBe(false)
-    expect(rescanBtn.querySelector("[data-rescan-spinner='true']")).toBeNull()
-
-    fireEvent.click(rescanBtn)
-    flush()
-    expect(onRescanAll).toHaveBeenCalledTimes(1)
-    expect(rescanBtn.querySelector("[data-rescan-spinner='true']")).toBeNull()
-
-    setScanning(true)
-    flush()
-    expect(rescanBtn.disabled).toBe(true)
-    expect(rescanBtn.getAttribute('aria-busy')).toBe('true')
-    expect(rescanBtn.querySelector("[data-rescan-spinner='true']")).toBeNull()
-
-    setScanning(false)
-    flush()
-    expect(rescanBtn.disabled).toBe(false)
-    expect(rescanBtn.getAttribute('aria-busy')).toBeNull()
-    expect(rescanBtn.querySelector("[data-rescan-spinner='true']")).toBeNull()
   })
 
   it('delays indeterminate scan chrome by 180ms and suppresses it for shorter scans', () => {
@@ -597,29 +571,23 @@ describe('TopBar minimal browse chrome', () => {
     expect(header?.getAttribute('data-scrolled')).toBe('false')
   })
 
-  it('opens Export dialog from TopBar, disables when unavailable, and steps down during multi-select', () => {
+  it('opens Export dialog from TopBar with quiet ghost button and disables when unavailable', () => {
     const onOpenExportDialog = vi.fn()
-    const [multi, setMulti] = createSignal(false)
 
     const view = renderTopBar({
       photoCount: 3,
-      isMultiSelect: multi,
       onOpenExportDialog,
     })
 
     const exportBtn = view.getByLabelText('Export photos') as HTMLButtonElement
     expect(exportBtn.disabled).toBe(false)
-    expect(exportBtn.className).toContain('variant_primary')
+    expect(exportBtn.className).toContain('variant_ghost')
 
     fireEvent.click(exportBtn)
     expect(onOpenExportDialog).toHaveBeenCalledWith({
       kind: 'view',
       assetIds: [1, 2, 3],
     })
-
-    setMulti(true)
-    flush()
-    expect(exportBtn.className).toContain('variant_secondary')
 
     cleanup()
 

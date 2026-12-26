@@ -173,9 +173,8 @@ const sectionLabelClass = css({
   px: '2.5',
   pt: '1.5',
   pb: '1',
-  textStyle: 'badge',
-  letterSpacing: 'kicker',
-  textTransform: 'uppercase',
+  textStyle: 'meta',
+  fontWeight: 'medium',
   color: 'fg.muted',
   userSelect: 'none',
 })
@@ -204,7 +203,7 @@ const rowBtnClass = css({
   textAlign: 'left',
   userSelect: 'none',
   "&[data-highlighted='true']": {
-    bg: 'accent.soft',
+    bg: 'bg.raised',
   },
   "&[data-tone='danger']": {
     color: 'status.reject',

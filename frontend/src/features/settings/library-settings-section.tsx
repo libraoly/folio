@@ -11,7 +11,7 @@ import {
   useWorkspaceStore,
   type LibraryDTO,
 } from '@/stores'
-import { AlertDialog, Badge, Button, TextField, TextFieldInput } from '@/ui'
+import { AlertDialog, Badge, Button, TextField, TextFieldInput, Tooltip, TooltipContent, TooltipTrigger } from '@/ui'
 import { SettingsBlockRow, SettingsGroup, SettingsRow } from './settings-rows'
 
 const pathRowClass = css({
@@ -39,7 +39,7 @@ const libListClass = css({
   display: 'flex',
   flexDirection: 'column',
   '& > *:not(:last-child)': {
-    borderBottom: 'hairline',
+    borderBottom: 'subtle',
   },
 })
 
@@ -50,6 +50,23 @@ const libItemClass = css({
   gap: '3',
   py: '2.5',
   minW: '0',
+})
+
+const activeStatusClass = css({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '1.5',
+  textStyle: 'meta',
+  color: 'fg.secondary',
+  flexShrink: 0,
+})
+
+const activeDotClass = css({
+  w: 'dot',
+  h: 'dot',
+  borderRadius: 'full',
+  bg: 'status.pick',
+  flexShrink: 0,
 })
 
 const libMetaColClass = css({
@@ -223,16 +240,19 @@ export function LibrarySettingsSection() {
             >
               {m().settings.library.revealBtn}
             </Button>
-            <Button
-              variant="ghost"
-              size="iconSm"
-              aria-label={m().settings.library.copyPathAria}
-              title={m().settings.library.copyPathAria}
-              disabled={!activeDir()}
-              onClick={() => void handleCopyPath()}
-            >
-              <Copy size={13} />
-            </Button>
+            <Tooltip>
+              <TooltipTrigger
+                as={Button}
+                variant="ghost"
+                size="iconSm"
+                aria-label={m().settings.library.copyPathAria}
+                disabled={!activeDir()}
+                onClick={() => void handleCopyPath()}
+              >
+                <Copy size={13} />
+              </TooltipTrigger>
+              <TooltipContent>{m().settings.library.copyPathAria}</TooltipContent>
+            </Tooltip>
           </div>
         </SettingsRow>
 
@@ -317,7 +337,10 @@ export function LibrarySettingsSection() {
                           {lib().name}
                         </span>
                         <Show when={lib().active}>
-                          <Badge tone="accent">{m().settings.library.activeBadge}</Badge>
+                          <span class={activeStatusClass}>
+                            <span class={activeDotClass} aria-hidden="true" />
+                            <span>{m().settings.library.activeBadge}</span>
+                          </span>
                         </Show>
                         <Show when={!lib().exists}>
                           <Badge tone="warn">{m().settings.library.missingBadge}</Badge>
@@ -351,16 +374,19 @@ export function LibrarySettingsSection() {
                         </Button>
                       </Show>
                       <Show when={!lib().active}>
-                        <Button
-                          variant="ghost"
-                          size="iconSm"
-                          aria-label={m().settings.library.removeFromListAria(lib().name)}
-                          title={m().settings.library.removeFromListTitle}
-                          disabled={!library.wailsConnected() || removingLib()}
-                          onClick={() => setConfirmRemoveLib(lib())}
-                        >
-                          <Trash2 size={13} />
-                        </Button>
+                        <Tooltip>
+                          <TooltipTrigger
+                            as={Button}
+                            variant="ghost"
+                            size="iconSm"
+                            aria-label={m().settings.library.removeFromListAria(lib().name)}
+                            disabled={!library.wailsConnected() || removingLib()}
+                            onClick={() => setConfirmRemoveLib(lib())}
+                          >
+                            <Trash2 size={13} />
+                          </TooltipTrigger>
+                          <TooltipContent>{m().settings.library.removeFromListTitle}</TooltipContent>
+                        </Tooltip>
                       </Show>
                     </div>
                   </div>

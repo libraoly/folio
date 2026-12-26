@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal, flush, type Accessor } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import { CommandProvider } from '@/features/commands'
@@ -150,6 +150,8 @@ function renderWithStores(ui: () => ReturnType<typeof Sidebar>, overrides: Store
     selectRoot: vi.fn(),
     selectTag: overrides.onSelectTag ?? vi.fn(),
     selectCollection: vi.fn(),
+    isPicksView: () => false,
+    selectPicks: vi.fn(),
     selectMissing: overrides.onSelectMissing ?? vi.fn(),
     setSearchQuery: vi.fn(),
     setFilterRootId: vi.fn(),
@@ -265,9 +267,27 @@ function renderWithStores(ui: () => ReturnType<typeof Sidebar>, overrides: Store
     lightboxOpen: () => false,
     lightboxChromeHidden: () => false,
     openLightbox: vi.fn(),
+    consumeSpaceHeldClose: () => false,
     selectLightboxAsset: vi.fn(),
     closeLightbox: vi.fn(),
     toggleLightboxChrome: vi.fn(),
+    peekAssetId: () => null,
+    peekOpen: () => false,
+    openPeek: vi.fn(),
+    closePeek: vi.fn(),
+    compareAssetIds: () => [],
+    compareOpen: () => false,
+    openCompare: vi.fn(),
+    closeCompare: vi.fn(),
+    hapticsEnabled: () => true,
+    setHapticsEnabled: vi.fn(),
+    soundEffectsEnabled: () => false,
+    setSoundEffectsEnabled: vi.fn(),
+    triggerHapticDetent: vi.fn(),
+    collectionViewMode: () => 'grid',
+    setCollectionViewMode: vi.fn(),
+    galleryFrameTemplate: () => 'classic',
+    setGalleryFrameTemplate: vi.fn(),
     targetRowHeight: () => 220,
     setTargetRowHeight: vi.fn(),
     stepDensity: vi.fn(),
@@ -374,7 +394,7 @@ describe('Sidebar split header and bottom library switcher', () => {
     const footer = view.container.querySelector("[data-sidebar-footer='true']")
     expect(footer).not.toBeNull()
 
-    const trigger = view.getByTitle('/Users/test/.folio/libraries/default')
+    const trigger = within(footer as HTMLElement).getByRole('button', { name: 'Default Library' })
     expect(footer?.contains(trigger)).toBe(true)
     expect(trigger.querySelector('svg')).not.toBeNull()
     expect(view.getByText('Default Library')).toBeTruthy()
@@ -634,7 +654,6 @@ describe('Sidebar split header and bottom library switcher', () => {
 
     expect(addBtn.disabled).toBe(true)
     expect(addBtn.getAttribute('aria-busy')).toBe('true')
-    expect(addBtn.getAttribute('title')).toBe('Opening folder picker…')
     expect(addBtn.querySelector("[data-add-folder-spinner='true']")).not.toBeNull()
 
     setAddingRoot(false)
@@ -826,5 +845,19 @@ describe('TagList navigation and CRUD dialogs', () => {
     expect(row.textContent).toContain('3')
     expect(row.querySelector("[title='Quick-add target (B)']")).toBeNull()
     expect(view.queryByText('B')).toBeNull()
+  })
+
+  it('renders Picks nav item and sidebar footer utility buttons (Rescan, Theme, Settings)', () => {
+    const onRescan = vi.fn()
+    const view = renderWithStores(() => <Sidebar />, { onRescan })
+
+    expect(view.getByRole('button', { name: /Picks/ })).toBeTruthy()
+    const rescanBtn = view.getByLabelText('Rescan folders') as HTMLButtonElement
+    expect(rescanBtn.disabled).toBe(false)
+    fireEvent.click(rescanBtn)
+    expect(onRescan).toHaveBeenCalledWith([])
+
+    expect(view.getByLabelText('Toggle Darkroom / Paper Light theme')).toBeTruthy()
+    expect(view.getByLabelText('Settings')).toBeTruthy()
   })
 })

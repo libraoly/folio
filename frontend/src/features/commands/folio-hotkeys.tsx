@@ -25,6 +25,7 @@ const PHOTO_IDS: readonly FolioHotkeyId[] = [
 
 const BROWSE_IDS: readonly FolioHotkeyId[] = [
   'view.toggleSidebar',
+  'view.compare',
   'view.densityDecrease',
   'view.densityIncrease',
   'view.toggleBadges',

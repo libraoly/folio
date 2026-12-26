@@ -185,52 +185,6 @@ export const tileCheckClass = css({
   },
 })
 
-export const cornerTickRecipe = cva({
-  base: {
-    position: 'absolute',
-    w: 'cornerTick',
-    h: 'cornerTick',
-    borderColor: 'accent.default',
-    opacity: 0.88,
-  },
-  variants: {
-    corner: {
-      topLeft: {
-        top: '1.5',
-        left: '1.5',
-        borderTopWidth: 'hairline',
-        borderTopStyle: 'solid',
-        borderLeftWidth: 'hairline',
-        borderLeftStyle: 'solid',
-      },
-      topRight: {
-        top: '1.5',
-        right: '1.5',
-        borderTopWidth: 'hairline',
-        borderTopStyle: 'solid',
-        borderRightWidth: 'hairline',
-        borderRightStyle: 'solid',
-      },
-      bottomLeft: {
-        bottom: '1.5',
-        left: '1.5',
-        borderBottomWidth: 'hairline',
-        borderBottomStyle: 'solid',
-        borderLeftWidth: 'hairline',
-        borderLeftStyle: 'solid',
-      },
-      bottomRight: {
-        bottom: '1.5',
-        right: '1.5',
-        borderBottomWidth: 'hairline',
-        borderBottomStyle: 'solid',
-        borderRightWidth: 'hairline',
-        borderRightStyle: 'solid',
-      },
-    },
-  },
-})
-
 export const missingBorderClass = css({
   position: 'absolute',
   inset: '0',

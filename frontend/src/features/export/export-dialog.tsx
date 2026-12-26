@@ -47,7 +47,7 @@ const dialogContentClass = css({
 const dialogHeaderClass = css({
   px: '4',
   h: 'topbar',
-  borderBottom: 'hairline',
+  borderBottom: 'subtle',
   flexShrink: 0,
 })
 
@@ -67,7 +67,7 @@ const footerClass = css({
   h: 'exportFooter',
   px: '4',
   bg: 'bg.surface',
-  borderTop: 'hairline',
+  borderTop: 'subtle',
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'space-between',
@@ -237,7 +237,11 @@ export function ExportDialog() {
     setCollisionPolicy(prefs.collisionPolicy)
     setDestinationDir(prefs.destinationDir || defaultDir)
     setWatermark(prefs.watermark)
-    setFrame(prefs.frame)
+    setFrame(
+      curTarget?.kind === 'collection' && curTarget.initialFrameTemplate
+        ? { ...prefs.frame, template: curTarget.initialFrameTemplate }
+        : prefs.frame,
+    )
     setCompareOriginal(false)
     setConflictState(null)
     setLogoMeta(null)

@@ -829,8 +829,10 @@ describe('ExportDialog', () => {
     // Switch back to Output, apply saved preset, and verify format/dimensions/frame updated.
     fireEvent.click(within(settingsPane).getByRole('radio', { name: 'Output' }))
     flush()
-    const presetTrigger = within(settingsPane).getByRole('button', { name: /Apply export preset/i })
-    await selectDropdownOption(presetTrigger, 'Web Gallery')
+    const presetBtn = within(settingsPane).getByRole('button', { name: 'Web Gallery' })
+    fireEvent.click(presetBtn)
+    flush()
+    expect(presetBtn.getAttribute('aria-pressed')).toBe('true')
     expect((within(settingsPane).getByLabelText('Export dimensions scale value') as HTMLInputElement).value).toBe('50')
 
     fireEvent.click(within(settingsPane).getByRole('radio', { name: 'Frame & Watermark' }))

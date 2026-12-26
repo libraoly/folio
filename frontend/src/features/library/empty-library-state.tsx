@@ -1,4 +1,4 @@
-import { LoaderCircle } from '@lucide/solid'
+import { FolderPlus, LoaderCircle } from '@lucide/solid'
 import { Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { useLibraryStore, useMessages, useWorkspaceStore } from '@/stores'
@@ -23,95 +23,40 @@ export function EmptyLibraryState() {
       })}
     >
       <div
+        data-theme-surface="true"
         class={css({
           w: 'full',
           maxW: 'modalSm',
+          bg: 'bg.card',
+          border: 'dashedHairline',
+          borderRadius: 'modal',
+          p: '8',
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
           textAlign: 'center',
           gap: '4',
+          animation: 'stageLead',
+          _motionReduce: {
+            animation: 'stageFadeReduced',
+          },
         })}
       >
-        <svg
-          viewBox="0 0 220 140"
-          fill="none"
+        <div
           aria-hidden="true"
           class={css({
-            w: 'emptyStageW',
-            h: 'emptyStageH',
+            w: 'libTrigger',
+            h: 'libTrigger',
+            borderRadius: 'panel',
+            bg: 'bg.fill',
             color: 'fg.muted',
-            animation: 'stageLead',
-            _motionReduce: {
-              animation: 'stageFadeReduced',
-            },
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
           })}
         >
-          {/* Outer viewfinder crop marks */}
-          <path
-            d="M14 26V14H26M194 14H206V26M206 114V126H194M26 126H14V114"
-            stroke="currentColor"
-            stroke-width="1.25"
-            stroke-linecap="square"
-          />
-          {/* Contact sheet frame border */}
-          <rect x="24" y="24" width="172" height="92" rx="2" stroke="var(--colors-border-hairline)" stroke-width="1" />
-          {/* Balanced contact sheet image plates */}
-          <rect
-            x="33"
-            y="33"
-            width="62"
-            height="42"
-            rx="2"
-            fill="var(--colors-bg-fill)"
-            stroke="var(--colors-border-hairline)"
-            stroke-width="1"
-          />
-          <rect
-            x="101"
-            y="33"
-            width="36"
-            height="42"
-            rx="2"
-            fill="var(--colors-bg-fill)"
-            stroke="var(--colors-border-hairline)"
-            stroke-width="1"
-          />
-          <rect
-            x="143"
-            y="33"
-            width="44"
-            height="42"
-            rx="2"
-            fill="var(--colors-bg-fill)"
-            stroke="var(--colors-border-hairline)"
-            stroke-width="1"
-          />
-          <rect
-            x="33"
-            y="81"
-            width="48"
-            height="26"
-            rx="2"
-            fill="var(--colors-bg-fill)"
-            stroke="var(--colors-border-hairline)"
-            stroke-width="1"
-          />
-          <rect
-            x="87"
-            y="81"
-            width="100"
-            height="26"
-            rx="2"
-            fill="var(--colors-bg-fill)"
-            stroke="var(--colors-border-hairline)"
-            stroke-width="1"
-          />
-          {/* Center optical registration crosshair */}
-          <path d="M110 66V74M106 70H114" stroke="currentColor" stroke-width="1" opacity="0.7" />
-          {/* Vermilion darkroom safelight focal dot */}
-          <circle cx="179" cy="41" r="2.5" fill="var(--colors-accent-default)" />
-        </svg>
+          <FolderPlus size={18} />
+        </div>
 
         <div
           class={css({
@@ -119,10 +64,6 @@ export function EmptyLibraryState() {
             flexDirection: 'column',
             alignItems: 'center',
             gap: '2',
-            animation: 'stageSupport',
-            _motionReduce: {
-              animation: 'stageFadeReduced',
-            },
           })}
         >
           <h1 class={css({ textStyle: 'title', color: 'fg.default' })}>{m().emptyLibrary.title}</h1>
@@ -140,10 +81,6 @@ export function EmptyLibraryState() {
             alignItems: 'center',
             justifyContent: 'center',
             pt: '1',
-            animation: 'stageAction',
-            _motionReduce: {
-              animation: 'stageFadeReduced',
-            },
           })}
         >
           <Button
@@ -170,12 +107,8 @@ export function EmptyLibraryState() {
 
         <p
           class={css({
-            textStyle: 'mono',
+            textStyle: 'meta',
             color: 'fg.muted',
-            animation: 'stageDecor',
-            _motionReduce: {
-              animation: 'stageFadeReduced',
-            },
           })}
         >
           {m().emptyLibrary.footerHint(workspace.isMac?.() ?? true)}

@@ -16,7 +16,7 @@ export interface GridKeyboardDeps {
   getViewportBounds?: () => GridViewportBounds | null
   onSelectSingle: (id: number | null) => void
   onExtendRange?: (targetId: number) => void
-  onOpenLightbox?: (id: number) => void
+  onOpenLightbox?: (id: number, options?: { fromSpaceKey?: boolean }) => void
   canReorder?: () => boolean
   onNudgeOrder?: (delta: -1 | 1) => void
   ensureRowVisible: (targetId: number) => void
@@ -272,7 +272,11 @@ export function createGridKeyboardActions(deps: GridKeyboardDeps): GridKeyboardA
     }
     e.preventDefault()
     e.stopPropagation()
-    deps.onOpenLightbox?.(selectedId)
+    if (e.code === 'Space' || e.key === ' ') {
+      deps.onOpenLightbox?.(selectedId, { fromSpaceKey: true })
+    } else {
+      deps.onOpenLightbox?.(selectedId)
+    }
   }
 
   const nudge = (delta: -1 | 1) => {

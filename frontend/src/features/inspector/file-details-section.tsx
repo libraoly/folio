@@ -1,11 +1,11 @@
-import { Copy, FolderOpen } from '@lucide/solid'
-import { createMemo, Show } from 'solid-js'
+import { ChevronDown, ChevronRight, Copy, FolderOpen } from '@lucide/solid'
+import { createMemo, createSignal, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { formatCapturedAt, formatFileSize, formatGPS } from '@/lib/exif'
 import type { AssetDetailDTO } from '@/platform/bindings'
 import { detectIsMacDesktop } from '@/platform/runtime'
 import { useMessages } from '@/stores'
-import { Button, Tooltip, TooltipContent, TooltipTrigger } from '@/ui'
+import { Button, SurfaceGroup, Tooltip, TooltipContent, TooltipTrigger } from '@/ui'
 
 export interface FileDetailsSectionProps {
   detail: AssetDetailDTO
@@ -21,23 +21,14 @@ const sectionBlockClass = css({
 
 const sectionTitleClass = css({
   textStyle: 'meta',
-  letterSpacing: 'kicker',
   fontWeight: 'medium',
   color: 'fg.muted',
-  textTransform: 'uppercase',
-})
-
-const infoTableClass = css({
-  borderTop: 'hairline',
-  display: 'flex',
-  flexDirection: 'column',
 })
 
 const infoRowClass = css({
   minH: 'row',
   py: '1.5',
-  px: '1',
-  borderBottom: 'hairline',
+  px: '2.5',
   display: 'flex',
   alignItems: 'baseline',
   justifyContent: 'space-between',
@@ -86,9 +77,37 @@ const pathActionsClass = css({
   flexShrink: 0,
 })
 
+const moreToggleClass = css({
+  w: 'full',
+  minH: 'row',
+  px: '2.5',
+  py: '1.5',
+  bg: 'transparent',
+  border: 'none',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: '2',
+  textStyle: 'meta',
+  color: 'fg.secondary',
+  cursor: 'pointer',
+  textAlign: 'left',
+  _hover: {
+    bg: 'bg.fill',
+    color: 'fg.default',
+  },
+  _focusVisible: {
+    outlineStyle: 'solid',
+    outlineWidth: 'selection',
+    outlineColor: 'accent.default',
+    outlineOffset: '-0.5',
+  },
+})
+
 export function FileDetailsSection(props: FileDetailsSectionProps) {
   const m = useMessages()
   const isMac = detectIsMacDesktop()
+  const [expanded, setExpanded] = createSignal(false)
   const revealLabel = () => (isMac ? m().inspector.revealInFinder : m().inspector.revealInFileManager)
   const gpsText = createMemo(() =>
     formatGPS(props.detail.exifMeta.gpsLat, props.detail.exifMeta.gpsLon, props.detail.exifMeta.gpsAlt),
@@ -97,7 +116,7 @@ export function FileDetailsSection(props: FileDetailsSectionProps) {
   return (
     <section class={sectionBlockClass} aria-label={m().inspector.fileDetailsAria}>
       <span class={sectionTitleClass}>{m().inspector.fileDevice}</span>
-      <div class={infoTableClass}>
+      <SurfaceGroup divided>
         <div class={infoRowClass}>
           <span class={infoKeyClass}>{m().inspector.folder}</span>
           <span class={infoValueClass}>{props.detail.rootLabel || '—'}</span>
@@ -146,39 +165,54 @@ export function FileDetailsSection(props: FileDetailsSectionProps) {
           <span class={infoKeyClass}>{m().inspector.size}</span>
           <span class={infoValueClass}>{formatFileSize(props.detail.sizeBytes)}</span>
         </div>
-        <div class={infoRowClass}>
-          <span class={infoKeyClass}>{m().inspector.fileModified}</span>
-          <span class={infoValueClass}>{formatCapturedAt(props.detail.mtimeMs)}</span>
-        </div>
-        <div class={infoRowClass}>
-          <span class={infoKeyClass}>{m().inspector.colorSpace}</span>
-          <span class={infoValueClass}>{props.detail.exifMeta.colorSpace || '—'}</span>
-        </div>
-        <Show when={gpsText()}>
-          {(gps) => (
-            <div class={infoRowClass}>
-              <span class={infoKeyClass}>{m().inspector.location}</span>
-              <span class={infoValueClass}>{gps()}</span>
-            </div>
-          )}
+
+        <button
+          type="button"
+          class={moreToggleClass}
+          aria-expanded={expanded() ? 'true' : 'false'}
+          onClick={() => setExpanded((prev) => !prev)}
+        >
+          <span>{expanded() ? m().inspector.lessFileInfo : m().inspector.moreFileInfo}</span>
+          <Show when={expanded()} fallback={<ChevronRight size={13} />}>
+            <ChevronDown size={13} />
+          </Show>
+        </button>
+
+        <Show when={expanded()}>
+          <div class={infoRowClass}>
+            <span class={infoKeyClass}>{m().inspector.fileModified}</span>
+            <span class={infoValueClass}>{formatCapturedAt(props.detail.mtimeMs)}</span>
+          </div>
+          <div class={infoRowClass}>
+            <span class={infoKeyClass}>{m().inspector.colorSpace}</span>
+            <span class={infoValueClass}>{props.detail.exifMeta.colorSpace || '—'}</span>
+          </div>
+          <Show when={gpsText()}>
+            {(gps) => (
+              <div class={infoRowClass}>
+                <span class={infoKeyClass}>{m().inspector.location}</span>
+                <span class={infoValueClass}>{gps()}</span>
+              </div>
+            )}
+          </Show>
+          <Show when={props.detail.exifMeta.cameraSerial}>
+            {(serial) => (
+              <div class={infoRowClass}>
+                <span class={infoKeyClass}>{m().inspector.bodySerial}</span>
+                <span class={infoMonoValueClass}>{serial()}</span>
+              </div>
+            )}
+          </Show>
+          <Show when={props.detail.exifMeta.lensSerial}>
+            {(serial) => (
+              <div class={infoRowClass}>
+                <span class={infoKeyClass}>{m().inspector.lensSerial}</span>
+                <span class={infoMonoValueClass}>{serial()}</span>
+              </div>
+            )}
+          </Show>
         </Show>
-        <Show when={props.detail.exifMeta.cameraSerial}>
-          {(serial) => (
-            <div class={infoRowClass}>
-              <span class={infoKeyClass}>{m().inspector.bodySerial}</span>
-              <span class={infoMonoValueClass}>{serial()}</span>
-            </div>
-          )}
-        </Show>
-        <Show when={props.detail.exifMeta.lensSerial}>
-          {(serial) => (
-            <div class={infoRowClass}>
-              <span class={infoKeyClass}>{m().inspector.lensSerial}</span>
-              <span class={infoMonoValueClass}>{serial()}</span>
-            </div>
-          )}
-        </Show>
-      </div>
+      </SurfaceGroup>
     </section>
   )
 }

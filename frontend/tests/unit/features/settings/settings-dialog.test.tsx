@@ -124,6 +124,8 @@ function renderSettingsHarness(
   const [settingsOpen, setSettingsOpen] = createSignal(true)
   const [settingsSection, setSettingsSection] = createSignal(options.section ?? 'general')
   const [purgeCacheConfirmOpen, setPurgeCacheConfirmOpen] = createSignal(false)
+  const [hapticsEnabled, setHapticsEnabled] = createSignal(true)
+  const [soundEffectsEnabled, setSoundEffectsEnabled] = createSignal(false)
   const [appearancePref, setAppearancePref] = createSignal<AppearancePreference>('system')
   const [langPref, setLangPref] = createSignal<LanguagePreference>('system')
   const activeLocale = () => resolveLocale(langPref(), 'en-US')
@@ -258,6 +260,11 @@ function renderSettingsHarness(
     closeSettings: () => setSettingsOpen(false),
     purgeCacheConfirmOpen,
     setPurgeCacheConfirmOpen,
+    hapticsEnabled,
+    setHapticsEnabled,
+    soundEffectsEnabled,
+    setSoundEffectsEnabled,
+    triggerHapticDetent: vi.fn(),
     setCreateLibOpen: vi.fn(),
   } as unknown as WorkspaceStore
 
@@ -362,11 +369,17 @@ describe('SettingsDialog', () => {
       expect(screen.getByPlaceholderText('Search shortcuts…')).toBeTruthy()
     })
 
-    // About section: shows version, commit, backend, and log folder action.
+    // About section: shows colophon and expands runtime/diagnostics on demand.
     fireEvent.click(screen.getByRole('tab', { name: 'About' }))
     flush()
     await waitFor(() => {
       expect(screen.getByText(/v0\.6\.1 \(abc1234\)/)).toBeTruthy()
+    })
+    const diagBtn = screen.getByRole('button', { name: 'Runtime & diagnostics' })
+    expect(diagBtn.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(diagBtn)
+    await waitFor(() => {
+      expect(diagBtn.getAttribute('aria-expanded')).toBe('true')
       expect(screen.getByText('macOS ImageIO / CoreGraphics (purego)')).toBeTruthy()
     })
     fireEvent.click(screen.getByRole('button', { name: 'Open Log Folder' }))
@@ -395,6 +408,7 @@ describe('SettingsDialog', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: '关于' }))
     flush()
+    fireEvent.click(await screen.findByRole('button', { name: '运行环境与诊断' }))
     const copyBtn = await screen.findByRole('button', { name: '复制信息' })
     fireEvent.click(copyBtn)
     await waitFor(() => {

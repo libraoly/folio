@@ -14,21 +14,50 @@ export interface FilmstripProps {
   onSelectAsset: (assetId: number) => void
 }
 
+const stripWrapperClass = css({
+  flexShrink: 0,
+  px: '4',
+  pb: '3',
+  display: 'flex',
+  justifyContent: 'center',
+  pointerEvents: 'none',
+  "&[data-hidden='true']": {
+    display: 'none',
+  },
+})
+
 const stripRootClass = css({
   h: 'filmstrip',
-  flexShrink: 0,
-  bg: 'bg.surface',
-  borderTop: 'hairline',
+  maxW: 'full',
+  px: '2.5',
+  bg: 'bg.float',
+  border: 'floatTop',
+  borderRadius: 'panel',
+  boxShadow: 'float',
   overflowX: 'auto',
   overflowY: 'hidden',
   display: 'flex',
   alignItems: 'center',
+  pointerEvents: 'auto',
+  opacity: 1,
+  transitionProperty: 'opacity',
+  transitionDuration: 'panel',
+  transitionTimingFunction: 'out',
   scrollbarWidth: 'none',
   '&::-webkit-scrollbar': {
     display: 'none',
   },
-  "&[data-hidden='true']": {
-    display: 'none',
+  "&[data-idle='true']": {
+    opacity: 0.45,
+  },
+  _hover: {
+    opacity: 1,
+  },
+  _focusWithin: {
+    opacity: 1,
+  },
+  _motionReduce: {
+    transitionDuration: 'instant',
   },
 })
 
@@ -148,6 +177,41 @@ export function Filmstrip(props: FilmstripProps) {
 
   const [scrollLeft, setScrollLeft] = createSignal(0)
   const [viewportWidth, setViewportWidth] = createSignal(800)
+  const [idleDimmed, setIdleDimmed] = createSignal(false)
+  let idleTimer: number | null = null
+
+  const bumpIdle = () => {
+    setIdleDimmed(false)
+    if (idleTimer !== null) {
+      window.clearTimeout(idleTimer)
+    }
+    idleTimer = window.setTimeout(() => {
+      idleTimer = null
+      setIdleDimmed(true)
+    }, 3000)
+  }
+
+  onCleanup(() => {
+    if (idleTimer !== null) {
+      window.clearTimeout(idleTimer)
+      idleTimer = null
+    }
+  })
+
+  createEffect(
+    () => ({ id: props.activeAssetId, hidden: Boolean(props.hidden) }),
+    ({ hidden }) => {
+      if (hidden) {
+        if (idleTimer !== null) {
+          window.clearTimeout(idleTimer)
+          idleTimer = null
+        }
+        setIdleDimmed(false)
+        return
+      }
+      bumpIdle()
+    },
+  )
 
   const layoutAssets = createMemo(() => props.assets, { equals: sameLayoutGeometry })
   const layout = createMemo(() => computeFilmstripLayout(layoutAssets()))
@@ -243,62 +307,67 @@ export function Filmstrip(props: FilmstripProps) {
   )
 
   return (
-    <div
-      ref={(el) => {
-        scrollEl = el
-      }}
-      role="region"
-      aria-label={m().lightbox.filmstripAria}
-      data-hidden={props.hidden ? 'true' : 'false'}
-      inert={props.hidden}
-      class={stripRootClass}
-      onWheel={(e) => {
-        if (scrollEl && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-          scrollEl.scrollLeft += e.deltaY
-          e.preventDefault()
-        }
-      }}
-    >
-      <div class={stripTrackClass} style={{ width: `${layout().totalWidth}px` }}>
-        <For each={visibleItems()} keyed={(item) => item.asset.uuid}>
-          {(item) => {
-            const liveAsset = () => props.assets[item().index] ?? item().asset
-            const isActive = () => Boolean(activeMap[liveAsset().id])
-            const thumbUrl = createMemo(() => buildThumbUrl(liveAsset().thumbUrl, props.thumbEpoch))
-            const placeholderUrl = createMemo(() => {
-              const url = thumbUrl()
-              if (url && peekThumbDecoded(url)) {
-                return null
-              }
-              return decodeThumbHashDataURL(liveAsset().thumbhash)
-            })
+    <div data-hidden={props.hidden ? 'true' : 'false'} inert={props.hidden} class={stripWrapperClass}>
+      <div
+        ref={(el) => {
+          scrollEl = el
+        }}
+        role="region"
+        aria-label={m().lightbox.filmstripAria}
+        data-theme-surface="true"
+        data-hidden={props.hidden ? 'true' : 'false'}
+        data-idle={idleDimmed() ? 'true' : 'false'}
+        class={stripRootClass}
+        onPointerMove={bumpIdle}
+        onWheel={(e) => {
+          bumpIdle()
+          if (scrollEl && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+            scrollEl.scrollLeft += e.deltaY
+            e.preventDefault()
+          }
+        }}
+      >
+        <div class={stripTrackClass} style={{ width: `${layout().totalWidth}px` }}>
+          <For each={visibleItems()} keyed={(item) => item.asset.uuid}>
+            {(item) => {
+              const liveAsset = () => props.assets[item().index] ?? item().asset
+              const isActive = () => Boolean(activeMap[liveAsset().id])
+              const thumbUrl = createMemo(() => buildThumbUrl(liveAsset().thumbUrl, props.thumbEpoch))
+              const placeholderUrl = createMemo(() => {
+                const url = thumbUrl()
+                if (url && peekThumbDecoded(url)) {
+                  return null
+                }
+                return decodeThumbHashDataURL(liveAsset().thumbhash)
+              })
 
-            return (
-              <button
-                type="button"
-                class={thumbBtnClass}
-                aria-label={liveAsset().filename}
-                aria-current={isActive() ? 'true' : undefined}
-                data-active={isActive() ? 'true' : 'false'}
-                style={{
-                  left: `${item().left}px`,
-                  width: `${item().width}px`,
-                  'background-image': placeholderUrl() ? `url("${placeholderUrl()}")` : undefined,
-                  'background-size': 'cover',
-                  'background-position': 'center',
-                }}
-                onClick={() => props.onSelectAsset(liveAsset().id)}
-              >
-                <Show when={liveAsset().status === 'online' && thumbUrl()}>
-                  {(src) => <FilmstripThumbImg src={src()} alt={liveAsset().filename} />}
-                </Show>
-                <Show when={liveAsset().pickStatus === 'pick' || liveAsset().pickStatus === 'reject'}>
-                  <span class={pickDotClass} data-tone={liveAsset().pickStatus} aria-hidden="true" />
-                </Show>
-              </button>
-            )
-          }}
-        </For>
+              return (
+                <button
+                  type="button"
+                  class={thumbBtnClass}
+                  aria-label={liveAsset().filename}
+                  aria-current={isActive() ? 'true' : undefined}
+                  data-active={isActive() ? 'true' : 'false'}
+                  style={{
+                    left: `${item().left}px`,
+                    width: `${item().width}px`,
+                    'background-image': placeholderUrl() ? `url("${placeholderUrl()}")` : undefined,
+                    'background-size': 'cover',
+                    'background-position': 'center',
+                  }}
+                  onClick={() => props.onSelectAsset(liveAsset().id)}
+                >
+                  <Show when={liveAsset().status === 'online' && thumbUrl()}>
+                    {(src) => <FilmstripThumbImg src={src()} alt={liveAsset().filename} />}
+                  </Show>
+                  <Show when={liveAsset().pickStatus === 'pick' || liveAsset().pickStatus === 'reject'}>
+                    <span class={pickDotClass} data-tone={liveAsset().pickStatus} aria-hidden="true" />
+                  </Show>
+                </button>
+              )
+            }}
+          </For>
+        </div>
       </div>
     </div>
   )

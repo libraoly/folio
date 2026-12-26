@@ -412,6 +412,44 @@ export function resolveExifField(
   }
 }
 
+export function formatExifSummaryLine(
+  exif: ExifValuesLike | null | undefined,
+  overrides: ExifValuesLike | null | undefined,
+  clearedFields: readonly string[] | null | undefined,
+  locale: AppLocale = 'en',
+): string {
+  const getEff = (k: ExifFieldKey): string | null => {
+    const r = resolveExifField(k, exif, overrides, clearedFields, locale)
+    if (r.state === 'hidden' || r.state === 'empty' || r.effectiveDisplay === '—') {
+      return null
+    }
+    return r.effectiveDisplay
+  }
+
+  const make = getEff('make')
+  const model = getEff('model')
+  let camera = ''
+  if (make && model) {
+    camera = model.toLowerCase().includes(make.toLowerCase()) ? model : `${make} ${model}`
+  } else {
+    camera = model || make || ''
+  }
+
+  const parts: string[] = []
+  if (camera) parts.push(camera)
+  const lens = getEff('lens_model')
+  if (lens) parts.push(lens)
+  const focal = getEff('focal_length_mm') ?? getEff('focal_length_35mm')
+  if (focal) parts.push(focal)
+  const aperture = getEff('aperture')
+  if (aperture) parts.push(aperture)
+  const shutter = getEff('shutter_speed')
+  if (shutter) parts.push(shutter)
+  const iso = getEff('iso')
+  if (iso) parts.push(iso)
+  return parts.join(' · ')
+}
+
 export type BuildExifOverrideResult = { ok: true; patch: ExifOverridePatchPayload } | { ok: false; error: string }
 
 export function buildExifOverridePatch(

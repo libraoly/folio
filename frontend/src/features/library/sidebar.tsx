@@ -1,5 +1,5 @@
-import { FolderX, Images, PanelLeft } from '@lucide/solid'
-import { createEffect, createSignal, lazy, Loading, onSettled, Show } from 'solid-js'
+import { Flag, FolderX, Images, PanelLeft } from '@lucide/solid'
+import { createEffect, createSignal, lazy, Loading, onCleanup, onSettled, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { drawer, navRow } from 'styled-system/recipes'
 import { CollectionFormDialog, DeleteCollectionDialog, type CollectionFormState } from '@/features/collections'
@@ -40,6 +40,22 @@ export function Sidebar() {
   const [confirmDeleteTag, setConfirmDeleteTag] = createSignal<TagDTO | null>(null)
   const [collectionForm, setCollectionForm] = createSignal<CollectionFormState>(null)
   const [confirmDeleteCollection, setConfirmDeleteCollection] = createSignal<CollectionDTO | null>(null)
+  const [peekOpen, setPeekOpen] = createSignal(false)
+  let peekEnterTimer: number | undefined
+  let peekLeaveTimer: number | undefined
+
+  const clearPeekTimers = () => {
+    if (peekEnterTimer !== undefined) {
+      window.clearTimeout(peekEnterTimer)
+      peekEnterTimer = undefined
+    }
+    if (peekLeaveTimer !== undefined) {
+      window.clearTimeout(peekLeaveTimer)
+      peekLeaveTimer = undefined
+    }
+  }
+
+  onCleanup(clearPeekTimers)
   const [removeRootMounted, setRemoveRootMounted] = createSignal(false)
   const [tagFormMounted, setTagFormMounted] = createSignal(false)
   const [deleteTagMounted, setDeleteTagMounted] = createSignal(false)
@@ -92,16 +108,76 @@ export function Sidebar() {
   })
 
   const isVisible = () => (workspace.isCompact() ? workspace.drawerOpen() : !workspace.sidebarCollapsed())
+  const canAutoPeek = () =>
+    !workspace.isCompact() &&
+    workspace.sidebarCollapsed() &&
+    workspace.windowFocused() &&
+    !workspace.lightboxOpen() &&
+    !workspace.compareOpen() &&
+    !workspace.commandPaletteOpen() &&
+    !workspace.settingsOpen() &&
+    !workspace.exportDialogOpen()
+
+  createEffect(
+    () => canAutoPeek(),
+    (allowed) => {
+      if (!allowed) {
+        clearPeekTimers()
+        setPeekOpen(false)
+      }
+    },
+  )
+
+  const schedulePeekOpen = () => {
+    if (!canAutoPeek()) {
+      return
+    }
+    if (peekLeaveTimer !== undefined) {
+      window.clearTimeout(peekLeaveTimer)
+      peekLeaveTimer = undefined
+    }
+    if (peekOpen() || peekEnterTimer !== undefined) {
+      return
+    }
+    peekEnterTimer = window.setTimeout(() => {
+      peekEnterTimer = undefined
+      if (canAutoPeek()) {
+        setPeekOpen(true)
+      }
+    }, 120)
+  }
+
+  const schedulePeekClose = () => {
+    if (peekEnterTimer !== undefined) {
+      window.clearTimeout(peekEnterTimer)
+      peekEnterTimer = undefined
+    }
+    if (!peekOpen() || peekLeaveTimer !== undefined) {
+      return
+    }
+    peekLeaveTimer = window.setTimeout(() => {
+      peekLeaveTimer = undefined
+      setPeekOpen(false)
+    }, 220)
+  }
+
+  const closeAutoPeek = () => {
+    clearPeekTimers()
+    setPeekOpen(false)
+  }
+
   const isMissingActive = () =>
     library.selectedRootId() === 0 &&
     library.selectedTagId() === 0 &&
     library.selectedCollectionId() === 0 &&
     library.filter().status === 'missing'
+  const isPicksActive = () => library.isPicksView?.() ?? false
   const isAllPhotosActive = () =>
     library.selectedRootId() === 0 &&
     library.selectedTagId() === 0 &&
     library.selectedCollectionId() === 0 &&
-    !isMissingActive()
+    !isMissingActive() &&
+    !isPicksActive()
   const showMissingRow = () => library.totalMissing() > 0 || isMissingActive()
 
   return (
@@ -115,6 +191,24 @@ export function Sidebar() {
         />
       </Show>
 
+      <Show when={canAutoPeek()}>
+        <div
+          aria-hidden="true"
+          data-sidebar-peek-edge="true"
+          onPointerEnter={schedulePeekOpen}
+          onPointerLeave={schedulePeekClose}
+          class={css({
+            position: 'fixed',
+            top: 'topbar',
+            bottom: '0',
+            left: '0',
+            w: 'peekEdge',
+            zIndex: 'drawer',
+            pointerEvents: 'auto',
+          })}
+        />
+      </Show>
+
       <div
         data-open={isVisible() ? 'true' : 'false'}
         data-compact={workspace.isCompact() ? 'true' : 'false'}
@@ -122,67 +216,78 @@ export function Sidebar() {
       >
         <aside
           aria-label={m().sidebar.navAriaLabel}
-          aria-hidden={!isVisible() ? 'true' : undefined}
-          inert={!isVisible()}
+          aria-hidden={!isVisible() && !peekOpen() ? 'true' : undefined}
+          inert={!isVisible() && !peekOpen()}
           data-open={isVisible() ? 'true' : 'false'}
+          data-peek={peekOpen() ? 'true' : 'false'}
           data-window-focused={workspace.windowFocused() ? 'true' : 'false'}
           data-compact={workspace.isCompact() ? 'true' : 'false'}
+          data-theme-surface="true"
+          onPointerEnter={schedulePeekOpen}
+          onPointerLeave={schedulePeekClose}
           class={drawerStyles.panel}
         >
-          <div
-            data-sidebar-header="true"
-            style={{ '--wails-draggable': 'drag' }}
-            class={css({
-              h: 'topbar',
-              flexShrink: 0,
-              px: '3',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '2',
-            })}
-          >
-            <Show
-              when={workspace.showTrafficLightInset()}
-              fallback={
-                <span
-                  class={css({
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '1.5',
-                    pl: '1',
-                    textStyle: 'control',
-                    fontWeight: 'semibold',
-                    letterSpacing: 'title',
-                    color: 'fg.default',
-                  })}
-                >
-                  <FolioMark size={14} />
-                  <span>Folio</span>
-                </span>
-              }
+          <Show when={!peekOpen()}>
+            <div
+              data-sidebar-header="true"
+              style={{ '--wails-draggable': 'drag' }}
+              class={css({
+                h: 'topbar',
+                flexShrink: 0,
+                px: '3',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '2',
+              })}
             >
-              <div
-                data-traffic-lights-spacer="true"
-                class={css({ w: 'trafficLights', h: 'controlSm', flexShrink: 0 })}
-              />
-            </Show>
-
-            <ShortcutTooltip label={m().sidebar.toggleSidebar} hotkeyId="view.toggleSidebar">
-              <Button
-                variant="ghost"
-                size="iconSm"
-                style={{ '--wails-draggable': 'no-drag' }}
-                aria-label={m().sidebar.toggleSidebar}
-                aria-keyshortcuts={sidebarAria()}
-                onClick={() => (workspace.isCompact() ? workspace.closeDrawer() : workspace.toggleSidebarCollapse())}
+              <Show
+                when={workspace.showTrafficLightInset()}
+                fallback={
+                  <span
+                    class={css({
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '1.5',
+                      pl: '1',
+                      textStyle: 'control',
+                      fontWeight: 'semibold',
+                      letterSpacing: 'title',
+                      color: 'fg.default',
+                    })}
+                  >
+                    <FolioMark size={14} />
+                    <span>Folio</span>
+                  </span>
+                }
               >
-                <PanelLeft size={15} />
-              </Button>
-            </ShortcutTooltip>
-          </div>
+                <div
+                  data-traffic-lights-spacer="true"
+                  class={css({ w: 'trafficLights', h: 'controlSm', flexShrink: 0 })}
+                />
+              </Show>
+
+              <ShortcutTooltip label={m().sidebar.toggleSidebar} hotkeyId="view.toggleSidebar">
+                <Button
+                  variant="ghost"
+                  size="iconSm"
+                  style={{ '--wails-draggable': 'no-drag' }}
+                  aria-label={m().sidebar.toggleSidebar}
+                  aria-keyshortcuts={sidebarAria()}
+                  onClick={() => (workspace.isCompact() ? workspace.closeDrawer() : workspace.toggleSidebarCollapse())}
+                >
+                  <PanelLeft size={15} />
+                </Button>
+              </ShortcutTooltip>
+            </div>
+          </Show>
 
           <div
+            onClick={() => {
+              if (peekOpen()) {
+                closeAutoPeek()
+              }
+            }}
             class={css({
               flex: '1',
               minH: '0',
@@ -229,6 +334,7 @@ export function Sidebar() {
                   })
                   library.selectRoot(0)
                   workspace.closeDrawer()
+                  closeAutoPeek()
                 }}
               >
                 <span class={css({ display: 'inline-flex', alignItems: 'center', gap: '2', minW: '0' })}>
@@ -255,6 +361,31 @@ export function Sidebar() {
                 </span>
               </Button>
 
+              <Button
+                unstyled
+                class={navRow()}
+                data-active={isPicksActive() ? 'true' : 'false'}
+                aria-current={isPicksActive() ? 'page' : undefined}
+                onClick={() => {
+                  library.selectPicks?.()
+                  workspace.closeDrawer()
+                  closeAutoPeek()
+                }}
+              >
+                <span class={css({ display: 'inline-flex', alignItems: 'center', gap: '2', minW: '0' })}>
+                  <Flag size={15} class={css({ flexShrink: 0 })} />
+                  <span
+                    class={css({
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    })}
+                  >
+                    {m().views.picks}
+                  </span>
+                </span>
+              </Button>
+
               <Show when={showMissingRow()}>
                 <Button
                   unstyled
@@ -269,6 +400,7 @@ export function Sidebar() {
                     library.selectMissing()
                     workspace.setFilterBarOpen(true)
                     workspace.closeDrawer()
+                    closeAutoPeek()
                   }}
                 >
                   <span class={css({ display: 'inline-flex', alignItems: 'center', gap: '2', minW: '0' })}>
@@ -290,9 +422,9 @@ export function Sidebar() {
               </Show>
             </section>
 
-            <FolderList />
-
             <CollectionList />
+
+            <FolderList />
 
             <TagList />
           </div>

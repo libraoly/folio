@@ -81,8 +81,8 @@ describe('window chrome helpers', () => {
   })
 
   it('maps theme appearance modes to matching canvas background RGBA', () => {
-    expect(windowBackgroundRGBA('dark')).toEqual({ r: 17, g: 17, b: 17, a: 255 })
-    expect(windowBackgroundRGBA('light')).toEqual({ r: 245, g: 245, b: 245, a: 255 })
+    expect(windowBackgroundRGBA('dark')).toEqual({ r: 21, g: 21, b: 21, a: 255 })
+    expect(windowBackgroundRGBA('light')).toEqual({ r: 239, g: 239, b: 239, a: 255 })
   })
 
   it('detects native Wails runtime without treating bare @wailsio/runtime browser stub as connected', () => {

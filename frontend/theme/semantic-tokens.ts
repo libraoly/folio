@@ -11,12 +11,28 @@ export const semanticTokens = defineSemanticTokens({
           _light: '{colors.paper.canvas}',
         },
       },
+      sidebar: {
+        value: {
+          base: '{colors.paper.sidebar}',
+          _osDark: '{colors.graphite.sidebar}',
+          _dark: '{colors.graphite.sidebar}',
+          _light: '{colors.paper.sidebar}',
+        },
+      },
       surface: {
         value: {
           base: '{colors.paper.surface}',
           _osDark: '{colors.graphite.surface}',
           _dark: '{colors.graphite.surface}',
           _light: '{colors.paper.surface}',
+        },
+      },
+      card: {
+        value: {
+          base: '{colors.paper.card}',
+          _osDark: '{colors.graphite.card}',
+          _dark: '{colors.graphite.card}',
+          _light: '{colors.paper.card}',
         },
       },
       chrome: {
@@ -68,6 +84,14 @@ export const semanticTokens = defineSemanticTokens({
           _osDark: '{colors.graphite.hairline}',
           _dark: '{colors.graphite.hairline}',
           _light: '{colors.paper.hairline}',
+        },
+      },
+      subtle: {
+        value: {
+          base: '{colors.paper.hairlineSubtle}',
+          _osDark: '{colors.graphite.hairlineSubtle}',
+          _dark: '{colors.graphite.hairlineSubtle}',
+          _light: '{colors.paper.hairlineSubtle}',
         },
       },
       floatTop: {
@@ -206,6 +230,7 @@ export const semanticTokens = defineSemanticTokens({
   },
   borders: {
     hairline: { value: '1px solid {colors.border.hairline}' },
+    subtle: { value: '1px solid {colors.border.subtle}' },
     floatTop: { value: '1px solid {colors.border.floatTop}' },
     accent: { value: '1px solid {colors.accent.default}' },
     warn: { value: '1px solid {colors.status.warn}' },

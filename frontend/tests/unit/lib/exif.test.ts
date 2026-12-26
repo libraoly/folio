@@ -4,6 +4,7 @@ import {
   EXIF_FIELD_DESCRIPTORS,
   formatAperture,
   formatCapturedAt,
+  formatExifSummaryLine,
   formatExposureBias,
   formatFileSize,
   formatFocalLength,
@@ -119,5 +120,22 @@ describe('EXIF resolution, formatting, and validation', () => {
       ok: false,
       error: '请输入有效的正整数 ISO',
     })
+  })
+
+  it('formats a single-line EXIF summary honoring overrides and cleared fields without undefined or NaN', () => {
+    const exif = {
+      make: 'FUJIFILM',
+      model: 'X-T5',
+      lensModel: 'XF23mm',
+      focalLengthMm: 23,
+      aperture: 2,
+      shutterSpeed: '1/250',
+      iso: 400,
+    }
+    expect(formatExifSummaryLine(exif, {}, [])).toBe('FUJIFILM X-T5 · XF23mm · 23 mm · f/2 · 1/250 · ISO 400')
+    expect(formatExifSummaryLine(exif, { aperture: 1.4 }, ['lens_model'])).toBe(
+      'FUJIFILM X-T5 · 23 mm · f/1.4 · 1/250 · ISO 400',
+    )
+    expect(formatExifSummaryLine({}, {}, [])).toBe('')
   })
 })

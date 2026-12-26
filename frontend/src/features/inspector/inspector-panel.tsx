@@ -15,7 +15,7 @@ import type {
   TagDTO,
 } from '@/platform/bindings'
 import { useMessages } from '@/stores'
-import { Badge, Button, StarRating } from '@/ui'
+import { Badge, Button, StarRating, Tooltip, TooltipContent, TooltipTrigger } from '@/ui'
 import { ExifSection } from './exif-section'
 import { FileDetailsSection } from './file-details-section'
 import { InspectorCollectionsSection } from './inspector-collections-section'
@@ -67,7 +67,7 @@ export interface InspectorPanelProps {
 const headerClass = css({
   px: '3',
   py: '2.5',
-  borderBottom: 'hairline',
+  borderBottom: 'subtle',
   display: 'flex',
   flexDirection: 'column',
   gap: '1',
@@ -83,10 +83,8 @@ const headerTopRowClass = css({
 
 const kickerClass = css({
   textStyle: 'meta',
-  letterSpacing: 'kicker',
   fontWeight: 'medium',
   color: 'fg.muted',
-  textTransform: 'uppercase',
 })
 
 const filenameClass = css({
@@ -125,10 +123,8 @@ const sectionBlockClass = css({
 
 const sectionTitleClass = css({
   textStyle: 'meta',
-  letterSpacing: 'kicker',
   fontWeight: 'medium',
   color: 'fg.muted',
-  textTransform: 'uppercase',
 })
 
 const triageRowClass = css({
@@ -390,15 +386,18 @@ export function InspectorPanel(props: InspectorPanelProps) {
                 <div class={headerClass}>
                   <div class={headerTopRowClass}>
                     <span class={kickerClass}>{m().inspector.title}</span>
-                    <Button
-                      variant="ghost"
-                      size="iconXs"
-                      aria-label={m().inspector.closeAria}
-                      title={m().inspector.closeTitle}
-                      onClick={() => props.onClose()}
-                    >
-                      <X size={13} />
-                    </Button>
+                    <Tooltip>
+                      <TooltipTrigger
+                        as={Button}
+                        variant="ghost"
+                        size="iconXs"
+                        aria-label={m().inspector.closeAria}
+                        onClick={() => props.onClose()}
+                      >
+                        <X size={13} />
+                      </TooltipTrigger>
+                      <TooltipContent>{m().inspector.closeTitle}</TooltipContent>
+                    </Tooltip>
                   </div>
                 </div>
                 <div class={emptyStateClass}>{m().inspector.emptyPrompt}</div>
@@ -412,15 +411,18 @@ export function InspectorPanel(props: InspectorPanelProps) {
                   <div class={headerClass}>
                     <div class={headerTopRowClass}>
                       <span class={kickerClass}>{m().inspector.batchTitle}</span>
-                      <Button
-                        variant="ghost"
-                        size="iconXs"
-                        aria-label={m().inspector.closeAria}
-                        title={m().inspector.closeTitle}
-                        onClick={() => props.onClose()}
-                      >
-                        <X size={13} />
-                      </Button>
+                      <Tooltip>
+                        <TooltipTrigger
+                          as={Button}
+                          variant="ghost"
+                          size="iconXs"
+                          aria-label={m().inspector.closeAria}
+                          onClick={() => props.onClose()}
+                        >
+                          <X size={13} />
+                        </TooltipTrigger>
+                        <TooltipContent>{m().inspector.closeTitle}</TooltipContent>
+                      </Tooltip>
                     </div>
                     <div class={filenameClass}>{m().inspector.selectedPhotosCount(selectionList().length)}</div>
                     <div class={metaSummaryClass}>
@@ -553,15 +555,18 @@ export function InspectorPanel(props: InspectorPanelProps) {
                   <div class={headerClass}>
                     <div class={headerTopRowClass}>
                       <span class={kickerClass}>{m().inspector.title}</span>
-                      <Button
-                        variant="ghost"
-                        size="iconXs"
-                        aria-label={m().inspector.closeAria}
-                        title={m().inspector.closeTitle}
-                        onClick={() => props.onClose()}
-                      >
-                        <X size={13} />
-                      </Button>
+                      <Tooltip>
+                        <TooltipTrigger
+                          as={Button}
+                          variant="ghost"
+                          size="iconXs"
+                          aria-label={m().inspector.closeAria}
+                          onClick={() => props.onClose()}
+                        >
+                          <X size={13} />
+                        </TooltipTrigger>
+                        <TooltipContent>{m().inspector.closeTitle}</TooltipContent>
+                      </Tooltip>
                     </div>
                     <div class={filenameClass} title={asset().filename}>
                       {middleTruncate(asset().filename, 28)}

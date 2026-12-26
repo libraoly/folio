@@ -4,7 +4,7 @@ import { createEffect, createMemo, createSignal, Loading, onSettled, Show, untra
 import { css } from 'styled-system/css'
 import { BatchActionBar } from '@/features/batch'
 import { TopBar } from '@/features/chrome'
-import { CollectionHeader, CollectionPickerDialog } from '@/features/collections'
+import { CollectionGalleryWall, CollectionHeader, CollectionPickerDialog } from '@/features/collections'
 import { BrowseHotkeys, CommandPalette, preloadCommandPalette, ShortcutsDialog } from '@/features/commands'
 import { ExportDialog } from '@/features/export'
 import { FilterBar } from '@/features/filter'
@@ -15,7 +15,7 @@ import { clearThumbCache, releaseThumbBitmaps } from '@/lib/thumb-cache'
 import { clearThumbHashCache } from '@/lib/thumbhash'
 import { InspectorPanel } from '@/features/inspector'
 import { CreateLibraryDialog, EmptyLibraryState, Sidebar } from '@/features/library'
-import { LightboxView } from '@/features/lightbox'
+import { CompareView, LightboxView, OpticalLoupe, PeekOverlay } from '@/features/lightbox'
 import { PurgeCacheDialog, SettingsDialog } from '@/features/settings'
 import { PurgeMissingDialog, TagEditorDialog } from '@/features/tags'
 import { useLibraryStore, useMessages, useWorkspaceStore, type AssetDTO } from '@/stores'
@@ -149,6 +149,43 @@ export function AppShell() {
     return assetById().get(id) ?? null
   })
 
+  const activePeekAsset = createMemo(() => {
+    const id = workspace.peekAssetId()
+    if (id === null) {
+      return null
+    }
+    return assetById().get(id) ?? null
+  })
+
+  const compareAssets = createMemo(() => {
+    const ids = workspace.compareAssetIds()
+    if (ids.length < 2) {
+      return []
+    }
+    const byId = assetById()
+    const out: AssetDTO[] = []
+    for (const id of ids) {
+      const a = byId.get(id)
+      if (a && a.status === 'online') {
+        out.push(a)
+      }
+    }
+    return out
+  })
+
+  const modalBlockingLoupe = createMemo(
+    () =>
+      workspace.createLibOpen() ||
+      workspace.tagEditorOpen() ||
+      workspace.collectionPickerOpen() ||
+      workspace.exportDialogOpen() ||
+      workspace.commandPaletteOpen() ||
+      workspace.shortcutsHelpOpen() ||
+      workspace.settingsOpen() ||
+      workspace.purgeCacheConfirmOpen() ||
+      workspace.purgeMissingIds() !== null,
+  )
+
   const previewCacheScope = createMemo(() => `${library.activeLibraryUUID()}:${library.thumbEpoch()}`)
   createEffect(
     () => previewCacheScope(),
@@ -214,6 +251,10 @@ export function AppShell() {
       workspace.clearSelection()
       return
     }
+    if (modifiers?.altKey && !modifiers.shiftKey && !modifiers.metaKey && !modifiers.ctrlKey) {
+      workspace.openPeek(id)
+      return
+    }
     if (modifiers?.shiftKey) {
       const orderedIds = library.assets().map((a) => a.id)
       workspace.selectRangeToAsset(id, orderedIds, Boolean(modifiers.metaKey || modifiers.ctrlKey))
@@ -253,24 +294,28 @@ export function AppShell() {
   return (
     <div
       data-file-drop-target=""
+      data-theme-surface="true"
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
       class={css({
         h: 'screen',
-        bg: 'bg.canvas',
+        bg: 'bg.sidebar',
         color: 'fg.default',
         display: 'flex',
         flexDirection: 'row',
         overflow: 'hidden',
       })}
     >
-      <HotkeysProvider scope="browse" enabled={!workspace.lightboxOpen()}>
+      <HotkeysProvider
+        scope="browse"
+        enabled={!workspace.lightboxOpen() && !workspace.compareOpen() && !workspace.peekOpen()}
+      >
         <BrowseHotkeys />
         <div
-          inert={workspace.lightboxOpen()}
-          aria-hidden={workspace.lightboxOpen() ? 'true' : undefined}
+          inert={workspace.lightboxOpen() || workspace.compareOpen() || workspace.peekOpen()}
+          aria-hidden={workspace.lightboxOpen() || workspace.compareOpen() || workspace.peekOpen() ? 'true' : undefined}
           class={css({
             flex: '1',
             minW: '0',
@@ -283,14 +328,29 @@ export function AppShell() {
           <Sidebar />
 
           <div
+            data-canvas-frame="true"
+            data-theme-surface="true"
+            data-inset={!workspace.isCompact() && !workspace.isFullscreen() ? 'true' : 'false'}
+            data-sidebar-open={workspace.sidebarOpenOnDesktop() ? 'true' : 'false'}
             class={css({
               flex: '1',
               minH: '0',
               minW: '0',
+              bg: 'bg.canvas',
               display: 'flex',
               flexDirection: 'column',
               position: 'relative',
               overflow: 'hidden',
+              "&[data-inset='true']": {
+                my: '1.5',
+                mr: '1.5',
+                ml: '1.5',
+                borderRadius: 'canvas',
+                border: 'subtle',
+              },
+              "&[data-inset='true'][data-sidebar-open='true']": {
+                ml: '0',
+              },
             })}
           >
             <div
@@ -397,57 +457,89 @@ export function AppShell() {
                   </div>
                 }
               >
-                <PhotoGrid
-                  assets={library.assets()}
-                  thumbhashes={library.thumbhashById}
-                  targetRowHeight={workspace.targetRowHeight()}
-                  selectedAssetIds={workspace.selectedAssetIds()}
-                  primarySelectedId={workspace.primarySelectedAssetId()}
-                  showBadges={workspace.showBadges()}
-                  thumbEpoch={library.thumbEpoch()}
-                  retryFailedEpoch={library.retryFailedEpoch()}
-                  sidebarOpenOnDesktop={workspace.sidebarOpenOnDesktop()}
-                  inspectorOpenOnDesktop={browseInspectorDesktop()}
-                  lightboxOpen={workspace.lightboxOpen()}
-                  viewKey={library.viewKey()}
-                  topInset={workspace.topChromeHeight()}
-                  bottomInset={workspace.isMultiSelect() && !workspace.lightboxOpen() ? 64 : 0}
-                  header={
-                    <Show when={library.activeCollection()}>
-                      {(col) => (
-                        <Loading fallback={null}>
-                          <CollectionHeader
-                            collection={col()}
-                            filteredCount={library.assets().length}
-                            hasActiveFilters={library.hasActiveFilters()}
-                          />
-                        </Loading>
-                      )}
-                    </Show>
+                <Show
+                  when={library.activeCollection() !== null && workspace.collectionViewMode() === 'gallery'}
+                  fallback={
+                    <PhotoGrid
+                      assets={library.assets()}
+                      thumbhashes={library.thumbhashById}
+                      targetRowHeight={workspace.targetRowHeight()}
+                      selectedAssetIds={workspace.selectedAssetIds()}
+                      primarySelectedId={workspace.primarySelectedAssetId()}
+                      showBadges={workspace.showBadges()}
+                      thumbEpoch={library.thumbEpoch()}
+                      retryFailedEpoch={library.retryFailedEpoch()}
+                      sidebarOpenOnDesktop={workspace.sidebarOpenOnDesktop()}
+                      inspectorOpenOnDesktop={browseInspectorDesktop()}
+                      lightboxOpen={workspace.lightboxOpen()}
+                      viewKey={library.viewKey()}
+                      topInset={workspace.topChromeHeight()}
+                      bottomInset={workspace.isMultiSelect() && !workspace.lightboxOpen() ? 64 : 0}
+                      header={
+                        <Show when={library.activeCollection()}>
+                          {(col) => (
+                            <Loading fallback={null}>
+                              <CollectionHeader
+                                collection={col()}
+                                filteredCount={library.assets().length}
+                                hasActiveFilters={library.hasActiveFilters()}
+                              />
+                            </Loading>
+                          )}
+                        </Show>
+                      }
+                      headerHeightEstimate={library.activeCollection() ? 88 : 0}
+                      canReorder={library.canReorderActiveCollection()}
+                      onReorderAssets={(orderedIds) => {
+                        void library.reorderActiveCollection(orderedIds)
+                      }}
+                      onDraggingChange={workspace.setDraggingCollection}
+                      onTargetRowHeightChange={workspace.setTargetRowHeight}
+                      onRegisterDensityStepper={workspace.registerDensityStepper}
+                      onRegisterViewSwapHooks={workspace.registerViewSwapHooks}
+                      onRegisterGridBridgeHooks={workspace.registerGridBridgeHooks}
+                      consumePendingMountScrollRestore={workspace.consumePendingMountScrollRestore}
+                      onScrolledChange={workspace.setGridScrolled}
+                      onSelectAsset={handleGridSelectAsset}
+                      onToggleSelectAsset={workspace.toggleSelectAsset}
+                      onExtendSelection={(targetId) => {
+                        workspace.selectRangeToAsset(
+                          targetId,
+                          library.assets().map((a) => a.id),
+                          false,
+                        )
+                      }}
+                      onOpenLightbox={workspace.openLightbox}
+                    />
                   }
-                  headerHeightEstimate={library.activeCollection() ? 88 : 0}
-                  canReorder={library.canReorderActiveCollection()}
-                  onReorderAssets={(orderedIds) => {
-                    void library.reorderActiveCollection(orderedIds)
-                  }}
-                  onDraggingChange={workspace.setDraggingCollection}
-                  onTargetRowHeightChange={workspace.setTargetRowHeight}
-                  onRegisterDensityStepper={workspace.registerDensityStepper}
-                  onRegisterViewSwapHooks={workspace.registerViewSwapHooks}
-                  onRegisterGridBridgeHooks={workspace.registerGridBridgeHooks}
-                  consumePendingMountScrollRestore={workspace.consumePendingMountScrollRestore}
-                  onScrolledChange={workspace.setGridScrolled}
-                  onSelectAsset={handleGridSelectAsset}
-                  onToggleSelectAsset={workspace.toggleSelectAsset}
-                  onExtendSelection={(targetId) => {
-                    workspace.selectRangeToAsset(
-                      targetId,
-                      library.assets().map((a) => a.id),
-                      false,
-                    )
-                  }}
-                  onOpenLightbox={workspace.openLightbox}
-                />
+                >
+                  <Loading fallback={null}>
+                    <CollectionGalleryWall
+                      assets={library.assets()}
+                      selectedAssetIds={workspace.selectedAssetIds()}
+                      thumbEpoch={library.thumbEpoch()}
+                      frameTemplate={workspace.galleryFrameTemplate()}
+                      topInset={workspace.topChromeHeight()}
+                      bottomInset={workspace.isMultiSelect() && !workspace.lightboxOpen() ? 64 : 0}
+                      header={
+                        <Show when={library.activeCollection()}>
+                          {(col) => (
+                            <Loading fallback={null}>
+                              <CollectionHeader
+                                collection={col()}
+                                filteredCount={library.assets().length}
+                                hasActiveFilters={library.hasActiveFilters()}
+                              />
+                            </Loading>
+                          )}
+                        </Show>
+                      }
+                      onScrolledChange={workspace.setGridScrolled}
+                      onSelectAsset={handleGridSelectAsset}
+                      onOpenLightbox={workspace.openLightbox}
+                    />
+                  </Loading>
+                </Show>
               </Show>
 
               <Show when={workspace.isMultiSelect() && !workspace.lightboxOpen()}>
@@ -577,10 +669,41 @@ export function AppShell() {
               onUpdateTextMetadata={library.updateAssetTextMetadata}
               onUpdateExifOverride={library.updateAssetExifOverride}
               onExport={() => workspace.openExportDialog({ kind: 'selection', assetIds: [asset().id] })}
+              onHapticDetent={workspace.triggerHapticDetent}
+              consumeSpaceHeldClose={workspace.consumeSpaceHeldClose}
             />
           </Loading>
         )}
       </Show>
+
+      <Show when={workspace.peekOpen() && activePeekAsset()}>
+        {(asset) => (
+          <PeekOverlay asset={asset()} thumbEpoch={library.thumbEpoch()} onClose={() => workspace.closePeek()} />
+        )}
+      </Show>
+
+      <Show when={workspace.compareOpen() && compareAssets().length >= 2}>
+        <Loading fallback={null}>
+          <CompareView
+            assets={compareAssets()}
+            thumbEpoch={library.thumbEpoch()}
+            showTrafficLightInset={workspace.showTrafficLightInset()}
+            windowFocused={workspace.windowFocused()}
+            onSetRating={library.setAssetRating}
+            onSetPickStatus={library.setAssetPickStatus}
+            onHapticDetent={workspace.triggerHapticDetent}
+            onClose={() => workspace.closeCompare()}
+          />
+        </Loading>
+      </Show>
+
+      <OpticalLoupe
+        enabled={
+          !modalBlockingLoupe() && !workspace.compareOpen() && !workspace.peekOpen() && library.assets().length > 0
+        }
+        assets={library.assets()}
+        thumbEpoch={library.thumbEpoch()}
+      />
 
       <Show when={createLibLatched()}>
         <Loading fallback={null}>

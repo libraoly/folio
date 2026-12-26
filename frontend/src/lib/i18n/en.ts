@@ -34,6 +34,7 @@ export const enMessages = {
   },
   views: {
     allPhotos: 'All Photos',
+    picks: 'Picks',
     missing: 'Missing',
     missingPhotos: 'Missing Photos',
     folder: 'Folder',
@@ -70,6 +71,7 @@ export const enMessages = {
     showAllTags: (n: number) => `Show all ${n} tags`,
     newLibrary: 'New Library…',
     openLibraryFolder: 'Open Library Folder…',
+    toggleSectionAria: (label: string) => `Toggle ${label} section`,
   },
   emptyLibrary: {
     title: 'Open your first contact sheet',
@@ -177,6 +179,8 @@ export const enMessages = {
     removeFromCollection: 'Remove selected from collection',
     relocateCount: (n: number) => `Relocate (${n})`,
     purgeCount: (n: number) => `Purge (${n})`,
+    compare: 'Compare',
+    compareSelected: 'Compare selected photos',
     exportSelected: 'Export selected',
   },
   grid: {
@@ -251,6 +255,8 @@ export const enMessages = {
     location: 'Location',
     bodySerial: 'Body Serial',
     lensSerial: 'Lens Serial',
+    moreFileInfo: 'More file info',
+    lessFileInfo: 'Hide extra info',
   },
   exifFields: {
     make: { label: 'Make', placeholder: 'e.g. Fujifilm' },
@@ -291,6 +297,13 @@ export const enMessages = {
     nextPhotoAria: 'Next photo',
     exportingCount: (done: number, total: number) => `Exporting ${done} / ${total}`,
     exportingLabel: 'Exporting…',
+    compareTitle: (count: number) => `Compare ${count} Photos`,
+    sideBySide: 'Side-by-Side',
+    curtain: 'Curtain',
+    curtainSliderAria: 'Before and after curtain position',
+    closeCompare: 'Close compare',
+    peekClose: 'Close preview',
+    loupeAria: 'Optical loupe',
   },
   collections: {
     overviewAria: 'Collection overview',
@@ -300,6 +313,12 @@ export const enMessages = {
     quickAddBtn: 'Quick-add',
     quickAddActiveTip: 'Quick-add target · Click to clear',
     quickAddInactiveTip: 'Set as quick-add target',
+    viewGrid: 'Grid view',
+    viewGallery: 'Gallery wall view',
+    frameStyleAria: 'Gallery frame style',
+    inlineEditTitleAria: 'Edit collection title',
+    inlineEditDescAria: 'Edit collection description',
+    inlineAddDescPlaceholder: 'Add a note for this collection…',
     actionsAria: 'Collection actions',
     newTitle: 'New Collection',
     editTitle: 'Edit Collection',
@@ -551,6 +570,12 @@ export const enMessages = {
       rankingDesc: 'Clear learned command frequency and query affinity for the active library.',
       resetRankingBtn: 'Reset Ranking',
       rankingResetNotice: 'Command palette ranking reset',
+      feedbackGroup: 'Interaction & Feedback',
+      hapticsLabel: 'Trackpad Haptic Detents',
+      hapticsDesc:
+        'Subtle Force Touch feedback when snapping zoom to Fit, crossing 50% curtain, or stepping grid density.',
+      soundLabel: 'Subtle Sound Cues',
+      soundDesc: 'Quiet mechanical click for discrete selection steps (off by default).',
     },
     library: {
       currentGroup: 'Current Library',
@@ -607,6 +632,8 @@ export const enMessages = {
       signatureLabel: 'Signature Text',
       signatureAria: 'Default signature text',
       signaturePlaceholder: '© Your Name',
+      signaturePreviewLabel: 'Live Preview',
+      signaturePreviewSample: '© Folio Photographer',
       defaultFontLabel: 'Default Font',
       defaultFontAria: 'Default watermark font',
       defaultLogoLabel: 'Default PNG Logo',
@@ -640,6 +667,8 @@ export const enMessages = {
       introAfter: ' anywhere to open the quick overlay.',
     },
     about: {
+      colophon: 'A quiet personal space for finished photographs — local, color-accurate, and non-destructive.',
+      diagnosticsDisclosure: 'Runtime & diagnostics',
       runtimeGroup: 'Runtime & Media',
       mediaEngine: 'Media Engine',
       exportFormats: 'Export Formats',
@@ -730,6 +759,7 @@ export const enMessages = {
     selectAll: 'Select All Photos',
     clearSelection: 'Clear Selection',
     openLightbox: 'Open in Lightbox',
+    compare: 'Compare Selected Photos',
     revealInFinder: (isMac: boolean) => (isMac ? 'Reveal in Finder' : 'Show in File Manager'),
     copyPath: 'Copy File Path',
     pick: 'Pick',
@@ -1000,6 +1030,10 @@ export const enMessages = {
         name: 'Export Photos',
         description: 'Export selected photos, collection, or current view',
       },
+      'view.compare': {
+        name: 'Compare Selected Photos',
+        description: 'Compare 2–4 selected photos side by side or with curtain wipe',
+      },
       'lightbox.close': {
         name: 'Close Lightbox',
         description: 'Return to the photo grid',
@@ -1051,6 +1085,10 @@ export const enMessages = {
       'group:lightbox.nav': {
         name: 'Previous / Next Photo',
         description: 'Step through photos inside Lightbox',
+      },
+      'group:optical.peek': {
+        name: 'Optical Peek & Loupe',
+        description: 'Hold L to inspect at 1:1, or Option-click / hold Space to peek',
       },
     },
   },

@@ -13,6 +13,7 @@ import type {
   CollectionDTO,
   ExifOverridePatchDTO,
   ExportProgressDTO,
+  HapticPattern,
   SelectionCollectionStateDTO,
   SelectionTagStateDTO,
   TagDTO,
@@ -100,6 +101,8 @@ export interface LightboxViewProps {
   onUpdateTextMetadata: (assetId: number, patch: TextMetadataPatch) => Promise<boolean | void>
   onUpdateExifOverride: (assetId: number, patch: ExifOverridePatchDTO) => Promise<boolean | void>
   onExport?: () => void
+  onHapticDetent?: (pattern: HapticPattern) => void
+  consumeSpaceHeldClose?: () => boolean
 }
 
 const overlayClass = css({
@@ -475,9 +478,13 @@ export function LightboxView(props: LightboxViewProps) {
 
   const animateZoomTo = (target: ZoomTransform) => {
     cancelOpenFlipForInteraction()
+    const wasZoomed = isZoomedScale(untrack(zoomTransform).scale)
     setZoomTarget(target)
     flashZoomHud()
     zoomAnimator.animate(untrack(zoomTransform), target, setZoomTransform)
+    if (wasZoomed && !isZoomedScale(target.scale)) {
+      props.onHapticDetent?.('alignment')
+    }
   }
 
   const applyImmediateZoom = (next: ZoomTransform) => {
@@ -843,13 +850,25 @@ export function LightboxView(props: LightboxViewProps) {
       }
     }
 
+    const handleSpaceKeyUp = (e: KeyboardEvent) => {
+      if (e.repeat) {
+        return
+      }
+      if ((e.code === 'Space' || e.key === ' ') && props.consumeSpaceHeldClose?.()) {
+        e.preventDefault()
+        requestClose()
+      }
+    }
+
     const root = rootEl
     root?.addEventListener('gesturestart', preventNativePinch, { passive: false })
     root?.addEventListener('gesturechange', preventNativePinch, { passive: false })
     root?.addEventListener('gestureend', preventNativePinch, { passive: false })
     root?.addEventListener('wheel', preventNativeCtrlWheel, { passive: false })
+    window.addEventListener('keyup', handleSpaceKeyUp)
     return () => {
       disposed = true
+      window.removeEventListener('keyup', handleSpaceKeyUp)
       root?.removeEventListener('gesturestart', preventNativePinch)
       root?.removeEventListener('gesturechange', preventNativePinch)
       root?.removeEventListener('gestureend', preventNativePinch)
@@ -909,6 +928,7 @@ export function LightboxView(props: LightboxViewProps) {
         }}
         role="dialog"
         data-lightbox="true"
+        data-lightbox-active-asset-id={props.activeAssetId}
         aria-modal="true"
         aria-label={activeAsset()?.filename ?? m().lightbox.fallbackAria}
         class={overlayClass}

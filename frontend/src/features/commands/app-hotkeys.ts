@@ -73,6 +73,16 @@ export const folioAppHotkeys = defineAppHotkeys({
       group: 'View & Layout',
     },
   },
+  'view.compare': {
+    hotkey: 'C',
+    scope: 'browse',
+    options: { requireReset: true },
+    meta: {
+      name: 'Compare Selected Photos',
+      description: 'Compare 2–4 selected photos side by side or with curtain wipe',
+      group: 'View & Layout',
+    },
+  },
   'view.toggleBadges': {
     hotkey: 'J',
     scope: 'browse',

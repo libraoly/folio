@@ -200,3 +200,40 @@ func SystemPreferredLanguage() string {
 	})
 	return preferred
 }
+
+// PerformHapticFeedback triggers a macOS NSHapticFeedbackManager detent on the
+// Force Touch trackpad when supported by hardware and allowed by the system.
+func PerformHapticFeedback(pattern string) {
+	var patternCode int
+	switch pattern {
+	case "alignment":
+		patternCode = 1 // NSHapticFeedbackPatternAlignment
+	case "level":
+		patternCode = 2 // NSHapticFeedbackPatternLevelChange
+	case "generic":
+		patternCode = 0 // NSHapticFeedbackPatternGeneric
+	default:
+		return
+	}
+
+	const performanceTimeNow uint = 1 // NSHapticFeedbackPerformanceTimeNow
+	trigger := func() {
+		withAutoreleasePool(func() {
+			cls := objcClass("NSHapticFeedbackManager")
+			if cls == 0 {
+				return
+			}
+			performer := cls.Send(objcSel("defaultPerformer"))
+			if performer == 0 {
+				return
+			}
+			performer.Send(objcSel("performFeedbackPattern:performanceTime:"), patternCode, performanceTimeNow)
+		})
+	}
+
+	if application.Get() != nil {
+		application.InvokeAsync(trigger)
+		return
+	}
+	trigger()
+}

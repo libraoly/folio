@@ -146,12 +146,10 @@ const sectionClass = css({
 })
 
 const sectionTitleClass = css({
-  textStyle: 'badge',
-  letterSpacing: 'kicker',
-  textTransform: 'uppercase',
+  textStyle: 'meta',
+  fontWeight: 'medium',
   color: 'fg.muted',
   pb: '1',
-  borderBottom: 'hairline',
 })
 
 const rowClass = css({
@@ -310,6 +308,10 @@ export function ShortcutReferenceList(props: ShortcutReferenceListProps) {
     pushSynthetic('group:lightbox.nav', 'Lightbox', {
       parts: ['←', '→'],
       searchShortcut: 'arrow left right',
+    })
+    pushSynthetic('group:optical.peek', 'Lightbox', {
+      parts: ['L', 'Space'],
+      searchShortcut: 'l loupe peek alt option space hold',
     })
 
     const q = props.query.trim()

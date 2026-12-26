@@ -77,3 +77,9 @@ func TestNSStringRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestPerformHapticFeedback(t *testing.T) {
+	for _, pattern := range []string{"alignment", "level", "generic", "", "unknown"} {
+		native.PerformHapticFeedback(pattern)
+	}
+}

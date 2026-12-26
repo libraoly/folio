@@ -88,7 +88,7 @@ const paneClass = css({
 const tabHeaderClass = css({
   px: '4',
   py: '2.5',
-  borderBottom: 'hairline',
+  borderBottom: 'subtle',
   flexShrink: 0,
 })
 
@@ -297,9 +297,10 @@ export function ExportSettingsPane(props: ExportSettingsPaneProps) {
             class={css({
               display: 'flex',
               alignItems: 'center',
+              flexWrap: 'wrap',
               gap: '1.5',
               pb: '2',
-              borderBottom: 'hairline',
+              borderBottom: 'subtle',
             })}
           >
             <Show
@@ -349,7 +350,35 @@ export function ExportSettingsPane(props: ExportSettingsPaneProps) {
                 </>
               }
             >
-              <Show when={presetOptions().length > 0}>
+              <Show when={presetOptions().length > 0 && presetOptions().length <= 4}>
+                <div
+                  class={css({
+                    display: 'flex',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: '1',
+                    flex: '1',
+                    minW: '0',
+                  })}
+                >
+                  <For each={presetOptions()}>
+                    {(opt) => {
+                      const active = () => (props.selectedPresetId ?? '') === opt.value
+                      return (
+                        <Button
+                          variant={active() ? 'secondary' : 'ghost'}
+                          size="sm"
+                          aria-pressed={active() ? 'true' : 'false'}
+                          onClick={() => props.onApplyPreset?.(opt.value)}
+                        >
+                          {opt.label}
+                        </Button>
+                      )
+                    }}
+                  </For>
+                </div>
+              </Show>
+              <Show when={presetOptions().length > 4}>
                 <Select<string>
                   aria-label={m().export.applyPresetAria}
                   size="sm"

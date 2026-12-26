@@ -6,7 +6,7 @@ import { formatLocaleNumber } from '@/lib/i18n'
 import { middleTruncate } from '@/lib/text'
 import type { AssetDTO, ExportProgressDTO } from '@/platform/bindings'
 import { useMessages } from '@/stores'
-import { Badge, Button, ProgressRing, StarRating } from '@/ui'
+import { Button, ProgressRing, StarRating } from '@/ui'
 
 export interface LightboxTopBarProps {
   asset: AssetDTO
@@ -32,8 +32,7 @@ const topBarClass = css({
   h: 'topbarLightbox',
   flexShrink: 0,
   px: '3',
-  bg: 'bg.surface',
-  borderBottom: 'hairline',
+  bg: 'bg.canvas',
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'space-between',
@@ -116,7 +115,7 @@ const triageQuickGroupClass = css({
   alignItems: 'center',
   gap: '1',
   pr: '1',
-  borderRight: 'hairline',
+  borderRight: 'subtle',
 })
 
 const zoomLabelClass = css({
@@ -181,6 +180,7 @@ export function LightboxTopBar(props: LightboxTopBarProps) {
   return (
     <header
       class={topBarClass}
+      data-theme-surface="true"
       data-hidden={props.chromeHidden ? 'true' : 'false'}
       data-window-focused={props.windowFocused === false ? 'false' : 'true'}
       inert={props.chromeHidden}
@@ -204,10 +204,6 @@ export function LightboxTopBar(props: LightboxTopBarProps) {
             {props.asset.width} × {props.asset.height}
           </span>
         </Show>
-
-        <Badge tone="neutral" pad="sm">
-          2560px sRGB
-        </Badge>
       </div>
 
       <div class={topRightClass} style={{ '--wails-draggable': 'no-drag' }}>
@@ -330,7 +326,7 @@ export function LightboxTopBar(props: LightboxTopBarProps) {
           {(onExport) => (
             <ShortcutTooltip label={m().lightbox.exportPhoto} hotkeyId="export.open">
               <Button
-                variant="primary"
+                variant="secondary"
                 size="sm"
                 disabled={props.asset.status !== 'online'}
                 aria-label={m().lightbox.exportPhoto}
