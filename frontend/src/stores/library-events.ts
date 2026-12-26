@@ -77,6 +77,8 @@ export interface LibraryEventDeps {
   emitScanWarning: (notice: ScanNoticeContent) => void
   onExportSummary?: (summary: ExportSummaryDTO) => void
   onOpenSettings?: (section?: string) => void
+  onMenuAction?: (action?: string) => void
+  onFilesDropped?: (paths?: string[]) => void
   bumpRetryFailedEpoch: () => void
   handleIncomingScanAssets: (incoming: readonly AssetDTO[]) => void
   snapshot: {
@@ -338,6 +340,12 @@ export function subscribeLibraryEvents(deps: LibraryEventDeps): () => void {
     },
     onOpenSettings: (section) => {
       deps.onOpenSettings?.(section)
+    },
+    onMenuAction: (action) => {
+      deps.onMenuAction?.(action)
+    },
+    onFilesDropped: (paths) => {
+      deps.onFilesDropped?.(paths)
     },
   })
 }

@@ -29,7 +29,7 @@ func (s *CollectionService) ListCollections(ctx context.Context) ([]CollectionDT
 	if err != nil {
 		return nil, s.rt.UserError("list collections", err)
 	}
-	return collectionsToDTO(sess.Meta.UUID, rows), nil
+	return collectionsToDTO(sess.UUID, rows), nil
 }
 
 // CreateCollection creates a new collection and optionally adds initial assets.
@@ -45,7 +45,7 @@ func (s *CollectionService) CreateCollection(ctx context.Context, req CreateColl
 	if err != nil {
 		return CollectionDTO{}, s.rt.UserError("create collection", err)
 	}
-	return collectionToDTO(sess.Meta.UUID, created), nil
+	return collectionToDTO(sess.UUID, created), nil
 }
 
 // UpdateCollection updates a collection's title and description.
@@ -61,7 +61,7 @@ func (s *CollectionService) UpdateCollection(ctx context.Context, req UpdateColl
 	if err != nil {
 		return CollectionDTO{}, s.rt.UserError("update collection", err)
 	}
-	return collectionToDTO(sess.Meta.UUID, updated), nil
+	return collectionToDTO(sess.UUID, updated), nil
 }
 
 // DeleteCollection removes a collection without touching indexed photos or disk files.
@@ -92,7 +92,7 @@ func (s *CollectionService) SetCollectionCover(ctx context.Context, collectionID
 	if err != nil {
 		return CollectionDTO{}, s.rt.UserError("set collection cover", err)
 	}
-	return collectionToDTO(sess.Meta.UUID, updated), nil
+	return collectionToDTO(sess.UUID, updated), nil
 }
 
 // AddAssetsToCollection appends assetIDs to collectionID, skipping duplicates.
@@ -117,7 +117,7 @@ func (s *CollectionService) AddAssetsToCollection(
 		added = []int64{}
 	}
 	return AddCollectionItemsResultDTO{
-		Collection:   collectionToDTO(sess.Meta.UUID, res.Collection),
+		Collection:   collectionToDTO(sess.UUID, res.Collection),
 		AddedIDs:     added,
 		AlreadyCount: res.AlreadyCount,
 	}, nil
@@ -145,7 +145,7 @@ func (s *CollectionService) RemoveAssetsFromCollection(
 		removed = append(removed, RemovedCollectionItemDTO(item))
 	}
 	return RemoveCollectionItemsResultDTO{
-		Collection:      collectionToDTO(sess.Meta.UUID, res.Collection),
+		Collection:      collectionToDTO(sess.UUID, res.Collection),
 		Removed:         removed,
 		PreviousCoverID: res.PreviousCoverID,
 	}, nil
@@ -171,7 +171,7 @@ func (s *CollectionService) RestoreCollectionItems(
 	if err != nil {
 		return CollectionDTO{}, s.rt.UserError("restore collection items", err)
 	}
-	return collectionToDTO(sess.Meta.UUID, restored), nil
+	return collectionToDTO(sess.UUID, restored), nil
 }
 
 // ReorderCollectionItems persists the manual display order for collectionID.
@@ -191,7 +191,7 @@ func (s *CollectionService) ReorderCollectionItems(
 	if err != nil {
 		return CollectionDTO{}, s.rt.UserError("reorder collection", err)
 	}
-	return collectionToDTO(sess.Meta.UUID, updated), nil
+	return collectionToDTO(sess.UUID, updated), nil
 }
 
 // GetSelectionCollections returns membership counts per collection across assetIDs.

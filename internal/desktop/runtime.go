@@ -18,19 +18,36 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-const shutdownWaitTimeout = 10 * time.Second
+const (
+	shutdownWaitTimeout  = 10 * time.Second
+	libStatCacheTTL      = 15 * time.Second
+	libStatTimeout       = 250 * time.Millisecond
+	thumbTouchQueueDepth = 256
+)
 
 var errNoActiveSession = errors.New("no active library session")
+
+type thumbTouchReq struct {
+	sess    *library.Session
+	relPath string
+	ts      time.Time
+}
+
+type libExistsCacheEntry struct {
+	exists    bool
+	checkedAt time.Time
+}
 
 // Runtime coordinates shared library manager state, Wails event emission,
 // native directory picking, and idempotent shutdown across desktop services.
 type Runtime struct {
-	mgr           *library.Manager
 	logger        *slog.Logger
 	exportPreview *ExportPreviewService
 
 	mu           sync.RWMutex
+	mgr          *library.Manager
 	app          *application.App
+	win          application.Window
 	picker       native.DirectoryPicker
 	runCtx       context.Context
 	appDirSource library.AppDirSource
@@ -38,6 +55,14 @@ type Runtime struct {
 	closeLog     func()
 	systemLocale string
 	closeOnce    sync.Once
+
+	touchOnce sync.Once
+	touchCh   chan thumbTouchReq
+	touchStop chan struct{}
+	touchWg   sync.WaitGroup
+
+	libExistsMu sync.Mutex
+	libExists   map[string]libExistsCacheEntry
 }
 
 // NewRuntime creates a desktop runtime wired to mgr and installs session hooks.
@@ -46,41 +71,82 @@ func NewRuntime(mgr *library.Manager, logger *slog.Logger) *Runtime {
 		logger = slog.Default()
 	}
 	rt := &Runtime{
-		mgr:           mgr,
 		logger:        logger,
 		exportPreview: newExportPreviewService(),
+		touchStop:     make(chan struct{}),
+		libExists:     make(map[string]libExistsCacheEntry),
 	}
-	if mgr != nil {
-		mgr.SetSessionHooks(library.SessionHooks{
-			OnStateChanged: func(libraryUUID string) {
-				rt.EmitEvent(EventStateChanged, libraryUUID)
-			},
-			OnScanBatch: func(batch library.ScanBatchEvent) {
-				rt.EmitEvent(EventScanBatch, toScanBatchDTO(batch))
-			},
-			OnScanCompleted: func(summary library.ScanSummary) {
-				rt.LogScanSummary(summary)
-				rt.EmitEvent(EventScanCompleted, ToScanSummaryDTOForLocale(summary, rt.Locale()))
-			},
-			OnPrewarmChanged: func(st library.ThumbPrewarmState) {
-				rt.EmitEvent(EventPrewarmChanged, ToPrewarmStateDTO(st))
-			},
-			OnThumbhashChanged: func(st library.ThumbhashState) {
-				rt.EmitEvent(EventThumbhashProgress, toThumbhashStateDTO(st))
-			},
-			OnThumbhashesUpdated: func(batch library.ThumbhashBatchEvent) {
-				rt.EmitEvent(EventThumbhashesUpdated, toThumbhashBatchDTO(batch))
-			},
-			OnExportProgress: func(progress export.Progress) {
-				rt.EmitEvent(EventExportProgress, toExportProgressDTO(progress))
-			},
-			OnExportCompleted: func(summary export.Summary) {
-				rt.logExportSummary(summary)
-				rt.EmitEvent(EventExportCompleted, toExportSummaryDTO(summary))
-			},
-		})
-	}
+	rt.AttachManager(mgr)
 	return rt
+}
+
+// AttachManager binds mgr to the runtime and installs library session hooks.
+func (rt *Runtime) AttachManager(mgr *library.Manager) {
+	if rt == nil || mgr == nil {
+		return
+	}
+	rt.mu.Lock()
+	rt.mgr = mgr
+	rt.mu.Unlock()
+
+	mgr.SetSessionHooks(library.SessionHooks{
+		OnStateChanged: func(libraryUUID string) {
+			rt.EmitEvent(EventStateChanged, libraryUUID)
+		},
+		OnScanBatch: func(batch library.ScanBatchEvent) {
+			rt.EmitEvent(EventScanBatch, toScanBatchDTO(batch))
+		},
+		OnScanCompleted: func(summary library.ScanSummary) {
+			rt.LogScanSummary(summary)
+			rt.EmitEvent(EventScanCompleted, ToScanSummaryDTOForLocale(summary, rt.Locale()))
+		},
+		OnPrewarmChanged: func(st library.ThumbPrewarmState) {
+			rt.EmitEvent(EventPrewarmChanged, ToPrewarmStateDTO(st))
+		},
+		OnThumbhashChanged: func(st library.ThumbhashState) {
+			rt.EmitEvent(EventThumbhashProgress, toThumbhashStateDTO(st))
+		},
+		OnThumbhashesUpdated: func(batch library.ThumbhashBatchEvent) {
+			rt.EmitEvent(EventThumbhashesUpdated, toThumbhashBatchDTO(batch))
+		},
+		OnExportProgress: func(progress export.Progress) {
+			rt.EmitEvent(EventExportProgress, toExportProgressDTO(progress))
+		},
+		OnExportCompleted: func(summary export.Summary) {
+			rt.logExportSummary(summary)
+			rt.EmitEvent(EventExportCompleted, toExportSummaryDTO(summary))
+		},
+	})
+}
+
+func (rt *Runtime) touchThumbAsync(sess *library.Session, relPath string, ts time.Time) {
+	if rt == nil || sess == nil {
+		return
+	}
+	rt.touchOnce.Do(func() {
+		rt.touchCh = make(chan thumbTouchReq, thumbTouchQueueDepth)
+		rt.touchWg.Add(1)
+		go func() {
+			defer rt.touchWg.Done()
+			for {
+				select {
+				case <-rt.touchStop:
+					return
+				case req := <-rt.touchCh:
+					if req.sess != nil && !req.sess.IsClosed() {
+						if err := req.sess.TouchThumbFile(req.relPath, req.ts); err != nil && rt.logger != nil {
+							rt.logger.Warn("touch thumbnail mtime failed", "rel", req.relPath, "err", err)
+						}
+					}
+				}
+			}
+		}()
+	})
+	select {
+	case <-rt.touchStop:
+	case rt.touchCh <- thumbTouchReq{sess: sess, relPath: relPath, ts: ts}:
+	default:
+	}
 }
 
 // Attach binds the live Wails application and main window to the runtime.
@@ -89,6 +155,7 @@ func (rt *Runtime) Attach(app *application.App, win application.Window) {
 	oldPicker := rt.picker
 	rt.picker = nil
 	rt.app = app
+	rt.win = win
 	var nextPicker native.DirectoryPicker
 	if app != nil {
 		nextPicker = native.NewDirectoryPicker(app, win)
@@ -101,6 +168,22 @@ func (rt *Runtime) Attach(app *application.App, win application.Window) {
 	}
 	if nextPicker != nil {
 		nextPicker.AttachLifecycle()
+	}
+}
+
+// ApplyWindowAppearance updates native window appearance and invalidates cached pickers.
+func (rt *Runtime) ApplyWindowAppearance(appearance string) {
+	if rt == nil {
+		return
+	}
+	rt.mu.RLock()
+	win := rt.win
+	picker := rt.picker
+	rt.mu.RUnlock()
+
+	native.SetWindowAppearance(win, appearance)
+	if picker != nil {
+		picker.Invalidate()
 	}
 }
 
@@ -127,8 +210,8 @@ func (rt *Runtime) Locale() Locale {
 		return LocaleEN
 	}
 	pref := library.LanguageSystem
-	if rt.mgr != nil {
-		pref = rt.mgr.GlobalSettings().Language
+	if mgr := rt.Manager(); mgr != nil {
+		pref = mgr.GlobalSettings().Language
 	}
 	rt.mu.RLock()
 	sys := rt.systemLocale
@@ -151,7 +234,7 @@ func (rt *Runtime) RefreshApplicationMenu() {
 	if app == nil || app.Menu == nil {
 		return
 	}
-	app.Menu.SetApplicationMenu(buildApplicationMenu(rt))
+	app.Menu.SetApplicationMenu(BuildApplicationMenu(rt))
 }
 
 // SetDiagnostics records app-dir override metadata, log directory, and log cleanup callback.
@@ -177,20 +260,27 @@ func (rt *Runtime) Diagnostics() (library.AppDirSource, string) {
 // Shutdown closes the native directory picker and library manager at most once.
 func (rt *Runtime) Shutdown() {
 	rt.closeOnce.Do(func() {
+		close(rt.touchStop)
+		rt.touchWg.Wait()
+
 		rt.mu.Lock()
 		picker := rt.picker
 		rt.picker = nil
+		mgr := rt.mgr
 		closeLog := rt.closeLog
 		rt.closeLog = nil
 		rt.mu.Unlock()
 
+		if rt.exportPreview != nil {
+			rt.exportPreview.Close()
+		}
 		if picker != nil {
 			picker.Close()
 		}
-		if rt.mgr != nil {
+		if mgr != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), shutdownWaitTimeout)
 			defer cancel()
-			if err := rt.mgr.Close(ctx); err != nil {
+			if err := mgr.Close(ctx); err != nil {
 				rt.logger.Error("close library manager", "err", err)
 			}
 		}
@@ -202,7 +292,13 @@ func (rt *Runtime) Shutdown() {
 
 // Manager returns the underlying multi-library manager.
 func (rt *Runtime) Manager() *library.Manager {
-	return rt.mgr
+	if rt == nil {
+		return nil
+	}
+	rt.mu.RLock()
+	mgr := rt.mgr
+	rt.mu.RUnlock()
+	return mgr
 }
 
 // ExportPreview returns the runtime's shared export preview cache and logo registry.
@@ -215,10 +311,11 @@ func (rt *Runtime) ExportPreview() *ExportPreviewService {
 
 // ActiveSession returns the current active library session or an error if none is open.
 func (rt *Runtime) ActiveSession() (*library.Session, error) {
-	if rt.mgr == nil {
+	mgr := rt.Manager()
+	if mgr == nil {
 		return nil, errNoActiveSession
 	}
-	sess := rt.mgr.ActiveSession()
+	sess := mgr.ActiveSession()
 	if sess == nil {
 		return nil, errNoActiveSession
 	}
@@ -227,11 +324,12 @@ func (rt *Runtime) ActiveSession() (*library.Session, error) {
 
 // ActiveLibraryUUID returns the UUID of the active library session, or empty when none is open.
 func (rt *Runtime) ActiveLibraryUUID() string {
-	if rt.mgr == nil {
+	mgr := rt.Manager()
+	if mgr == nil {
 		return ""
 	}
-	if sess := rt.mgr.ActiveSession(); sess != nil {
-		return sess.MetaSnapshot().UUID
+	if sess := mgr.ActiveSession(); sess != nil {
+		return sess.UUID
 	}
 	return ""
 }
@@ -363,11 +461,64 @@ func (rt *Runtime) EmitEvent(name string, payload any) {
 	app.Event.Emit(name, payload)
 }
 
+func (rt *Runtime) checkLibrariesExist(entries []library.LibraryEntry, activeDir string) []bool {
+	out := make([]bool, len(entries))
+	now := time.Now()
+	var pending []int
+
+	rt.libExistsMu.Lock()
+	for i, entry := range entries {
+		if entry.Dir == activeDir {
+			out[i] = true
+			continue
+		}
+		if cached, ok := rt.libExists[entry.Dir]; ok && now.Sub(cached.checkedAt) < libStatCacheTTL {
+			out[i] = cached.exists
+			continue
+		}
+		pending = append(pending, i)
+	}
+	rt.libExistsMu.Unlock()
+
+	if len(pending) == 0 {
+		return out
+	}
+
+	var wg sync.WaitGroup
+	for _, idx := range pending {
+		dir := entries[idx].Dir
+		wg.Add(1)
+		go func(i int, d string) {
+			defer wg.Done()
+			done := make(chan bool, 1)
+			go func() {
+				info, err := os.Stat(d)
+				done <- (err == nil && info.IsDir())
+			}()
+			var exists bool
+			timer := time.NewTimer(libStatTimeout)
+			select {
+			case exists = <-done:
+				timer.Stop()
+			case <-timer.C:
+				exists = false
+			}
+			out[i] = exists
+			rt.libExistsMu.Lock()
+			rt.libExists[d] = libExistsCacheEntry{exists: exists, checkedAt: time.Now()}
+			rt.libExistsMu.Unlock()
+		}(idx, dir)
+	}
+	wg.Wait()
+	return out
+}
+
 // AppState builds the current desktop snapshot from the active library session.
 func (rt *Runtime) AppState(ctx context.Context) (AppStateDTO, error) {
+	mgr := rt.Manager()
 	sess, err := rt.ActiveSession()
-	if err != nil {
-		return AppStateDTO{}, err
+	if err != nil || mgr == nil {
+		return AppStateDTO{}, errNoActiveSession
 	}
 
 	snap, err := sess.CatalogSnapshot(ctx)
@@ -376,24 +527,19 @@ func (rt *Runtime) AppState(ctx context.Context) (AppStateDTO, error) {
 	}
 
 	meta := sess.MetaSnapshot()
-	rawLibs := rt.mgr.ListLibraries()
+	rawLibs := mgr.ListLibraries()
+	existsList := rt.checkLibrariesExist(rawLibs, sess.Dir)
 	libs := make([]LibraryDTO, 0, len(rawLibs))
 	var activeLib LibraryDTO
-	for _, entry := range rawLibs {
+	for i, entry := range rawLibs {
 		isActive := entry.Dir == sess.Dir
-		exists := isActive
-		if !exists {
-			if info, statErr := os.Stat(entry.Dir); statErr == nil && info.IsDir() {
-				exists = true
-			}
-		}
 		dto := LibraryDTO{
 			UUID:       entry.UUID,
 			Name:       entry.Name,
 			Dir:        entry.Dir,
 			LastOpened: unixNanoToMilli(entry.LastOpened),
 			Active:     isActive,
-			Exists:     exists,
+			Exists:     existsList[i],
 		}
 		if isActive {
 			dto.Name = meta.Name
@@ -403,7 +549,7 @@ func (rt *Runtime) AppState(ctx context.Context) (AppStateDTO, error) {
 	}
 	if activeLib.UUID == "" {
 		activeLib = LibraryDTO{
-			UUID:   meta.UUID,
+			UUID:   sess.UUID,
 			Name:   meta.Name,
 			Dir:    sess.Dir,
 			Active: true,
@@ -413,7 +559,7 @@ func (rt *Runtime) AppState(ctx context.Context) (AppStateDTO, error) {
 
 	scanState := sess.ScanState()
 	prewarmState := sess.PrewarmState()
-	thumbhashState := sess.ThumbhashState()
+	thumbhashState := sess.ThumbhashStateCached()
 	exportState := sess.ExportState()
 	supportedFormats := toFormatStrings(sess.SupportedExportFormats())
 	defaultExportDir := meta.DefaultExportDir
@@ -447,7 +593,7 @@ func (rt *Runtime) AppState(ctx context.Context) (AppStateDTO, error) {
 		})
 	}
 
-	collections := collectionsToDTO(meta.UUID, snap.Collections)
+	collections := collectionsToDTO(sess.UUID, snap.Collections)
 
 	formats := make([]FormatFacetDTO, 0, len(snap.Formats))
 	for _, row := range snap.Formats {
@@ -465,7 +611,7 @@ func (rt *Runtime) AppState(ctx context.Context) (AppStateDTO, error) {
 		})
 	}
 
-	gs := rt.mgr.GlobalSettings()
+	gs := mgr.GlobalSettings()
 	return AppStateDTO{
 		ActiveLibrary: activeLib,
 		Libraries:     libs,
@@ -476,7 +622,7 @@ func (rt *Runtime) AppState(ctx context.Context) (AppStateDTO, error) {
 		Years:         years,
 		TotalOnline:   snap.TotalOnline,
 		TotalMissing:  snap.TotalMissing,
-		Warnings:      mergeWarnings(rt.mgr.AppWarnings(), sess.Warnings),
+		Warnings:      mergeWarnings(mgr.AppWarnings(), sess.Warnings),
 		Scanning:      scanState.Active,
 		ScanProgress: ScanProgressDTO{
 			Active:  scanState.Active,

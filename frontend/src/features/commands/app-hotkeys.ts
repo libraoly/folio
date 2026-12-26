@@ -168,6 +168,26 @@ export const folioAppHotkeys = defineAppHotkeys({
       group: 'Selection & Grid',
     },
   },
+  'asset.revealInFinder': {
+    hotkey: 'Mod+Shift+R',
+    scope: 'photo',
+    options: { requireReset: true },
+    meta: {
+      name: 'Reveal Original File',
+      description: 'Reveal the original photo file in Finder or File Explorer',
+      group: 'Selection & Grid',
+    },
+  },
+  'asset.copyPath': {
+    hotkey: 'Mod+Alt+C',
+    scope: 'photo',
+    options: { requireReset: true },
+    meta: {
+      name: 'Copy File Path',
+      description: 'Copy the absolute on-disk path of the photo',
+      group: 'Selection & Grid',
+    },
+  },
   'grid.moveLeft': {
     hotkey: 'ArrowLeft',
     scope: 'browse',
@@ -207,6 +227,46 @@ export const folioAppHotkeys = defineAppHotkeys({
     hotkey: 'Shift+ArrowDown',
     scope: 'browse',
     meta: { name: 'Extend Selection Down', group: 'Selection & Grid' },
+  },
+  'grid.home': {
+    hotkey: 'Home',
+    scope: 'browse',
+    meta: { name: 'Jump to First Photo', group: 'Selection & Grid' },
+  },
+  'grid.end': {
+    hotkey: 'End',
+    scope: 'browse',
+    meta: { name: 'Jump to Last Photo', group: 'Selection & Grid' },
+  },
+  'grid.pageUp': {
+    hotkey: 'PageUp',
+    scope: 'browse',
+    meta: { name: 'Page Up in Grid', group: 'Selection & Grid' },
+  },
+  'grid.pageDown': {
+    hotkey: 'PageDown',
+    scope: 'browse',
+    meta: { name: 'Page Down in Grid', group: 'Selection & Grid' },
+  },
+  'grid.extendHome': {
+    hotkey: 'Shift+Home',
+    scope: 'browse',
+    meta: { name: 'Extend Selection to First Photo', group: 'Selection & Grid' },
+  },
+  'grid.extendEnd': {
+    hotkey: 'Shift+End',
+    scope: 'browse',
+    meta: { name: 'Extend Selection to Last Photo', group: 'Selection & Grid' },
+  },
+  'grid.extendPageUp': {
+    hotkey: 'Shift+PageUp',
+    scope: 'browse',
+    meta: { name: 'Extend Selection Page Up', group: 'Selection & Grid' },
+  },
+  'grid.extendPageDown': {
+    hotkey: 'Shift+PageDown',
+    scope: 'browse',
+    meta: { name: 'Extend Selection Page Down', group: 'Selection & Grid' },
   },
   'collection.nudgeLeft': {
     hotkey: 'Alt+ArrowLeft',

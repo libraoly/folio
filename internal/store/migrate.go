@@ -22,18 +22,25 @@ type migration struct {
 }
 
 // Migrate applies pending forward-only SQLite migrations tracked via PRAGMA user_version.
-func Migrate(ctx context.Context, db *sql.DB) (retErr error) {
+func Migrate(ctx context.Context, db *sql.DB) error {
+	_, err := MigrateWithStatus(ctx, db)
+	return err
+}
+
+// MigrateWithStatus applies pending forward-only SQLite migrations and reports
+// whether at least one migration ran.
+func MigrateWithStatus(ctx context.Context, db *sql.DB) (migrated bool, retErr error) {
 	migrations, err := loadMigrations()
 	if err != nil {
-		return err
+		return false, err
 	}
 	if len(migrations) == 0 {
-		return nil
+		return false, nil
 	}
 
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		return fmt.Errorf("acquire migration conn: %w", err)
+		return false, fmt.Errorf("acquire migration conn: %w", err)
 	}
 	defer func() {
 		if closeErr := conn.Close(); closeErr != nil && retErr == nil {
@@ -43,12 +50,12 @@ func Migrate(ctx context.Context, db *sql.DB) (retErr error) {
 
 	var currentVersion int
 	if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&currentVersion); err != nil {
-		return fmt.Errorf("read user_version: %w", err)
+		return false, fmt.Errorf("read user_version: %w", err)
 	}
 
 	latestVersion := migrations[len(migrations)-1].version
 	if currentVersion > latestVersion {
-		return fmt.Errorf("database schema version %d is newer than supported version %d", currentVersion, latestVersion)
+		return false, fmt.Errorf("database schema version %d is newer than supported version %d", currentVersion, latestVersion)
 	}
 
 	for _, m := range migrations {
@@ -56,11 +63,12 @@ func Migrate(ctx context.Context, db *sql.DB) (retErr error) {
 			continue
 		}
 		if err := applyMigration(ctx, conn, m); err != nil {
-			return fmt.Errorf("apply migration %s: %w", m.name, err)
+			return migrated, fmt.Errorf("apply migration %s: %w", m.name, err)
 		}
+		migrated = true
 	}
 
-	return nil
+	return migrated, nil
 }
 
 func applyMigration(ctx context.Context, conn *sql.Conn, m migration) (retErr error) {

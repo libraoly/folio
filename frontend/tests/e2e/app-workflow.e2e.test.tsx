@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { flush } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import type {
@@ -165,6 +165,8 @@ vi.mock('@/platform/bindings', () => ({
   getAppState: () => cancellable(initialAppState),
   queryAssets: (filter: AssetFilterDTO) => queryAssetsMock(filter),
   getAssetDetail: (id: number) => getAssetDetailMock(id),
+  getAssetPath: vi.fn(async () => '/tmp/photos/kyoto_01.png'),
+  revealAssetInFileManager: vi.fn(async () => {}),
   updateAssetMetadata: vi.fn(async () => ({})),
   batchUpdateTriage: (req: { assetIds: number[]; rating?: number; pickStatus?: string }) => batchUpdateTriageMock(req),
   restoreAssetsTriage: vi.fn(async () => {}),
@@ -201,6 +203,7 @@ vi.mock('@/platform/bindings', () => ({
   createLibrary: vi.fn(async () => initialAppState),
   openLibraryDialog: vi.fn(async () => null),
   addRootDialog: vi.fn(async () => null),
+  addRootsFromPaths: vi.fn(async () => null),
   relocateRootDialog: vi.fn(async () => null),
   removeRoot: vi.fn(async () => initialAppState),
   triggerScan: vi.fn(async () => {}),
@@ -295,6 +298,7 @@ describe('Folio App end-to-end workflows', () => {
   })
 
   afterEach(() => {
+    cleanup()
     vi.clearAllMocks()
   })
 
@@ -393,17 +397,20 @@ describe('Folio App end-to-end workflows', () => {
     flush()
 
     await waitFor(() => {
-      expect(screen.getByRole('dialog')).toBeTruthy()
+      expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy()
     })
 
     // Close SettingsDialog cleanly.
     fireEvent.keyDown(document, { key: 'Escape', code: 'Escape' })
     fireEvent.keyUp(document, { key: 'Escape', code: 'Escape' })
     flush()
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull()
+    })
   })
 
   it('switches display language live to zh-CN from Settings and updates app chrome', async () => {
-    render(() => <App />)
+    render(() => <App hotkeyPlatform="mac" />)
 
     await waitFor(() => {
       expect(screen.getAllByText('All Photos').length).toBeGreaterThan(0)
@@ -419,6 +426,14 @@ describe('Folio App end-to-end workflows', () => {
     await waitFor(() => {
       expect(document.documentElement.lang).toBe('zh-CN')
       expect(screen.getAllByText('全部照片').length).toBeGreaterThan(0)
+    })
+
+    fireEvent.keyDown(document, { key: 'Escape', code: 'Escape' })
+    fireEvent.keyUp(document, { key: 'Escape', code: 'Escape' })
+    flush()
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
       expect(screen.getByRole('button', { name: '导出照片' })).toBeTruthy()
     })
   })

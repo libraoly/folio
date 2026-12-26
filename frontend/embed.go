@@ -5,7 +5,7 @@ import (
 	"io/fs"
 )
 
-//go:embed all:dist
+//go:embed dist
 var dist embed.FS
 
 // FS returns the built frontend rooted at dist.

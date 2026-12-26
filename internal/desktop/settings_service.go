@@ -93,6 +93,7 @@ func (s *SettingsService) UpdateAppearance(ctx context.Context, appearance strin
 	if err != nil {
 		return GlobalSettingsDTO{}, s.rt.UserError("update appearance", err)
 	}
+	s.rt.ApplyWindowAppearance(string(updated.Appearance))
 	return toGlobalSettingsDTO(updated), nil
 }
 

@@ -50,6 +50,14 @@ const COLLAPSED_IDS = new Set<string>([
   'grid.extendRight',
   'grid.extendUp',
   'grid.extendDown',
+  'grid.home',
+  'grid.end',
+  'grid.pageUp',
+  'grid.pageDown',
+  'grid.extendHome',
+  'grid.extendEnd',
+  'grid.extendPageUp',
+  'grid.extendPageDown',
   'collection.nudgeLeft',
   'collection.nudgeRight',
   'lightbox.prev',
@@ -286,6 +294,10 @@ export function ShortcutReferenceList(props: ShortcutReferenceListProps) {
     pushSynthetic('group:grid.extend', 'Selection & Grid', {
       parts: [shiftSymbol, '↑', '↓', '←', '→'],
       searchShortcut: `${shiftSymbol} shift arrow`,
+    })
+    pushSynthetic('group:grid.jump', 'Selection & Grid', {
+      parts: ['Home', 'End', 'PgUp', 'PgDn'],
+      searchShortcut: 'home end pageup pagedown',
     })
     pushSynthetic('group:collection.nudge', 'Selection & Grid', {
       parts: [altSymbol, '←', '→'],

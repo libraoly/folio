@@ -36,6 +36,7 @@ type DarwinDirectoryPicker struct {
 	app    *application.App
 	window application.Window
 
+	pickMu       sync.Mutex
 	mu           sync.Mutex
 	standby      objc.ID
 	warmTimer    *time.Timer
@@ -182,6 +183,11 @@ func (p *DarwinDirectoryPicker) PopStandby() (objc.ID, bool) {
 
 // InvalidateAndRewarm releases any cached standby panel and schedules a fresh warmup.
 func (p *DarwinDirectoryPicker) InvalidateAndRewarm() {
+	p.invalidateAndRewarm()
+}
+
+// Invalidate releases any cached standby panel and schedules a fresh warmup.
+func (p *DarwinDirectoryPicker) Invalidate() {
 	p.invalidateAndRewarm()
 }
 
@@ -335,6 +341,12 @@ func (p *DarwinDirectoryPicker) pickPath(ctx context.Context, message string, ch
 	if p == nil || p.app == nil {
 		return "", errors.New("application dialog unavailable")
 	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+
+	p.pickMu.Lock()
+	defer p.pickMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}

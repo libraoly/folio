@@ -7,6 +7,8 @@ const GLOBAL_IDS: readonly FolioHotkeyId[] = ['command.palette', 'help.shortcuts
 
 const PHOTO_IDS: readonly FolioHotkeyId[] = [
   'view.toggleInspector',
+  'asset.revealInFinder',
+  'asset.copyPath',
   'triage.pick',
   'triage.reject',
   'triage.unflag',

@@ -1,6 +1,6 @@
 import * as KobalteToast from '@kobalte/core/toast'
 import { AlertCircle, AlertTriangle, CheckCircle2, X } from '@lucide/solid'
-import { createEffect, createMemo, onSettled, Show } from 'solid-js'
+import { createEffect, createMemo, Match, onSettled, Show, Switch } from 'solid-js'
 import { toast } from 'styled-system/recipes'
 import { token } from 'styled-system/tokens'
 import { Button } from './button'
@@ -44,16 +44,19 @@ export interface ToastProps {
 }
 
 function ToneIcon(props: { tone: ToastTone }) {
-  switch (props.tone) {
-    case 'error':
-      return <AlertCircle size={15} />
-    case 'warn':
-      return <AlertTriangle size={15} />
-    case 'success':
-      return <CheckCircle2 size={15} />
-    default:
-      return null
-  }
+  return (
+    <Switch fallback={null}>
+      <Match when={props.tone === 'error'}>
+        <AlertCircle size={15} />
+      </Match>
+      <Match when={props.tone === 'warn'}>
+        <AlertTriangle size={15} />
+      </Match>
+      <Match when={props.tone === 'success'}>
+        <CheckCircle2 size={15} />
+      </Match>
+    </Switch>
+  )
 }
 
 // Bridges a controlled notice into Kobalte's imperative toaster so stores keep owning the

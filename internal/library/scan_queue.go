@@ -242,7 +242,7 @@ func (q *scanQueue) hooks() SessionHooks {
 
 func (q *scanQueue) emitStateChanged() {
 	if fn := q.hooks().OnStateChanged; fn != nil {
-		fn(q.sess.Meta.UUID)
+		fn(q.sess.UUID)
 	}
 }
 
@@ -377,6 +377,7 @@ func (q *scanQueue) loop() {
 		q.emitStateChanged()
 	}()
 
+	firstRun := true
 	for {
 		q.mu.Lock()
 		if q.stopping || q.pending.isEmpty() {
@@ -402,7 +403,10 @@ func (q *scanQueue) loop() {
 		q.active = run
 		q.mu.Unlock()
 
-		q.emitStateChanged()
+		if !firstRun {
+			q.emitStateChanged()
+		}
+		firstRun = false
 
 		report, runErr := q.sess.Scan(runCtx, NewMediaProber(q.backend), ScanOptions{
 			RootIDs:        scope.sortedIDs(),
@@ -421,7 +425,7 @@ func (q *scanQueue) loop() {
 				q.mu.Unlock()
 
 				q.emitScanBatch(ScanBatchEvent{
-					LibraryUUID:  q.sess.Meta.UUID,
+					LibraryUUID:  q.sess.UUID,
 					Assets:       batch.Assets,
 					MissingIDs:   batch.MissingIDs,
 					Scanned:      batch.Scanned,
@@ -448,7 +452,7 @@ func (q *scanQueue) loop() {
 		}
 
 		summary := ScanSummary{
-			LibraryUUID:           q.sess.Meta.UUID,
+			LibraryUUID:           q.sess.UUID,
 			OnlineRoots:           report.OnlineRoots,
 			OfflineRoots:          report.OfflineRoots,
 			NewAssets:             report.NewAssets,

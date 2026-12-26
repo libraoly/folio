@@ -4,13 +4,25 @@ import { semanticTokens } from './theme/semantic-tokens'
 import { slotRecipes } from './theme/slot-recipes'
 import { keyframes, textStyles, tokens } from './theme/tokens'
 
+const isProduction = process.env.PRODUCTION === 'true' || process.env.NODE_ENV === 'production'
+
 export default defineConfig({
   presets: ['@pandacss/preset-base'],
   strictTokens: true,
   preflight: true,
   outdir: 'styled-system',
   include: ['./src/**/*.{ts,tsx}'],
-  staticCss: { recipes: '*' },
+  ...(isProduction ? { exclude: ['./src/devtools/**/*'] } : {}),
+  staticCss: {
+    recipes: {
+      button: ['*'],
+      toast: ['*'],
+      menu: ['*'],
+      navRow: ['*'],
+      filterChip: ['*'],
+      segmentedControl: ['*'],
+    },
+  },
   conditions: {
     extend: {
       hover: {
@@ -27,6 +39,12 @@ export default defineConfig({
     },
   },
   globalCss: {
+    "html[data-theme='dark']": {
+      colorScheme: 'dark',
+    },
+    "html[data-theme='light']": {
+      colorScheme: 'light',
+    },
     'html, body': {
       margin: '0',
       padding: '0',

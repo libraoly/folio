@@ -50,7 +50,7 @@ func (s *LibraryService) SwitchLibrary(ctx context.Context, dir string) (AppStat
 	if err != nil {
 		return AppStateDTO{}, s.rt.UserError("switch library", err)
 	}
-	if prevUUID != "" && sess != nil && sess.Meta.UUID != prevUUID {
+	if prevUUID != "" && sess != nil && sess.UUID != prevUUID {
 		s.rt.ExportPreview().ClearLibrary(prevUUID)
 	}
 	state, err := s.rt.AppState(ctx)
@@ -90,7 +90,7 @@ func (s *LibraryService) CreateLibrary(ctx context.Context, name string, useCust
 	if err != nil {
 		return nil, s.rt.UserError("create library", err)
 	}
-	if prevUUID != "" && sess != nil && sess.Meta.UUID != prevUUID {
+	if prevUUID != "" && sess != nil && sess.UUID != prevUUID {
 		s.rt.ExportPreview().ClearLibrary(prevUUID)
 	}
 	state, err := s.rt.AppState(ctx)
@@ -118,7 +118,7 @@ func (s *LibraryService) OpenLibraryDialog(ctx context.Context) (*AppStateDTO, e
 	if err != nil {
 		return nil, s.rt.UserError("open library", err)
 	}
-	if prevUUID != "" && sess != nil && sess.Meta.UUID != prevUUID {
+	if prevUUID != "" && sess != nil && sess.UUID != prevUUID {
 		s.rt.ExportPreview().ClearLibrary(prevUUID)
 	}
 	state, err := s.rt.AppState(ctx)

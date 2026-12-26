@@ -1,6 +1,7 @@
 package export
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"io/fs"
@@ -24,30 +25,43 @@ type discoveredFontEntry struct {
 	dirOrder  int
 }
 
+const (
+	maxInMemoryFontBytes = 8 << 20
+	maxCachedSysFonts    = 16
+)
+
 var (
+	defaultDestOnce sync.Once
+	defaultDestDir  string
+
 	sysFontsOnce   sync.Once
 	sysFontsList   []SystemFont
 	sysFontsByID   map[string]discoveredFontEntry
 	sysFontCacheMu sync.Mutex
 	sysColCache    = make(map[string]*sfnt.Collection)
+	sysColOrder    []string
 	sysFaceCache   = make(map[string]*sfnt.Font)
+	sysFaceOrder   []string
 )
 
 // DefaultDestinationDir returns the user's Downloads directory when available,
 // falling back to the home directory or empty string if neither exists.
 func DefaultDestinationDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil || strings.TrimSpace(home) == "" {
-		return ""
-	}
-	downloads := filepath.Join(home, "Downloads")
-	if info, statErr := os.Stat(downloads); statErr == nil && info.IsDir() {
-		return downloads
-	}
-	if info, statErr := os.Stat(home); statErr == nil && info.IsDir() {
-		return home
-	}
-	return ""
+	defaultDestOnce.Do(func() {
+		home, err := os.UserHomeDir()
+		if err != nil || strings.TrimSpace(home) == "" {
+			return
+		}
+		downloads := filepath.Join(home, "Downloads")
+		if info, statErr := os.Stat(downloads); statErr == nil && info.IsDir() {
+			defaultDestDir = downloads
+			return
+		}
+		if info, statErr := os.Stat(home); statErr == nil && info.IsDir() {
+			defaultDestDir = home
+		}
+	})
+	return defaultDestDir
 }
 
 func builtinSystemFonts() []SystemFont {
@@ -288,6 +302,28 @@ func ScanSystemFonts() []SystemFont {
 	return list
 }
 
+// IsWellFormedWatermarkFontID reports whether id matches a builtin font or
+// a syntactically valid system font ID ("sys:<16 hex chars>") without scanning OS font dirs.
+func IsWellFormedWatermarkFontID(id WatermarkFont) bool {
+	trimmed := strings.TrimSpace(string(id))
+	switch strings.ToLower(trimmed) {
+	case "", string(WatermarkFontSans), string(WatermarkFontMono), string(WatermarkFontItalic):
+		return true
+	}
+	hexPart, ok := strings.CutPrefix(trimmed, "sys:")
+	if !ok || len(hexPart) != 16 {
+		return false
+	}
+	for i := range len(hexPart) {
+		c := hexPart[i]
+		isHex := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+		if !isHex {
+			return false
+		}
+	}
+	return true
+}
+
 // IsValidWatermarkFont reports whether id identifies a builtin or discovered system font.
 func IsValidWatermarkFont(id WatermarkFont) bool {
 	trimmed := strings.TrimSpace(string(id))
@@ -328,18 +364,40 @@ func ResolveWatermarkFont(id WatermarkFont) (*sfnt.Font, bool) {
 
 	col := sysColCache[entry.path]
 	if col == nil {
-		f, err := os.Open(entry.path) // #nosec G304 -- path from scanned system font allowlist.
-		if err != nil {
+		info, statErr := os.Stat(entry.path)
+		if statErr != nil {
 			return nil, false
 		}
-		parsedCol, parseErr := sfnt.ParseCollectionReaderAt(f)
-		if parseErr != nil {
-			_ = f.Close()
-			return nil, false
+		var parsedCol *sfnt.Collection
+		if info.Size() > 0 && info.Size() <= maxInMemoryFontBytes {
+			data, readErr := os.ReadFile(entry.path) // #nosec G304 -- path from scanned system font allowlist.
+			if readErr != nil {
+				return nil, false
+			}
+			var parseErr error
+			parsedCol, parseErr = sfnt.ParseCollectionReaderAt(bytes.NewReader(data))
+			if parseErr != nil {
+				return nil, false
+			}
+		} else {
+			f, err := os.Open(entry.path) // #nosec G304 -- path from scanned system font allowlist.
+			if err != nil {
+				return nil, false
+			}
+			var parseErr error
+			parsedCol, parseErr = sfnt.ParseCollectionReaderAt(f)
+			if parseErr != nil {
+				_ = f.Close()
+				return nil, false
+			}
 		}
-		// Keep the read-only font file handle open for the process lifetime because
-		// sfnt.Font retains an io.ReaderAt reference for lazy glyph table reads.
 		col = parsedCol
+		if len(sysColOrder) >= maxCachedSysFonts {
+			evict := sysColOrder[0]
+			sysColOrder = sysColOrder[1:]
+			delete(sysColCache, evict)
+		}
+		sysColOrder = append(sysColOrder, entry.path)
 		sysColCache[entry.path] = col
 	}
 
@@ -347,6 +405,12 @@ func ResolveWatermarkFont(id WatermarkFont) (*sfnt.Font, bool) {
 	if err != nil || face == nil {
 		return nil, false
 	}
+	if len(sysFaceOrder) >= maxCachedSysFonts {
+		evict := sysFaceOrder[0]
+		sysFaceOrder = sysFaceOrder[1:]
+		delete(sysFaceCache, evict)
+	}
+	sysFaceOrder = append(sysFaceOrder, trimmed)
 	sysFaceCache[trimmed] = face
 	return face, true
 }

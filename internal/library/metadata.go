@@ -3,6 +3,8 @@ package library
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	"folio/internal/store"
@@ -30,6 +32,38 @@ type AssetMetadataPatch struct {
 	Alt        *string
 	Rating     *int64
 	PickStatus *string
+}
+
+// ResolveAssetAbsPath resolves assetID's absolute path inside its root and checks
+// whether that file currently exists on disk.
+func (s *Session) ResolveAssetAbsPath(ctx context.Context, assetID int64) (string, bool, error) {
+	if assetID <= 0 {
+		return "", false, ErrAssetNotFound
+	}
+	if err := s.AcquireJob(); err != nil {
+		return "", false, err
+	}
+	defer s.ReleaseJob()
+
+	row, err := s.readQueries().GetAssetWithRootByID(ctx, assetID)
+	if err != nil {
+		if store.IsNotFound(err) {
+			return "", false, ErrAssetNotFound
+		}
+		return "", false, fmt.Errorf("get asset %d: %w", assetID, err)
+	}
+
+	relNative := filepath.FromSlash(row.RelPath)
+	if !filepath.IsLocal(relNative) || relNative == "." {
+		return "", false, ErrAssetNotFound
+	}
+
+	absPath := filepath.Join(row.RootAbsPath, relNative)
+	if row.Status != "online" || row.RootStatus != "online" {
+		return absPath, false, nil
+	}
+	_, statErr := os.Stat(absPath)
+	return absPath, statErr == nil, nil
 }
 
 // GetAssetDetail returns full asset metadata, root info, extracted EXIF, and manual overrides.

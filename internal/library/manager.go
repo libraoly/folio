@@ -65,6 +65,16 @@ func WithAutoPrewarmBudget(budget int) ManagerOption {
 	}
 }
 
+// WithStartupResumeDelay delays initial startup background resume work so cold
+// launch UI painting and first queries run uncontested.
+func WithStartupResumeDelay(delay time.Duration) ManagerOption {
+	return func(m *Manager) {
+		if delay > 0 {
+			m.startupResumeDelay = delay
+		}
+	}
+}
+
 // Manager coordinates ~/.folio/config.json and open library sessions.
 type Manager struct {
 	mu                 sync.Mutex
@@ -82,6 +92,7 @@ type Manager struct {
 	thumbCapBytes      int64
 	thumbCapOverridden bool
 	autoPrewarmBudget  int
+	startupResumeDelay time.Duration
 	hooksMu            sync.RWMutex
 	hooks              SessionHooks
 }
@@ -144,7 +155,19 @@ func NewManager(ctx context.Context, appDir string, opts ...ManagerOption) (*Man
 		targetDir = m.config.Libraries[0].Dir
 	}
 	if targetDir != "" {
-		if _, err := m.SwitchLibrary(ctx, targetDir); err != nil {
+		if !dirExists(targetDir) {
+			m.appWarnings = append(m.appWarnings, fmt.Sprintf("active library path %s is currently unavailable", targetDir))
+			fallbackDir := m.findAvailableLibraryDir(targetDir)
+			if fallbackDir == "" {
+				defaultDir := filepath.Join(cleanAppDir, "libraries", "default")
+				if _, err := m.CreateLibrary(ctx, defaultDir, "Default Library"); err != nil {
+					return nil, fmt.Errorf("create fallback library: %w", err)
+				}
+				return m, nil
+			}
+			targetDir = fallbackDir
+		}
+		if _, err := m.openOrSwitch(ctx, targetDir, true, m.startupResumeDelay); err != nil {
 			return nil, err
 		}
 	}
@@ -245,16 +268,16 @@ func (m *Manager) CreateLibrary(ctx context.Context, dir string, name string) (*
 // OpenLibrary opens an existing library directory without switching the active UI
 // pointer unless no active library is set.
 func (m *Manager) OpenLibrary(ctx context.Context, dir string) (*Session, error) {
-	return m.openOrSwitch(ctx, dir, false)
+	return m.openOrSwitch(ctx, dir, false, 0)
 }
 
 // SwitchLibrary opens target dir as the active library. If the previous active
 // library has running background jobs, it remains open until those jobs finish.
 func (m *Manager) SwitchLibrary(ctx context.Context, dir string) (*Session, error) {
-	return m.openOrSwitch(ctx, dir, true)
+	return m.openOrSwitch(ctx, dir, true, 0)
 }
 
-func (m *Manager) openOrSwitch(ctx context.Context, dir string, makeActive bool) (*Session, error) {
+func (m *Manager) openOrSwitch(ctx context.Context, dir string, makeActive bool, resumeDelay time.Duration) (*Session, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -386,17 +409,18 @@ func (m *Manager) openOrSwitch(ctx context.Context, dir string, makeActive bool)
 		m.mu.Unlock()
 
 		m.uuidMu.Lock()
-		if cur, ok := m.byUUID[sess.Meta.UUID]; ok && cur == sess {
-			delete(m.byUUID, sess.Meta.UUID)
+		if cur, ok := m.byUUID[sess.UUID]; ok && cur == sess {
+			delete(m.byUUID, sess.UUID)
 		}
 		m.uuidMu.Unlock()
 	}
 
 	prevActiveDir := m.activeDir
 	prevConfig := cloneConfig(m.config)
+	skipConfigWrite := prevActiveDir == "" && prevConfig.ActiveLibrary == canonDir && m.hasMatchingLibraryEntryLocked(canonDir, sess.UUID, sess.Meta.Name)
 	m.sessions[canonDir] = sess
 	m.uuidMu.Lock()
-	m.byUUID[sess.Meta.UUID] = sess
+	m.byUUID[sess.UUID] = sess
 	m.uuidMu.Unlock()
 	if makeActive || m.activeDir == "" {
 		m.activeDir = canonDir
@@ -405,19 +429,21 @@ func (m *Manager) openOrSwitch(ctx context.Context, dir string, makeActive bool)
 		m.upsertLibraryConfigLocked(sess.Meta, canonDir, false)
 	}
 
-	if err := writeJSONAtomic(filepath.Join(m.appDir, configFileName), m.config); err != nil {
-		delete(m.sessions, canonDir)
-		m.activeDir = prevActiveDir
-		m.config = prevConfig
-		releaseOpening()
-		m.mu.Unlock()
-		m.uuidMu.Lock()
-		if cur, ok := m.byUUID[sess.Meta.UUID]; ok && cur == sess {
-			delete(m.byUUID, sess.Meta.UUID)
+	if !skipConfigWrite {
+		if err := writeJSONAtomic(filepath.Join(m.appDir, configFileName), m.config); err != nil {
+			delete(m.sessions, canonDir)
+			m.activeDir = prevActiveDir
+			m.config = prevConfig
+			releaseOpening()
+			m.mu.Unlock()
+			m.uuidMu.Lock()
+			if cur, ok := m.byUUID[sess.UUID]; ok && cur == sess {
+				delete(m.byUUID, sess.UUID)
+			}
+			m.uuidMu.Unlock()
+			_ = sess.Retire()
+			return nil, err
 		}
-		m.uuidMu.Unlock()
-		_ = sess.Retire()
-		return nil, err
 	}
 
 	var retirePrev *Session
@@ -433,7 +459,7 @@ func (m *Manager) openOrSwitch(ctx context.Context, dir string, makeActive bool)
 		_ = retirePrev.Retire()
 	}
 
-	sess.StartResumeBackgroundWork()
+	sess.scheduleStartupResume(resumeDelay)
 
 	return sess, nil
 }
@@ -488,7 +514,68 @@ func (m *Manager) Close(ctx context.Context) error {
 func cloneConfig(cfg Config) Config {
 	cfg.Libraries = slices.Clone(cfg.Libraries)
 	cfg.Settings.ExportPresets = slices.Clone(cfg.Settings.ExportPresets)
+	if cfg.Window != nil {
+		w := *cfg.Window
+		cfg.Window = &w
+	}
 	return cfg
+}
+
+// WindowState returns the persisted desktop window geometry, if present.
+func (m *Manager) WindowState() *WindowState {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.config.Window == nil {
+		return nil
+	}
+	w := *m.config.Window
+	return &w
+}
+
+// UpdateWindowState persists the latest desktop window bounds into config.json.
+func (m *Manager) UpdateWindowState(ws WindowState) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return errors.New("library manager is closed")
+	}
+	if m.config.Window != nil && *m.config.Window == ws {
+		return nil
+	}
+	prev := cloneConfig(m.config)
+	next := ws
+	m.config.Window = &next
+	if err := writeJSONAtomic(filepath.Join(m.appDir, configFileName), m.config); err != nil {
+		m.config = prev
+		return err
+	}
+	return nil
+}
+
+func dirExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+func (m *Manager) findAvailableLibraryDir(excludeDir string) string {
+	for _, entry := range m.config.Libraries {
+		if entry.Dir == "" || entry.Dir == excludeDir {
+			continue
+		}
+		if dirExists(entry.Dir) {
+			return entry.Dir
+		}
+	}
+	return ""
+}
+
+func (m *Manager) hasMatchingLibraryEntryLocked(dir, uuidStr, name string) bool {
+	for _, entry := range m.config.Libraries {
+		if entry.Dir == dir {
+			return entry.UUID == uuidStr && entry.Name == name
+		}
+	}
+	return false
 }
 
 // GlobalSettings returns a copy of application-wide settings stored in config.json.
@@ -861,7 +948,7 @@ func (m *Manager) openSession(ctx context.Context, canonDir string) (*Session, e
 		return nil, err
 	}
 
-	warnings := CheckLocalFS(canonDir)
+	warnings := m.warningsForLibraryDir(canonDir)
 
 	dbPath := filepath.Join(canonDir, libraryDBFileName)
 	st, err := store.OpenWriter(ctx, dbPath)
@@ -885,6 +972,7 @@ func (m *Manager) openSession(ctx context.Context, canonDir string) (*Session, e
 	close(closedResumeCh)
 
 	sess := &Session{
+		UUID:         meta.UUID,
 		Meta:         meta,
 		Dir:          canonDir,
 		ThumbsDir:    thumbsDir,
@@ -905,6 +993,16 @@ func (m *Manager) openSession(ctx context.Context, canonDir string) (*Session, e
 	sess.exports = newExportQueue(sess, m.backend, m.sessionHooks)
 	sess.media = newMediaScheduler(sess, m.backend, effectiveCap, m.autoPrewarmBudget, m.sessionHooks)
 	return sess, nil
+}
+
+func (m *Manager) warningsForLibraryDir(canonDir string) []string {
+	if evalAppDir, err := filepath.EvalSymlinks(m.appDir); err == nil {
+		evalAppDir = filepath.Clean(evalAppDir)
+		if rel, relErr := filepath.Rel(evalAppDir, canonDir); relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return slices.Clone(m.appWarnings)
+		}
+	}
+	return CheckLocalFS(canonDir)
 }
 
 func ensureDirCanonical(dir string) (string, error) {

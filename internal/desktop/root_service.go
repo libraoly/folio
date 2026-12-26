@@ -2,7 +2,12 @@ package desktop
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
+	"strings"
+
+	"folio/internal/library"
 )
 
 // RootService exposes watched folder management, scanning, and thumbnail prewarming to the UI.
@@ -40,6 +45,80 @@ func (s *RootService) AddRootDialog(ctx context.Context) (*AppStateDTO, error) {
 	}
 
 	if err := sess.EnqueueScan([]int64{root.ID}); err != nil {
+		return nil, s.rt.UserError("add folder", err)
+	}
+	state, err := s.rt.AppState(ctx)
+	if err != nil {
+		return nil, s.rt.UserError("add folder", err)
+	}
+	return &state, nil
+}
+
+// AddRootsFromPaths registers one or more dropped folders (or parent folders of dropped
+// files) as library roots, skips overlapping folders, and enqueues scans for new roots.
+func (s *RootService) AddRootsFromPaths(ctx context.Context, paths []string) (*AppStateDTO, error) {
+	ctx, cancel := s.rt.CallContext(ctx)
+	defer cancel()
+
+	sess, err := s.rt.ActiveSession()
+	if err != nil {
+		return nil, s.rt.UserError("add folder", err)
+	}
+
+	candidates := make([]string, 0, len(paths))
+	seen := make(map[string]struct{}, len(paths))
+	var firstErr error
+	for _, raw := range paths {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		clean := filepath.Clean(trimmed)
+		info, statErr := os.Stat(clean)
+		if statErr != nil {
+			if firstErr == nil {
+				firstErr = statErr
+			}
+			continue
+		}
+		dir := clean
+		if !info.IsDir() {
+			dir = filepath.Dir(clean)
+		}
+		if _, exists := seen[dir]; exists {
+			continue
+		}
+		seen[dir] = struct{}{}
+		candidates = append(candidates, dir)
+	}
+
+	if len(candidates) == 0 {
+		if firstErr != nil {
+			return nil, s.rt.UserError("add folder", firstErr)
+		}
+		return nil, nil
+	}
+
+	addedIDs := make([]int64, 0, len(candidates))
+	for _, dir := range candidates {
+		root, addErr := sess.AddRoot(ctx, dir, filepath.Base(dir))
+		if addErr != nil {
+			if firstErr == nil || (errors.Is(firstErr, library.ErrOverlappingRoot) && !errors.Is(addErr, library.ErrOverlappingRoot)) {
+				firstErr = addErr
+			}
+			continue
+		}
+		addedIDs = append(addedIDs, root.ID)
+	}
+
+	if len(addedIDs) == 0 {
+		if firstErr != nil {
+			return nil, s.rt.UserError("add folder", firstErr)
+		}
+		return nil, nil
+	}
+
+	if err := sess.EnqueueScan(addedIDs); err != nil {
 		return nil, s.rt.UserError("add folder", err)
 	}
 	state, err := s.rt.AppState(ctx)

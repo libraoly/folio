@@ -223,6 +223,9 @@ export function ExportDialog() {
     const libUUID = untrack(() => library.activeLibraryUUID())
     const supported = untrack(() => library.supportedExportFormats())
     const defaultDir = untrack(() => library.defaultExportDir())
+    if (settings && !untrack(() => settings.snapshot?.())) {
+      void (settings.ensureLoaded?.() ?? settings.refreshSettings?.())
+    }
     const prefs = readExportPreferences(libUUID, supported)
     const curTarget = untrack(() => workspace.exportDialogTarget())
 

@@ -3,6 +3,10 @@
   "version": "0.6.1",
   "private": true,
   "type": "module",
+  "sideEffects": [
+    "**/*.css",
+    "./src/main.tsx"
+  ],
   "scripts": {
     "prepare": "panda codegen",
     "dev": "vp dev",

@@ -204,7 +204,9 @@ export function createWorkspaceStore(deps: WorkspaceStoreDeps = {}): WorkspaceSt
   const locale = createMemo<AppLocale>(() => resolveLocale(languagePreference(), systemLanguage()))
 
   const [showGallery, setShowGallery] = createSignal(
-    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('gallery') === '1',
+    import.meta.env.DEV &&
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('gallery') === '1',
   )
   const [selection, setSelection] = createSignal<SelectionState>(createEmptySelection())
   const [lightboxAssetId, setLightboxAssetId] = createSignal<number | null>(null)

@@ -128,7 +128,7 @@ export const tokens = defineTokens({
     control: { value: '32px' },
     controlSm: { value: '28px' },
     libTrigger: { value: '36px' },
-    zoomReadout: { value: '38px' },
+    zoomReadout: { value: '46px' },
     chip: { value: '26px' },
     row: { value: '30px' },
     icon: { value: '15px' },

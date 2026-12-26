@@ -30,10 +30,14 @@ export function createLightboxFlipController(deps: LightboxFlipControllerDeps) {
   let activeFlipAnim: Animation | null = null
   let rootAnim: Animation | null = null
   let closeFallbackTimer: number | null = null
+  let closeSeq = 0
   let isClosing = false
   let closeFinished = false
 
   const cancelActiveFlip = () => {
+    closeSeq += 1
+    isClosing = false
+    closeFinished = false
     if (activeFlipAnim) {
       activeFlipAnim.cancel()
       activeFlipAnim = null
@@ -45,6 +49,10 @@ export function createLightboxFlipController(deps: LightboxFlipControllerDeps) {
     if (closeFallbackTimer !== null) {
       window.clearTimeout(closeFallbackTimer)
       closeFallbackTimer = null
+    }
+    const rootEl = deps.getRootEl()
+    if (rootEl) {
+      rootEl.style.pointerEvents = ''
     }
   }
 
@@ -112,9 +120,9 @@ export function createLightboxFlipController(deps: LightboxFlipControllerDeps) {
 
   const requestClose = () => {
     if (isClosing) {
+      finishClose()
       return
     }
-    isClosing = true
 
     const asset = untrack(deps.getActiveAsset)
     const frameEl = deps.getFrameEl()
@@ -123,6 +131,8 @@ export function createLightboxFlipController(deps: LightboxFlipControllerDeps) {
     const visualRect = frameEl?.getBoundingClientRect() ?? null
 
     cancelActiveFlip()
+    const seq = ++closeSeq
+    isClosing = true
 
     if (asset) {
       deps.ensureGridAssetVisible?.(asset.id)
@@ -183,10 +193,14 @@ export function createLightboxFlipController(deps: LightboxFlipControllerDeps) {
 
     closeFallbackTimer = window.setTimeout(() => {
       closeFallbackTimer = null
-      finishClose()
+      if (seq === closeSeq) {
+        finishClose()
+      }
     }, CLOSE_FLIP_DURATION_MS + 60)
     void closeAnim.finished?.finally(() => {
-      finishClose()
+      if (seq === closeSeq) {
+        finishClose()
+      }
     })
   }
 

@@ -1,12 +1,11 @@
 import { buildThumbUrl, createThumbCache, type ThumbCache, type ThumbCacheOptions } from '@/lib/thumb-cache'
-import type { AssetDTO } from '@/platform/bindings'
 
 export const MAX_DECODED_PREVIEWS = 16
 export const MAX_PINNED_PREVIEWS = 4
 export const MAX_PREVIEW_PREDECODE_CONCURRENCY = 2
 
 export function collectNeighborPreviewUrls(
-  assets: readonly AssetDTO[],
+  assets: readonly { status: string; previewUrl: string }[],
   activeIndex: number,
   thumbEpoch: number,
 ): string[] {

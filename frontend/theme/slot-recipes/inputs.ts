@@ -505,6 +505,7 @@ export const select = defineSlotRecipe({
         opacity: 0,
         transform: 'scale(0.97)',
         transitionDuration: 'exit',
+        pointerEvents: 'none',
       },
       _motionReduce: {
         transitionProperty: 'opacity',
@@ -681,6 +682,7 @@ export const combobox = defineSlotRecipe({
         opacity: 0,
         transform: 'scale(0.97)',
         transitionDuration: 'exit',
+        pointerEvents: 'none',
       },
       _motionReduce: {
         transitionProperty: 'opacity',

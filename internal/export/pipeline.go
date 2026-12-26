@@ -97,7 +97,17 @@ func ValidateOptions(opts Options, supported []media.Format) (Options, error) {
 
 // ValidateCompositeOptions normalizes and validates watermark and EXIF frame settings.
 func ValidateCompositeOptions(wm WatermarkOptions, frame FrameOptions, verifyLogoPath bool) (WatermarkOptions, FrameOptions, error) {
-	wm, err := normalizeAndValidateWatermark(wm, verifyLogoPath)
+	return validateCompositeOptions(wm, frame, verifyLogoPath, true)
+}
+
+// ValidateCompositeOptionsSyntax normalizes and validates watermark and EXIF frame settings
+// using syntactic font-ID validation without triggering an OS system font scan.
+func ValidateCompositeOptionsSyntax(wm WatermarkOptions, frame FrameOptions) (WatermarkOptions, FrameOptions, error) {
+	return validateCompositeOptions(wm, frame, false, false)
+}
+
+func validateCompositeOptions(wm WatermarkOptions, frame FrameOptions, verifyLogoPath bool, verifySystemFonts bool) (WatermarkOptions, FrameOptions, error) {
+	wm, err := normalizeAndValidateWatermark(wm, verifyLogoPath, verifySystemFonts)
 	if err != nil {
 		return WatermarkOptions{}, FrameOptions{}, err
 	}
@@ -108,7 +118,7 @@ func ValidateCompositeOptions(wm WatermarkOptions, frame FrameOptions, verifyLog
 	return wm, frame, nil
 }
 
-func normalizeAndValidateWatermark(wm WatermarkOptions, verifyLogoPath bool) (WatermarkOptions, error) {
+func normalizeAndValidateWatermark(wm WatermarkOptions, verifyLogoPath bool, verifySystemFonts bool) (WatermarkOptions, error) {
 	switch strings.ToLower(strings.TrimSpace(string(wm.Mode))) {
 	case "", string(WatermarkNone):
 		wm.Mode = WatermarkNone
@@ -147,7 +157,11 @@ func normalizeAndValidateWatermark(wm WatermarkOptions, verifyLogoPath bool) (Wa
 		wm.Font = WatermarkFont(lowerFont)
 	default:
 		candidate := WatermarkFont(rawFont)
-		if !IsValidWatermarkFont(candidate) {
+		validFont := IsWellFormedWatermarkFontID(candidate)
+		if verifySystemFonts {
+			validFont = IsValidWatermarkFont(candidate)
+		}
+		if !validFont {
 			return WatermarkOptions{}, fmt.Errorf("%w: unknown font %q", ErrInvalidWatermark, wm.Font)
 		}
 		wm.Font = candidate

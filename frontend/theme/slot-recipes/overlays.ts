@@ -13,6 +13,7 @@ const overlayScaleEnterExit = {
     opacity: 0,
     transform: 'scale(0.97)',
     transitionDuration: 'exit',
+    pointerEvents: 'none',
   },
   _motionReduce: {
     transitionProperty: 'opacity',
@@ -47,6 +48,10 @@ export const dialog = defineSlotRecipe({
       _closed: {
         opacity: 0,
         transitionDuration: 'exit',
+        pointerEvents: 'none',
+      },
+      _motionReduce: {
+        transitionDuration: 'instant',
       },
     },
     positioner: {

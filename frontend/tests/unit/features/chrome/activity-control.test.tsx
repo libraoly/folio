@@ -38,6 +38,7 @@ function renderActivityControl(
 ) {
   const libraryStore: LibraryStore = {
     wailsConnected: () => true,
+    initialized: () => true,
     appState: () => EMPTY_APP_STATE,
     scanProgress: options.scanProgress ?? (() => ({ active: false, scanned: 0, total: 0 })),
     prewarm: options.prewarm ?? (() => ({ active: false, manual: false, completed: 0, total: 0 })),
@@ -45,6 +46,8 @@ function renderActivityControl(
     prewarmCancelSeq: options.prewarmCancelSeq ?? (() => 0),
     lastScanOutcome: options.lastScanOutcome ?? (() => ({ seq: 0, libraryUuid: '', ok: true })),
     assets: () => [],
+    assetById: () => new Map(),
+    hasOnlineAssets: () => false,
     thumbhashById: {},
     detailById: {},
     detailLoadingId: () => null,
@@ -169,6 +172,7 @@ function renderActivityControl(
     startExport: vi.fn(async () => null),
     cancelExport: options.onCancelExport ?? vi.fn(),
     openExportFolder: vi.fn(),
+    openLogs: vi.fn(),
     emitNotice: vi.fn(),
     reportError: vi.fn(),
     applyExternalAppState: vi.fn(),

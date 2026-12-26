@@ -1,3 +1,5 @@
+import { lazy } from 'solid-js'
+
 export { Filmstrip, type FilmstripProps } from './filmstrip'
 export {
   computeFilmstripItemWidth,
@@ -13,7 +15,8 @@ export {
   type FilmstripLayoutItem,
   type VisibleFilmstripRange,
 } from './filmstrip-layout'
-export { LightboxView, type LightboxViewProps } from './lightbox-view'
+export const LightboxView = lazy(() => import('./lightbox-view'), { export: 'LightboxView' })
+export type { LightboxViewProps } from './lightbox-view'
 export {
   clearPreviewCache,
   collectNeighborPreviewUrls,
@@ -25,4 +28,4 @@ export {
   MAX_PREVIEW_PREDECODE_CONCURRENCY,
   markPreviewDecoded,
   setPreviewPredecodeTargets,
-} from './preview-cache'
+} from '@/lib/preview-cache'

@@ -3,6 +3,7 @@
 package library
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -28,6 +29,10 @@ var timeMachineExcludePlist = []byte{
 
 // ExcludeFromBackup applies a non-root macOS Time Machine exclusion xattr on dir.
 func ExcludeFromBackup(dir string) error {
+	var existing [64]byte
+	if n, err := unix.Getxattr(dir, timeMachineExcludeAttr, existing[:]); err == nil && bytes.Equal(existing[:n], timeMachineExcludePlist) {
+		return nil
+	}
 	if err := unix.Setxattr(dir, timeMachineExcludeAttr, timeMachineExcludePlist, 0); err != nil {
 		return fmt.Errorf("set Time Machine exclusion on %s: %w", dir, err)
 	}

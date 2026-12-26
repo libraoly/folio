@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"os"
 	"time"
 
 	"folio/internal/library"
@@ -44,7 +45,7 @@ func (s *AssetService) QueryAssets(ctx context.Context, filter AssetFilterDTO) (
 		return nil, s.rt.UserError("query assets", err)
 	}
 
-	return gridAssetsToDTOs(sess.Meta.UUID, rows), nil
+	return gridAssetsToDTOs(sess.UUID, rows), nil
 }
 
 // GetAssetDetail returns full asset metadata, extracted EXIF, and manual EXIF overrides.
@@ -61,7 +62,47 @@ func (s *AssetService) GetAssetDetail(ctx context.Context, assetID int64) (Asset
 	if err != nil {
 		return AssetDetailDTO{}, s.rt.UserError("get asset detail", err)
 	}
-	return assetDetailToDTO(sess.Meta.UUID, detail), nil
+	return assetDetailToDTO(sess.UUID, detail), nil
+}
+
+// GetAssetPath returns the absolute on-disk file path for assetID.
+func (s *AssetService) GetAssetPath(ctx context.Context, assetID int64) (string, error) {
+	ctx, cancel := s.rt.CallContext(ctx)
+	defer cancel()
+
+	sess, err := s.rt.ActiveSession()
+	if err != nil {
+		return "", s.rt.UserError("get asset path", err)
+	}
+
+	absPath, _, err := sess.ResolveAssetAbsPath(ctx, assetID)
+	if err != nil {
+		return "", s.rt.UserError("get asset path", err)
+	}
+	return absPath, nil
+}
+
+// RevealAssetInFileManager reveals assetID's source file in Finder / File Explorer.
+func (s *AssetService) RevealAssetInFileManager(ctx context.Context, assetID int64) error {
+	ctx, cancel := s.rt.CallContext(ctx)
+	defer cancel()
+
+	sess, err := s.rt.ActiveSession()
+	if err != nil {
+		return s.rt.UserError("reveal asset", err)
+	}
+
+	absPath, exists, err := sess.ResolveAssetAbsPath(ctx, assetID)
+	if err != nil {
+		return s.rt.UserError("reveal asset", err)
+	}
+	if !exists {
+		return s.rt.UserError("reveal asset", os.ErrNotExist)
+	}
+	if err := s.rt.RevealPath(absPath); err != nil {
+		return s.rt.UserError("reveal asset", err)
+	}
+	return nil
 }
 
 // UpdateAssetMetadata updates editable curation and text metadata fields on assetID.
@@ -84,7 +125,7 @@ func (s *AssetService) UpdateAssetMetadata(ctx context.Context, assetID int64, p
 	if err != nil {
 		return AssetDetailDTO{}, s.rt.UserError("update metadata", err)
 	}
-	return assetDetailToDTO(sess.Meta.UUID, detail), nil
+	return assetDetailToDTO(sess.UUID, detail), nil
 }
 
 // UpdateAssetExifOverride updates, hides, or restores one EXIF shooting parameter override.
@@ -115,7 +156,7 @@ func (s *AssetService) UpdateAssetExifOverride(ctx context.Context, assetID int6
 	if err != nil {
 		return AssetDetailDTO{}, s.rt.UserError("update EXIF", err)
 	}
-	return assetDetailToDTO(sess.Meta.UUID, detail), nil
+	return assetDetailToDTO(sess.UUID, detail), nil
 }
 
 // BatchUpdateTriage applies rating and/or pick status across req.AssetIDs.
@@ -186,7 +227,7 @@ func (s *AssetService) RelocateMissingAssetDialog(ctx context.Context, assetID i
 		return nil, s.rt.UserError("relocate missing", err)
 	}
 	return &RelocateMissingResultDTO{
-		Relocated:    []AssetDTO{AssetToDTO(sess.Meta.UUID, updated)},
+		Relocated:    []AssetDTO{AssetToDTO(sess.UUID, updated)},
 		UnmatchedIDs: []int64{},
 		State:        state,
 	}, nil
@@ -219,7 +260,7 @@ func (s *AssetService) BatchRelocateMissingAssetsDialog(ctx context.Context, ass
 	}
 	relocated := make([]AssetDTO, 0, len(res.Relocated))
 	for _, a := range res.Relocated {
-		relocated = append(relocated, AssetToDTO(sess.Meta.UUID, a))
+		relocated = append(relocated, AssetToDTO(sess.UUID, a))
 	}
 	unmatched := res.UnmatchedIDs
 	if unmatched == nil {

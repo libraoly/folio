@@ -1,6 +1,6 @@
 import { rgbaToThumbHash } from 'thumbhash'
 import { describe, expect, it } from 'vite-plus/test'
-import { clearThumbHashCache, decodeThumbHashDataURL } from '@/lib/thumbhash'
+import { clearThumbHashCache, decodeThumbHashAverageColor, decodeThumbHashDataURL } from '@/lib/thumbhash'
 
 function encodeBase64(bytes: Uint8Array): string {
   let bin = ''
@@ -48,5 +48,24 @@ describe('decodeThumbHashDataURL', () => {
     expect(url).not.toBeNull()
     clearThumbHashCache()
     expect(decodeThumbHashDataURL(b64)).toBe(url)
+  })
+
+  it('extracts average rgb color from ThumbHash and caches results', () => {
+    const w = 16
+    const h = 16
+    const rgba = new Uint8Array(w * h * 4)
+    for (let i = 0; i < w * h; i += 1) {
+      rgba[i * 4] = 220
+      rgba[i * 4 + 1] = 100
+      rgba[i * 4 + 2] = 60
+      rgba[i * 4 + 3] = 255
+    }
+    const b64 = encodeBase64(rgbaToThumbHash(w, h, rgba))
+    const avg1 = decodeThumbHashAverageColor(b64)
+    const avg2 = decodeThumbHashAverageColor(b64)
+    expect(avg1).toMatch(/^rgb\(\d+, \d+, \d+\)$/)
+    expect(avg2).toBe(avg1)
+    expect(decodeThumbHashAverageColor('')).toBeNull()
+    expect(decodeThumbHashAverageColor('%%%')).toBeNull()
   })
 })

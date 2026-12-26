@@ -34,6 +34,8 @@ export const PINCH_WHEEL_SENSITIVITY = 0.01
 export const MAX_WHEEL_ZOOM_DELTA = 32
 export const KEYBOARD_ZOOM_STEP = 1.35
 export const ZOOM_ANIMATION_DURATION_MS = 200
+export const PAN_MOMENTUM_DURATION_MS = 180
+export const PAN_RUBBERBAND_MAX_PX = 84
 export const RUBBERBAND_UNDER_FLOOR = 0.78
 export const RUBBERBAND_OVER_FACTOR = 1.18
 export const RUBBERBAND_DIMENSION = 0.35
@@ -59,8 +61,9 @@ export function computeZoomMetrics(
   }
   const rawRatio = intrinsicW / fitted.width
   const actualScale = Math.max(MIN_ZOOM_SCALE, rawRatio)
-  const toggleScale = rawRatio > SMALL_IMAGE_TOGGLE_RATIO_THRESHOLD ? rawRatio : SMALL_IMAGE_TOGGLE_SCALE
-  const maxScale = Math.min(MAX_ZOOM_SCALE_CAP, Math.max(MIN_MAX_ZOOM_SCALE, toggleScale * 2))
+  const rawToggle = rawRatio > SMALL_IMAGE_TOGGLE_RATIO_THRESHOLD ? rawRatio : SMALL_IMAGE_TOGGLE_SCALE
+  const maxScale = Math.min(MAX_ZOOM_SCALE_CAP, Math.max(MIN_MAX_ZOOM_SCALE, rawToggle * 2))
+  const toggleScale = Math.min(maxScale, rawToggle)
   const fitPercent = (fitted.width / intrinsicW) * 100
   return { actualScale, toggleScale, maxScale, fitPercent }
 }
@@ -84,6 +87,38 @@ export function clampPanOffset(x: number, y: number, scale: number, fitted: Size
   return {
     x: Math.min(maxX, Math.max(-maxX, x)),
     y: Math.min(maxY, Math.max(-maxY, y)),
+  }
+}
+
+function rubberbandAxis(value: number, limit: number): number {
+  if (Math.abs(value) <= limit) {
+    return value
+  }
+  const sign = value < 0 ? -1 : 1
+  const excess = Math.abs(value) - limit
+  const damped =
+    (excess * PAN_RUBBERBAND_MAX_PX * RUBBERBAND_CONSTANT) / (PAN_RUBBERBAND_MAX_PX + RUBBERBAND_CONSTANT * excess)
+  return sign * (limit + damped)
+}
+
+export function applyPanRubberband(rawX: number, rawY: number, scale: number, fitted: Size | null, stage: Size): Point {
+  if (!fitted || stage.width <= 0 || stage.height <= 0 || scale <= MIN_ZOOM_SCALE) {
+    return { x: 0, y: 0 }
+  }
+  const maxX = Math.max(0, (fitted.width * scale - stage.width) / 2)
+  const maxY = Math.max(0, (fitted.height * scale - stage.height) / 2)
+  return {
+    x: rubberbandAxis(rawX, maxX),
+    y: rubberbandAxis(rawY, maxY),
+  }
+}
+
+export function projectMomentumOffset(x: number, y: number, vx: number, vy: number): Point {
+  // Velocity is px/ms; project ~140ms of exponential deceleration.
+  const decayMs = 140
+  return {
+    x: x + vx * decayMs * 0.5,
+    y: y + vy * decayMs * 0.5,
   }
 }
 

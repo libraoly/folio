@@ -97,6 +97,7 @@ function renderWithStores(ui: () => ReturnType<typeof Sidebar>, overrides: Store
 
   const libraryStore: LibraryStore = {
     wailsConnected: () => overrides.wailsConnected ?? true,
+    initialized: () => true,
     appState: () => EMPTY_APP_STATE,
     scanProgress: () => ({ active: false, scanned: 0, total: 0 }),
     prewarm: () => ({ active: false, manual: false, completed: 0, total: 0 }),
@@ -104,6 +105,8 @@ function renderWithStores(ui: () => ReturnType<typeof Sidebar>, overrides: Store
     prewarmCancelSeq: () => 0,
     lastScanOutcome: () => ({ seq: 0, libraryUuid: '', ok: true }),
     assets: () => [],
+    assetById: () => new Map(),
+    hasOnlineAssets: () => false,
     thumbhashById: {},
     detailById: {},
     detailLoadingId: () => null,
@@ -226,6 +229,7 @@ function renderWithStores(ui: () => ReturnType<typeof Sidebar>, overrides: Store
     startExport: vi.fn(async () => null),
     cancelExport: vi.fn(),
     openExportFolder: vi.fn(),
+    openLogs: vi.fn(),
     emitNotice: vi.fn(),
     reportError: vi.fn(),
     applyExternalAppState: vi.fn(),

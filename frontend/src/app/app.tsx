@@ -30,7 +30,9 @@ export interface AppProps {
   hotkeyPlatform?: HotkeyPlatform
 }
 
-const TokenGallery = lazy(() => import('@/devtools/token-gallery'), { export: 'TokenGallery' })
+const TokenGallery = import.meta.env.DEV
+  ? lazy(() => import('@/devtools/token-gallery'), { export: 'TokenGallery' })
+  : () => null
 
 export default function App(props: AppProps = {}) {
   let settingsRef: SettingsStore | undefined
@@ -69,12 +71,43 @@ export default function App(props: AppProps = {}) {
     onOpenSettings: (section) => {
       workspace.openSettings(section)
     },
+    onMenuAction: (action) => {
+      switch (action) {
+        case 'add-root':
+          commands.execute('library.addFolder', undefined, 'menu')
+          break
+        case 'create-library':
+          commands.execute('library.newLibrary', undefined, 'menu')
+          break
+        case 'open-library':
+          commands.execute('library.openLibrary', undefined, 'menu')
+          break
+        case 'open-export':
+          commands.execute('export.open', undefined, 'menu')
+          break
+        case 'open-command-palette':
+          commands.execute('command.palette', undefined, 'menu')
+          break
+        case 'toggle-sidebar':
+          commands.execute('view.toggleSidebar', undefined, 'menu')
+          break
+        case 'toggle-inspector':
+          commands.execute('view.toggleInspector', undefined, 'menu')
+          break
+        case 'open-shortcuts':
+          commands.execute('help.shortcuts', undefined, 'menu')
+          break
+        case 'open-logs':
+          libraryRef?.openLogs()
+          break
+      }
+    },
   })
   libraryRef = library
 
   const settings = createSettingsStore({
     onAppearanceSynced: (pref) => {
-      workspace.setAppearancePreference(pref, { animate: true })
+      workspace.setAppearancePreference(pref)
     },
     onLanguageSynced: (pref) => {
       workspace.setLanguagePreference(pref)

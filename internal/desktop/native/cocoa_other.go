@@ -5,7 +5,17 @@ package native
 import (
 	"os"
 	"strings"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
+
+// InitStartupAppearanceAndLocale returns default startup appearance and preferred language on non-macOS platforms.
+func InitStartupAppearanceAndLocale() (bool, string) {
+	return IsSystemDarkMode(), SystemPreferredLanguage()
+}
+
+// SetWindowAppearance is a no-op outside macOS.
+func SetWindowAppearance(_ application.Window, _ string) {}
 
 // RegisterAccentColorDefault is a no-op on non-macOS platforms.
 func RegisterAccentColorDefault() {}

@@ -340,6 +340,7 @@ export function createGridDragController(deps: GridDragControllerDeps) {
 
       const baselineIds = assets.map((a) => a.id)
       let initialAssets: AssetDTO[] = [...assets]
+      let initialOrderChanged = false
       if (draggedIds.size > 1) {
         let remainingBefore = 0
         for (const a of assets) {
@@ -352,6 +353,7 @@ export function createGridDragController(deps: GridDragControllerDeps) {
         }
         const compactedIds = moveAssetsToIndex(baselineIds, draggedIds, remainingBefore)
         if (!areOrdersEqual(compactedIds, baselineIds)) {
+          initialOrderChanged = true
           const byId = new Map(assets.map((a) => [a.id, a]))
           initialAssets = compactedIds.map((id) => byId.get(id)).filter((a): a is AssetDTO => a !== undefined)
         }
@@ -381,12 +383,7 @@ export function createGridDragController(deps: GridDragControllerDeps) {
         thumbUrl: buildThumbUrl(grabbedAsset.thumbUrl, untrack(deps.getThumbEpoch)),
       })
 
-      if (
-        !areOrdersEqual(
-          initialAssets.map((a) => a.id),
-          baselineIds,
-        )
-      ) {
+      if (initialOrderChanged) {
         applySwapPreview(initialAssets, draggedUuids)
       } else {
         setPreviewAssets(initialAssets)
@@ -425,8 +422,14 @@ export function createGridDragController(deps: GridDragControllerDeps) {
       return
     }
 
-    const finalAssets = untrack(previewAssets) ?? untrack(deps.getAssets)
-    const finalIds = finalAssets.map((a) => a.id)
+    const preview = untrack(previewAssets)
+    if (!preview) {
+      clearDragState()
+      setPreviewAssets(null)
+      suppressNextClick()
+      return
+    }
+    const finalIds = preview.map((a) => a.id)
     const changed = !areOrdersEqual(finalIds, drag.baselineIds)
 
     clearDragState()

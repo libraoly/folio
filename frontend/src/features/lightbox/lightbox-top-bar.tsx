@@ -2,10 +2,11 @@ import { Ban, Eye, EyeOff, Flag, Maximize2, Minimize2, PanelRight, Share } from 
 import { Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { ShortcutTooltip, useHotkeyAria } from '@/features/commands'
+import { formatLocaleNumber } from '@/lib/i18n'
 import { middleTruncate } from '@/lib/text'
-import type { AssetDTO } from '@/platform/bindings'
+import type { AssetDTO, ExportProgressDTO } from '@/platform/bindings'
 import { useMessages } from '@/stores'
-import { Badge, Button, StarRating } from '@/ui'
+import { Badge, Button, ProgressRing, StarRating } from '@/ui'
 
 export interface LightboxTopBarProps {
   asset: AssetDTO
@@ -17,6 +18,8 @@ export interface LightboxTopBarProps {
   zoomLabel: string
   canZoom: boolean
   showTrafficLightInset?: boolean
+  windowFocused?: boolean
+  exportProgress?: ExportProgressDTO | null
   onSetRating: (assetId: number, rating: number) => void
   onSetPickStatus: (assetId: number, pickStatus: 'none' | 'pick' | 'reject') => void
   onToggleZoom: () => void
@@ -35,8 +38,21 @@ const topBarClass = css({
   alignItems: 'center',
   justifyContent: 'space-between',
   gap: '3',
+  '& > *': {
+    transitionProperty: 'opacity',
+    transitionDuration: 'press',
+    transitionTimingFunction: 'out',
+  },
+  "&[data-window-focused='false'] > *": {
+    opacity: 0.6,
+  },
   "&[data-hidden='true']": {
     display: 'none',
+  },
+  _motionReduce: {
+    '& > *': {
+      transitionDuration: 'instant',
+    },
   },
 })
 
@@ -65,6 +81,7 @@ const filenameClass = css({
 
 const counterClass = css({
   textStyle: 'mono',
+  fontVariantNumeric: 'tabular-nums',
   color: 'fg.secondary',
   flexShrink: 0,
 })
@@ -74,6 +91,24 @@ const topRightClass = css({
   alignItems: 'center',
   gap: '1.5',
   flexShrink: 0,
+})
+
+const exportStatusPillClass = css({
+  h: 'controlSm',
+  px: '2',
+  borderRadius: 'full',
+  bg: 'bg.fill',
+  border: 'hairline',
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '1.5',
+  flexShrink: 0,
+})
+
+const exportStatusTextClass = css({
+  textStyle: 'mono',
+  fontVariantNumeric: 'tabular-nums',
+  color: 'fg.secondary',
 })
 
 const triageQuickGroupClass = css({
@@ -88,6 +123,7 @@ const zoomLabelClass = css({
   display: 'inline-block',
   minW: 'zoomReadout',
   textStyle: 'mono',
+  fontVariantNumeric: 'tabular-nums',
   textAlign: 'right',
 })
 
@@ -102,12 +138,26 @@ const flagPillBtnClass = css({
   alignItems: 'center',
   justifyContent: 'center',
   cursor: 'pointer',
-  transitionProperty: 'background-color, color',
+  transitionProperty: 'background-color, color, transform',
   transitionDuration: 'press',
   transitionTimingFunction: 'out',
   _hover: {
     bg: 'bg.fill',
     color: 'fg.default',
+  },
+  _active: {
+    transform: 'scale(0.95)',
+  },
+  _focusVisible: {
+    outlineStyle: 'solid',
+    outlineWidth: 'selection',
+    outlineColor: 'accent.default',
+  },
+  _motionReduce: {
+    transitionProperty: 'background-color, color',
+    _active: {
+      transform: 'none',
+    },
   },
   "&[data-tone='pick'][data-active='true']": {
     bg: 'status.pickSoft',
@@ -129,7 +179,13 @@ export function LightboxTopBar(props: LightboxTopBarProps) {
   const exportAria = useHotkeyAria(() => 'export.open')
 
   return (
-    <header class={topBarClass} data-hidden={props.chromeHidden ? 'true' : 'false'} inert={props.chromeHidden}>
+    <header
+      class={topBarClass}
+      data-hidden={props.chromeHidden ? 'true' : 'false'}
+      data-window-focused={props.windowFocused === false ? 'false' : 'true'}
+      inert={props.chromeHidden}
+      style={{ '--wails-draggable': 'drag' }}
+    >
       <div class={topLeftClass}>
         <Show when={props.showTrafficLightInset}>
           <div data-traffic-lights-spacer="true" class={trafficLightsSpacerClass} />
@@ -154,7 +210,7 @@ export function LightboxTopBar(props: LightboxTopBarProps) {
         </Badge>
       </div>
 
-      <div class={topRightClass}>
+      <div class={topRightClass} style={{ '--wails-draggable': 'no-drag' }}>
         <div class={triageQuickGroupClass}>
           <StarRating
             value={props.asset.rating}
@@ -240,6 +296,35 @@ export function LightboxTopBar(props: LightboxTopBarProps) {
             <PanelRight size={14} />
           </Button>
         </ShortcutTooltip>
+
+        <Show when={props.exportProgress?.active ? props.exportProgress : null}>
+          {(prog) => (
+            <div
+              class={exportStatusPillClass}
+              role="status"
+              aria-live="polite"
+              aria-label={
+                prog().total > 0
+                  ? m().lightbox.exportingCount(prog().completed, prog().total)
+                  : m().lightbox.exportingLabel
+              }
+            >
+              <ProgressRing
+                size={13}
+                tone="accent"
+                value={prog().completed}
+                maxValue={Math.max(1, prog().total)}
+                indeterminate={prog().total <= 0}
+                aria-hidden="true"
+              />
+              <Show when={prog().total > 0}>
+                <span class={exportStatusTextClass}>
+                  {`${formatLocaleNumber(prog().completed)}/${formatLocaleNumber(prog().total)}`}
+                </span>
+              </Show>
+            </div>
+          )}
+        </Show>
 
         <Show when={props.onExport}>
           {(onExport) => (

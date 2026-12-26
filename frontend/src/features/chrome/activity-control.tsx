@@ -45,6 +45,7 @@ const pillClass = css({
 
 const pillCountClass = css({
   textStyle: 'mono',
+  fontVariantNumeric: 'tabular-nums',
   color: 'fg.secondary',
 })
 

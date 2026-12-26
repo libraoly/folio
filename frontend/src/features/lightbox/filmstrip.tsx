@@ -1,6 +1,6 @@
-import { createEffect, createMemo, createProjection, createSignal, For, onSettled, Show } from 'solid-js'
+import { createEffect, createMemo, createProjection, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 import { css } from 'styled-system/css'
-import { buildThumbUrl, isThumbDecoded } from '@/lib/thumb-cache'
+import { abortImageLoad, buildThumbUrl, peekThumbDecoded } from '@/lib/thumb-cache'
 import { decodeThumbHashDataURL } from '@/lib/thumbhash'
 import type { AssetDTO } from '@/platform/bindings'
 import { useMessages } from '@/stores'
@@ -106,6 +106,41 @@ function prefersReducedMotion(): boolean {
   )
 }
 
+function sameLayoutGeometry(a: readonly AssetDTO[], b: readonly AssetDTO[]): boolean {
+  if (a === b) {
+    return true
+  }
+  if (a.length !== b.length) {
+    return false
+  }
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i].id !== b[i].id || a[i].uuid !== b[i].uuid || a[i].width !== b[i].width || a[i].height !== b[i].height) {
+      return false
+    }
+  }
+  return true
+}
+
+function FilmstripThumbImg(props: { src: string; alt: string }) {
+  let imgEl: HTMLImageElement | undefined
+  onCleanup(() => {
+    abortImageLoad(imgEl)
+    imgEl = undefined
+  })
+  return (
+    <img
+      ref={(node) => {
+        imgEl = node
+      }}
+      src={props.src}
+      alt={props.alt}
+      class={thumbImgClass}
+      draggable="false"
+      decoding="async"
+    />
+  )
+}
+
 export function Filmstrip(props: FilmstripProps) {
   const m = useMessages()
   let scrollEl: HTMLDivElement | undefined
@@ -114,7 +149,8 @@ export function Filmstrip(props: FilmstripProps) {
   const [scrollLeft, setScrollLeft] = createSignal(0)
   const [viewportWidth, setViewportWidth] = createSignal(800)
 
-  const layout = createMemo(() => computeFilmstripLayout(props.assets))
+  const layoutAssets = createMemo(() => props.assets, { equals: sameLayoutGeometry })
+  const layout = createMemo(() => computeFilmstripLayout(layoutAssets()))
 
   let prevActiveId: number | null = null
   const activeMap = createProjection<Record<number, boolean>>((draft) => {
@@ -226,21 +262,22 @@ export function Filmstrip(props: FilmstripProps) {
       <div class={stripTrackClass} style={{ width: `${layout().totalWidth}px` }}>
         <For each={visibleItems()} keyed={(item) => item.asset.uuid}>
           {(item) => {
-            const isActive = () => Boolean(activeMap[item().asset.id])
-            const thumbUrl = createMemo(() => buildThumbUrl(item().asset.thumbUrl, props.thumbEpoch))
+            const liveAsset = () => props.assets[item().index] ?? item().asset
+            const isActive = () => Boolean(activeMap[liveAsset().id])
+            const thumbUrl = createMemo(() => buildThumbUrl(liveAsset().thumbUrl, props.thumbEpoch))
             const placeholderUrl = createMemo(() => {
               const url = thumbUrl()
-              if (url && isThumbDecoded(url)) {
+              if (url && peekThumbDecoded(url)) {
                 return null
               }
-              return decodeThumbHashDataURL(item().asset.thumbhash)
+              return decodeThumbHashDataURL(liveAsset().thumbhash)
             })
 
             return (
               <button
                 type="button"
                 class={thumbBtnClass}
-                aria-label={item().asset.filename}
+                aria-label={liveAsset().filename}
                 aria-current={isActive() ? 'true' : undefined}
                 data-active={isActive() ? 'true' : 'false'}
                 style={{
@@ -250,21 +287,13 @@ export function Filmstrip(props: FilmstripProps) {
                   'background-size': 'cover',
                   'background-position': 'center',
                 }}
-                onClick={() => props.onSelectAsset(item().asset.id)}
+                onClick={() => props.onSelectAsset(liveAsset().id)}
               >
-                <Show when={item().asset.status === 'online' && thumbUrl()}>
-                  {(src) => (
-                    <img
-                      src={src()}
-                      alt={item().asset.filename}
-                      class={thumbImgClass}
-                      draggable="false"
-                      decoding="async"
-                    />
-                  )}
+                <Show when={liveAsset().status === 'online' && thumbUrl()}>
+                  {(src) => <FilmstripThumbImg src={src()} alt={liveAsset().filename} />}
                 </Show>
-                <Show when={item().asset.pickStatus === 'pick' || item().asset.pickStatus === 'reject'}>
-                  <span class={pickDotClass} data-tone={item().asset.pickStatus} aria-hidden="true" />
+                <Show when={liveAsset().pickStatus === 'pick' || liveAsset().pickStatus === 'reject'}>
+                  <span class={pickDotClass} data-tone={liveAsset().pickStatus} aria-hidden="true" />
                 </Show>
               </button>
             )

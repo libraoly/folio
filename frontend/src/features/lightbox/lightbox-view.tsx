@@ -1,8 +1,8 @@
 import { createHotkey, HotkeysProvider, useAppHotkeys, useHotkeysContext } from '@tanstack/solid-hotkeys'
-import { createEffect, createMemo, createSignal, onSettled, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, Loading, onSettled, Show, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
 import { folioAppHotkeys } from '@/features/commands'
-import { buildThumbUrl } from '@/lib/thumb-cache'
+import { buildThumbUrl, releaseThumbBitmaps } from '@/lib/thumb-cache'
 import { decodeThumbHashDataURL } from '@/lib/thumbhash'
 import { InspectorPanel, type TextMetadataPatch } from '@/features/inspector'
 import { prefersReducedMotion } from '@/lib/media'
@@ -12,6 +12,7 @@ import type {
   BatchAssetTagsResultDTO,
   CollectionDTO,
   ExifOverridePatchDTO,
+  ExportProgressDTO,
   SelectionCollectionStateDTO,
   SelectionTagStateDTO,
   TagDTO,
@@ -22,6 +23,7 @@ import { createLightboxFlipController } from './lightbox-flip'
 import { LightboxStage } from './lightbox-stage'
 import { LightboxTopBar } from './lightbox-top-bar'
 import {
+  applyPanRubberband,
   applyPinchRubberband,
   clampPanOffset,
   computeNextStepScale,
@@ -33,12 +35,14 @@ import {
   formatZoomLabel,
   isZoomedScale,
   normalizeWheelDelta,
+  PAN_MOMENTUM_DURATION_MS,
+  projectMomentumOffset,
   resolveSettledScale,
   zoomAtAnchor,
   type Point,
   type ZoomTransform,
 } from './lightbox-zoom'
-import { collectNeighborPreviewUrls, getSharedPreviewCache } from './preview-cache'
+import { collectNeighborPreviewUrls, getSharedPreviewCache } from '@/lib/preview-cache'
 
 type PreviewLoadState = 'instant' | 'pending' | 'fallback' | 'fading' | 'failed'
 
@@ -56,6 +60,8 @@ export interface LightboxViewProps {
   inspectorOpen: boolean
   compactInspector: boolean
   showTrafficLightInset?: boolean
+  windowFocused?: boolean
+  exportProgress?: ExportProgressDTO | null
   detail: AssetDetailDTO | null
   detailLoading: boolean
   allTags?: readonly TagDTO[]
@@ -89,6 +95,8 @@ export interface LightboxViewProps {
   onSetTargetCollection?: (collectionId: number) => void
   onRelocateMissing?: (assetIds: readonly number[]) => void
   onPurgeMissing?: (assetIds: readonly number[]) => void
+  onRevealInFileManager?: (assetId: number) => void
+  onCopyPath?: (assetId: number) => void
   onUpdateTextMetadata: (assetId: number, patch: TextMetadataPatch) => Promise<boolean | void>
   onUpdateExifOverride: (assetId: number, patch: ExifOverridePatchDTO) => Promise<boolean | void>
   onExport?: () => void
@@ -191,6 +199,15 @@ export function LightboxView(props: LightboxViewProps) {
   let openFlipHandled = false
   let openFlipActive = false
   let pendingNeighborPredecode = false
+  let activeDragPan: ZoomTransform | null = null
+
+  const applyFrameTransform = (t: ZoomTransform) => {
+    if (!frameEl) {
+      return
+    }
+    frameEl.style.transform =
+      t.scale !== 1 || t.x !== 0 || t.y !== 0 ? `translate3d(${t.x}px, ${t.y}px, 0) scale(${t.scale})` : ''
+  }
   let softenTimer: number | null = null
   let ringTimer: number | null = null
   let fadeSettleTimer: number | null = null
@@ -212,6 +229,21 @@ export function LightboxView(props: LightboxViewProps) {
   const [chromeInstant, setChromeInstant] = createSignal(false)
   const [showLoadingRing, setShowLoadingRing] = createSignal(false)
   const [showZoomHud, setShowZoomHud] = createSignal(false)
+  const [inspectorLatched, setInspectorLatched] = createSignal(
+    untrack(() => props.inspectorOpen && !props.chromeHidden),
+  )
+  createEffect(
+    () => props.inspectorOpen && !props.chromeHidden,
+    (isOpen) => {
+      if (isOpen) {
+        setInspectorLatched(true)
+      }
+    },
+  )
+
+  onSettled(() => {
+    releaseThumbBitmaps()
+  })
 
   const clearZoomHudTimer = () => {
     if (zoomHudTimer !== null) {
@@ -431,6 +463,13 @@ export function LightboxView(props: LightboxViewProps) {
   const interruptMotionForGesture = () => {
     zoomAnimator.cancel()
     cancelOpenFlipForInteraction()
+    if (activeDragPan) {
+      const committed = activeDragPan
+      activeDragPan = null
+      setZoomTransform(committed)
+      setZoomTarget(committed)
+      return
+    }
     setZoomTarget(untrack(zoomTransform))
   }
 
@@ -508,20 +547,46 @@ export function LightboxView(props: LightboxViewProps) {
     interruptMotionForGesture()
     setIsPanning(true)
     const cur = untrack(zoomTransform)
+    activeDragPan = { ...cur }
     return { x: cur.x, y: cur.y }
   }
 
   const handlePointerPanMove = (startOffset: { x: number; y: number }, dx: number, dy: number) => {
-    const cur = untrack(zoomTransform)
+    const cur = activeDragPan ?? untrack(zoomTransform)
     if (!isZoomedScale(cur.scale)) {
       return
     }
-    const clamped = clampPanOffset(startOffset.x + dx, startOffset.y + dy, cur.scale, fittedDimensions(), stageSize())
-    applyImmediateZoom({ scale: cur.scale, x: clamped.x, y: clamped.y })
+    const rubber = applyPanRubberband(
+      startOffset.x + dx,
+      startOffset.y + dy,
+      cur.scale,
+      fittedDimensions(),
+      stageSize(),
+    )
+    activeDragPan = { scale: cur.scale, x: rubber.x, y: rubber.y }
+    applyFrameTransform(activeDragPan)
   }
 
-  const handlePointerPanEnd = () => {
+  const handlePointerPanEnd = (vx = 0, vy = 0) => {
     setIsPanning(false)
+    const cur = activeDragPan ?? untrack(zoomTransform)
+    activeDragPan = null
+    if (!isZoomedScale(cur.scale)) {
+      return
+    }
+    setZoomTransform(cur)
+    setZoomTarget(cur)
+
+    const fitted = fittedDimensions()
+    const stage = stageSize()
+    const hasVelocity = Math.hypot(vx, vy) > 0.12
+    const projected = hasVelocity ? projectMomentumOffset(cur.x, cur.y, vx, vy) : { x: cur.x, y: cur.y }
+    const targetPan = clampPanOffset(projected.x, projected.y, cur.scale, fitted, stage)
+    if (Math.hypot(targetPan.x - cur.x, targetPan.y - cur.y) > 0.5) {
+      const target = { scale: cur.scale, x: targetPan.x, y: targetPan.y }
+      setZoomTarget(target)
+      zoomAnimator.animate(cur, target, setZoomTransform, undefined, PAN_MOMENTUM_DURATION_MS)
+    }
   }
 
   const toggleZoom = (anchor?: Point) => {
@@ -559,6 +624,7 @@ export function LightboxView(props: LightboxViewProps) {
   }
 
   const requestClose = () => {
+    activeDragPan = null
     zoomAnimator.cancel()
     flip.requestClose()
   }
@@ -687,6 +753,7 @@ export function LightboxView(props: LightboxViewProps) {
       openFlipActive = false
       flip.cancelActiveFlip()
     }
+    activeDragPan = null
     setIsPanning(false)
     setShowZoomHud(false)
     setZoomTransform(FIT_TRANSFORM)
@@ -860,6 +927,8 @@ export function LightboxView(props: LightboxViewProps) {
                   zoomLabel={zoomLabel()}
                   canZoom={canZoom()}
                   showTrafficLightInset={props.showTrafficLightInset}
+                  windowFocused={props.windowFocused}
+                  exportProgress={props.exportProgress}
                   onSetRating={props.onSetRating}
                   onSetPickStatus={props.onSetPickStatus}
                   onToggleZoom={() => toggleZoom()}
@@ -932,34 +1001,40 @@ export function LightboxView(props: LightboxViewProps) {
           </Show>
         </div>
 
-        <InspectorPanel
-          open={props.inspectorOpen && !props.chromeHidden}
-          compact={props.compactInspector}
-          instant={chromeInstant()}
-          mode="lightbox"
-          asset={activeAsset()}
-          detail={props.detail}
-          detailLoading={props.detailLoading}
-          allTags={props.allTags}
-          allCollections={props.allCollections}
-          targetCollectionId={props.targetCollectionId}
-          onLoadDetail={props.onLoadDetail}
-          onClose={props.onCloseInspector}
-          onSetRating={props.onSetRating}
-          onSetPickStatus={props.onSetPickStatus}
-          onGetSelectionTags={props.onGetSelectionTags}
-          onBatchUpdateTags={props.onBatchUpdateTags}
-          onSelectCollection={props.onSelectCollection}
-          onGetSelectionCollections={props.onGetSelectionCollections}
-          onAddAssetsToCollection={props.onAddAssetsToCollection}
-          onRemoveAssetsFromCollection={props.onRemoveAssetsFromCollection}
-          onCreateCollection={props.onCreateCollection}
-          onSetTargetCollection={props.onSetTargetCollection}
-          onRelocateMissing={props.onRelocateMissing}
-          onPurgeMissing={props.onPurgeMissing}
-          onUpdateTextMetadata={props.onUpdateTextMetadata}
-          onUpdateExifOverride={props.onUpdateExifOverride}
-        />
+        <Show when={inspectorLatched()}>
+          <Loading fallback={null}>
+            <InspectorPanel
+              open={props.inspectorOpen && !props.chromeHidden}
+              compact={props.compactInspector}
+              instant={chromeInstant()}
+              mode="lightbox"
+              asset={activeAsset()}
+              detail={props.detail}
+              detailLoading={props.detailLoading}
+              allTags={props.allTags}
+              allCollections={props.allCollections}
+              targetCollectionId={props.targetCollectionId}
+              onLoadDetail={props.onLoadDetail}
+              onClose={props.onCloseInspector}
+              onSetRating={props.onSetRating}
+              onSetPickStatus={props.onSetPickStatus}
+              onGetSelectionTags={props.onGetSelectionTags}
+              onBatchUpdateTags={props.onBatchUpdateTags}
+              onSelectCollection={props.onSelectCollection}
+              onGetSelectionCollections={props.onGetSelectionCollections}
+              onAddAssetsToCollection={props.onAddAssetsToCollection}
+              onRemoveAssetsFromCollection={props.onRemoveAssetsFromCollection}
+              onCreateCollection={props.onCreateCollection}
+              onSetTargetCollection={props.onSetTargetCollection}
+              onRelocateMissing={props.onRelocateMissing}
+              onPurgeMissing={props.onPurgeMissing}
+              onRevealInFileManager={props.onRevealInFileManager}
+              onCopyPath={props.onCopyPath}
+              onUpdateTextMetadata={props.onUpdateTextMetadata}
+              onUpdateExifOverride={props.onUpdateExifOverride}
+            />
+          </Loading>
+        </Show>
       </div>
     </HotkeysProvider>
   )

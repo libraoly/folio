@@ -35,7 +35,7 @@ func (m *mediaScheduler) thumbhashActiveLocked() bool {
 
 func (m *mediaScheduler) thumbhashStateLocked() ThumbhashState {
 	return ThumbhashState{
-		LibraryUUID: m.sess.Meta.UUID,
+		LibraryUUID: m.sess.UUID,
 		Active:      m.thumbhashActiveLocked(),
 		Completed:   m.thumbhashCompleted,
 		Total:       m.thumbhashTotal,
@@ -67,6 +67,24 @@ func (m *mediaScheduler) thumbhashState() ThumbhashState {
 	m.mu.Lock()
 	st = m.thumbhashStateLocked()
 	m.mu.Unlock()
+	return st
+}
+
+func (m *mediaScheduler) thumbhashStateCached() ThumbhashState {
+	m.mu.Lock()
+	known := m.thumbhashCountsKnown
+	stopping := m.stopping
+	purging := m.purging
+	st := m.thumbhashStateLocked()
+	var refreshStarted bool
+	if !known && !stopping && !purging && !m.sess.IsClosed() && m.acquireActivityTokenLocked() {
+		m.cleanupInFlight++
+		refreshStarted = true
+	}
+	m.mu.Unlock()
+	if refreshStarted {
+		go m.runAsyncThumbhashRefresh()
+	}
 	return st
 }
 
@@ -415,7 +433,7 @@ func (m *mediaScheduler) emitThumbhashesUpdated(updates []ThumbhashUpdate) {
 	copied := make([]ThumbhashUpdate, len(updates))
 	copy(copied, updates)
 	fn(ThumbhashBatchEvent{
-		LibraryUUID: m.sess.Meta.UUID,
+		LibraryUUID: m.sess.UUID,
 		Updates:     copied,
 	})
 }

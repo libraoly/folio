@@ -1,3 +1,5 @@
+import { lazy } from 'solid-js'
+
 export {
   folioAppHotkeys,
   isFolioHotkeyId,
@@ -5,7 +7,10 @@ export {
   type FolioHotkeyId,
   type ShortcutGroupName,
 } from './app-hotkeys'
-export { CommandPalette } from './command-palette'
+export const CommandPalette = lazy(() => import('./command-palette'), { export: 'CommandPalette' })
+export function preloadCommandPalette(): void {
+  void import('./command-palette')
+}
 export {
   CommandContext,
   CommandDialogsContext,
@@ -28,5 +33,5 @@ export {
 } from './folio-commands'
 export { ShortcutKbd, type ShortcutKbdProps } from './shortcut-kbd'
 export { ShortcutReferenceList, type ShortcutReferenceListProps } from './shortcut-reference-list'
-export { ShortcutsDialog } from './shortcuts-dialog'
+export const ShortcutsDialog = lazy(() => import('./shortcuts-dialog'), { export: 'ShortcutsDialog' })
 export { ShortcutTooltip, useHotkeyAria, type ShortcutTooltipProps } from './shortcut-tooltip'

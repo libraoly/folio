@@ -18,6 +18,7 @@ import {
 } from '@/lib/filter'
 import {
   getMessages,
+  localizeExportFailureReason,
   localizeStorageWarning,
   normalizeLanguagePreference,
   type AppLocale,
@@ -28,6 +29,7 @@ import { normalizeAppearancePreference, type AppearancePreference } from '@/lib/
 import {
   addAssetsToCollection,
   addRootDialog,
+  addRootsFromPaths,
   batchRelocateMissingAssetsDialog,
   batchUpdateAssetTags,
   batchUpdateTriage,
@@ -41,6 +43,7 @@ import {
   deleteTag,
   getAppState,
   getAssetDetail,
+  getAssetPath,
   getExportCollectionPreview,
   getExportExifSummary,
   getSelectionCollections,
@@ -48,6 +51,7 @@ import {
   inspectWatermarkLogo,
   listSystemFonts,
   openExportFolder,
+  openLogDirectory,
   openLibraryDialog,
   pickExportDirectory,
   pickWatermarkLogo,
@@ -61,6 +65,7 @@ import {
   removeRoot,
   renameTag,
   reorderCollectionItems,
+  revealAssetInFileManager,
   restoreAssetTags,
   restoreAssetsTriage,
   restoreCollectionItems,
@@ -163,6 +168,8 @@ export interface LibraryStoreApi {
   getAppState: () => Promise<AppStateDTO>
   queryAssets: (filter: AssetFilterDTO) => QueryAssetsPromise
   getAssetDetail: (assetID: number) => Promise<AssetDetailDTO>
+  getAssetPath?: (assetID: number) => Promise<string>
+  revealAssetInFileManager?: (assetID: number) => Promise<void>
   updateAssetMetadata: (assetID: number, patch: AssetMetadataPatchDTO) => Promise<AssetDetailDTO>
   updateAssetExifOverride: (assetID: number, patch: ExifOverridePatchDTO) => Promise<AssetDetailDTO>
   batchUpdateTriage: (req: BatchTriageRequestDTO) => Promise<BatchTriageResultDTO>
@@ -189,6 +196,7 @@ export interface LibraryStoreApi {
   createLibrary: (name: string, useCustomDir: boolean) => Promise<AppStateDTO | null>
   openLibraryDialog: () => Promise<AppStateDTO | null>
   addRootDialog: () => Promise<AppStateDTO | null>
+  addRootsFromPaths?: (paths: string[]) => Promise<AppStateDTO | null>
   relocateRootDialog: (rootID: number) => Promise<AppStateDTO | null>
   removeRoot: (rootID: number) => Promise<AppStateDTO>
   triggerScan: (rootIDs?: number[]) => Promise<void>
@@ -205,6 +213,7 @@ export interface LibraryStoreApi {
   startExport: (req: StartExportRequestDTO) => Promise<ExportProgressDTO>
   cancelExport: () => Promise<void>
   openExportFolder: (dir: string) => Promise<void>
+  openLogDirectory: () => Promise<void>
   subscribeFolioEvents: (handlers: FolioEventHandlers) => () => void
 }
 
@@ -213,6 +222,8 @@ const defaultApi: LibraryStoreApi = {
   getAppState,
   queryAssets,
   getAssetDetail,
+  getAssetPath,
+  revealAssetInFileManager,
   updateAssetMetadata,
   updateAssetExifOverride,
   batchUpdateTriage,
@@ -239,6 +250,7 @@ const defaultApi: LibraryStoreApi = {
   createLibrary,
   openLibraryDialog,
   addRootDialog,
+  addRootsFromPaths,
   relocateRootDialog,
   removeRoot,
   triggerScan,
@@ -255,6 +267,7 @@ const defaultApi: LibraryStoreApi = {
   startExport,
   cancelExport,
   openExportFolder,
+  openLogDirectory,
   subscribeFolioEvents,
 }
 
@@ -270,6 +283,7 @@ export interface LibraryStoreDeps {
   onLanguageSynced?: (pref: LanguagePreference) => void
   getLocale?: () => AppLocale
   onOpenSettings?: (section?: string) => void
+  onMenuAction?: (action?: string) => void
 }
 
 export type ScanOutcome = ScanOutcomeState
@@ -277,6 +291,7 @@ export type ExportOutcome = ExportOutcomeState
 
 export interface LibraryStore {
   wailsConnected: Accessor<boolean>
+  initialized: Accessor<boolean>
   appState: Accessor<AppStateDTO>
   scanProgress: Accessor<ScanProgressDTO>
   prewarm: Accessor<PrewarmProgressDTO>
@@ -289,6 +304,8 @@ export interface LibraryStore {
   lastScanOutcome: Accessor<ScanOutcome>
   lastExportOutcome: Accessor<ExportOutcome>
   assets: Accessor<AssetDTO[]>
+  assetById: Accessor<ReadonlyMap<number, AssetDTO>>
+  hasOnlineAssets: Accessor<boolean>
   thumbhashById: Readonly<Record<number, string>>
   detailById: Readonly<Record<number, AssetDetailDTO>>
   detailLoadingId: Accessor<number | null>
@@ -350,6 +367,7 @@ export interface LibraryStore {
   createLibrary: (name: string, useCustomDir: boolean) => Promise<boolean>
   openLibraryDialog: () => void
   addRoot: () => void
+  addRootsFromPaths?: (paths: readonly string[]) => Promise<boolean>
   relocateRoot: (rootID: number) => void
   removeRoot: (rootID: number) => Promise<boolean>
   rescan: (rootIDs?: number[]) => void
@@ -366,6 +384,7 @@ export interface LibraryStore {
   startExport: (req: StartExportRequestDTO) => Promise<ExportProgressDTO | null>
   cancelExport: () => void
   openExportFolder: (dir: string) => void
+  openLogs: () => void
   dismissWarnings: () => void
   dismissError: () => void
   dismissBatchNotice: () => void
@@ -374,6 +393,8 @@ export interface LibraryStore {
   reportError: (err: unknown, options?: { persistent?: boolean }) => void
   applyExternalAppState: (nextState: AppStateDTO) => void
   loadAssetDetail: (assetID: number, options?: { force?: boolean }) => Promise<AssetDetailDTO | null>
+  revealAssetInFileManager?: (assetID: number) => Promise<void>
+  copyAssetPath?: (assetID: number) => Promise<void>
   setAssetRating: (assetID: number, rating: number) => void
   setAssetPickStatus: (assetID: number, pickStatus: 'none' | 'pick' | 'reject') => void
   applyRating: (assetIDs: readonly number[], rating: number) => void
@@ -420,6 +441,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
   const api: LibraryStoreApi = { ...defaultApi, ...deps.api }
 
   const [wailsConnected, setWailsConnected] = createSignal(api.isWailsRuntime())
+  const [initialized, setInitialized] = createSignal(false)
   const [appState, setAppState] = createSignal<AppStateDTO>(EMPTY_APP_STATE)
   const [scanProgress, setScanProgress] = createSignal<ScanProgressDTO>(EMPTY_SCAN_PROGRESS, {
     equals: (a, b) => a.active === b.active && a.scanned === b.scanned && a.total === b.total,
@@ -446,6 +468,14 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
   const [lastScanOutcome, setLastScanOutcome] = createSignal<ScanOutcome>({ seq: 0, libraryUuid: '', ok: true })
   const [lastExportOutcome, setLastExportOutcome] = createSignal<ExportOutcome>({ seq: 0, libraryUuid: '', ok: true })
   const [assets, setAssets] = createSignal<AssetDTO[]>([])
+  const assetById = createMemo<ReadonlyMap<number, AssetDTO>>(() => {
+    const map = new Map<number, AssetDTO>()
+    for (const asset of assets()) {
+      map.set(asset.id, asset)
+    }
+    return map
+  })
+  const hasOnlineAssets = createMemo(() => assets().some((a) => a.status === 'online'))
   const [thumbhashById, setThumbhashById] = createStore<Record<number, string>>({})
   const [baseScope, setBaseScope] = createSignal<BaseScope>({ kind: 'all' })
   const [filter, setFilter] = createSignal<AssetFilterState>(createFilterForScope({ kind: 'all' }))
@@ -695,6 +725,8 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     onPrepareFilterTransition: deps.onPrepareFilterTransition,
     onScheduleMountScrollRestore: deps.onScheduleMountScrollRestore,
     onSyncAppState: syncTargetCollectionFromState,
+    getInitialized: initialized,
+    setInitialized,
   })
 
   const applyFilterChange = (nextRaw: AssetFilterState) => {
@@ -767,6 +799,12 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
       },
       emitScanWarning: (notice) => emitNotice({ ...notice, tone: 'warn', duration: 5500 }),
       onOpenSettings: deps.onOpenSettings,
+      onMenuAction: deps.onMenuAction,
+      onFilesDropped: (paths) => {
+        if (paths && paths.length > 0) {
+          void addRootsFromPathsAction(paths)
+        }
+      },
       onExportSummary: (summary: ExportSummaryDTO) => {
         const n = getMsg().notices
         const openFolderLabel = detectIsMacDesktop() ? n.showInFinder : n.openFolder
@@ -788,7 +826,8 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
           setErrorNotice({
             seq: errorNoticeSeq,
             title: n.exportFailed,
-            description: summary.failures?.[0]?.reason || n.exportFailedFallback,
+            description:
+              localizeExportFailureReason(summary.failures?.[0]?.reason, getLocale()) || n.exportFailedFallback,
             persistent: true,
           })
           return
@@ -817,6 +856,41 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
       bumpRetryFailedEpoch: () => setRetryFailedEpoch((n) => n + 1),
       handleIncomingScanAssets: detail.handleIncomingScanAssets,
       snapshot,
+    })
+  }
+
+  const addRootsFromPathsAction = async (paths: readonly string[]): Promise<boolean> => {
+    const cleanPaths = paths.map((p) => p.trim()).filter(Boolean)
+    if (cleanPaths.length === 0 || !api.addRootsFromPaths) {
+      return false
+    }
+    const prevCount = (appState().roots ?? []).length
+    return await runAction(async () => {
+      setAddingRoot(true)
+      let next: AppStateDTO | null
+      try {
+        next = (await api.addRootsFromPaths?.(cleanPaths)) ?? null
+      } finally {
+        setAddingRoot(false)
+      }
+      if (next === null) {
+        emitNotice({
+          title: getMsg().notices.noNewFoldersDropped,
+          tone: 'warn',
+          duration: 4500,
+        })
+        return false
+      }
+      const addedCount = Math.max(1, (next.roots ?? []).length - prevCount)
+      const ok = await snapshot.applyRootListAssetsSnapshot(next)
+      if (ok) {
+        emitNotice({
+          title: getMsg().notices.addedFoldersFromDrop(addedCount),
+          tone: 'success',
+          duration: 4500,
+        })
+      }
+      return ok
     })
   }
 
@@ -867,6 +941,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
 
   return {
     wailsConnected,
+    initialized,
     appState,
     scanProgress,
     prewarm,
@@ -879,6 +954,8 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     lastScanOutcome,
     lastExportOutcome,
     assets,
+    assetById,
+    hasOnlineAssets,
     thumbhashById,
     detailById: detail.detailById,
     detailLoadingId: detail.detailLoadingId,
@@ -1006,6 +1083,7 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
         return await snapshot.applyRootListAssetsSnapshot(next)
       })
     },
+    addRootsFromPaths: addRootsFromPathsAction,
     relocateRoot: (rootID: number) => {
       void runAction(async () => {
         const next = await api.relocateRootDialog(rootID)
@@ -1139,6 +1217,9 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
     openExportFolder: (dir: string) => {
       void api.openExportFolder(dir).catch((err) => reportError(err))
     },
+    openLogs: () => {
+      void api.openLogDirectory().catch((err) => reportError(err))
+    },
     dismissWarnings: () => setWarningsDismissed(true),
     dismissError: () => setErrorNotice(null),
     dismissBatchNotice: () => setBatchNotice(null),
@@ -1159,6 +1240,38 @@ export function createLibraryStore(deps: LibraryStoreDeps = {}): LibraryStore {
       return true
     },
     loadAssetDetail: detail.loadAssetDetail,
+    revealAssetInFileManager: async (assetID: number) => {
+      if (assetID <= 0 || !api.revealAssetInFileManager) {
+        return
+      }
+      setErrorNotice(null)
+      try {
+        await api.revealAssetInFileManager(assetID)
+      } catch (err) {
+        reportError(err)
+      }
+    },
+    copyAssetPath: async (assetID: number) => {
+      if (assetID <= 0 || !api.getAssetPath) {
+        return
+      }
+      setErrorNotice(null)
+      try {
+        const absPath = await api.getAssetPath(assetID)
+        if (!absPath) {
+          return
+        }
+        await navigator.clipboard.writeText(absPath)
+        emitNotice({
+          title: getMsg().notices.pathCopied,
+          description: absPath,
+          tone: 'success',
+          duration: 3000,
+        })
+      } catch (err) {
+        reportError(err)
+      }
+    },
     setAssetRating: (assetID: number, rating: number) => applyRating([assetID], rating),
     setAssetPickStatus: (assetID: number, pickStatus: 'none' | 'pick' | 'reject') =>
       applyPickStatus([assetID], pickStatus),

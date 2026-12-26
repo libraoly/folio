@@ -43,7 +43,7 @@ export function useHotkeyAria(id: () => FolioHotkeyId | undefined): () => string
 
 export function ShortcutTooltip(props: ShortcutTooltipProps) {
   return (
-    <Tooltip openDelay={450} closeDelay={0} placement={props.placement} disabled={props.disabled}>
+    <Tooltip closeDelay={0} placement={props.placement} disabled={props.disabled}>
       <TooltipTrigger as="span" class={triggerWrapClass}>
         {props.children}
       </TooltipTrigger>

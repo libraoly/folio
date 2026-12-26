@@ -47,6 +47,10 @@ tasks:
       - exclude: tests/**/*
     generates:
       - dist/**/*
+      - .build-mode
+    status:
+      - test -f dist/index.html
+      - test "$(cat .build-mode 2>/dev/null)" = "{{if eq .DEV "true"}}dev{{else}}prod{{end}}"
     deps:
       - task: install:frontend:deps
       - task: generate:bindings
@@ -59,6 +63,7 @@ tasks:
       - task: frontend:run
         vars:
           SCRIPT: '{{if eq .DEV "true"}}build:dev{{else}}build{{end}}'
+      - printf '%s' '{{if eq .DEV "true"}}dev{{else}}prod{{end}}' > .build-mode
     env:
       PRODUCTION: '{{if eq .DEV "true"}}false{{else}}true{{end}}'
 

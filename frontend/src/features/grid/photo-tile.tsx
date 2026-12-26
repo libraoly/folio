@@ -1,5 +1,6 @@
-import { FolderX } from '@lucide/solid'
+import { FolderX, ImageOff } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
+import { css } from 'styled-system/css'
 import { useMessages, type AssetDTO } from '@/stores'
 import {
   cornerTickRecipe,
@@ -13,13 +14,28 @@ import {
   tileCheckClass,
   tileFrameClass,
 } from './photo-tile.styles'
-import { abortImageLoad, buildThumbUrl, evictThumbDecoded, isThumbDecoded, markThumbDecoded } from '@/lib/thumb-cache'
-import { decodeThumbHashDataURL } from '@/lib/thumbhash'
+import {
+  abortImageLoad,
+  buildThumbUrl,
+  evictThumbDecoded,
+  isThumbDecoded,
+  markThumbDecoded,
+  peekThumbDecoded,
+} from '@/lib/thumb-cache'
+import { decodeThumbHashAverageColor, decodeThumbHashDataURL } from '@/lib/thumbhash'
 
 export interface TileClickModifiers {
   shiftKey: boolean
   metaKey: boolean
   ctrlKey: boolean
+}
+
+export interface PhotoTileLabels {
+  missingTitle: string
+  missingBadge: string
+  pickPill: string
+  rejectPill: string
+  ratingAria: (rating: number) => string
 }
 
 interface PhotoTileProps {
@@ -38,6 +54,8 @@ interface PhotoTileProps {
   thumbEpoch: number
   deferColdLoad?: boolean
   fastScrolling?: boolean
+  isNearViewport?: boolean
+  labels?: PhotoTileLabels
   draggingSource?: boolean
   retryFailedEpoch?: number
   onTileEl?: (uuid: string, el: HTMLButtonElement | null) => void
@@ -76,7 +94,10 @@ function resolveInitialState(baseUrl: string, src: string, deferColdLoad: boolea
   if (!src) {
     return 'failed'
   }
-  if (isThumbDecoded(baseUrl) || (src !== baseUrl && isThumbDecoded(src))) {
+  const hit = deferColdLoad
+    ? peekThumbDecoded(baseUrl) || (src !== baseUrl && peekThumbDecoded(src))
+    : isThumbDecoded(baseUrl) || (src !== baseUrl && isThumbDecoded(src))
+  if (hit) {
     return 'instant'
   }
   return deferColdLoad ? 'placeholder' : 'pending'
@@ -86,6 +107,7 @@ function ThumbImg(props: {
   src: string
   alt: string
   decoding: 'sync' | 'async'
+  fetchPriority?: 'high' | 'low' | 'auto'
   loaded: boolean
   fade: boolean
   onRef: (el: HTMLImageElement | undefined) => void
@@ -110,6 +132,7 @@ function ThumbImg(props: {
       alt={props.alt}
       loading="eager"
       decoding={props.decoding}
+      fetchpriority={props.fetchPriority}
       draggable="false"
       data-loaded={props.loaded ? 'true' : 'false'}
       data-fade={props.fade ? 'true' : 'false'}
@@ -121,7 +144,8 @@ function ThumbImg(props: {
 }
 
 export function PhotoTile(props: PhotoTileProps) {
-  const m = useMessages()
+  const fallbackMessages = useMessages()
+  const labels = (): PhotoTileLabels => props.labels ?? fallbackMessages().grid
   const baseThumbSrc = createMemo(() => buildThumbUrl(props.asset.thumbUrl, props.thumbEpoch))
   const [retryState, setRetryState] = createSignal<{ base: string; count: number }>({
     base: '',
@@ -155,13 +179,24 @@ export function PhotoTile(props: PhotoTileProps) {
     if (!showPlaceholder()) {
       return null
     }
+    if (isFastScrolling() && props.isNearViewport === false) {
+      return null
+    }
     const hash = props.thumbhashes?.[props.asset.id] || props.asset.thumbhash
     return decodeThumbHashDataURL(hash)
+  })
+  const fastPlaceholderBg = createMemo(() => {
+    if (!showPlaceholder() || !isFastScrolling() || props.isNearViewport !== false) {
+      return undefined
+    }
+    const hash = props.thumbhashes?.[props.asset.id] || props.asset.thumbhash
+    return decodeThumbHashAverageColor(hash) ?? undefined
   })
   const badgeLabel = createMemo(() => formatBadgeLabel(props.asset.format))
   const isRoutineJpg = () => badgeLabel() === 'JPG'
   const isMissing = () => props.asset.status === 'missing'
   const isRejected = () => props.asset.pickStatus === 'reject'
+  const showCornerBadges = () => props.width >= 110 && props.height >= 110
 
   let imgEl: HTMLImageElement | undefined
   let placeholderTimer: ReturnType<typeof setTimeout> | undefined
@@ -317,7 +352,11 @@ export function PhotoTile(props: PhotoTileProps) {
       }}
       class={tileButtonClass}
     >
-      <div data-tile-frame="true" class={tileFrameClass}>
+      <div
+        data-tile-frame="true"
+        style={fastPlaceholderBg() ? { 'background-color': fastPlaceholderBg() } : undefined}
+        class={tileFrameClass}
+      >
         <Show when={placeholderUrl()}>
           {(url) => (
             <img src={url()} alt="" aria-hidden="true" draggable="false" decoding="sync" class={placeholderImgClass} />
@@ -329,6 +368,7 @@ export function PhotoTile(props: PhotoTileProps) {
             src={thumbSrc()}
             alt={props.asset.filename}
             decoding={loadState() === 'instant' ? 'sync' : 'async'}
+            fetchPriority={props.isNearViewport ? 'high' : 'low'}
             loaded={isImgLoaded()}
             fade={shouldFade()}
             onRef={(el) => {
@@ -377,6 +417,23 @@ export function PhotoTile(props: PhotoTileProps) {
           />
         </Show>
 
+        <Show when={isImgFailed() && !isMissing()}>
+          <div
+            aria-hidden="true"
+            class={css({
+              position: 'absolute',
+              inset: '0',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: 'fg.muted',
+              pointerEvents: 'none',
+            })}
+          >
+            <ImageOff size={18} />
+          </div>
+        </Show>
+
         <Show when={props.selected}>
           <div aria-hidden="true" data-selection-overlay="true" class={selectionOverlayClass}>
             <Show when={props.isPrimary ?? true}>
@@ -406,27 +463,33 @@ export function PhotoTile(props: PhotoTileProps) {
         <Show when={isMissing() && !isFastScrolling()}>
           <>
             <div aria-hidden="true" class={missingBorderClass} />
-            <span class={missingBadgeClass} title={m().grid.missingTitle}>
+            <span class={missingBadgeClass} title={labels().missingTitle}>
               <FolderX size={12} />
-              <span>{m().grid.missingBadge}</span>
+              <span>{labels().missingBadge}</span>
             </span>
           </>
         </Show>
 
-        <Show when={props.showBadges && !isFastScrolling()}>
+        <Show when={props.showBadges && showCornerBadges() && !isFastScrolling()}>
           <span data-routine={isRoutineJpg() ? 'true' : 'false'} class={formatBadgeClass}>
             {badgeLabel()}
           </span>
         </Show>
 
-        <Show when={(props.asset.pickStatus === 'pick' || props.asset.pickStatus === 'reject') && !isFastScrolling()}>
+        <Show
+          when={
+            (props.asset.pickStatus === 'pick' || props.asset.pickStatus === 'reject') &&
+            showCornerBadges() &&
+            !isFastScrolling()
+          }
+        >
           <span data-tone={props.asset.pickStatus} class={triagePickPillClass}>
-            {props.asset.pickStatus === 'pick' ? m().grid.pickPill : m().grid.rejectPill}
+            {props.asset.pickStatus === 'pick' ? labels().pickPill : labels().rejectPill}
           </span>
         </Show>
 
-        <Show when={props.asset.rating > 0 && !isFastScrolling()}>
-          <span class={ratingPillClass} aria-label={m().grid.ratingAria(props.asset.rating)}>
+        <Show when={props.asset.rating > 0 && showCornerBadges() && !isFastScrolling()}>
+          <span class={ratingPillClass} aria-label={labels().ratingAria(props.asset.rating)}>
             {'★'.repeat(Math.min(5, props.asset.rating))}
           </span>
         </Show>

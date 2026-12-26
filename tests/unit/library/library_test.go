@@ -3,12 +3,17 @@ package library_test
 import (
 	"context"
 	"errors"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"folio/internal/library"
+	"folio/internal/media"
+	"folio/internal/store"
 )
 
 func TestManagerLifecycleAndActiveJobSwitch(t *testing.T) {
@@ -185,5 +190,126 @@ func TestRootManagementOverlapAndRelocate(t *testing.T) {
 	}
 	if len(roots) != 1 || roots[0].ID != root1.ID {
 		t.Fatalf("expected only root1 remaining, got %+v", roots)
+	}
+}
+
+func TestWindowStateAndStartupHintsRoundtrip(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	appDir := t.TempDir()
+	mgr, err := library.NewManager(ctx, appDir, library.WithAutoPrewarmBudget(0))
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+
+	want := library.WindowState{
+		Width:     1440,
+		Height:    900,
+		X:         100,
+		Y:         60,
+		HasPos:    true,
+		Maximized: true,
+	}
+	if err := mgr.UpdateWindowState(want); err != nil {
+		_ = mgr.Close(ctx)
+		t.Fatalf("UpdateWindowState: %v", err)
+	}
+	if err := mgr.Close(ctx); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	hints := library.ReadStartupHints(appDir)
+	if hints.Window == nil || *hints.Window != want {
+		t.Fatalf("ReadStartupHints().Window = %+v, want %+v", hints.Window, want)
+	}
+}
+
+func TestResolveAssetAbsPathAndMissingActiveFallback(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	appDir := t.TempDir()
+	mgr, err := library.NewManager(ctx, appDir, library.WithAutoPrewarmBudget(0))
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+
+	// Create a real photo file inside root, scan it, then test ResolveAssetAbsPath before and after unlinking.
+	photoDir := filepath.Join(t.TempDir(), "Photos")
+	if err := os.MkdirAll(photoDir, 0o750); err != nil {
+		_ = mgr.Close(ctx)
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	samplePNG := filepath.Join(photoDir, "sample.png")
+	img := image.NewNRGBA(image.Rect(0, 0, 16, 16))
+	img.SetNRGBA(0, 0, color.NRGBA{R: 120, G: 180, B: 220, A: 255})
+	f, err := os.Create(samplePNG) // #nosec G304 -- temp test file under t.TempDir().
+	if err != nil {
+		_ = mgr.Close(ctx)
+		t.Fatalf("Create sample.png: %v", err)
+	}
+	if err := png.Encode(f, img); err != nil {
+		_ = f.Close()
+		_ = mgr.Close(ctx)
+		t.Fatalf("png.Encode: %v", err)
+	}
+	_ = f.Close()
+
+	sess := mgr.ActiveSession()
+	if _, err := sess.AddRoot(ctx, photoDir, "Photos"); err != nil {
+		_ = mgr.Close(ctx)
+		t.Fatalf("AddRoot: %v", err)
+	}
+	if _, err := sess.Scan(ctx, library.NewMediaProber(media.NewBackend()), library.ScanOptions{}); err != nil {
+		_ = mgr.Close(ctx)
+		t.Fatalf("Scan: %v", err)
+	}
+	assets, err := sess.QueryAssets(ctx, store.AssetFilter{})
+	if err != nil || len(assets) != 1 {
+		_ = mgr.Close(ctx)
+		t.Fatalf("QueryAssets: len=%d err=%v", len(assets), err)
+	}
+	gotPath, exists, err := sess.ResolveAssetAbsPath(ctx, assets[0].ID)
+	if err != nil || !exists || filepath.Base(gotPath) != "sample.png" {
+		_ = mgr.Close(ctx)
+		t.Fatalf("ResolveAssetAbsPath(online) = (%q, %v, %v)", gotPath, exists, err)
+	}
+	if err := os.Remove(samplePNG); err != nil {
+		_ = mgr.Close(ctx)
+		t.Fatalf("Remove sample.png: %v", err)
+	}
+	_, existsAfterRemove, err := sess.ResolveAssetAbsPath(ctx, assets[0].ID)
+	if err != nil || existsAfterRemove {
+		_ = mgr.Close(ctx)
+		t.Fatalf("ResolveAssetAbsPath(removed) = (exists=%v, err=%v), want false/nil", existsAfterRemove, err)
+	}
+
+	// Create a second registered library and verify fallback when active library directory disappears.
+	fallbackUUID := sess.UUID
+	secondDir := filepath.Join(t.TempDir(), "Library2")
+	secondMgr, err := mgr.CreateLibrary(ctx, "Secondary", secondDir)
+	if err != nil {
+		_ = mgr.Close(ctx)
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	secondLibDir := secondMgr.Dir
+	if err := mgr.Close(ctx); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := os.RemoveAll(secondLibDir); err != nil {
+		t.Fatalf("RemoveAll active library: %v", err)
+	}
+
+	reopened, err := library.NewManager(ctx, appDir, library.WithAutoPrewarmBudget(0))
+	if err != nil {
+		t.Fatalf("reopen NewManager with missing active dir: %v", err)
+	}
+	defer func() { _ = reopened.Close(ctx) }()
+	if reopened.ActiveSession().UUID != fallbackUUID {
+		t.Fatalf("fallback active UUID = %q, want %q", reopened.ActiveSession().UUID, fallbackUUID)
+	}
+	if _, _, err := reopened.ActiveSession().ResolveAssetAbsPath(ctx, -1); !errors.Is(err, library.ErrAssetNotFound) {
+		t.Fatalf("expected ErrAssetNotFound for invalid asset ID, got %v", err)
 	}
 }

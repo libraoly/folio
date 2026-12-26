@@ -46,8 +46,8 @@ func TestOpenWriterMigrateUnicodePathAndPragmas(t *testing.T) {
 	if err := s.DB().QueryRowContext(ctx, "PRAGMA cache_size").Scan(&cacheSize); err != nil {
 		t.Fatalf("PRAGMA cache_size: %v", err)
 	}
-	if cacheSize != -32000 {
-		t.Fatalf("expected writer cache_size=-32000, got %d", cacheSize)
+	if cacheSize != -16000 {
+		t.Fatalf("expected writer cache_size=-16000, got %d", cacheSize)
 	}
 
 	var tempStore int
@@ -214,8 +214,8 @@ func TestMigration002IndexPlansAndReaderPragmas(t *testing.T) {
 	if err := r.DB().QueryRowContext(ctx, "PRAGMA cache_size").Scan(&readerCache); err != nil {
 		t.Fatalf("reader PRAGMA cache_size: %v", err)
 	}
-	if readerCache != -16000 {
-		t.Fatalf("expected reader cache_size=-16000, got %d", readerCache)
+	if readerCache != -8000 {
+		t.Fatalf("expected reader cache_size=-8000, got %d", readerCache)
 	}
 	if err := r.DB().QueryRowContext(ctx, "PRAGMA temp_store").Scan(&readerTemp); err != nil {
 		t.Fatalf("reader PRAGMA temp_store: %v", err)

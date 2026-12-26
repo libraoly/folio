@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal } from 'solid-js'
 import type { AssetDTO } from '@/stores'
 import { getVisibleRowRange, type LayoutRow } from './justified-layout'
-import { buildThumbUrl, clearThumbCache, isThumbDecoded, setPredecodeTargets } from '@/lib/thumb-cache'
+import { buildThumbUrl, clearThumbCache, peekThumbDecoded, setPredecodeTargets } from '@/lib/thumb-cache'
 
 const PREDECODE_AHEAD_PX = 1600
 const PREDECODE_BEHIND_PX = 800
@@ -126,7 +126,7 @@ export function useGridPredecode(deps: GridPredecodeDeps) {
         if (!url) {
           continue
         }
-        if (!isThumbDecoded(url) && !failedUrls.has(url)) {
+        if (!peekThumbDecoded(url) && !failedUrls.has(url)) {
           viewportPendingCached = true
           return true
         }
@@ -164,7 +164,7 @@ export function useGridPredecode(deps: GridPredecodeDeps) {
     () => !deps.isLightboxOpen() && !deps.isFastScrolling() && !viewportHasColdPending(),
   )
 
-  createEffect(
+  const predecodeInput = createMemo(
     () => {
       if (!predecodeEnabled()) {
         return null
@@ -178,16 +178,29 @@ export function useGridPredecode(deps: GridPredecodeDeps) {
         epoch: deps.getThumbEpoch(),
       }
     },
-    (input) => {
-      if (!input) {
-        setPredecodeTargets([])
-        return
-      }
-      setPredecodeTargets(
-        collectPredecodeUrls(input.rows, input.assets, input.renderedRange, input.preRange, input.dir, input.epoch),
-      )
+    {
+      equals: (a, b) =>
+        a === b ||
+        (a !== null &&
+          b !== null &&
+          a.rows === b.rows &&
+          a.assets === b.assets &&
+          deps.rowRangeEquals(a.renderedRange, b.renderedRange) &&
+          deps.rowRangeEquals(a.preRange, b.preRange) &&
+          a.dir === b.dir &&
+          a.epoch === b.epoch),
     },
   )
+
+  createEffect(predecodeInput, (input) => {
+    if (!input) {
+      setPredecodeTargets([])
+      return
+    }
+    setPredecodeTargets(
+      collectPredecodeUrls(input.rows, input.assets, input.renderedRange, input.preRange, input.dir, input.epoch),
+    )
+  })
 
   return {
     viewportHasColdPending,

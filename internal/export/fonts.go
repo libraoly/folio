@@ -146,7 +146,6 @@ var textRendererPool = sync.Pool{
 	New: func() any {
 		fonts := loadEmbeddedFonts()
 		return &textRenderer{
-			cjk:      loadCJKFallbackFont(),
 			fallback: fonts.regular,
 		}
 	},
@@ -157,7 +156,6 @@ func acquireTextRenderer() *textRenderer {
 	if r == nil {
 		fonts := loadEmbeddedFonts()
 		return &textRenderer{
-			cjk:      loadCJKFallbackFont(),
 			fallback: fonts.regular,
 		}
 	}
@@ -171,6 +169,10 @@ func releaseTextRenderer(r *textRenderer) {
 		}
 		if cap(r.shadowArena) > maxPooledMaskPixCap {
 			r.shadowArena = nil
+		}
+		rastSize := r.rast.Size()
+		if rastSize.X*rastSize.Y > 256*256 {
+			r.rast = vector.Rasterizer{}
 		}
 		r.shadowMasks = r.shadowMasks[:0]
 		textRendererPool.Put(r)
@@ -193,6 +195,9 @@ func (r *textRenderer) resolveGlyph(primary *sfnt.Font, ch rune, sizePx float64)
 		if err == nil && idx != 0 {
 			return primary, idx, scale, true
 		}
+	}
+	if r.cjk == nil && ch > 127 {
+		r.cjk = loadCJKFallbackFont()
 	}
 	if r.cjk != nil {
 		idx, err := r.cjk.GlyphIndex(&r.buf, ch)

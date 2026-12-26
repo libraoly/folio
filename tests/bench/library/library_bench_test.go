@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"folio/internal/library"
 	"folio/internal/media"
@@ -247,6 +248,80 @@ func BenchmarkMediaScheduler_EnqueueBackfill(b *testing.B) {
 
 		if err := sess.EnqueueThumbhashBackfill(ctx, rootID); err != nil {
 			b.Fatalf("EnqueueThumbhashBackfill: %v", err)
+		}
+	}
+}
+
+func BenchmarkColdStartup_10k(b *testing.B) {
+	ctx := context.Background()
+	appDir := filepath.Join(b.TempDir(), "app")
+	seedMgr, err := library.NewManager(
+		ctx,
+		appDir,
+		library.WithAutoPrewarmBudget(0),
+		library.WithStartupResumeDelay(time.Hour),
+	)
+	if err != nil {
+		b.Fatalf("seed NewManager: %v", err)
+	}
+	sess := seedMgr.ActiveSession()
+	if err := sess.Store.WithWriteTx(ctx, func(txCtx context.Context, q *sqlcgen.Queries) error {
+		r, err := q.CreateRoot(txCtx, sqlcgen.CreateRootParams{
+			AbsPath:   "/Volumes/Photos/StartupBench",
+			Label:     "StartupBench",
+			CreatedAt: 1000,
+		})
+		if err != nil {
+			return err
+		}
+		for i := range 10000 {
+			if _, err := q.InsertAsset(txCtx, sqlcgen.InsertAssetParams{
+				Uuid:        fmt.Sprintf("01950000-0000-7000-9000-%012d", i+1),
+				RootID:      r.ID,
+				RelPath:     fmt.Sprintf("dir%02d/IMG_%05d.JPG", i%20, i),
+				Filename:    fmt.Sprintf("IMG_%05d.JPG", i),
+				Format:      "jpeg",
+				Mime:        "image/jpeg",
+				SizeBytes:   2048000,
+				MtimeNs:     1700000000000000000 + int64(i)*1000000,
+				Xxhash:      fmt.Sprintf("%016x", i+1),
+				Width:       4000,
+				Height:      3000,
+				Orientation: 1,
+				Thumbhash:   "dGh1bWJoYXNo",
+				CapturedAt:  sql.NullInt64{Int64: 1700000000000000000 + int64(i)*1000000, Valid: true},
+				CreatedAt:   1000 + int64(i),
+				UpdatedAt:   1000 + int64(i),
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		_ = seedMgr.Close(ctx)
+		b.Fatalf("seed db: %v", err)
+	}
+	if err := seedMgr.Close(ctx); err != nil {
+		b.Fatalf("seed Close: %v", err)
+	}
+
+	b.ReportAllocs()
+	for b.Loop() {
+		mgr, err := library.NewManager(
+			ctx,
+			appDir,
+			library.WithAutoPrewarmBudget(0),
+			library.WithStartupResumeDelay(time.Hour),
+		)
+		if err != nil {
+			b.Fatalf("NewManager: %v", err)
+		}
+		if _, err := mgr.ActiveSession().CatalogSnapshot(ctx); err != nil {
+			_ = mgr.Close(ctx)
+			b.Fatalf("CatalogSnapshot: %v", err)
+		}
+		if err := mgr.Close(ctx); err != nil {
+			b.Fatalf("Close: %v", err)
 		}
 	}
 }

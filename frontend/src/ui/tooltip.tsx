@@ -6,7 +6,17 @@ import { tooltip } from 'styled-system/recipes'
 
 export type TooltipProps = KobalteTooltip.TooltipRootProps
 
-export const Tooltip = KobalteTooltip.Root
+export function Tooltip(props: TooltipProps) {
+  const rest = omit(props, 'openDelay', 'skipDelayDuration')
+  return (
+    <KobalteTooltip.Root
+      openDelay={props.openDelay ?? 400}
+      skipDelayDuration={props.skipDelayDuration ?? 300}
+      {...rest}
+    />
+  )
+}
+
 export const TooltipTrigger = KobalteTooltip.Trigger
 
 export interface TooltipContentProps extends ComponentProps<typeof KobalteTooltip.Content> {

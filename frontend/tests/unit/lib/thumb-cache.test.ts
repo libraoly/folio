@@ -213,6 +213,8 @@ describe('thumbCache', () => {
     cache.releasePinned()
     expect(created[1].removedSrc()).toBe(true)
     expect(created[2].removedSrc()).toBe(true)
+    expect(cache.peekDecoded('/thumbs/2.jpg')).toBe(true)
+    expect(cache.isPinned('/thumbs/2.jpg')).toBe(false)
     expect(cache.isDecoded('/thumbs/2.jpg')).toBe(true)
     expect(cache.isDecoded('/thumbs/3.jpg')).toBe(true)
   })

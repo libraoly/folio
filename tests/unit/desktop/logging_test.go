@@ -59,3 +59,39 @@ func TestOpenAppLoggerCreatesAndRotates(t *testing.T) {
 		t.Fatalf("expected fresh entry after rotation, got %q", string(rotatedFresh))
 	}
 }
+
+func TestOpenAppLoggerRotatesMidProcess(t *testing.T) {
+	appDir := t.TempDir()
+	logsDir := filepath.Join(appDir, desktop.LogsDirName)
+	logPath := filepath.Join(logsDir, desktop.LogFileName)
+	backupPath := filepath.Join(logsDir, desktop.RotatedLogFileName)
+
+	w, _, closeFn := desktop.OpenAppLoggerWithWriter(appDir)
+	defer closeFn()
+
+	chunk := make([]byte, (desktop.MaxLogFileBytes/2)+1024)
+	for i := range chunk {
+		chunk[i] = 'x'
+	}
+	if _, err := w.Write(chunk); err != nil {
+		t.Fatalf("first Write: %v", err)
+	}
+	if _, err := w.Write(chunk); err != nil {
+		t.Fatalf("second Write (triggers runtime rotation): %v", err)
+	}
+
+	backupInfo, err := os.Stat(backupPath)
+	if err != nil {
+		t.Fatalf("expected runtime rotated backup folio.1.log: %v", err)
+	}
+	if backupInfo.Size() != int64(len(chunk)) {
+		t.Fatalf("backup size = %d, want %d", backupInfo.Size(), len(chunk))
+	}
+	curInfo, err := os.Stat(logPath)
+	if err != nil {
+		t.Fatalf("expected active folio.log: %v", err)
+	}
+	if curInfo.Size() != int64(len(chunk)) {
+		t.Fatalf("active log size = %d, want %d", curInfo.Size(), len(chunk))
+	}
+}

@@ -12,7 +12,7 @@ import {
   MAX_PREVIEW_PREDECODE_CONCURRENCY,
   markPreviewDecoded,
   releasePreviewBitmaps,
-} from '@/features/lightbox/preview-cache'
+} from '@/lib/preview-cache'
 
 function makeAsset(id: number, status = 'online'): AssetDTO {
   return {

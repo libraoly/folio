@@ -57,7 +57,7 @@ func (m *mediaScheduler) state() ThumbPrewarmState {
 
 func (m *mediaScheduler) stateLocked() ThumbPrewarmState {
 	if len(m.prewarmRootPending) == 0 && len(m.prewarmCursors) == 0 {
-		return ThumbPrewarmState{LibraryUUID: m.sess.Meta.UUID}
+		return ThumbPrewarmState{LibraryUUID: m.sess.UUID}
 	}
 	idSet := make(map[int64]struct{}, len(m.prewarmRootPending)+len(m.prewarmCursors))
 	for id, pending := range m.prewarmRootPending {
@@ -71,7 +71,7 @@ func (m *mediaScheduler) stateLocked() ThumbPrewarmState {
 		}
 	}
 	if len(idSet) == 0 {
-		return ThumbPrewarmState{LibraryUUID: m.sess.Meta.UUID}
+		return ThumbPrewarmState{LibraryUUID: m.sess.UUID}
 	}
 	rootIDs := make([]int64, 0, len(idSet))
 	for id := range idSet {
@@ -79,7 +79,7 @@ func (m *mediaScheduler) stateLocked() ThumbPrewarmState {
 	}
 	slices.Sort(rootIDs)
 	return ThumbPrewarmState{
-		LibraryUUID: m.sess.Meta.UUID,
+		LibraryUUID: m.sess.UUID,
 		Active:      true,
 		Manual:      len(m.prewarmManualRoots) > 0,
 		Completed:   m.prewarmCompleted,
@@ -127,23 +127,6 @@ func (m *mediaScheduler) enqueuePrewarmWithOptions(ctx context.Context, rootID i
 	if overCap {
 		return nil
 	}
-	if needMeasure {
-		size, err := m.cache.TotalSize(ctx)
-		if err != nil {
-			if errors.Is(err, context.Canceled) {
-				return err
-			}
-		} else {
-			m.mu.Lock()
-			m.cachedBytesApprox = size
-			m.cacheSizeKnown = true
-			overCap = m.isOverPrewarmCapLocked()
-			m.mu.Unlock()
-			if overCap {
-				return nil
-			}
-		}
-	}
 
 	var requests []ThumbRequest
 	var cursor *rootPageCursor
@@ -171,7 +154,30 @@ func (m *mediaScheduler) enqueuePrewarmWithOptions(ctx context.Context, rootID i
 		if err != nil {
 			return err
 		}
-	} else {
+		if len(requests) == 0 {
+			return nil
+		}
+	}
+
+	if needMeasure {
+		size, err := m.cache.TotalSize(ctx)
+		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				return err
+			}
+		} else {
+			m.mu.Lock()
+			m.cachedBytesApprox = size
+			m.cacheSizeKnown = true
+			overCap = m.isOverPrewarmCapLocked()
+			m.mu.Unlock()
+			if overCap {
+				return nil
+			}
+		}
+	}
+
+	if limit <= 0 {
 		cursor = &rootPageCursor{
 			gen:         startGen,
 			onlyMissing: onlyMissingThumbhash,

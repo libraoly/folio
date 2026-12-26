@@ -23,6 +23,8 @@ type StubDirectoryPicker struct {
 
 func (s *StubDirectoryPicker) AttachLifecycle() {}
 
+func (s *StubDirectoryPicker) Invalidate() {}
+
 func (s *StubDirectoryPicker) Pick(_ context.Context, _ string) (string, error) {
 	return s.Chosen, s.Err
 }

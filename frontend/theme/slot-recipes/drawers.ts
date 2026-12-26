@@ -47,6 +47,9 @@ export const drawer = defineSlotRecipe({
       "&[data-instant='true']": {
         transitionDuration: 'instant',
       },
+      _motionReduce: {
+        transitionDuration: 'instant',
+      },
     },
     panel: {
       w: 'sidebar',
@@ -141,6 +144,9 @@ export const inspectorDrawer = defineSlotRecipe({
         transitionDuration: 'exit',
       },
       "&[data-instant='true']": {
+        transitionDuration: 'instant',
+      },
+      _motionReduce: {
         transitionDuration: 'instant',
       },
     },

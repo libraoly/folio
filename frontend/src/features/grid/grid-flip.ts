@@ -49,6 +49,7 @@ export interface PendingFilterTransition {
 export interface PositionedTile {
   id: number
   rowIndex: number
+  itemIndex?: number
   asset: AssetDTO
   left: number
   top: number

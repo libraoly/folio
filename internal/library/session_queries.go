@@ -13,6 +13,8 @@ import (
 	"folio/internal/export"
 	"folio/internal/store"
 	"folio/internal/store/sqlcgen"
+
+	"golang.org/x/sync/errgroup"
 )
 
 // ErrAssetNotFound indicates that an asset does not exist, does not match the
@@ -61,22 +63,47 @@ func (s *Session) CatalogSnapshot(ctx context.Context) (CatalogSnapshot, error) 
 	}
 	defer s.ReleaseJob()
 
-	roots, err := s.readQueries().ListRootsWithCounts(ctx)
-	if err != nil {
-		return CatalogSnapshot{}, fmt.Errorf("list roots: %w", err)
-	}
-	tags, err := s.readQueries().ListTagsWithCounts(ctx)
-	if err != nil {
-		return CatalogSnapshot{}, fmt.Errorf("list tags: %w", err)
-	}
-	collections, err := listCollectionsWithMeta(ctx, s.readQueries())
-	if err != nil {
+	var (
+		roots       []sqlcgen.ListRootsWithCountsRow
+		tags        []sqlcgen.ListTagsWithCountsRow
+		collections []CollectionMeta
+		facets      store.FacetOptions
+	)
+
+	g, gCtx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		var err error
+		roots, err = s.readQueries().ListRootsWithCounts(gCtx)
+		if err != nil {
+			return fmt.Errorf("list roots: %w", err)
+		}
+		return nil
+	})
+	g.Go(func() error {
+		var err error
+		tags, err = s.readQueries().ListTagsWithCounts(gCtx)
+		if err != nil {
+			return fmt.Errorf("list tags: %w", err)
+		}
+		return nil
+	})
+	g.Go(func() error {
+		var err error
+		collections, err = listCollectionsWithMeta(gCtx, s.readQueries())
+		return err
+	})
+	g.Go(func() error {
+		var err error
+		facets, err = s.readStore().ListFacetOptions(gCtx, time.Local)
+		if err != nil {
+			return fmt.Errorf("list facet options: %w", err)
+		}
+		return nil
+	})
+	if err := g.Wait(); err != nil {
 		return CatalogSnapshot{}, err
 	}
-	facets, err := s.readStore().ListFacetOptions(ctx, time.Local)
-	if err != nil {
-		return CatalogSnapshot{}, fmt.Errorf("list facet options: %w", err)
-	}
+
 	var totalOnline, totalMissing int64
 	for _, r := range roots {
 		totalOnline += r.OnlineCount

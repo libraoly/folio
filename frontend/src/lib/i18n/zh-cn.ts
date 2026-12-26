@@ -82,6 +82,8 @@ export const zhCnMessages: Messages = {
     addFolderCta: '添加照片文件夹…',
     openingPicker: '正在打开文件夹选择器…',
     footerHint: (isMac: boolean) => `只读索引 · ${isMac ? '⌘\\' : 'Ctrl+\\'} 侧边栏 · [ ] 网格密度`,
+    dropOverlayTitle: '松开以添加照片文件夹到当前图库',
+    dropOverlayDesc: '照片保留在原磁盘位置，仅建立本地只读索引',
   },
   topBar: {
     toggleFilterBar: '切换筛选栏',
@@ -242,6 +244,9 @@ export const zhCnMessages: Messages = {
     fileDetailsAria: '文件详情',
     folder: '所属文件夹',
     path: '相对路径',
+    revealInFinder: '在访达中显示',
+    revealInFileManager: '在文件管理器中显示',
+    copyPath: '复制文件路径',
     size: '文件大小',
     fileModified: '修改时间',
     colorSpace: '色彩空间',
@@ -286,6 +291,8 @@ export const zhCnMessages: Messages = {
     loadingPreview: '正在加载 2560px 预览',
     prevPhotoAria: '上一张照片',
     nextPhotoAria: '下一张照片',
+    exportingCount: (done: number, total: number) => `正在导出 ${done} / ${total}`,
+    exportingLabel: '正在导出…',
   },
   collections: {
     overviewAria: '精选集概览',
@@ -666,6 +673,9 @@ export const zhCnMessages: Messages = {
     undo: '撤销',
     showInFinder: '在访达中显示',
     openFolder: '打开文件夹',
+    pathCopied: '已复制文件路径',
+    addedFoldersFromDrop: (count: number) => `已将 ${count} 个文件夹添加到当前照片库`,
+    noNewFoldersDropped: '文件夹已关联或路径无效',
     fallbackErrorTitle: '无法完成操作',
     ratedPhotos: (count: number, rating: number) =>
       rating === 0 ? `已清除 ${count} 张照片的评分` : `已将 ${count} 张照片评为 ${rating}★`,
@@ -731,6 +741,8 @@ export const zhCnMessages: Messages = {
     selectAll: '全选照片',
     clearSelection: '取消选择',
     openLightbox: '在灯箱中查看',
+    revealInFinder: (isMac: boolean) => (isMac ? '在访达中显示' : '在文件管理器中显示'),
+    copyPath: '复制文件路径',
     pick: '留用',
     reject: '排除',
     unflag: '取消标记',
@@ -954,6 +966,14 @@ export const zhCnMessages: Messages = {
         name: '在灯箱中查看',
         description: '以 2560px sRGB 预览当前选中的照片',
       },
+      'asset.revealInFinder': {
+        name: '在访达 / 文件管理器中显示',
+        description: '在系统文件管理器中定位并选中原图文件',
+      },
+      'asset.copyPath': {
+        name: '复制文件路径',
+        description: '将原图在磁盘上的完整路径复制到剪贴板',
+      },
       'triage.pick': {
         name: '留用',
         description: '将所选照片标记为「留用」',
@@ -1017,6 +1037,10 @@ export const zhCnMessages: Messages = {
       'group:grid.extend': {
         name: '扩展选中范围',
         description: '按住 Shift 配合方向键连续多选照片',
+      },
+      'group:grid.jump': {
+        name: '网格快速跳转',
+        description: '跳转到首张、末张或按页上下翻动网格',
       },
       'group:collection.nudge': {
         name: '调整精选集排序',

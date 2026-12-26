@@ -31,26 +31,59 @@ func ResolveLocale(pref library.LanguagePreference, systemLang string) Locale {
 }
 
 type desktopMenuLabels struct {
-	aboutFolio string
-	settings   string
-	fileMenu   string
-	helpMenu   string
+	aboutFolio     string
+	settings       string
+	fileMenu       string
+	editMenu       string
+	viewMenu       string
+	helpMenu       string
+	addRoot        string
+	createLibrary  string
+	openLibrary    string
+	exportPhotos   string
+	commandPalette string
+	toggleSidebar  string
+	toggleInspect  string
+	shortcuts      string
+	openLogs       string
 }
 
 func menuLabelsForLocale(locale Locale) desktopMenuLabels {
 	if locale == LocaleZhCN {
 		return desktopMenuLabels{
-			aboutFolio: "关于 Folio",
-			settings:   "设置…",
-			fileMenu:   "文件",
-			helpMenu:   "帮助",
+			aboutFolio:     "关于 Folio",
+			settings:       "设置…",
+			fileMenu:       "文件",
+			editMenu:       "编辑",
+			viewMenu:       "显示",
+			helpMenu:       "帮助",
+			addRoot:        "添加照片文件夹…",
+			createLibrary:  "新建照片库…",
+			openLibrary:    "打开照片库…",
+			exportPhotos:   "导出…",
+			commandPalette: "命令面板…",
+			toggleSidebar:  "切换边栏",
+			toggleInspect:  "切换检查器",
+			shortcuts:      "键盘快捷键",
+			openLogs:       "打开日志文件夹",
 		}
 	}
 	return desktopMenuLabels{
-		aboutFolio: "About Folio",
-		settings:   "Settings…",
-		fileMenu:   "File",
-		helpMenu:   "Help",
+		aboutFolio:     "About Folio",
+		settings:       "Settings…",
+		fileMenu:       "File",
+		editMenu:       "Edit",
+		viewMenu:       "View",
+		helpMenu:       "Help",
+		addRoot:        "Add Photo Folder…",
+		createLibrary:  "New Library…",
+		openLibrary:    "Open Library…",
+		exportPhotos:   "Export…",
+		commandPalette: "Command Palette…",
+		toggleSidebar:  "Toggle Sidebar",
+		toggleInspect:  "Toggle Inspector",
+		shortcuts:      "Keyboard Shortcuts",
+		openLogs:       "Open Logs Folder",
 	}
 }
 

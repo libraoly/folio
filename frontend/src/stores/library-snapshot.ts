@@ -102,6 +102,8 @@ export interface SnapshotCoordinatorDeps {
   resetThumbhashOverrides: () => void
   resetDetailCache: () => void
   syncConfirmedAssets: (list: readonly AssetDTO[]) => void
+  getInitialized?: () => boolean
+  setInitialized?: (done: boolean) => void
   onViewWillChange?: () => void
   onViewSwapFailed?: () => void
   onViewReset?: () => void
@@ -370,37 +372,83 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
     return { scope: resolvedScope, filter: resolvedFilter }
   }
 
+  const resolveStateAndAssets = async (
+    seq: number,
+    requestedScope: BaseScope,
+    requestedFilter: AssetFilterState,
+    preflightReq: QueryAssetsPromise | null,
+    isViewSwap?: boolean,
+  ): Promise<{ nextState: AppStateDTO; nextAssets: AssetDTO[]; scope: BaseScope; filter: AssetFilterState } | null> => {
+    let nextState: AppStateDTO
+    let preflightRes: PromiseSettledResult<AssetDTO[]> | null = null
+
+    if (preflightReq) {
+      const [stateRes, assetsRes] = await Promise.allSettled([deps.api.getAppState(), preflightReq])
+      if (stateRes.status === 'rejected') {
+        preflightReq.cancel?.('aborted')
+        throw stateRes.reason
+      }
+      nextState = stateRes.value
+      preflightRes = assetsRes
+    } else {
+      nextState = await deps.api.getAppState()
+    }
+
+    if (seq !== refreshSeq) {
+      preflightReq?.cancel?.('superseded')
+      if (isViewSwap) {
+        deps.onViewSwapFailed?.()
+      }
+      return null
+    }
+    pendingSnapshotLibUUID = nextState.activeLibrary.uuid
+    deps.setWailsConnected(true)
+
+    const { scope, filter } = resolveScopeAndFilterAgainstState(nextState, requestedScope, requestedFilter)
+    if (preflightRes && scope.kind === requestedScope.kind && areFiltersEqual(filter, requestedFilter)) {
+      if (preflightRes.status === 'rejected') {
+        throw preflightRes.reason
+      }
+      if (activeQueryPromise === preflightReq) {
+        activeQueryPromise = null
+      }
+      return { nextState, nextAssets: preflightRes.value, scope, filter }
+    }
+
+    preflightReq?.cancel?.('superseded')
+    const req = runTrackedQuery(filter)
+    const nextAssets = await req
+    if (activeQueryPromise === req) {
+      activeQueryPromise = null
+    }
+    if (seq !== refreshSeq) {
+      if (isViewSwap) {
+        deps.onViewSwapFailed?.()
+      }
+      return null
+    }
+    return { nextState, nextAssets, scope, filter }
+  }
+
   const refreshData = async (options: { isViewSwap?: boolean; scope?: BaseScope; filter?: AssetFilterState } = {}) => {
     const seq = beginSnapshot()
     try {
-      const nextState = await deps.api.getAppState()
-      if (seq !== refreshSeq) {
-        if (options.isViewSwap) {
-          deps.onViewSwapFailed?.()
-        }
-        return
-      }
-      pendingSnapshotLibUUID = nextState.activeLibrary.uuid
-      deps.setWailsConnected(true)
+      const requestedScope = options.scope ?? deps.getBaseScope()
+      const requestedFilter = options.filter ?? deps.getFilter()
+      const preflightReq =
+        !deps.getInitialized?.() && !options.scope && !options.filter ? runTrackedQuery(requestedFilter) : null
 
-      const { scope, filter } = resolveScopeAndFilterAgainstState(
-        nextState,
-        options.scope ?? deps.getBaseScope(),
-        options.filter ?? deps.getFilter(),
+      const resolved = await resolveStateAndAssets(
+        seq,
+        requestedScope,
+        requestedFilter,
+        preflightReq,
+        options.isViewSwap,
       )
-
-      const req = runTrackedQuery(filter)
-      const nextAssets = await req
-      if (activeQueryPromise === req) {
-        activeQueryPromise = null
-      }
-      if (seq !== refreshSeq) {
-        if (options.isViewSwap) {
-          deps.onViewSwapFailed?.()
-        }
+      if (!resolved) {
         return
       }
-
+      const { nextState, nextAssets, scope, filter } = resolved
       deps.updateBaseScope(scope)
       if (!areFiltersEqual(filter, deps.getFilter())) {
         deps.updateFilter(filter)
@@ -425,6 +473,9 @@ export function createLibrarySnapshotCoordinator(deps: SnapshotCoordinatorDeps) 
       }
       deps.reportError(err, { persistent: true })
     } finally {
+      if (seq === refreshSeq) {
+        deps.setInitialized?.(true)
+      }
       finishSnapshot(seq)
     }
   }

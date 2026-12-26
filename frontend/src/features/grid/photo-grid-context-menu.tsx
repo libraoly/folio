@@ -1,9 +1,11 @@
 import {
   Ban,
   CheckSquare,
+  Copy,
   Eye,
   Flag,
   FlagOff,
+  FolderOpen,
   FolderPlus,
   FolderSearch,
   Image,
@@ -83,6 +85,8 @@ export function PhotoGridContextMenu(props: PhotoGridContextMenuProps) {
       }
     >
       <CommandMenuItem id="asset.openLightbox" icon={<Maximize2 size={14} />} />
+      <CommandMenuItem id="asset.revealInFinder" icon={<FolderOpen size={14} />} />
+      <CommandMenuItem id="asset.copyPath" icon={<Copy size={14} />} />
       <MenuSeparator />
       <CommandMenuItem id="triage.pick" icon={<Flag size={14} />} />
       <CommandMenuItem id="triage.reject" icon={<Ban size={14} />} />

@@ -1,11 +1,16 @@
+import { Copy, FolderOpen } from '@lucide/solid'
 import { createMemo, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { formatCapturedAt, formatFileSize, formatGPS } from '@/lib/exif'
 import type { AssetDetailDTO } from '@/platform/bindings'
+import { detectIsMacDesktop } from '@/platform/runtime'
 import { useMessages } from '@/stores'
+import { Button, Tooltip, TooltipContent, TooltipTrigger } from '@/ui'
 
 export interface FileDetailsSectionProps {
   detail: AssetDetailDTO
+  onRevealInFileManager?: (assetId: number) => void
+  onCopyPath?: (assetId: number) => void
 }
 
 const sectionBlockClass = css({
@@ -65,8 +70,26 @@ const infoMonoValueClass = css({
   wordBreak: 'break-all',
 })
 
+const pathValueWrapClass = css({
+  flex: '1',
+  minW: '0',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'flex-end',
+  gap: '1',
+})
+
+const pathActionsClass = css({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '0.5',
+  flexShrink: 0,
+})
+
 export function FileDetailsSection(props: FileDetailsSectionProps) {
   const m = useMessages()
+  const isMac = detectIsMacDesktop()
+  const revealLabel = () => (isMac ? m().inspector.revealInFinder : m().inspector.revealInFileManager)
   const gpsText = createMemo(() =>
     formatGPS(props.detail.exifMeta.gpsLat, props.detail.exifMeta.gpsLon, props.detail.exifMeta.gpsAlt),
   )
@@ -81,7 +104,43 @@ export function FileDetailsSection(props: FileDetailsSectionProps) {
         </div>
         <div class={infoRowClass}>
           <span class={infoKeyClass}>{m().inspector.path}</span>
-          <span class={infoMonoValueClass}>{props.detail.asset.relPath}</span>
+          <div class={pathValueWrapClass}>
+            <span class={infoMonoValueClass}>{props.detail.asset.relPath}</span>
+            <Show when={props.onCopyPath || props.onRevealInFileManager}>
+              <div class={pathActionsClass}>
+                <Show when={props.onCopyPath}>
+                  {(onCopy) => (
+                    <Tooltip>
+                      <TooltipTrigger
+                        as={Button}
+                        variant="ghost"
+                        size="iconSm"
+                        aria-label={m().inspector.copyPath}
+                        onClick={() => onCopy()(props.detail.asset.id)}
+                      >
+                        <Copy size={12} />
+                      </TooltipTrigger>
+                      <TooltipContent>{m().inspector.copyPath}</TooltipContent>
+                    </Tooltip>
+                  )}
+                </Show>
+                <Show when={props.onRevealInFileManager && props.detail.asset.status === 'online'}>
+                  <Tooltip>
+                    <TooltipTrigger
+                      as={Button}
+                      variant="ghost"
+                      size="iconSm"
+                      aria-label={revealLabel()}
+                      onClick={() => props.onRevealInFileManager?.(props.detail.asset.id)}
+                    >
+                      <FolderOpen size={12} />
+                    </TooltipTrigger>
+                    <TooltipContent>{revealLabel()}</TooltipContent>
+                  </Tooltip>
+                </Show>
+              </div>
+            </Show>
+          </div>
         </div>
         <div class={infoRowClass}>
           <span class={infoKeyClass}>{m().inspector.size}</span>

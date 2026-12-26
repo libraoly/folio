@@ -247,11 +247,33 @@ export function createAssetDetailController(deps: AssetDetailControllerDeps) {
   }
 
   const syncConfirmedAssets = (list: readonly AssetDTO[]) => {
-    confirmedAssetState.clear()
+    const nextById = new Map<number, AssetDTO>()
     for (const item of list) {
-      confirmedAssetState.set(item.id, item)
+      nextById.set(item.id, item)
+      const prev = confirmedAssetState.get(item.id)
+      if (!prev || !sameAssetSummaryRow(prev, item)) {
+        confirmedAssetState.set(item.id, item)
+      }
     }
-    const nextById = new Map(list.map((item) => [item.id, item]))
+    if (confirmedAssetState.size > list.length) {
+      for (const id of confirmedAssetState.keys()) {
+        if (!nextById.has(id)) {
+          confirmedAssetState.delete(id)
+        }
+      }
+    }
+    let hasStaleDetail = false
+    for (const id of detailLruOrder) {
+      const latest = nextById.get(id)
+      const cached = detailById[id]
+      if (cached && (!latest || cached.asset.rev !== latest.rev)) {
+        hasStaleDetail = true
+        break
+      }
+    }
+    if (!hasStaleDetail) {
+      return
+    }
     setDetailById((draft) => {
       for (const key of Object.keys(draft)) {
         const id = Number(key)

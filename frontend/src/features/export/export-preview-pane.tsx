@@ -1,7 +1,7 @@
-import { ChevronLeft, ChevronRight, Eye, FolderX, Layers } from '@lucide/solid'
+import { ChevronLeft, ChevronRight, Eye, FolderX, ImageOff, Layers } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
-import { buildThumbUrl } from '@/lib/thumb-cache'
+import { abortImageLoad, buildThumbUrl } from '@/lib/thumb-cache'
 import { decodeThumbHashDataURL } from '@/lib/thumbhash'
 import {
   buildExportPreviewUrl,
@@ -169,6 +169,12 @@ const overlayPillClass = css({
     outlineWidth: 'selection',
     outlineColor: 'accent.default',
   },
+  _motionReduce: {
+    transitionProperty: 'background-color, border-color',
+    _active: {
+      transform: 'none',
+    },
+  },
   "&[aria-pressed='true']": {
     borderColor: 'accent.default',
   },
@@ -214,6 +220,7 @@ const navOverlayClass = css({
 const counterTextClass = css({
   px: '1.5',
   textStyle: 'mono',
+  fontVariantNumeric: 'tabular-nums',
   color: 'fg.secondary',
   whiteSpace: 'nowrap',
 })
@@ -263,6 +270,7 @@ const filenameLineClass = css({
 export function ExportPreviewPane(props: ExportPreviewPaneProps) {
   const m = useMessages()
   const [imageLoaded, setImageLoaded] = createSignal(false)
+  const [imageFailed, setImageFailed] = createSignal(false)
   const [useFallbackThumb, setUseFallbackThumb] = createSignal(false)
   const [activeBlobUrl, setActiveBlobUrl] = createSignal('')
   const [pendingBlobUrl, setPendingBlobUrl] = createSignal('')
@@ -348,6 +356,10 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
 
   onCleanup(() => {
     clearTimersAndAbort()
+    abortImageLoad(previewImgEl)
+    abortImageLoad(coverImgEl)
+    previewImgEl = undefined
+    coverImgEl = undefined
     revokeUrl(activeBlobUrl())
     revokeUrl(pendingBlobUrl())
   })
@@ -369,6 +381,7 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
     () => `${currentAsset()?.id ?? 0}:${props.collectionPreview?.coverThumbUrl ?? ''}:${props.thumbEpoch}`,
     () => {
       setImageLoaded(false)
+      setImageFailed(false)
       setUseFallbackThumb(false)
       setHeaderDims(null)
       const prevActive = untrack(activeBlobUrl)
@@ -660,16 +673,37 @@ export function ExportPreviewPane(props: ExportPreviewPaneProps) {
                     data-loaded={imageLoaded() || activeBlobUrl() ? 'true' : 'false'}
                     data-framed={showFramedBorder() ? 'true' : 'false'}
                     class={previewImgClass}
-                    onLoad={() => setImageLoaded(true)}
+                    onLoad={() => {
+                      setImageLoaded(true)
+                      setImageFailed(false)
+                    }}
                     onError={() => {
                       if (!livePreviewActive() && !useFallbackThumb() && asset().thumbUrl) {
                         setUseFallbackThumb(true)
                         return
                       }
                       setImageLoaded(false)
+                      setImageFailed(true)
                     }}
                   />
                 )}
+              </Show>
+              <Show when={imageFailed()}>
+                <div
+                  aria-hidden="true"
+                  class={css({
+                    position: 'relative',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: '2',
+                    color: 'fg.muted',
+                    p: '4',
+                  })}
+                >
+                  <ImageOff size={24} />
+                  <span class={css({ textStyle: 'meta' })}>{middleTruncate(asset().filename, 36)}</span>
+                </div>
               </Show>
               <Show when={pendingBlobUrl()}>
                 {(pendingUrl) => (

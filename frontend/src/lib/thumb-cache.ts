@@ -1,5 +1,5 @@
 export const MAX_DECODED_THUMBS = 384
-export const MAX_PINNED_THUMBS = 96
+export const MAX_PINNED_THUMBS = 32
 export const MAX_PREDECODE_CONCURRENCY = 4
 export const CANCEL_IMAGE_SRC = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
 
@@ -31,6 +31,8 @@ export interface ThumbCacheOptions {
 
 export interface ThumbCache {
   isDecoded: (url: string) => boolean
+  peekDecoded: (url: string) => boolean
+  isPinned: (url: string) => boolean
   markDecoded: (url: string) => void
   evict: (url: string) => void
   setPredecodeTargets: (urls: readonly string[]) => void
@@ -152,7 +154,7 @@ export function createThumbCache(options: ThumbCacheOptions = {}): ThumbCache {
         img.onerror = null
         if (active && ok && gen === generation && img.complete && img.naturalWidth > 0) {
           putDecoded(url, img)
-        } else {
+        } else if (pinnedOrder.get(url) !== img) {
           releaseImageBitmap(img)
         }
         if (gen === generation) {
@@ -183,6 +185,14 @@ export function createThumbCache(options: ThumbCacheOptions = {}): ThumbCache {
         return false
       }
       return touchDecoded(url)
+    },
+
+    peekDecoded(url: string): boolean {
+      return url ? decodedUrls.has(url) : false
+    },
+
+    isPinned(url: string): boolean {
+      return url ? pinnedOrder.has(url) : false
     },
 
     markDecoded(url: string): void {
@@ -271,6 +281,14 @@ const defaultThumbCache = createThumbCache()
 
 export function isThumbDecoded(url: string): boolean {
   return defaultThumbCache.isDecoded(url)
+}
+
+export function peekThumbDecoded(url: string): boolean {
+  return defaultThumbCache.peekDecoded(url)
+}
+
+export function isThumbPinned(url: string): boolean {
+  return defaultThumbCache.isPinned(url)
 }
 
 export function markThumbDecoded(url: string): void {

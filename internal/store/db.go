@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"time"
 
 	"folio/internal/store/sqlcgen"
 
@@ -45,13 +46,16 @@ func OpenWriter(ctx context.Context, dbPath string) (*Store, error) {
 		return nil, fmt.Errorf("ping writer sqlite: %w", err)
 	}
 
-	if err := Migrate(ctx, db); err != nil {
+	migrated, err := MigrateWithStatus(ctx, db)
+	if err != nil {
 		_ = db.Close()
 		return nil, err
 	}
-	if _, err := db.ExecContext(ctx, "PRAGMA optimize=0x10002"); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("optimize sqlite after migrate: %w", err)
+	if migrated {
+		if _, err := db.ExecContext(ctx, "PRAGMA optimize=0x10002"); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("optimize sqlite after migrate: %w", err)
+		}
 	}
 
 	return &Store{
@@ -73,7 +77,8 @@ func OpenReader(ctx context.Context, dbPath string) (*Store, error) {
 		return nil, fmt.Errorf("open reader sqlite: %w", err)
 	}
 	db.SetMaxOpenConns(4)
-	db.SetMaxIdleConns(4)
+	db.SetMaxIdleConns(2)
+	db.SetConnMaxIdleTime(2 * time.Minute)
 
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
@@ -104,7 +109,7 @@ func buildDSN(dbPath string, readOnly bool) (string, error) {
 		q.Add("_pragma", "busy_timeout(5000)")
 		q.Add("_pragma", "query_only(1)")
 		q.Add("_pragma", "foreign_keys(1)")
-		q.Add("_pragma", "cache_size(-16000)")
+		q.Add("_pragma", "cache_size(-8000)")
 		q.Add("_pragma", "temp_store(MEMORY)")
 	} else {
 		q.Add("_pragma", "journal_mode(WAL)")
@@ -112,7 +117,7 @@ func buildDSN(dbPath string, readOnly bool) (string, error) {
 		q.Add("_pragma", "journal_size_limit(67108864)")
 		q.Add("_pragma", "busy_timeout(5000)")
 		q.Add("_pragma", "foreign_keys(1)")
-		q.Add("_pragma", "cache_size(-32000)")
+		q.Add("_pragma", "cache_size(-16000)")
 		q.Add("_pragma", "temp_store(MEMORY)")
 	}
 
@@ -130,7 +135,10 @@ func (s *Store) Close() error {
 		return nil
 	}
 	if !s.readOnly {
-		_, _ = s.db.Exec("PRAGMA optimize")
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		_, _ = s.db.ExecContext(ctx, "PRAGMA optimize")
+		_, _ = s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)")
+		cancel()
 	}
 	return s.db.Close()
 }

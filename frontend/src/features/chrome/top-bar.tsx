@@ -87,6 +87,12 @@ export function TopBar() {
         "&[data-window-focused='false'] > *": {
           opacity: 0.6,
         },
+        _motionReduce: {
+          transitionDuration: 'instant',
+          '& > *': {
+            transitionDuration: 'instant',
+          },
+        },
       })}
     >
       <div

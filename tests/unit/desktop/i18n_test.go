@@ -72,3 +72,39 @@ func TestRuntimeLocaleSwitching(t *testing.T) {
 		t.Fatalf("after UpdateLanguage(zh-CN) Locale() = %q, want %q", got, desktop.LocaleZhCN)
 	}
 }
+
+func TestBuildApplicationMenuLocalization(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	mgr, err := library.NewManager(ctx, t.TempDir(), library.WithMediaBackend(media.NewBackend()), library.WithAutoPrewarmBudget(0))
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() {
+		if closeErr := mgr.Close(ctx); closeErr != nil {
+			t.Errorf("Manager.Close: %v", closeErr)
+		}
+	}()
+
+	rt := desktop.NewRuntime(mgr, nil)
+	if _, err := mgr.UpdateLanguage("en"); err != nil {
+		t.Fatalf("UpdateLanguage(en): %v", err)
+	}
+	enMenu := desktop.BuildApplicationMenu(rt)
+	for _, want := range []string{"File", "View", "Help", "Export…", "Open Logs Folder"} {
+		if enMenu.FindByLabel(want) == nil {
+			t.Fatalf("EN menu missing item %q", want)
+		}
+	}
+
+	if _, err := mgr.UpdateLanguage("zh-CN"); err != nil {
+		t.Fatalf("UpdateLanguage(zh-CN): %v", err)
+	}
+	zhMenu := desktop.BuildApplicationMenu(rt)
+	for _, want := range []string{"文件", "显示", "帮助", "导出…", "打开日志文件夹"} {
+		if zhMenu.FindByLabel(want) == nil {
+			t.Fatalf("zh-CN menu missing item %q", want)
+		}
+	}
+}

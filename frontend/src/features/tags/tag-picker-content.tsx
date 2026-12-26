@@ -1,5 +1,5 @@
 import { Check, Minus, Plus, Tag } from '@lucide/solid'
-import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
 import type { BatchAssetTagsResultDTO, SelectionTagStateDTO, TagDTO } from '@/platform/bindings'
 import { useMessages } from '@/stores'
@@ -167,10 +167,11 @@ export function TagPickerContent(props: TagPickerContentProps) {
         setHighlightIndex(0)
         return
       }
-      if (props.initialSelectionTags) {
-        applySelectionTagList(props.initialSelectionTags)
+      const initial = untrack(() => props.initialSelectionTags)
+      if (initial) {
+        applySelectionTagList(initial)
       }
-      const ids = props.assetIds
+      const ids = untrack(() => props.assetIds)
       if (ids.length === 0) {
         setSelectionCounts({})
         return

@@ -82,6 +82,37 @@ export function formatLocaleDate(ms: number, locale: AppLocale = 'en'): string {
   }
 }
 
+const NUMBER_FORMATTERS = new Map<AppLocale, Intl.NumberFormat>()
+
 export function formatLocaleNumber(n: number, locale: AppLocale = 'en'): string {
-  return n.toLocaleString(locale === 'zh-CN' ? 'zh-CN' : 'en-US')
+  let formatter = NUMBER_FORMATTERS.get(locale)
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale === 'zh-CN' ? 'zh-CN' : 'en-US')
+    NUMBER_FORMATTERS.set(locale, formatter)
+  }
+  return formatter.format(n)
+}
+
+export function localizeExportFailureReason(reason: string | undefined, locale: AppLocale = 'en'): string | undefined {
+  const trimmed = reason?.trim()
+  if (!trimmed || locale !== 'zh-CN') {
+    return trimmed || undefined
+  }
+  const lower = trimmed.toLowerCase()
+  switch (true) {
+    case lower.includes('no such file') || lower.includes('not found') || lower.includes('cannot find the file'):
+      return '源文件不存在或已移动'
+    case lower.includes('permission denied') || lower.includes('operation not permitted'):
+      return '没有权限读取或写入文件'
+    case lower.includes('unsupported'):
+      return '不支持的图片或导出格式'
+    case lower.includes('destination') && lower.includes('exists'):
+      return '目标路径已存在同名文件'
+    case lower.includes('decode'):
+      return '照片解码失败，原文件可能已损坏'
+    case lower.includes('encode') || lower.includes('write'):
+      return '导出写入失败，请检查磁盘空间和目录权限'
+    default:
+      return trimmed
+  }
 }

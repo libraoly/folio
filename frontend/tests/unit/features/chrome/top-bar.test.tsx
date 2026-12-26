@@ -69,6 +69,7 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
 
   const libraryStore: LibraryStore = {
     wailsConnected: () => overrides.wailsConnected ?? true,
+    initialized: () => true,
     appState: () => EMPTY_APP_STATE,
     scanProgress: () => overrides.scanProgress ?? { active: false, scanned: 0, total: 0 },
     prewarm: overrides.prewarm ?? (() => ({ active: false, manual: false, completed: 0, total: 0 })),
@@ -76,6 +77,8 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     prewarmCancelSeq: () => 0,
     lastScanOutcome: () => ({ seq: 0, libraryUuid: '', ok: true }),
     assets: () => fakeAssets,
+    assetById: () => new Map(fakeAssets.map((a) => [a.id, a])),
+    hasOnlineAssets: () => fakeAssets.some((a) => a.status === 'online'),
     thumbhashById: {},
     detailById: {},
     detailLoadingId: () => null,
@@ -198,6 +201,7 @@ function renderTopBar(overrides: TopBarTestOverrides = {}) {
     startExport: vi.fn(async () => null),
     cancelExport: vi.fn(),
     openExportFolder: vi.fn(),
+    openLogs: vi.fn(),
     emitNotice: vi.fn(),
     reportError: vi.fn(),
     applyExternalAppState: vi.fn(),

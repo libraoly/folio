@@ -25,16 +25,27 @@ import (
 const (
 	thumbURLPrefix        = "/thumbs/"
 	thumbTouchInterval    = time.Hour
-	thumbPooledBufMaxSize = 512 << 10
+	thumbSmallBufMaxSize  = 64 << 10
+	thumbLargeBufMaxSize  = 512 << 10
 	thumbSingleWriteLimit = 16 << 20
 )
 
-var thumbRespBufPool = sync.Pool{
-	New: func() any {
-		b := make([]byte, thumbPooledBufMaxSize)
-		return &b
-	},
-}
+var (
+	thumbSmallBufPool = sync.Pool{
+		New: func() any {
+			b := make([]byte, thumbSmallBufMaxSize)
+			return &b
+		},
+	}
+	thumbLargeBufPool = sync.Pool{
+		New: func() any {
+			b := make([]byte, thumbLargeBufMaxSize)
+			return &b
+		},
+	}
+)
+
+type thumbTouchFn func(sess *library.Session, relPath string, ts time.Time)
 
 // NewAssetMiddleware constructs the Wails asset middleware routing /thumbs/ and /export-preview/ requests.
 func NewAssetMiddleware(mgr *library.Manager, exportPreview *ExportPreviewService, logger *slog.Logger) application.Middleware {
@@ -51,8 +62,51 @@ func NewAssetMiddleware(mgr *library.Manager, exportPreview *ExportPreviewServic
 	}
 }
 
+// NewRuntimeAssetMiddleware constructs the desktop Wails asset middleware backed by rt.
+func NewRuntimeAssetMiddleware(rt *Runtime, logger *slog.Logger) application.Middleware {
+	return func(next http.Handler) http.Handler {
+		wrappedNext := wrapStaticAssetHeaders(next)
+		thumbH := newThumbHandlerWithOptions(rt.Manager, logger, wrappedNext, rt.touchThumbAsync)
+		previewH := newExportPreviewHandlerWithProvider(rt.Manager, rt.ExportPreview(), logger)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, exportPreviewURLPrefix) {
+				previewH.ServeHTTP(w, r)
+				return
+			}
+			thumbH.ServeHTTP(w, r)
+		})
+	}
+}
+
+func wrapStaticAssetHeaders(next http.Handler) http.Handler {
+	if next == nil {
+		return nil
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		if !strings.HasPrefix(p, "/wails/") {
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			if strings.HasPrefix(p, "/assets/") {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else if p == "/" || p == "" || p == "/index.html" {
+				w.Header().Set("Cache-Control", "no-cache")
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // NewThumbHandler serves cached /thumbs/ grid and Lightbox preview images with range, ETag, and regeneration support.
 func NewThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handler) http.Handler {
+	return newThumbHandlerWithOptions(func() *library.Manager { return mgr }, logger, next, nil)
+}
+
+func newThumbHandlerWithOptions(
+	mgrProvider func() *library.Manager,
+	logger *slog.Logger,
+	next http.Handler,
+	touchFn thumbTouchFn,
+) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -78,6 +132,14 @@ func NewThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handle
 			return
 		}
 
+		var mgr *library.Manager
+		if mgrProvider != nil {
+			mgr = mgrProvider()
+		}
+		if mgr == nil {
+			http.NotFound(w, r)
+			return
+		}
 		sess, found := mgr.SessionByUUID(libUUID)
 		if !found {
 			http.NotFound(w, r)
@@ -131,15 +193,6 @@ func NewThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handle
 		defer closeThumbFile()
 
 		modTime := stat.ModTime()
-		now := time.Now()
-		if now.Sub(modTime) >= thumbTouchInterval {
-			if err := sess.TouchThumbFile(relPath, now); err != nil {
-				logger.Warn("touch thumbnail mtime failed", "rel", relPath, "err", err)
-			} else {
-				modTime = now
-			}
-		}
-
 		etag := `"` + assetUUID + "-" + revStr + "-" + variant + `"`
 		size := stat.Size()
 		lastModified := modTime.UTC().Format(http.TimeFormat)
@@ -171,12 +224,19 @@ func NewThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handle
 				return
 			}
 
+			var bufPool *sync.Pool
 			var bufPtr *[]byte
 			var data []byte
-			if size <= thumbPooledBufMaxSize {
-				bufPtr = thumbRespBufPool.Get().(*[]byte)
+			switch {
+			case size <= thumbSmallBufMaxSize:
+				bufPool = &thumbSmallBufPool
+				bufPtr = bufPool.Get().(*[]byte)
 				data = (*bufPtr)[:int(size)]
-			} else {
+			case size <= thumbLargeBufMaxSize:
+				bufPool = &thumbLargeBufPool
+				bufPtr = bufPool.Get().(*[]byte)
+				data = (*bufPtr)[:int(size)]
+			default:
 				data = make([]byte, int(size))
 			}
 
@@ -184,7 +244,7 @@ func NewThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handle
 			closeThumbFile()
 			if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
 				if bufPtr != nil {
-					thumbRespBufPool.Put(bufPtr)
+					bufPool.Put(bufPtr)
 				}
 				releaseJob()
 				logger.Error("read thumbnail file", "rel", relPath, "err", readErr)
@@ -192,6 +252,17 @@ func NewThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handle
 				return
 			}
 			data = data[:n]
+
+			now := time.Now()
+			if now.Sub(modTime) >= thumbTouchInterval {
+				if touchFn != nil {
+					touchFn(sess, relPath, now)
+				} else if err := sess.TouchThumbFile(relPath, now); err != nil {
+					logger.Warn("touch thumbnail mtime failed", "rel", relPath, "err", err)
+				} else {
+					lastModified = now.UTC().Format(http.TimeFormat)
+				}
+			}
 
 			// Release the session job before writing to w because Wails asset responses
 			// hop synchronously to the main thread per w.Write() call.
@@ -209,12 +280,24 @@ func NewThumbHandler(mgr *library.Manager, logger *slog.Logger, next http.Handle
 				_, _ = w.Write(data)
 			}
 			if bufPtr != nil {
-				thumbRespBufPool.Put(bufPtr)
+				bufPool.Put(bufPtr)
 			}
 			return
 		}
 
 		// Range requests or >16 MiB files use stdlib http.ServeContent.
+		if r.Method == http.MethodGet {
+			now := time.Now()
+			if now.Sub(modTime) >= thumbTouchInterval {
+				if touchFn != nil {
+					touchFn(sess, relPath, now)
+				} else if err := sess.TouchThumbFile(relPath, now); err != nil {
+					logger.Warn("touch thumbnail mtime failed", "rel", relPath, "err", err)
+				} else {
+					modTime = now
+				}
+			}
+		}
 		releaseJob()
 
 		w.Header().Set("Content-Type", contentType)
@@ -336,7 +419,7 @@ func openCachedThumb(
 func regenerateThumb(
 	ctx context.Context,
 	sess *library.Session,
-	candidates []thumbCandidate,
+	_ []thumbCandidate,
 	assetUUID string,
 	rev int64,
 	variant string,
@@ -349,12 +432,6 @@ func regenerateThumb(
 			return nil, nil, "", "", http.StatusNotFound, err
 		}
 		return nil, nil, "", "", http.StatusInternalServerError, err
-	}
-
-	if variant == "grid" && src.Thumbhash != "" {
-		if existingFile, existingInfo, existingRel, existingMime, found := openCachedThumb(sess, candidates); found {
-			return existingFile, existingInfo, existingRel, existingMime, http.StatusOK, nil
-		}
 	}
 
 	var res media.ThumbResult

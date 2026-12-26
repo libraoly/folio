@@ -58,6 +58,8 @@ export interface InspectorPanelProps {
   onSetTargetCollection?: (collectionId: number) => void
   onRelocateMissing?: (assetIds: readonly number[]) => void
   onPurgeMissing?: (assetIds: readonly number[]) => void
+  onRevealInFileManager?: (assetId: number) => void
+  onCopyPath?: (assetId: number) => void
   onUpdateTextMetadata: (assetId: number, patch: TextMetadataPatch) => Promise<boolean | void>
   onUpdateExifOverride: (assetId: number, patch: ExifOverridePatchDTO) => Promise<boolean | void>
 }
@@ -664,7 +666,18 @@ export function InspectorPanel(props: InspectorPanelProps) {
                       when={matchedDetail()}
                       fallback={
                         <Show when={props.detailLoading}>
-                          <span class={loadingHintClass}>{m().inspector.loadingMetadata}</span>
+                          <section class={sectionBlockClass} aria-busy="true">
+                            <span class={loadingHintClass}>{m().inspector.loadingMetadata}</span>
+                            <div
+                              aria-hidden="true"
+                              class={css({
+                                minH: 'emptyStageH',
+                                borderRadius: 'control',
+                                border: 'hairline',
+                                bg: 'bg.fill',
+                              })}
+                            />
+                          </section>
                         </Show>
                       }
                     >
@@ -722,7 +735,11 @@ export function InspectorPanel(props: InspectorPanelProps) {
                             <ExifSection detail={detail()} onSaveOverride={props.onUpdateExifOverride} />
                           </section>
 
-                          <FileDetailsSection detail={detail()} />
+                          <FileDetailsSection
+                            detail={detail()}
+                            onRevealInFileManager={props.onRevealInFileManager}
+                            onCopyPath={props.onCopyPath}
+                          />
                         </>
                       )}
                     </Show>

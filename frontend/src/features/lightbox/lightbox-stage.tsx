@@ -7,6 +7,7 @@ import type { AssetDTO } from '@/platform/bindings'
 import { useMessages } from '@/stores'
 import { ProgressRing } from '@/ui'
 import type { Point } from './lightbox-zoom'
+import { normalizeWheelDelta } from './lightbox-zoom'
 
 interface WebKitGestureEvent extends UIEvent {
   readonly scale: number
@@ -46,7 +47,7 @@ export interface LightboxStageProps {
   onWheelPan: (deltaX: number, deltaY: number, deltaMode: number) => void
   onPointerPanStart: () => { x: number; y: number }
   onPointerPanMove: (startOffset: { x: number; y: number }, dx: number, dy: number) => void
-  onPointerPanEnd: () => void
+  onPointerPanEnd: (vx?: number, vy?: number) => void
   onStageEl: (el: HTMLDivElement | undefined) => void
   onFrameEl: (el: HTMLDivElement | undefined) => void
   onPreviewImgEl?: (el: HTMLImageElement | undefined, cleared?: HTMLImageElement) => void
@@ -136,23 +137,14 @@ const fallbackLayerImgClass = css({
   userSelect: 'none',
   pointerEvents: 'none',
   opacity: 1,
-  filter: 'auto',
-  blur: 'none',
-  transitionProperty: 'opacity, filter',
+  transitionProperty: 'opacity',
   transitionDuration: 'popover',
   transitionTimingFunction: 'out',
-  "&[data-blurred='true']": {
-    blur: 'icon',
-  },
   "&[data-fading-out='true']": {
     opacity: 0,
   },
   _motionReduce: {
-    transitionProperty: 'opacity',
     transitionDuration: 'instant',
-    "&[data-blurred='true']": {
-      blur: 'none',
-    },
   },
 })
 
@@ -222,6 +214,21 @@ const navArrowBtnClass = css({
   _hover: {
     bg: 'bg.raised',
   },
+  _active: {
+    transform: 'scale(0.95)',
+  },
+  _focusVisible: {
+    outlineStyle: 'solid',
+    outlineWidth: 'selection',
+    outlineColor: 'accent.default',
+    opacity: 1,
+  },
+  _motionReduce: {
+    transitionDuration: 'instant',
+    _active: {
+      transform: 'none',
+    },
+  },
   _disabled: {
     opacity: 0,
     pointerEvents: 'none',
@@ -259,9 +266,14 @@ export function LightboxStage(props: LightboxStageProps) {
   let panPointerId: number | null = null
   let panStartClient = { x: 0, y: 0 }
   let panStartOffset = { x: 0, y: 0 }
+  let lastPanSample = { x: 0, y: 0, ts: 0 }
+  let panVelocity = { vx: 0, vy: 0 }
   let lastPointerClient: Point | null = null
   let gestureActive = false
   let lastGestureEndTs = -Infinity
+  let swipeAccumX = 0
+  let lastSwipeWheelTs = -Infinity
+  let swipeCooldownUntil = -Infinity
 
   const anchorFromClient = (clientX?: number, clientY?: number): Point => {
     if (!stageEl) {
@@ -293,7 +305,8 @@ export function LightboxStage(props: LightboxStageProps) {
       e.currentTarget.releasePointerCapture?.(e.pointerId)
     }
     panPointerId = null
-    props.onPointerPanEnd()
+    const fresh = performance.now() - lastPanSample.ts <= 80
+    props.onPointerPanEnd(fresh ? panVelocity.vx : 0, fresh ? panVelocity.vy : 0)
   }
 
   createEffect(
@@ -368,10 +381,10 @@ export function LightboxStage(props: LightboxStageProps) {
 
     const handleWheel = (e: WheelEvent) => {
       e.preventDefault()
-      if (!props.canZoom) {
-        return
-      }
       if (e.ctrlKey) {
+        if (!props.canZoom) {
+          return
+        }
         // WebKit dispatches both gesture* and ctrlKey+wheel for trackpad pinches; ignore the duplicate stream.
         if (gestureActive || performance.now() - lastGestureEndTs < 80) {
           return
@@ -380,7 +393,32 @@ export function LightboxStage(props: LightboxStageProps) {
         return
       }
       if (props.isZoomed) {
-        props.onWheelPan(e.deltaX, e.deltaY, e.deltaMode)
+        if (props.canZoom) {
+          props.onWheelPan(e.deltaX, e.deltaY, e.deltaMode)
+        }
+        return
+      }
+      if (!stageEl) {
+        return
+      }
+      const dx = normalizeWheelDelta(e.deltaX, e.deltaMode, stageEl.clientWidth || 900)
+      const dy = normalizeWheelDelta(e.deltaY, e.deltaMode, stageEl.clientHeight || 720)
+      if (Math.abs(dx) > Math.abs(dy) * 1.3 && Math.abs(dx) > 0) {
+        const now = performance.now()
+        if (now - lastSwipeWheelTs > 220) {
+          swipeAccumX = 0
+        }
+        lastSwipeWheelTs = now
+        swipeAccumX += dx
+        if (now >= swipeCooldownUntil && Math.abs(swipeAccumX) >= 48) {
+          if (swipeAccumX > 0 && props.canStepNext) {
+            props.onStepNext()
+          } else if (swipeAccumX < 0 && props.canStepPrev) {
+            props.onStepPrev()
+          }
+          swipeAccumX = 0
+          swipeCooldownUntil = now + 380
+        }
       }
     }
 
@@ -427,6 +465,8 @@ export function LightboxStage(props: LightboxStageProps) {
         }
         panPointerId = e.pointerId
         panStartClient = { x: e.clientX, y: e.clientY }
+        lastPanSample = { x: e.clientX, y: e.clientY, ts: performance.now() }
+        panVelocity = { vx: 0, vy: 0 }
         panStartOffset = props.onPointerPanStart()
         e.currentTarget.setPointerCapture?.(e.pointerId)
       }}
@@ -435,6 +475,17 @@ export function LightboxStage(props: LightboxStageProps) {
         if (panPointerId !== e.pointerId || !props.isZoomed) {
           return
         }
+        const now = performance.now()
+        const dt = now - lastPanSample.ts
+        if (dt > 0 && dt < 120) {
+          const vx = (e.clientX - lastPanSample.x) / dt
+          const vy = (e.clientY - lastPanSample.y) / dt
+          panVelocity = {
+            vx: panVelocity.vx * 0.35 + vx * 0.65,
+            vy: panVelocity.vy * 0.35 + vy * 0.65,
+          }
+        }
+        lastPanSample = { x: e.clientX, y: e.clientY, ts: now }
         props.onPointerPanMove(panStartOffset, e.clientX - panStartClient.x, e.clientY - panStartClient.y)
       }}
       onPointerUp={finishPointerPan}

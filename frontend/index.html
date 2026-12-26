@@ -4,6 +4,34 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Folio</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #111111;
+      }
+      html[data-theme='light'],
+      html[data-theme='light'] body {
+        background: #f5f5f5;
+      }
+    </style>
+    <script>
+      ;(function () {
+        try {
+          var pref = localStorage.getItem('folio:appearance:v1')
+          var norm = typeof pref === 'string' ? pref.trim().toLowerCase() : ''
+          var mode =
+            norm === 'light' || norm === 'dark'
+              ? norm
+              : window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches
+                ? 'light'
+                : 'dark'
+          var root = document.documentElement
+          root.dataset.theme = mode
+          root.style.colorScheme = mode
+        } catch (_e) {}
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

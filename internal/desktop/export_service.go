@@ -79,7 +79,7 @@ func (s *ExportService) GetExportCollectionPreview(ctx context.Context, collecti
 	}
 	var assetPtr *AssetDTO
 	if row != nil {
-		dto := gridAssetToDTO(sess.Meta.UUID, *row)
+		dto := gridAssetToDTO(sess.UUID, *row)
 		assetPtr = &dto
 	}
 	return &ExportCollectionPreviewDTO{

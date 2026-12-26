@@ -10,6 +10,7 @@ import (
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 const (
@@ -27,7 +28,7 @@ var (
 func loadCocoaFrameworks() {
 	cocoaFrameworksOnce.Do(func() {
 		for _, fw := range []string{frameworkFoundation, frameworkAppKit} {
-			if _, err := purego.Dlopen(fw, purego.RTLD_NOW|purego.RTLD_GLOBAL); err != nil {
+			if _, err := purego.Dlopen(fw, purego.RTLD_LAZY|purego.RTLD_GLOBAL); err != nil {
 				panic("folio/native: failed to load " + fw + ": " + err.Error())
 			}
 		}
@@ -106,6 +107,58 @@ func withAutoreleasePool(fn func()) {
 	pool := objcClass("NSAutoreleasePool").Send(objcSel("alloc")).Send(objcSel("init"))
 	defer pool.Send(objcSel("drain"))
 	fn()
+}
+
+// InitStartupAppearanceAndLocale registers macOS default accent color and
+// reads the OS dark mode and preferred language in a single autorelease pool.
+func InitStartupAppearanceAndLocale() (isDark bool, preferredLang string) {
+	withAutoreleasePool(func() {
+		defaults := objcClass("NSUserDefaults").Send(objcSel("standardUserDefaults"))
+
+		key := nsString("AppleAccentColor")
+		val := objcClass("NSNumber").Send(objcSel("numberWithInteger:"), 0)
+		dict := objcClass("NSDictionary").Send(objcSel("dictionaryWithObject:forKey:"), val, key)
+		defaults.Send(objcSel("registerDefaults:"), dict)
+
+		style := defaults.Send(objcSel("stringForKey:"), nsString("AppleInterfaceStyle"))
+		isDark = strings.EqualFold(strings.TrimSpace(nsStringToGo(style)), "dark")
+
+		langs := objcClass("NSLocale").Send(objcSel("preferredLanguages"))
+		if langs != 0 && objc.Send[uint](langs, objcSel("count")) > 0 {
+			first := langs.Send(objcSel("objectAtIndex:"), uint(0))
+			preferredLang = strings.TrimSpace(nsStringToGo(first))
+		}
+	})
+	return isDark, preferredLang
+}
+
+// SetWindowAppearance updates the macOS NSWindow appearance so native titlebars,
+// context menus, and attached sheets match Folio's active theme.
+func SetWindowAppearance(win application.Window, appearance string) {
+	if win == nil {
+		return
+	}
+	application.InvokeSync(func() {
+		raw := win.NativeWindow()
+		if raw == nil {
+			return
+		}
+		// #nosec G103 -- Window.NativeWindow returns an NSWindow* pointer as unsafe.Pointer.
+		nsWin := objc.ID(uintptr(raw))
+		switch appearance {
+		case "light", "dark":
+			name := "NSAppearanceNameAqua"
+			if appearance == "dark" {
+				name = "NSAppearanceNameDarkAqua"
+			}
+			ap := objcClass("NSAppearance").Send(objcSel("appearanceNamed:"), nsString(name))
+			if ap != 0 {
+				nsWin.Send(objcSel("setAppearance:"), ap)
+			}
+		default:
+			nsWin.Send(objcSel("setAppearance:"), objc.ID(0))
+		}
+	})
 }
 
 // RegisterAccentColorDefault aligns macOS AppKit controls with Folio's Darkroom Vermilion.

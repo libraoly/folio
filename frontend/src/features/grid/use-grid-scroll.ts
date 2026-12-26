@@ -11,7 +11,7 @@ export { RENDER_OVERSCAN_IDLE_PX, RENDER_OVERSCAN_TRAILING_PX }
 const MEDIUM_SCROLL_VELOCITY_PX_S = 800
 const FAST_SCROLL_ENTER_PX_S = 3500
 const FAST_SCROLL_EXIT_PX_S = 450
-const SCROLL_SETTLE_MS = 100
+const SCROLL_SETTLE_MS = 64
 
 export interface GridScrollDeps {
   getScrollEl: () => HTMLDivElement | undefined

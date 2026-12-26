@@ -218,6 +218,9 @@ func formatDesktopErrorEN(op string, err error) (string, bool) {
 		return "Permission denied\nGrant Folio access to this folder in System Settings.", true
 	}
 	if errors.Is(err, os.ErrNotExist) {
+		if op == "reveal asset" {
+			return "Photo file not found\nThe original file is missing or its folder is disconnected.", false
+		}
 		return "Folder or file not found\nCheck that the path still exists and is mounted.", true
 	}
 
@@ -367,6 +370,9 @@ func formatDesktopErrorZhCN(op string, err error) (string, bool) {
 		return "没有访问权限\n请在系统设置中授予 Folio 访问该文件夹的权限。", true
 	}
 	if errors.Is(err, os.ErrNotExist) {
+		if op == "reveal asset" {
+			return "找不到原图文件\n原图文件已缺失或所在文件夹未连接。", false
+		}
 		return "找不到文件夹或文件\n请确认路径仍然存在且对应磁盘已挂载。", true
 	}
 
@@ -541,8 +547,10 @@ func fallbackErrorTitleForLocale(locale Locale, op string) string {
 			return "无法将照片库从列表移除"
 		case "pick default export folder":
 			return "无法选择默认导出文件夹"
-		case "reveal path":
+		case "reveal path", "reveal asset":
 			return "无法在文件管理器中打开"
+		case "get asset path":
+			return "无法读取照片路径"
 		case "open log directory":
 			return "无法打开日志文件夹"
 		default:
@@ -657,8 +665,10 @@ func fallbackErrorTitleForLocale(locale Locale, op string) string {
 		return "Could not remove library from list"
 	case "pick default export folder":
 		return "Could not choose default export folder"
-	case "reveal path":
+	case "reveal path", "reveal asset":
 		return "Could not open folder in file manager"
+	case "get asset path":
+		return "Could not read photo path"
 	case "open log directory":
 		return "Could not open log folder"
 	default:

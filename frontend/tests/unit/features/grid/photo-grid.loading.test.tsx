@@ -338,11 +338,14 @@ describe('PhotoGrid thumbnail loading, caching, and scroll deferral', () => {
     expect(inViewportTile?.querySelectorAll('svg')).toHaveLength(0)
     const tileFrame = inViewportTile?.querySelector("[data-tile-frame='true']") as HTMLDivElement
     expect(tileFrame.style.backgroundColor).toBe('')
+    const datePill = scrollEl.querySelector("[data-fast-scroll-date='true']")
+    expect(datePill?.textContent).toMatch(/^\d{4}-\d{2}$/)
 
     vi.advanceTimersByTime(100)
     flush()
 
     expect(surface.getAttribute('data-scrolling')).toBe('false')
+    expect(scrollEl.querySelector("[data-fast-scroll-date='true']")).toBeNull()
     expect(inViewportTile?.querySelector("img[alt^='IMG_']")).not.toBeNull()
     expect(inViewportTile?.textContent).toContain('JPG')
   })

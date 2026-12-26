@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vite-plus/test'
 import {
   enMessages,
   formatBuiltinWatermarkFontLabel,
+  formatLocaleNumber,
   getMessages,
   localizeStorageWarning,
   normalizeLanguagePreference,
@@ -81,5 +82,8 @@ describe('i18n helpers and catalogs', () => {
     const cloudMsg =
       'path /Users/test/Library/CloudStorage/lib resides inside cloud-synced storage (iCloud Drive); SQLite WAL databases should remain on local disk'
     expect(localizeStorageWarning(cloudMsg, 'zh-CN')).toContain('云同步目录（iCloud Drive）')
+
+    expect(formatLocaleNumber(123456, 'en')).toBe('123,456')
+    expect(formatLocaleNumber(123456, 'zh-CN')).toBe('123,456')
   })
 })

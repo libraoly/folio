@@ -38,7 +38,7 @@ import {
   X,
 } from '@lucide/solid'
 import { createHotkey, useAppHotkeys, useHotkeysContext } from '@tanstack/solid-hotkeys'
-import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { css } from 'styled-system/css'
 import {
@@ -523,12 +523,14 @@ export function CommandPalette() {
   }
 
   onSettled(() => cancelPopFocusRaf)
+  onCleanup(() => rowRefs.clear())
 
   createEffect(
     () => workspace.commandPaletteOpen(),
     (isOpen) => {
       if (!isOpen) {
         cancelPopFocusRaf()
+        rowRefs.clear()
         setSession(null)
         setViewStack([{ kind: 'root' }])
         setQuery('')
@@ -1228,6 +1230,14 @@ export function CommandPalette() {
                 const highlighted = () => highlightIndex() === idx()
                 const segments = createMemo(() => splitHighlightSegments(row().title, row().titleRanges))
                 const isDarkMode = () => workspace.mode() === 'dark'
+                const rowKey = untrack(row).key
+                let rowEl: HTMLButtonElement | undefined
+                onCleanup(() => {
+                  if (rowEl && rowRefs.get(rowKey) === rowEl) {
+                    rowRefs.delete(rowKey)
+                  }
+                  rowEl = undefined
+                })
 
                 return (
                   <>
@@ -1236,13 +1246,8 @@ export function CommandPalette() {
                     </Show>
                     <button
                       ref={(el) => {
-                        const key = untrack(row).key
-                        rowRefs.set(key, el)
-                        return () => {
-                          if (rowRefs.get(key) === el) {
-                            rowRefs.delete(key)
-                          }
-                        }
+                        rowEl = el
+                        rowRefs.set(rowKey, el)
                       }}
                       type="button"
                       role="option"

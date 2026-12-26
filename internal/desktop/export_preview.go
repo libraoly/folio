@@ -30,13 +30,14 @@ import (
 )
 
 const (
-	exportPreviewURLPrefix = "/export-preview/"
-	exportPreviewMaxEdge   = 1280
-	exportPreviewLogoMax   = 2048
-	exportPreviewBaseCap   = 4
-	exportPreviewLogoCap   = 8
-	exportPreviewOutCap    = 12
-	logoThumbMaxEdge       = 96
+	exportPreviewURLPrefix      = "/export-preview/"
+	exportPreviewMaxEdge        = 1280
+	exportPreviewLogoMax        = 2048
+	exportPreviewBaseCap        = 4
+	exportPreviewLogoCap        = 2
+	exportPreviewOutCap         = 12
+	exportPreviewIdleEvictDelay = 60 * time.Second
+	logoThumbMaxEdge            = 96
 )
 
 type exportBaseKey struct {
@@ -117,7 +118,45 @@ type ExportPreviewService struct {
 	bases     *lruCache[exportBaseKey, media.DecodedImage]
 	logos     *lruCache[string, logoCacheEntry]
 	rendered  *lruCache[exportRenderKey, renderedPreviewEntry]
+	idleTimer *time.Timer
+	closed    bool
 	baseGroup singleflight.Group
+}
+
+func (s *ExportPreviewService) touchIdleTimerLocked() {
+	if s.closed {
+		return
+	}
+	if s.idleTimer == nil {
+		s.idleTimer = time.AfterFunc(exportPreviewIdleEvictDelay, func() {
+			s.ClearLibrary("")
+		})
+		return
+	}
+	s.idleTimer.Reset(exportPreviewIdleEvictDelay)
+}
+
+func (s *ExportPreviewService) Close() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.closed = true
+	if s.idleTimer != nil {
+		s.idleTimer.Stop()
+		s.idleTimer = nil
+	}
+	s.mu.Unlock()
+	s.ClearLibrary("")
+	s.mu.Lock()
+	for el := s.logos.order.Front(); el != nil; {
+		next := el.Next()
+		ent := el.Value.(lruEntry[string, logoCacheEntry])
+		s.logos.order.Remove(el)
+		delete(s.logos.items, ent.key)
+		el = next
+	}
+	s.mu.Unlock()
 }
 
 func (s *ExportPreviewService) ClearLibrary(libUUID string) {
@@ -278,6 +317,10 @@ func encodeLogoThumbDataURL(img *image.NRGBA) (string, error) {
 }
 
 func newExportPreviewHandler(mgr *library.Manager, svc *ExportPreviewService, logger *slog.Logger) http.Handler {
+	return newExportPreviewHandlerWithProvider(func() *library.Manager { return mgr }, svc, logger)
+}
+
+func newExportPreviewHandlerWithProvider(mgrProvider func() *library.Manager, svc *ExportPreviewService, logger *slog.Logger) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -303,6 +346,14 @@ func newExportPreviewHandler(mgr *library.Manager, svc *ExportPreviewService, lo
 			return
 		}
 
+		var mgr *library.Manager
+		if mgrProvider != nil {
+			mgr = mgrProvider()
+		}
+		if mgr == nil {
+			http.NotFound(w, r)
+			return
+		}
 		sess, found := mgr.SessionByUUID(libUUID)
 		if !found {
 			http.NotFound(w, r)
@@ -363,6 +414,9 @@ func newExportPreviewHandler(mgr *library.Manager, svc *ExportPreviewService, lo
 
 		var entry renderedPreviewEntry
 		if cached, hit := svc.getRendered(renderKey); hit {
+			svc.mu.Lock()
+			svc.touchIdleTimerLocked()
+			svc.mu.Unlock()
 			entry = cached
 		} else {
 			decodeEdge := exportPreviewMaxEdge
@@ -393,7 +447,7 @@ func newExportPreviewHandler(mgr *library.Manager, svc *ExportPreviewService, lo
 					}
 					defer sess.ReleaseJob()
 
-					bgCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					bgCtx, cancel := context.WithTimeout(sess.ShutdownContext(), 30*time.Second)
 					defer cancel()
 					dec, decErr := loadPreviewBaseImage(bgCtx, sess, src.ThumbSource, decodeEdge)
 					if decErr != nil {
@@ -471,6 +525,9 @@ func newExportPreviewHandler(mgr *library.Manager, svc *ExportPreviewService, lo
 				outH:        outH,
 			}
 			svc.putRendered(renderKey, entry)
+			svc.mu.Lock()
+			svc.touchIdleTimerLocked()
+			svc.mu.Unlock()
 		}
 
 		// Release the session job before writing to w because Wails asset responses

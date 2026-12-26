@@ -42,14 +42,17 @@ const barClass = css({
   },
   _motionReduce: {
     transitionProperty: 'opacity',
+    transitionDuration: 'instant',
     _starting: {
       opacity: 0,
+      transform: 'none',
     },
   },
 })
 
 const countLabelClass = css({
   textStyle: 'mono',
+  fontVariantNumeric: 'tabular-nums',
   color: 'fg.default',
   whiteSpace: 'nowrap',
   pl: '1',
@@ -80,17 +83,21 @@ const flagBtnClass = css({
   bg: 'transparent',
   color: 'fg.secondary',
   textStyle: 'meta',
+  fontWeight: 'medium',
   display: 'inline-flex',
   alignItems: 'center',
   gap: '1',
   cursor: 'pointer',
   whiteSpace: 'nowrap',
-  transitionProperty: 'background-color, color',
+  transitionProperty: 'background-color, color, transform',
   transitionDuration: 'press',
   transitionTimingFunction: 'out',
   _hover: {
     bg: 'bg.raised',
     color: 'fg.default',
+  },
+  _active: {
+    transform: 'scale(0.97)',
   },
   _focusVisible: {
     outlineStyle: 'solid',
@@ -98,16 +105,20 @@ const flagBtnClass = css({
     outlineColor: 'accent.default',
     outlineOffset: '-0.5',
   },
+  _motionReduce: {
+    transitionProperty: 'background-color, color',
+    _active: {
+      transform: 'none',
+    },
+  },
   "&[data-tone='pick'][data-active='true']": {
     bg: 'bg.surface',
     color: 'status.pick',
-    fontWeight: 'medium',
     boxShadow: 'subtle',
   },
   "&[data-tone='reject'][data-active='true']": {
     bg: 'bg.surface',
     color: 'status.reject',
-    fontWeight: 'medium',
     boxShadow: 'subtle',
   },
 })

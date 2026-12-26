@@ -44,6 +44,9 @@ const barClass = css({
   _starting: {
     opacity: 0,
   },
+  _motionReduce: {
+    transitionDuration: 'instant',
+  },
 })
 
 const chipsRowClass = css({

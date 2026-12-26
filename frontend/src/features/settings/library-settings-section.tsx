@@ -1,5 +1,5 @@
 import { Copy, FolderOpen, Plus, Trash2 } from '@lucide/solid'
-import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
 import { formatLocaleDate } from '@/lib/i18n'
 import { middleTruncate } from '@/lib/text'
@@ -118,6 +118,13 @@ export function LibrarySettingsSection() {
       setNameDraft(activeName())
     }
   }
+
+  onCleanup(() => {
+    const trimmed = nameDraft().trim()
+    if (trimmed && trimmed !== activeName()) {
+      void settings?.updateLibrarySettings({ name: trimmed })
+    }
+  })
 
   const handleCopyPath = async () => {
     const dir = activeDir()

@@ -13,6 +13,8 @@ const (
 	EventExportProgress     = "folio:export-progress"
 	EventExportCompleted    = "folio:export-completed"
 	EventOpenSettings       = "folio:open-settings"
+	EventMenuAction         = "folio:menu-action"
+	EventFilesDropped       = "folio:files-dropped"
 )
 
 func init() {
@@ -25,4 +27,6 @@ func init() {
 	application.RegisterEvent[ExportProgressDTO](EventExportProgress)
 	application.RegisterEvent[ExportSummaryDTO](EventExportCompleted)
 	application.RegisterEvent[string](EventOpenSettings)
+	application.RegisterEvent[string](EventMenuAction)
+	application.RegisterEvent[[]string](EventFilesDropped)
 }

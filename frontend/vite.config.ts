@@ -13,6 +13,14 @@ export default defineConfig(({ mode }) => ({
     port: Number(process.env.WAILS_VITE_PORT) || 9245,
     strictPort: true,
   },
+  build: {
+    target: 'es2022',
+    cssMinify: true,
+    sourcemap: false,
+    modulePreload: {
+      polyfill: false,
+    },
+  },
   resolve: {
     alias: {
       '@': path.resolve(frontendDir, 'src'),

@@ -17,6 +17,7 @@ import { CommandContext, folioAppHotkeys } from '@/features/commands'
 import { areOrdersEqual, nudgeAssetsInOrder } from '@/lib/collection-order'
 import type { GridScrollBookmark } from '@/lib/filter'
 import type { AssetDTO, GridBridgeHooks, ViewSwapHooks } from '@/stores'
+import { useMessages } from '@/stores'
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/ui'
 import { createGridDragController } from './grid-drag'
 import { GridDragGhost } from './grid-drag-ghost'
@@ -24,7 +25,7 @@ import { createGridFlipController, type PositionedTile, type VisualTileRect } fr
 import { createGridKeyboardActions, type GridKeyboardActions } from './grid-keyboard'
 import { computeJustifiedLayout, getVisibleRowRange, resolveNextTargetRowHeight } from './justified-layout'
 import { PhotoGridContextMenu, type GridContextTarget, type GridRatingSummary } from './photo-grid-context-menu'
-import { PhotoTile, type TileClickModifiers } from './photo-tile'
+import { PhotoTile, type PhotoTileLabels, type TileClickModifiers } from './photo-tile'
 import { setPredecodeTargets } from '@/lib/thumb-cache'
 import { useGridPredecode, type RowRange } from './use-grid-predecode'
 import {
@@ -80,6 +81,49 @@ const scrollContainerClass = css({
   position: 'relative',
 })
 
+const fastScrollDateAnchorClass = css({
+  position: 'sticky',
+  top: '0',
+  zIndex: 'sticky',
+  h: '0',
+  overflow: 'visible',
+  display: 'flex',
+  justifyContent: 'flex-end',
+  alignItems: 'flex-start',
+  pr: '3',
+  pointerEvents: 'none',
+})
+
+const fastScrollDatePillClass = css({
+  pointerEvents: 'none',
+  h: 'controlSm',
+  px: '2.5',
+  borderRadius: 'full',
+  bg: 'bg.chrome',
+  border: 'hairline',
+  boxShadow: 'subtle',
+  backdropFilter: 'auto',
+  backdropBlur: 'badge',
+  display: 'inline-flex',
+  alignItems: 'center',
+  textStyle: 'mono',
+  fontVariantNumeric: 'tabular-nums',
+  color: 'fg.default',
+  transitionProperty: 'opacity',
+  transitionDuration: 'press',
+  transitionTimingFunction: 'out',
+  _starting: {
+    opacity: 0,
+  },
+  _reducedTransparency: {
+    backdropFilter: 'none',
+    bg: 'bg.float',
+  },
+  _motionReduce: {
+    transitionDuration: 'instant',
+  },
+})
+
 const gridSurfaceClass = css({
   position: 'relative',
   w: 'full',
@@ -98,7 +142,7 @@ function sameLayoutGeometry(a: readonly AssetDTO[], b: readonly AssetDTO[]): boo
     return false
   }
   for (let i = 0; i < a.length; i += 1) {
-    if (a[i].id !== b[i].id || a[i].width !== b[i].width || a[i].height !== b[i].height) {
+    if (a[i].id !== b[i].id || a[i].uuid !== b[i].uuid || a[i].width !== b[i].width || a[i].height !== b[i].height) {
       return false
     }
   }
@@ -159,6 +203,46 @@ function PhotoGridHotkeys(props: {
     () => props.actions.move('down', true),
     () => ({ enabled: isEnabled() }),
   )
+  createHotkey(
+    () => getDef('grid.home'),
+    () => props.actions.move('home', false),
+    () => ({ enabled: isEnabled() }),
+  )
+  createHotkey(
+    () => getDef('grid.end'),
+    () => props.actions.move('end', false),
+    () => ({ enabled: isEnabled() }),
+  )
+  createHotkey(
+    () => getDef('grid.pageUp'),
+    () => props.actions.move('pageUp', false),
+    () => ({ enabled: isEnabled() }),
+  )
+  createHotkey(
+    () => getDef('grid.pageDown'),
+    () => props.actions.move('pageDown', false),
+    () => ({ enabled: isEnabled() }),
+  )
+  createHotkey(
+    () => getDef('grid.extendHome'),
+    () => props.actions.move('home', true),
+    () => ({ enabled: isEnabled() }),
+  )
+  createHotkey(
+    () => getDef('grid.extendEnd'),
+    () => props.actions.move('end', true),
+    () => ({ enabled: isEnabled() }),
+  )
+  createHotkey(
+    () => getDef('grid.extendPageUp'),
+    () => props.actions.move('pageUp', true),
+    () => ({ enabled: isEnabled() }),
+  )
+  createHotkey(
+    () => getDef('grid.extendPageDown'),
+    () => props.actions.move('pageDown', true),
+    () => ({ enabled: isEnabled() }),
+  )
 
   createHotkey(
     () => getDef('collection.nudgeLeft'),
@@ -185,6 +269,14 @@ function PhotoGridHotkeys(props: {
 }
 
 export function PhotoGrid(props: PhotoGridProps) {
+  const m = useMessages()
+  const tileLabels = createMemo<PhotoTileLabels>(() => ({
+    missingTitle: m().grid.missingTitle,
+    missingBadge: m().grid.missingBadge,
+    pickPill: m().grid.pickPill,
+    rejectPill: m().grid.rejectPill,
+    ratingAria: m().grid.ratingAria,
+  }))
   let scrollEl: HTMLDivElement | undefined
   const [headerEl, setHeaderEl] = createSignal<HTMLDivElement | undefined>(undefined)
   const commands = useContext(CommandContext)
@@ -397,18 +489,22 @@ export function PhotoGrid(props: PhotoGridProps) {
   })
   layoutAccessor = layout
 
-  const positionedRowCache = createMemo(() => ({
-    assets: currentAssets(),
-    cache: Array.from<PositionedTile[] | undefined>({ length: layout().rows.length }),
-  }))
+  const positionedRowCache = createMemo(() => {
+    const nextLayout = layout()
+    return {
+      layout: nextLayout,
+      assets: untrack(currentAssets),
+      cache: Array.from<PositionedTile[] | undefined>({ length: nextLayout.rows.length }),
+    }
+  })
 
   const getRowTiles = (rowIndex: number): PositionedTile[] => {
-    const { assets, cache } = positionedRowCache()
+    const { layout: curLayout, assets, cache } = positionedRowCache()
     const cached = cache[rowIndex]
     if (cached) {
       return cached
     }
-    const row = layout().rows[rowIndex]
+    const row = curLayout.rows[rowIndex]
     const built: PositionedTile[] = []
     if (row) {
       for (const tile of row.items) {
@@ -417,6 +513,7 @@ export function PhotoGrid(props: PhotoGridProps) {
           built.push({
             id: tile.id,
             rowIndex,
+            itemIndex: tile.itemIndex,
             asset,
             left: tile.left,
             top: row.top,
@@ -775,6 +872,7 @@ export function PhotoGrid(props: PhotoGridProps) {
       }
     })
     observer.observe(scrollEl)
+    scrollEl.addEventListener('scroll', scroll.handleScroll, { passive: true })
 
     props.onRegisterDensityStepper?.(handleDensityStep)
     props.onRegisterViewSwapHooks?.({ prepare: flip.prepareViewSwap, cancel: flip.cancelViewSwap })
@@ -822,6 +920,7 @@ export function PhotoGrid(props: PhotoGridProps) {
       props.onRegisterViewSwapHooks?.(null)
       props.onRegisterGridBridgeHooks?.(null)
       setPredecodeTargets([])
+      scrollEl?.removeEventListener('scroll', scroll.handleScroll)
       observer.disconnect()
       drag.cleanup()
       flip.cleanup()
@@ -870,12 +969,31 @@ export function PhotoGrid(props: PhotoGridProps) {
     setContextTarget('canvas')
   }
 
+  const fastScrollDateLabel = createMemo(() => {
+    if (!scroll.isFastScrolling()) {
+      return null
+    }
+    const vp = viewportRowRange()
+    const row = layout().rows[vp.start]
+    if (!row || row.items.length === 0) {
+      return null
+    }
+    const assets = currentAssets()
+    for (const item of row.items) {
+      const asset = assets[item.itemIndex]
+      if (asset && asset.capturedAt > 0) {
+        const d = new Date(asset.capturedAt)
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+      }
+    }
+    return null
+  })
+
   const gridBody = (
     <div
       ref={(el) => {
         scrollEl = el
       }}
-      onScroll={scroll.handleScroll}
       onPointerDown={drag.handlePointerDown}
       onClick={(e) => {
         if (
@@ -887,6 +1005,19 @@ export function PhotoGrid(props: PhotoGridProps) {
       }}
       class={scrollContainerClass}
     >
+      <Show when={fastScrollDateLabel()}>
+        {(label) => (
+          <div class={fastScrollDateAnchorClass} aria-hidden="true">
+            <div
+              data-fast-scroll-date="true"
+              style={{ transform: `translateY(${(props.topInset ?? 0) + 8}px)` }}
+              class={fastScrollDatePillClass}
+            >
+              {label()}
+            </div>
+          </div>
+        )}
+      </Show>
       <div
         data-grid-surface="true"
         data-scrolling={scroll.isScrolling() ? 'true' : 'false'}
@@ -915,6 +1046,10 @@ export function PhotoGrid(props: PhotoGridProps) {
         </Show>
         <For each={visibleTiles()} keyed={(tile) => tile.asset.uuid}>
           {(tile) => {
+            const liveAsset = () => {
+              const t = tile()
+              return (t.itemIndex !== undefined ? currentAssets()[t.itemIndex] : undefined) ?? t.asset
+            }
             const isInViewport = createMemo(() => {
               const vp = viewportRowRange()
               const r = tile().rowIndex
@@ -925,7 +1060,7 @@ export function PhotoGrid(props: PhotoGridProps) {
             )
             return (
               <PhotoTile
-                asset={tile().asset}
+                asset={liveAsset()}
                 thumbhashes={props.thumbhashes}
                 left={tile().left}
                 top={tile().top}
@@ -940,6 +1075,8 @@ export function PhotoGrid(props: PhotoGridProps) {
                 thumbEpoch={currentThumbEpoch()}
                 deferColdLoad={deferColdLoad()}
                 fastScrolling={scroll.isFastScrolling()}
+                isNearViewport={isInViewport()}
+                labels={tileLabels()}
                 draggingSource={Boolean(draggingMap[tile().id])}
                 retryFailedEpoch={currentRetryFailedEpoch()}
                 onTileEl={flip.handleTileEl}

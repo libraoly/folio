@@ -24,6 +24,8 @@ func NewDirectoryPicker(app *application.App, win application.Window) DirectoryP
 
 func (p *directoryPicker) AttachLifecycle() {}
 
+func (p *directoryPicker) Invalidate() {}
+
 func (p *directoryPicker) Pick(ctx context.Context, title string) (string, error) {
 	return p.pickPath(ctx, title, false)
 }

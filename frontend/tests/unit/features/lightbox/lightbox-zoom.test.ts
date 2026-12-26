@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
 import {
+  applyPanRubberband,
   applyPinchRubberband,
   clampPanOffset,
   computeNextStepScale,
@@ -13,7 +14,9 @@ import {
   MAX_WHEEL_ZOOM_DELTA,
   MAX_ZOOM_SCALE_CAP,
   normalizeWheelDelta,
+  PAN_RUBBERBAND_MAX_PX,
   PINCH_WHEEL_SENSITIVITY,
+  projectMomentumOffset,
   resolveSettledScale,
   RUBBERBAND_OVER_FACTOR,
   RUBBERBAND_UNDER_FLOOR,
@@ -139,5 +142,28 @@ describe('lightboxZoom', () => {
     // Anchor invariant holds at every point in the animation!
     expect((anchor.x - mid.x) / mid.scale).toBeCloseTo(anchor.x, 4)
     expect((anchor.y - mid.y) / mid.scale).toBeCloseTo(anchor.y, 4)
+  })
+
+  it('clamps ultra-wide panorama toggleScale to MAX_ZOOM_SCALE_CAP and computes pan rubberband/momentum', () => {
+    const pano = computeZoomMetrics({ width: 20000, height: 1000 }, { width: 1000, height: 50 }, null)
+    expect(pano.maxScale).toBe(MAX_ZOOM_SCALE_CAP)
+    expect(pano.toggleScale).toBe(MAX_ZOOM_SCALE_CAP)
+
+    // Pan rubberband passes through within bounds and resists beyond bounds without exceeding cap.
+    const fitted = { width: 1000, height: 750 }
+    const stage = { width: 1200, height: 800 }
+    expect(applyPanRubberband(100, 50, 2, fitted, stage)).toEqual({ x: 100, y: 50 })
+
+    const over = applyPanRubberband(5000, -5000, 2, fitted, stage)
+    const maxX = (fitted.width * 2 - stage.width) / 2
+    const maxY = (fitted.height * 2 - stage.height) / 2
+    expect(over.x).toBeGreaterThan(maxX)
+    expect(over.x).toBeLessThan(maxX + PAN_RUBBERBAND_MAX_PX)
+    expect(over.y).toBeLessThan(-maxY)
+    expect(over.y).toBeGreaterThan(-maxY - PAN_RUBBERBAND_MAX_PX)
+
+    const projected = projectMomentumOffset(10, 20, 2, -1)
+    expect(projected.x).toBeCloseTo(150, 4)
+    expect(projected.y).toBeCloseTo(-50, 4)
   })
 })

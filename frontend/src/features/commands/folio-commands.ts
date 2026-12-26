@@ -1,6 +1,7 @@
 import { createCommandRegistry, type CommandRegistry } from '@/lib/command-registry'
 import { resetCommandUsage } from '@/lib/command-usage'
 import { getMessages } from '@/lib/i18n'
+import { detectIsMacDesktop } from '@/platform/runtime'
 import type { AssetDTO, CollectionDTO, LibraryStore, RootDTO, TagDTO, WorkspaceStore } from '@/stores'
 
 export interface FolioCommandDialogs {
@@ -327,6 +328,49 @@ export function createFolioCommandRegistry(getContext: () => FolioCommandContext
       const targetId = ctx.workspace.primarySelectedAssetId()
       if (targetId !== null) {
         ctx.workspace.openLightbox(targetId)
+      }
+    },
+  })
+
+  registry.register({
+    id: 'asset.revealInFinder',
+    title: (ctx) => msg(ctx).revealInFinder(ctx.workspace.isMac?.() ?? detectIsMacDesktop()),
+    category: 'view',
+    keywords: ['reveal', 'finder', 'explorer', 'folder', 'show', 'path', '访达', '文件夹', '定位'],
+    targetScope: 'photo',
+    hotkeyId: 'asset.revealInFinder',
+    scope: 'photo',
+    when: (ctx) => resolveCommandTargetIds(ctx).length === 1,
+    enabled: (ctx) => {
+      if (!ctx.library.wailsConnected() || !ctx.library.revealAssetInFileManager) {
+        return false
+      }
+      const targets = resolveTargetAssets(ctx)
+      return targets.length === 1 && targets[0].status === 'online'
+    },
+    run: (ctx) => {
+      const targetId = resolveCommandTargetIds(ctx)[0]
+      if (targetId !== undefined) {
+        void ctx.library.revealAssetInFileManager?.(targetId)
+      }
+    },
+  })
+
+  registry.register({
+    id: 'asset.copyPath',
+    title: (ctx) => msg(ctx).copyPath,
+    category: 'view',
+    keywords: ['copy', 'path', 'file', 'clipboard', '复制', '路径'],
+    targetScope: 'photo',
+    hotkeyId: 'asset.copyPath',
+    scope: 'photo',
+    when: (ctx) => resolveCommandTargetIds(ctx).length === 1,
+    enabled: (ctx) =>
+      ctx.library.wailsConnected() && Boolean(ctx.library.copyAssetPath) && resolveCommandTargetIds(ctx).length === 1,
+    run: (ctx) => {
+      const targetId = resolveCommandTargetIds(ctx)[0]
+      if (targetId !== undefined) {
+        void ctx.library.copyAssetPath?.(targetId)
       }
     },
   })

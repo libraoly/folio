@@ -206,4 +206,5 @@ bin/
 # Generated code
 frontend/bindings/
 frontend/styled-system/
+frontend/.build-mode
 

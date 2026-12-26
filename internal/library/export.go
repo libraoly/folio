@@ -170,7 +170,7 @@ func (q *exportQueue) enqueue(ctx context.Context, req ExportRequest) (export.Pr
 	if !progress.Active {
 		progress = export.Progress{
 			JobID:          job.jobID,
-			LibraryUUID:    q.sess.Meta.UUID,
+			LibraryUUID:    q.sess.UUID,
 			Active:         true,
 			Label:          job.label,
 			DestinationDir: job.opts.DestinationDir,
@@ -352,7 +352,7 @@ func (q *exportQueue) loop() {
 			stopping := q.stopping
 			q.mu.Unlock()
 			if !stopping {
-				q.emitProgress(export.Progress{LibraryUUID: q.sess.Meta.UUID})
+				q.emitProgress(export.Progress{LibraryUUID: q.sess.UUID})
 			}
 			return
 		}
@@ -490,7 +490,7 @@ func (q *exportQueue) runJob(job *preparedExportJob, act *activeExportJob) expor
 	defer act.mu.Unlock()
 	return export.Summary{
 		JobID:          act.jobID,
-		LibraryUUID:    q.sess.Meta.UUID,
+		LibraryUUID:    q.sess.UUID,
 		Label:          act.label,
 		DestinationDir: act.destinationDir,
 		Format:         act.format,
@@ -553,13 +553,13 @@ func (q *exportQueue) snapshotThrottledProgress(act *activeExportJob) (export.Pr
 
 func (q *exportQueue) progressLocked() export.Progress {
 	if q.active == nil {
-		return export.Progress{LibraryUUID: q.sess.Meta.UUID}
+		return export.Progress{LibraryUUID: q.sess.UUID}
 	}
 	act := q.active
 	act.mu.Lock()
 	p := export.Progress{
 		JobID:           act.jobID,
-		LibraryUUID:     q.sess.Meta.UUID,
+		LibraryUUID:     q.sess.UUID,
 		Active:          true,
 		Label:           act.label,
 		DestinationDir:  act.destinationDir,
@@ -754,7 +754,7 @@ func (s *Session) CancelExport() {
 // ExportState returns the current export progress snapshot for this session.
 func (s *Session) ExportState() export.Progress {
 	if s.exports == nil {
-		return export.Progress{LibraryUUID: s.Meta.UUID}
+		return export.Progress{LibraryUUID: s.UUID}
 	}
 	return s.exports.state()
 }

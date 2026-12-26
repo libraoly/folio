@@ -101,6 +101,7 @@ export interface SettingsStore {
   storageStats: Accessor<StorageStatsDTO | null>
   storageLoading: Accessor<boolean>
   start: () => () => void
+  ensureLoaded: () => Promise<SettingsSnapshotDTO | null>
   refreshSettings: () => Promise<SettingsSnapshotDTO | null>
   refreshStorageStats: () => Promise<StorageStatsDTO | null>
   updateAppearance: (pref: AppearancePreference) => Promise<boolean>
@@ -217,12 +218,12 @@ export function createSettingsStore(deps: SettingsStoreDeps = {}): SettingsStore
     storageStats,
     storageLoading,
     start: () => {
-      void refreshSettings()
       return () => {
         settingsSeq += 1
         statsSeq += 1
       }
     },
+    ensureLoaded: () => (snapshot() ? Promise.resolve(snapshot()) : refreshSettings()),
     refreshSettings,
     refreshStorageStats,
     updateAppearance: async (pref: AppearancePreference) => {

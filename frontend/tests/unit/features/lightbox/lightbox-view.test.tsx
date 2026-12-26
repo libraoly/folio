@@ -8,7 +8,7 @@ import { folioAppHotkeys } from '@/features/commands'
 import type { AssetDTO, AssetDetailDTO } from '@/platform/bindings'
 import { Filmstrip } from '@/features/lightbox/filmstrip'
 import { LightboxView } from '@/features/lightbox/lightbox-view'
-import { clearPreviewCache, getSharedPreviewCache, markPreviewDecoded } from '@/features/lightbox/preview-cache'
+import { clearPreviewCache, getSharedPreviewCache, markPreviewDecoded } from '@/lib/preview-cache'
 
 function makeAsset(id: number, status = 'online', overrides: Partial<AssetDTO> = {}): AssetDTO {
   return {
@@ -470,7 +470,7 @@ describe('LightboxView', () => {
     expect(previewImg.getAttribute('data-loaded')).toBe('true')
   })
 
-  it('handles Tab chrome toggle in 0ms, Z zoom toggle, Filmstrip selection, and layered Escape', () => {
+  it('handles Tab chrome toggle in 0ms, Z zoom toggle, Filmstrip selection, and layered Escape', async () => {
     const assets = [makeAsset(1), makeAsset(2), makeAsset(3)]
     const [activeId, setActiveId] = createSignal(2)
     const [chromeHidden, setChromeHidden] = createSignal(false)
@@ -506,7 +506,11 @@ describe('LightboxView', () => {
 
     const topBar = view.container.querySelector('header') as HTMLElement
     const filmstrip = view.getByRole('region', { name: 'Filmstrip' })
-    const inspectorPanel = view.container.querySelector("[aria-label='Inspector']") as HTMLElement
+    const inspectorPanel = await waitFor(() => {
+      const el = view.container.querySelector("[aria-label='Inspector']") as HTMLElement | null
+      expect(el).toBeTruthy()
+      return el as HTMLElement
+    })
     expect(topBar.getAttribute('data-hidden')).toBe('false')
     expect(filmstrip.getAttribute('data-hidden')).toBe('false')
     expect(inspectorPanel.getAttribute('data-open')).toBe('true')
@@ -653,7 +657,8 @@ describe('LightboxView', () => {
     flush()
 
     // Click Add Tag -> Popover portals into body above Lightbox.
-    fireEvent.click(view.getByRole('button', { name: 'Add Tag' }))
+    const addTagBtn = await view.findByRole('button', { name: 'Add Tag' })
+    fireEvent.click(addTagBtn)
     flush()
     const tagInput = await waitFor(() => {
       const el = document.body.querySelector("input[aria-label='Filter or create tag']") as HTMLInputElement | null
@@ -797,7 +802,7 @@ describe('LightboxView', () => {
     expect(stageEl.getAttribute('data-panning')).toBe('true')
     expect(setPointerCapture).toHaveBeenCalledWith(7)
 
-    // Drag far beyond bounds -> clamped to maxX / maxY.
+    // Drag far beyond bounds -> rubber-bands smoothly past maxX / maxY and rebounds back cleanly on release.
     // Fitted width for 1280x708 stage (max 1248x676, 4:3 -> 901x676), 100% scale = 4000/901.
     // maxX = (901 * scale - 1280) / 2 = 1360, maxY = (676 * scale - 708) / 2 ≈ 1146.55.
     fireEvent.pointerMove(stageEl, { pointerId: 7, clientX: 5000, clientY: -5000 })
@@ -807,13 +812,23 @@ describe('LightboxView', () => {
     if (!panMatch) {
       throw new Error('Expected translate3d transform')
     }
-    expect(Number(panMatch[1])).toBeCloseTo(1360, 1)
-    expect(Number(panMatch[2])).toBeCloseTo(-1146.55, 1)
+    expect(Number(panMatch[1])).toBeGreaterThan(1360)
+    expect(Number(panMatch[1])).toBeLessThan(1360 + 84)
+    expect(Number(panMatch[2])).toBeLessThan(-1146.55)
+    expect(Number(panMatch[2])).toBeGreaterThan(-1146.55 - 84)
 
     fireEvent.pointerUp(stageEl, { pointerId: 7 })
+    vi.advanceTimersByTime(220)
     flush()
     expect(stageEl.getAttribute('data-panning')).toBe('false')
     expect(releasePointerCapture).toHaveBeenCalledWith(7)
+    const settledMatch = /translate3d\(([-\d.]+)px,\s*([-\d.]+)px,\s*0(?:px)?\)/.exec(frameEl.style.transform)
+    expect(settledMatch).not.toBeNull()
+    if (!settledMatch) {
+      throw new Error('Expected settled translate3d transform')
+    }
+    expect(Number(settledMatch[1])).toBeCloseTo(1360, 1)
+    expect(Number(settledMatch[2])).toBeCloseTo(-1146.55, 1)
 
     // Lost pointer capture also clears panning.
     fireEvent.pointerDown(stageEl, { pointerId: 9, button: 0, clientX: 600, clientY: 350 })
@@ -822,6 +837,41 @@ describe('LightboxView', () => {
     stageEl.dispatchEvent(Object.assign(new Event('lostpointercapture', { bubbles: true }), { pointerId: 9 }))
     flush()
     expect(stageEl.getAttribute('data-panning')).toBe('false')
+  })
+
+  it('steps between photos on 2-finger horizontal wheel swipe when fitted', () => {
+    const assets = [makeAsset(1, 'online'), makeAsset(2, 'online')]
+    const onSelectAsset = vi.fn()
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1280)
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(708)
+
+    const view = render(() => (
+      <LightboxView
+        assets={assets}
+        activeAssetId={1}
+        thumbEpoch={0}
+        chromeHidden={false}
+        inspectorOpen={false}
+        compactInspector={false}
+        detail={null}
+        detailLoading={false}
+        onSelectAsset={onSelectAsset}
+        onClose={vi.fn()}
+        onToggleChrome={vi.fn()}
+        onToggleInspector={vi.fn()}
+        onCloseInspector={vi.fn()}
+        onLoadDetail={vi.fn()}
+        onSetRating={vi.fn()}
+        onSetPickStatus={vi.fn()}
+        onUpdateTextMetadata={vi.fn(async () => true)}
+        onUpdateExifOverride={vi.fn(async () => true)}
+      />
+    ))
+    flush()
+
+    const stageEl = view.container.querySelector("[data-zoomed='false']") as HTMLDivElement
+    stageEl.dispatchEvent(new WheelEvent('wheel', { deltaX: 80, deltaY: 0, bubbles: true, cancelable: true }))
+    expect(onSelectAsset).toHaveBeenCalledWith(2)
   })
 
   it('supports WebKit touchpad pinch (gesturestart/change/end), rubber-band settle, and ctrl+wheel dedup', () => {

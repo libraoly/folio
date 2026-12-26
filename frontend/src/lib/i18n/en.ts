@@ -80,6 +80,8 @@ export const enMessages = {
     addFolderCta: 'Add Photo Folder…',
     openingPicker: 'Opening Folder Picker…',
     footerHint: (isMac: boolean) => `Read-only index · ${isMac ? '⌘\\' : 'Ctrl+\\'} sidebar · [ ] density`,
+    dropOverlayTitle: 'Drop folders to add to library',
+    dropOverlayDesc: 'Original files stay in place on disk without moving or copying.',
   },
   topBar: {
     toggleFilterBar: 'Toggle filter bar',
@@ -240,6 +242,9 @@ export const enMessages = {
     fileDetailsAria: 'File details',
     folder: 'Folder',
     path: 'Path',
+    revealInFinder: 'Reveal in Finder',
+    revealInFileManager: 'Show in File Manager',
+    copyPath: 'Copy file path',
     size: 'Size',
     fileModified: 'File Modified',
     colorSpace: 'Color Space',
@@ -284,6 +289,8 @@ export const enMessages = {
     loadingPreview: 'Loading 2560px',
     prevPhotoAria: 'Previous photo',
     nextPhotoAria: 'Next photo',
+    exportingCount: (done: number, total: number) => `Exporting ${done} / ${total}`,
+    exportingLabel: 'Exporting…',
   },
   collections: {
     overviewAria: 'Collection overview',
@@ -651,6 +658,10 @@ export const enMessages = {
     undo: 'Undo',
     showInFinder: 'Show in Finder',
     openFolder: 'Open Folder',
+    pathCopied: 'Copied file path',
+    addedFoldersFromDrop: (count: number) =>
+      count === 1 ? 'Added 1 folder to library' : `Added ${count} folders to library`,
+    noNewFoldersDropped: 'Folders already linked or invalid',
     fallbackErrorTitle: 'Could not complete action',
     ratedPhotos: (count: number, rating: number) =>
       rating === 0 ? `Cleared rating on ${count} photos` : `Rated ${count} photos ${rating}★`,
@@ -719,6 +730,8 @@ export const enMessages = {
     selectAll: 'Select All Photos',
     clearSelection: 'Clear Selection',
     openLightbox: 'Open in Lightbox',
+    revealInFinder: (isMac: boolean) => (isMac ? 'Reveal in Finder' : 'Show in File Manager'),
+    copyPath: 'Copy File Path',
     pick: 'Pick',
     reject: 'Reject',
     unflag: 'Unflag',
@@ -951,6 +964,14 @@ export const enMessages = {
         name: 'Open in Lightbox',
         description: 'Inspect the selected photo at 2560px sRGB',
       },
+      'asset.revealInFinder': {
+        name: 'Reveal Original File',
+        description: 'Reveal the original photo file in Finder or File Explorer',
+      },
+      'asset.copyPath': {
+        name: 'Copy File Path',
+        description: 'Copy the absolute on-disk path of the photo',
+      },
       'triage.pick': {
         name: 'Pick',
         description: 'Mark selected photos as Pick',
@@ -1014,6 +1035,10 @@ export const enMessages = {
       'group:grid.extend': {
         name: 'Extend Selection',
         description: 'Extend multi-photo range with Shift + arrows',
+      },
+      'group:grid.jump': {
+        name: 'Jump in Grid',
+        description: 'Jump to start, end, or scroll by page in the grid',
       },
       'group:collection.nudge': {
         name: 'Reorder in Collection',

@@ -132,12 +132,58 @@ func DefaultGlobalSettings() GlobalSettings {
 	}
 }
 
+// WindowState stores desktop window dimensions and position in ~/.folio/config.json.
+type WindowState struct {
+	Width     int  `json:"width"`
+	Height    int  `json:"height"`
+	X         int  `json:"x,omitempty"`
+	Y         int  `json:"y,omitempty"`
+	HasPos    bool `json:"has_pos,omitempty"`
+	Maximized bool `json:"maximized,omitempty"`
+}
+
+// StartupHints holds lightweight preferences read from config.json before
+// acquiring the single-instance lock or opening library databases.
+type StartupHints struct {
+	Appearance AppearancePreference
+	Language   LanguagePreference
+	Window     *WindowState
+}
+
 // Config stores global application library registration, active selection, and global settings.
 type Config struct {
 	Version       int            `json:"version"`
 	ActiveLibrary string         `json:"active_library"`
 	Libraries     []LibraryEntry `json:"libraries"`
 	Settings      GlobalSettings `json:"settings"`
+	Window        *WindowState   `json:"window,omitempty"`
+}
+
+// ReadStartupHints reads appearance, language, and window geometry hints from
+// appDir/config.json without creating directories, migrating SQLite, or scanning fonts.
+func ReadStartupHints(appDir string) StartupHints {
+	hints := StartupHints{
+		Appearance: AppearanceSystem,
+		Language:   LanguageSystem,
+	}
+	if strings.TrimSpace(appDir) == "" {
+		return hints
+	}
+	cfg, found, err := readJSONFile[Config](filepath.Join(filepath.Clean(appDir), configFileName))
+	if err != nil || !found {
+		return hints
+	}
+	if app, ok := NormalizeAppearance(string(cfg.Settings.Appearance)); ok {
+		hints.Appearance = app
+	}
+	if lang, ok := NormalizeLanguage(string(cfg.Settings.Language)); ok {
+		hints.Language = lang
+	}
+	if cfg.Window != nil {
+		w := *cfg.Window
+		hints.Window = &w
+	}
+	return hints
 }
 
 // LibraryEntry describes a known library in ~/.folio/config.json.
@@ -206,6 +252,10 @@ func ResolveAppDir(flagDir string) (string, error) {
 
 // ValidateWatermarkIdentity normalizes and validates global watermark identity fields.
 func ValidateWatermarkIdentity(id WatermarkIdentity) (WatermarkIdentity, error) {
+	return validateWatermarkIdentity(id, true)
+}
+
+func validateWatermarkIdentity(id WatermarkIdentity, verifySystemFont bool) (WatermarkIdentity, error) {
 	text := strings.ReplaceAll(id.Text, "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
 	if utf8.RuneCountInString(text) > maxWatermarkTextRunes {
@@ -221,7 +271,11 @@ func ValidateWatermarkIdentity(id WatermarkIdentity) (WatermarkIdentity, error) 
 	case string(export.WatermarkFontMono), string(export.WatermarkFontItalic):
 		font = lowerFont
 	default:
-		if !export.IsValidWatermarkFont(export.WatermarkFont(rawFont)) {
+		valid := export.IsWellFormedWatermarkFontID(export.WatermarkFont(rawFont))
+		if verifySystemFont {
+			valid = export.IsValidWatermarkFont(export.WatermarkFont(rawFont))
+		}
+		if !valid {
 			font = string(export.WatermarkFontSans)
 		} else {
 			font = rawFont
@@ -242,6 +296,10 @@ func ValidateWatermarkIdentity(id WatermarkIdentity) (WatermarkIdentity, error) 
 
 // ValidateExportPreset normalizes and validates a global export preset.
 func ValidateExportPreset(p ExportPreset) (ExportPreset, error) {
+	return validateExportPreset(p, true)
+}
+
+func validateExportPreset(p ExportPreset, verifySystemFont bool) (ExportPreset, error) {
 	name := strings.TrimSpace(p.Name)
 	if name == "" || utf8.RuneCountInString(name) > maxPresetNameRunes {
 		return ExportPreset{}, fmt.Errorf("%w: preset name must be between 1 and %d characters", ErrInvalidExportPreset, maxPresetNameRunes)
@@ -286,7 +344,14 @@ func ValidateExportPreset(p ExportPreset) (ExportPreset, error) {
 		return ExportPreset{}, fmt.Errorf("%w: unknown collision policy %q", ErrInvalidExportPreset, p.CollisionPolicy)
 	}
 
-	wm, frame, err := export.ValidateCompositeOptions(p.Watermark, p.Frame, false)
+	var wm export.WatermarkOptions
+	var frame export.FrameOptions
+	var err error
+	if verifySystemFont {
+		wm, frame, err = export.ValidateCompositeOptions(p.Watermark, p.Frame, false)
+	} else {
+		wm, frame, err = export.ValidateCompositeOptionsSyntax(p.Watermark, p.Frame)
+	}
 	if err != nil {
 		return ExportPreset{}, fmt.Errorf("%w: %w", ErrInvalidExportPreset, err)
 	}
@@ -312,7 +377,7 @@ func normalizeGlobalSettings(raw GlobalSettings) GlobalSettings {
 	if lang, ok := NormalizeLanguage(string(raw.Language)); ok {
 		out.Language = lang
 	}
-	if id, err := ValidateWatermarkIdentity(raw.WatermarkIdentity); err == nil {
+	if id, err := validateWatermarkIdentity(raw.WatermarkIdentity, false); err == nil {
 		out.WatermarkIdentity = id
 	} else {
 		out.WatermarkIdentity = WatermarkIdentity{Font: string(export.WatermarkFontSans)}
@@ -321,7 +386,7 @@ func normalizeGlobalSettings(raw GlobalSettings) GlobalSettings {
 		out.ExportPresets = make([]ExportPreset, 0, len(raw.ExportPresets))
 		seen := make(map[string]struct{}, len(raw.ExportPresets))
 		for _, p := range raw.ExportPresets {
-			norm, err := ValidateExportPreset(p)
+			norm, err := validateExportPreset(p, false)
 			if err != nil || norm.ID == "" {
 				continue
 			}

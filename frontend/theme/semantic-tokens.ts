@@ -181,6 +181,9 @@ export const semanticTokens = defineSemanticTokens({
           _light: '{colors.signal.warnLightSoft}',
         },
       },
+      pickOnBadge: { value: '{colors.signal.pickDark}' },
+      rejectOnBadge: { value: '{colors.signal.rejectDark}' },
+      warnOnBadge: { value: '{colors.signal.warnDark}' },
     },
   },
   shadows: {

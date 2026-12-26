@@ -6,7 +6,7 @@ export interface GridViewportBounds {
   bottom: number
 }
 
-export type GridMoveDirection = 'left' | 'right' | 'up' | 'down'
+export type GridMoveDirection = 'left' | 'right' | 'up' | 'down' | 'home' | 'end' | 'pageUp' | 'pageDown'
 
 export interface GridKeyboardDeps {
   isLightboxOpen: () => boolean
@@ -91,7 +91,21 @@ function pickViewportEntryId(
   if (assets.length === 0) {
     return null
   }
-  const pickFromEnd = dir === 'left' || dir === 'up'
+  if (dir === 'home' || dir === 'up' || dir === 'down') {
+    const pickFromEnd = dir === 'up'
+    if (bounds) {
+      const visibleRows = resolveVisibleViewportRows(rows, bounds)
+      if (visibleRows.length > 0) {
+        if (pickFromEnd) {
+          const lastRow = visibleRows[visibleRows.length - 1]
+          return lastRow.items[lastRow.items.length - 1]?.id ?? null
+        }
+        return visibleRows[0].items[0]?.id ?? null
+      }
+    }
+    return pickFromEnd ? assets[assets.length - 1].id : assets[0].id
+  }
+  const pickFromEnd = dir === 'left' || dir === 'end' || dir === 'pageUp'
   if (bounds) {
     const visibleRows = resolveVisibleViewportRows(rows, bounds)
     if (visibleRows.length > 0) {
@@ -152,7 +166,11 @@ export function createGridKeyboardActions(deps: GridKeyboardDeps): GridKeyboardA
     const selectedRowInfo = selectedId !== null ? findRowForAsset(currentLayout, selectedId) : null
     let nextId: number | null = null
 
-    if (selectedId === null) {
+    if (dir === 'home') {
+      nextId = currentAssets[0].id
+    } else if (dir === 'end') {
+      nextId = currentAssets[currentAssets.length - 1].id
+    } else if (selectedId === null) {
       nextId = pickViewportEntryId(rows, currentAssets, bounds, dir)
     } else if (!extend && bounds && (!selectedRowInfo || !isRowInViewport(selectedRowInfo.row, bounds))) {
       nextId = pickViewportEntryId(rows, currentAssets, bounds, dir)
@@ -164,6 +182,47 @@ export function createGridKeyboardActions(deps: GridKeyboardDeps): GridKeyboardA
         const delta = dir === 'right' ? 1 : -1
         const nextIndex = Math.max(0, Math.min(currentAssets.length - 1, currentIndex + delta))
         nextId = currentAssets[nextIndex].id
+      }
+    } else if (dir === 'pageUp' || dir === 'pageDown') {
+      if (rows.length > 0) {
+        let anchorRowIdx = selectedRowInfo?.index ?? -1
+        let anchorCenter = selectedRowInfo?.center ?? 0
+        if (anchorRowIdx < 0) {
+          const visible = bounds ? resolveVisibleViewportRows(rows, bounds) : []
+          const fallbackRow =
+            visible.length > 0 ? (dir === 'pageDown' ? visible[0] : visible[visible.length - 1]) : rows[0]
+          anchorRowIdx = Math.max(0, rows.indexOf(fallbackRow))
+          const firstItem = fallbackRow.items[0]
+          anchorCenter = firstItem ? firstItem.left + firstItem.width / 2 : 0
+        }
+        const anchorRow = rows[anchorRowIdx]
+        const stepPx = Math.max(200, bounds && bounds.bottom > bounds.top ? (bounds.bottom - bounds.top) * 0.85 : 600)
+        const targetY = anchorRow.top + (dir === 'pageDown' ? stepPx : -stepPx)
+        let targetRowIdx = anchorRowIdx
+        if (dir === 'pageDown') {
+          targetRowIdx = Math.min(rows.length - 1, anchorRowIdx + 1)
+          while (targetRowIdx < rows.length - 1 && rows[targetRowIdx].top < targetY) {
+            targetRowIdx += 1
+          }
+        } else {
+          targetRowIdx = Math.max(0, anchorRowIdx - 1)
+          while (targetRowIdx > 0 && rows[targetRowIdx].top > targetY) {
+            targetRowIdx -= 1
+          }
+        }
+        const candidateRow = rows[targetRowIdx]?.items ?? []
+        let best = candidateRow[0]
+        let bestDist = Infinity
+        for (const cand of candidateRow) {
+          const dist = Math.abs(cand.left + cand.width / 2 - anchorCenter)
+          if (dist < bestDist) {
+            bestDist = dist
+            best = cand
+          }
+        }
+        if (best) {
+          nextId = best.id
+        }
       }
     } else {
       const rowInfo = selectedRowInfo

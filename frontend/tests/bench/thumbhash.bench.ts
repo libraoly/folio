@@ -1,6 +1,6 @@
 import { rgbaToThumbHash } from 'thumbhash'
 import { describe, test } from 'vite-plus/test'
-import { clearThumbHashCache, decodeThumbHashDataURL } from '@/lib/thumbhash'
+import { clearThumbHashCache, decodeThumbHashAverageColor, decodeThumbHashDataURL } from '@/lib/thumbhash'
 
 function makeBase64ThumbHash(seed: number): string {
   const w = 32
@@ -34,6 +34,20 @@ describe('thumbhash', () => {
     await bench('cold decode (cache cleared)', () => {
       clear()
       decode(sampleHash)
+    }).run()
+  })
+
+  test('decodeThumbHashAverageColor warm cache vs cold decode', async ({ bench }) => {
+    const decodeAvg = decodeThumbHashAverageColor
+    const clear = clearThumbHashCache
+    decodeAvg(sampleHash)
+    await bench('averageColor warm LRU hit', () => {
+      decodeAvg(sampleHash)
+    }).run()
+
+    await bench('averageColor cold decode (cache cleared)', () => {
+      clear()
+      decodeAvg(sampleHash)
     }).run()
   })
 })

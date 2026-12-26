@@ -17,6 +17,7 @@ import (
 // Session represents an open library directory with its own SQLite writer and
 // reader pools, cached thumbs root, and background job tracking.
 type Session struct {
+	UUID      string
 	Meta      LibraryMeta
 	Dir       string
 	ThumbsDir string
@@ -24,26 +25,35 @@ type Session struct {
 	ReadStore *store.Store
 	Warnings  []string
 
-	backend        media.Backend
-	metaMu         sync.RWMutex
-	rootOpMu       sync.Mutex
-	scanRunMu      sync.Mutex
-	scanCommitMu   sync.Mutex
-	scans          *scanQueue
-	exports        *exportQueue
-	media          *mediaScheduler
-	thumbsRootMu   sync.RWMutex
-	thumbsRoot     *os.Root
-	resumeMu       sync.Mutex
-	resumeInFlight int
-	resumeDoneCh   chan struct{}
-	mu             sync.Mutex
-	activeJobs     int
-	retiring       bool
-	shuttingDown   bool
-	closed         bool
-	doneCh         chan struct{}
-	onClosed       func()
+	backend            media.Backend
+	metaMu             sync.RWMutex
+	rootOpMu           sync.Mutex
+	scanRunMu          sync.Mutex
+	scanCommitMu       sync.Mutex
+	scans              *scanQueue
+	exports            *exportQueue
+	media              *mediaScheduler
+	thumbsRootMu       sync.RWMutex
+	thumbsRoot         *os.Root
+	resumeMu           sync.Mutex
+	resumeInFlight     int
+	resumeDoneCh       chan struct{}
+	startupResumeTimer *time.Timer
+	mu                 sync.Mutex
+	activeJobs         int
+	retiring           bool
+	shuttingDown       bool
+	closed             bool
+	doneCh             chan struct{}
+	onClosed           func()
+}
+
+// ShutdownContext returns a context canceled when the session begins shutting down.
+func (s *Session) ShutdownContext() context.Context {
+	if s != nil && s.media != nil && s.media.shutdownCtx != nil {
+		return s.media.shutdownCtx
+	}
+	return context.Background()
 }
 
 // Backend returns the media backend bound to this library session.
@@ -279,9 +289,43 @@ func (s *Session) ActiveJobs() int {
 	return s.activeJobs
 }
 
+func (s *Session) cancelStartupResumeTimer() {
+	s.resumeMu.Lock()
+	if s.startupResumeTimer != nil {
+		s.startupResumeTimer.Stop()
+		s.startupResumeTimer = nil
+	}
+	s.resumeMu.Unlock()
+}
+
+func (s *Session) scheduleStartupResume(delay time.Duration) {
+	if delay <= 0 {
+		s.StartResumeBackgroundWork()
+		return
+	}
+	s.resumeMu.Lock()
+	if s.startupResumeTimer != nil {
+		s.startupResumeTimer.Stop()
+	}
+	s.startupResumeTimer = time.AfterFunc(delay, func() {
+		s.resumeMu.Lock()
+		s.startupResumeTimer = nil
+		s.resumeMu.Unlock()
+
+		s.mu.Lock()
+		inactive := s.closed || s.shuttingDown || s.retiring
+		s.mu.Unlock()
+		if !inactive {
+			s.StartResumeBackgroundWork()
+		}
+	})
+	s.resumeMu.Unlock()
+}
+
 // Retire marks the session to close once all active jobs finish, or closes it
 // immediately if idle.
 func (s *Session) Retire() error {
+	s.cancelStartupResumeTimer()
 	var closeNow bool
 	s.mu.Lock()
 	if s.closed {
@@ -323,6 +367,7 @@ func (s *Session) Unretire() bool {
 
 // Shutdown cancels in-flight scanning and media work and retires the session for closing.
 func (s *Session) Shutdown() error {
+	s.cancelStartupResumeTimer()
 	s.mu.Lock()
 	s.shuttingDown = true
 	s.retiring = true
@@ -516,9 +561,17 @@ func (s *Session) PrewarmState() ThumbPrewarmState {
 // ThumbhashState returns the current background ThumbHash backfill status.
 func (s *Session) ThumbhashState() ThumbhashState {
 	if s.media == nil {
-		return ThumbhashState{LibraryUUID: s.Meta.UUID}
+		return ThumbhashState{LibraryUUID: s.UUID}
 	}
 	return s.media.thumbhashState()
+}
+
+// ThumbhashStateCached returns cached ThumbHash backfill status without blocking on a cold DB count.
+func (s *Session) ThumbhashStateCached() ThumbhashState {
+	if s.media == nil {
+		return ThumbhashState{LibraryUUID: s.UUID}
+	}
+	return s.media.thumbhashStateCached()
 }
 
 // WaitIdle blocks until all active scans, thumbnail generation, cap eviction,

@@ -1,5 +1,5 @@
 import { Copy, Image, Pencil, Trash2, X } from '@lucide/solid'
-import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
 import { formatExportFormatLabel } from '@/lib/export-template'
 import { formatBuiltinWatermarkFontLabel, getMessages, type AppLocale } from '@/lib/i18n'
@@ -35,8 +35,25 @@ const logoTriggerClass = css({
   gap: '2',
   textAlign: 'left',
   cursor: 'pointer',
+  transitionProperty: 'background-color, transform',
+  transitionDuration: 'press',
+  transitionTimingFunction: 'out',
   _hover: {
     bg: 'bg.raised',
+  },
+  _active: {
+    transform: 'scale(0.99)',
+  },
+  _focusVisible: {
+    outlineStyle: 'solid',
+    outlineWidth: 'selection',
+    outlineColor: 'accent.default',
+  },
+  _motionReduce: {
+    transitionProperty: 'background-color',
+    _active: {
+      transform: 'none',
+    },
   },
   _disabled: {
     opacity: 0.42,
@@ -114,6 +131,14 @@ export function ExportSettingsSection() {
 
   onSettled(() => {
     void library.listSystemFonts().then((fonts) => setSystemFonts(fonts))
+  })
+
+  onCleanup(() => {
+    const draftText = textDraft()
+    const curIdentity = identity()
+    if (draftText !== curIdentity.text) {
+      void settings?.updateWatermarkIdentity({ ...curIdentity, text: draftText })
+    }
   })
 
   createEffect(

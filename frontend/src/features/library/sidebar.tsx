@@ -1,5 +1,5 @@
 import { FolderX, Images, PanelLeft } from '@lucide/solid'
-import { createSignal, onSettled, Show } from 'solid-js'
+import { createEffect, createSignal, lazy, Loading, onSettled, Show } from 'solid-js'
 import { css } from 'styled-system/css'
 import { drawer, navRow } from 'styled-system/recipes'
 import { CollectionFormDialog, DeleteCollectionDialog, type CollectionFormState } from '@/features/collections'
@@ -11,7 +11,9 @@ import {
 } from '@/features/commands'
 import { DeleteTagDialog, TagFormDialog, type TagFormState } from '@/features/tags'
 import { recordPaletteUsage } from '@/lib/command-usage'
+import { formatLocaleNumber } from '@/lib/i18n'
 import {
+  useAppLocale,
   useLibraryStore,
   useMessages,
   useWorkspaceStore,
@@ -23,12 +25,14 @@ import { Badge, Button, FolioMark } from '@/ui'
 import { CollectionList } from './collection-list'
 import { FolderList } from './folder-list'
 import { LibrarySwitcher } from './library-switcher'
-import { RemoveRootDialog } from './remove-root-dialog'
 import { TagList } from './tag-list'
+
+const RemoveRootDialog = lazy(() => import('./remove-root-dialog'), { export: 'RemoveRootDialog' })
 
 export function Sidebar() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
+  const locale = useAppLocale()
   const m = useMessages()
   const registerCommandDialogs = useRegisterCommandDialogs()
   const [confirmRoot, setConfirmRoot] = createSignal<RootDTO | null>(null)
@@ -36,6 +40,41 @@ export function Sidebar() {
   const [confirmDeleteTag, setConfirmDeleteTag] = createSignal<TagDTO | null>(null)
   const [collectionForm, setCollectionForm] = createSignal<CollectionFormState>(null)
   const [confirmDeleteCollection, setConfirmDeleteCollection] = createSignal<CollectionDTO | null>(null)
+  const [removeRootMounted, setRemoveRootMounted] = createSignal(false)
+  const [tagFormMounted, setTagFormMounted] = createSignal(false)
+  const [deleteTagMounted, setDeleteTagMounted] = createSignal(false)
+  const [colFormMounted, setColFormMounted] = createSignal(false)
+  const [deleteColMounted, setDeleteColMounted] = createSignal(false)
+  createEffect(
+    () => confirmRoot() !== null,
+    (open) => {
+      if (open) setRemoveRootMounted(true)
+    },
+  )
+  createEffect(
+    () => tagForm() !== null,
+    (open) => {
+      if (open) setTagFormMounted(true)
+    },
+  )
+  createEffect(
+    () => confirmDeleteTag() !== null,
+    (open) => {
+      if (open) setDeleteTagMounted(true)
+    },
+  )
+  createEffect(
+    () => collectionForm() !== null,
+    (open) => {
+      if (open) setColFormMounted(true)
+    },
+  )
+  createEffect(
+    () => confirmDeleteCollection() !== null,
+    (open) => {
+      if (open) setDeleteColMounted(true)
+    },
+  )
   const drawerStyles = drawer()
   const sidebarAria = useHotkeyAria(() => 'view.toggleSidebar')
 
@@ -207,11 +246,12 @@ export function Sidebar() {
                 <span
                   class={css({
                     textStyle: 'mono',
+                    fontVariantNumeric: 'tabular-nums',
                     color: 'fg.muted',
                     flexShrink: 0,
                   })}
                 >
-                  {library.totalOnline()}
+                  {formatLocaleNumber(library.totalOnline(), locale())}
                 </span>
               </Button>
 
@@ -261,11 +301,34 @@ export function Sidebar() {
         </aside>
       </div>
 
-      <RemoveRootDialog root={confirmRoot()} onClose={() => setConfirmRoot(null)} />
-      <TagFormDialog state={tagForm()} onClose={() => setTagForm(null)} />
-      <DeleteTagDialog tag={confirmDeleteTag()} onClose={() => setConfirmDeleteTag(null)} />
-      <CollectionFormDialog state={collectionForm()} onClose={() => setCollectionForm(null)} />
-      <DeleteCollectionDialog collection={confirmDeleteCollection()} onClose={() => setConfirmDeleteCollection(null)} />
+      <Show when={removeRootMounted()}>
+        <Loading fallback={null}>
+          <RemoveRootDialog root={confirmRoot()} onClose={() => setConfirmRoot(null)} />
+        </Loading>
+      </Show>
+      <Show when={tagFormMounted()}>
+        <Loading fallback={null}>
+          <TagFormDialog state={tagForm()} onClose={() => setTagForm(null)} />
+        </Loading>
+      </Show>
+      <Show when={deleteTagMounted()}>
+        <Loading fallback={null}>
+          <DeleteTagDialog tag={confirmDeleteTag()} onClose={() => setConfirmDeleteTag(null)} />
+        </Loading>
+      </Show>
+      <Show when={colFormMounted()}>
+        <Loading fallback={null}>
+          <CollectionFormDialog state={collectionForm()} onClose={() => setCollectionForm(null)} />
+        </Loading>
+      </Show>
+      <Show when={deleteColMounted()}>
+        <Loading fallback={null}>
+          <DeleteCollectionDialog
+            collection={confirmDeleteCollection()}
+            onClose={() => setConfirmDeleteCollection(null)}
+          />
+        </Loading>
+      </Show>
     </>
   )
 }

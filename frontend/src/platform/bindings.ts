@@ -155,6 +155,14 @@ export function getAssetDetail(assetID: number): CancellablePromise<AssetDetailD
   return AssetService.GetAssetDetail(assetID)
 }
 
+export function getAssetPath(assetID: number): CancellablePromise<string> {
+  return AssetService.GetAssetPath(assetID)
+}
+
+export function revealAssetInFileManager(assetID: number): CancellablePromise<void> {
+  return AssetService.RevealAssetInFileManager(assetID)
+}
+
 export function updateAssetMetadata(assetID: number, patch: AssetMetadataPatchDTO): CancellablePromise<AssetDetailDTO> {
   return AssetService.UpdateAssetMetadata(assetID, patch)
 }
@@ -279,6 +287,10 @@ export function openLibraryDialog(): CancellablePromise<AppStateDTO | null> {
 
 export function addRootDialog(): CancellablePromise<AppStateDTO | null> {
   return RootService.AddRootDialog()
+}
+
+export function addRootsFromPaths(paths: string[]): CancellablePromise<AppStateDTO | null> {
+  return RootService.AddRootsFromPaths(paths)
 }
 
 export function relocateRootDialog(rootID: number): CancellablePromise<AppStateDTO | null> {
@@ -407,6 +419,8 @@ export interface FolioEventHandlers {
   onExportProgress?: (progress?: ExportProgressDTO) => void
   onExportCompleted?: (summary?: ExportSummaryDTO) => void
   onOpenSettings?: (section?: string) => void
+  onMenuAction?: (action?: string) => void
+  onFilesDropped?: (paths?: string[]) => void
 }
 
 export function subscribeFolioEvents(handlers: FolioEventHandlers): () => void {
@@ -437,6 +451,12 @@ export function subscribeFolioEvents(handlers: FolioEventHandlers): () => void {
   const unsubOpenSettings = Events.On(FolioEvents.FolioOpenSettings, (ev) => {
     handlers.onOpenSettings?.(typeof ev.data === 'string' ? ev.data : undefined)
   })
+  const unsubMenuAction = Events.On(FolioEvents.FolioMenuAction, (ev) => {
+    handlers.onMenuAction?.(typeof ev.data === 'string' ? ev.data : undefined)
+  })
+  const unsubFilesDropped = Events.On(FolioEvents.FolioFilesDropped, (ev) => {
+    handlers.onFilesDropped?.(Array.isArray(ev.data) ? ev.data : undefined)
+  })
 
   return () => {
     unsubState()
@@ -448,5 +468,7 @@ export function subscribeFolioEvents(handlers: FolioEventHandlers): () => void {
     unsubExportProgress()
     unsubExportCompleted()
     unsubOpenSettings()
+    unsubMenuAction()
+    unsubFilesDropped()
   }
 }

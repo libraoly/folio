@@ -1,45 +1,119 @@
+import { FolderPlus } from '@lucide/solid'
 import { HotkeysProvider } from '@tanstack/solid-hotkeys'
-import { createEffect, createMemo, onSettled, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, Loading, onSettled, Show, untrack } from 'solid-js'
 import { css } from 'styled-system/css'
 import { BatchActionBar } from '@/features/batch'
 import { TopBar } from '@/features/chrome'
 import { CollectionHeader, CollectionPickerDialog } from '@/features/collections'
-import { BrowseHotkeys, CommandPalette, ShortcutsDialog } from '@/features/commands'
+import { BrowseHotkeys, CommandPalette, preloadCommandPalette, ShortcutsDialog } from '@/features/commands'
 import { ExportDialog } from '@/features/export'
 import { FilterBar } from '@/features/filter'
 import { PhotoGrid } from '@/features/grid'
 import type { TileClickModifiers } from '@/features/grid'
+import { clearPreviewCache } from '@/lib/preview-cache'
 import { clearThumbCache } from '@/lib/thumb-cache'
 import { clearThumbHashCache } from '@/lib/thumbhash'
 import { InspectorPanel } from '@/features/inspector'
-import { CreateLibraryDialog } from '@/features/library'
-import { EmptyLibraryState } from '@/features/library'
-import { Sidebar } from '@/features/library'
-import { clearPreviewCache, LightboxView } from '@/features/lightbox'
+import { CreateLibraryDialog, EmptyLibraryState, Sidebar } from '@/features/library'
+import { LightboxView } from '@/features/lightbox'
 import { PurgeCacheDialog, SettingsDialog } from '@/features/settings'
 import { PurgeMissingDialog, TagEditorDialog } from '@/features/tags'
 import { useLibraryStore, useMessages, useWorkspaceStore, type AssetDTO } from '@/stores'
 import { Banner, Button, Toast, ToastRegion } from '@/ui'
+
+function createLazyLatch(open: () => boolean) {
+  const [opened, setOpened] = createSignal(Boolean(untrack(open)))
+  createEffect(open, (isOpen) => {
+    if (isOpen && !untrack(opened)) {
+      setOpened(true)
+    }
+  })
+  return opened
+}
 
 export function AppShell() {
   const library = useLibraryStore()
   const workspace = useWorkspaceStore()
   const m = useMessages()
   let topChromeEl: HTMLDivElement | undefined
+  let fileDragDepth = 0
+  const [fileDragActive, setFileDragActive] = createSignal(false)
+
+  const hasExternalFiles = (e: DragEvent) =>
+    !workspace.draggingCollection() && Boolean(e.dataTransfer?.types?.includes('Files'))
+
+  const handleDragEnter = (e: DragEvent) => {
+    if (!hasExternalFiles(e)) {
+      return
+    }
+    e.preventDefault()
+    fileDragDepth += 1
+    setFileDragActive(true)
+  }
+
+  const handleDragOver = (e: DragEvent) => {
+    if (!hasExternalFiles(e)) {
+      return
+    }
+    e.preventDefault()
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = 'copy'
+    }
+  }
+
+  const handleDragLeave = (e: DragEvent) => {
+    if (fileDragDepth <= 0) {
+      return
+    }
+    if (!hasExternalFiles(e) && !fileDragActive()) {
+      return
+    }
+    fileDragDepth = Math.max(0, fileDragDepth - 1)
+    if (fileDragDepth === 0) {
+      setFileDragActive(false)
+    }
+  }
+
+  const handleDrop = (e: DragEvent) => {
+    fileDragDepth = 0
+    setFileDragActive(false)
+    if (hasExternalFiles(e)) {
+      e.preventDefault()
+    }
+  }
 
   const hasPhotos = createMemo(() => library.assets().length > 0)
-  const assetById = createMemo(() => {
-    const map = new Map<number, AssetDTO>()
-    for (const asset of library.assets()) {
-      map.set(asset.id, asset)
-    }
-    return map
-  })
+  const assetById = library.assetById
 
   const browseInspectorOpen = createMemo(() => hasPhotos() && workspace.browseInspectorOpen())
   const browseInspectorDesktop = createMemo(
     () => hasPhotos() && workspace.browseInspectorOpen() && !workspace.isCompactInspector(),
   )
+  const inspectorLatched = createLazyLatch(browseInspectorOpen)
+  const createLibLatched = createLazyLatch(() => workspace.createLibOpen())
+  const tagEditorLatched = createLazyLatch(() => workspace.tagEditorOpen())
+  const collectionPickerLatched = createLazyLatch(() => workspace.collectionPickerOpen())
+  const exportLatched = createLazyLatch(() => workspace.exportDialogOpen())
+  const commandPaletteLatched = createLazyLatch(() => workspace.commandPaletteOpen())
+  const shortcutsLatched = createLazyLatch(() => workspace.shortcutsHelpOpen())
+  const settingsLatched = createLazyLatch(() => workspace.settingsOpen())
+  const purgeCacheLatched = createLazyLatch(() => workspace.purgeCacheConfirmOpen())
+  const purgeMissingLatched = createLazyLatch(() => workspace.purgeMissingIds() !== null)
+
+  onSettled(() => {
+    if (typeof window === 'undefined') {
+      return
+    }
+    const ric = (window as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number })
+      .requestIdleCallback
+    const cancelRic = (window as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback
+    if (ric && cancelRic) {
+      const id = ric(() => preloadCommandPalette(), { timeout: 2000 })
+      return () => cancelRic(id)
+    }
+    const timer = setTimeout(() => preloadCommandPalette(), 1500)
+    return () => clearTimeout(timer)
+  })
 
   const selectedAsset = createMemo(() => {
     const id = workspace.primarySelectedAssetId()
@@ -93,12 +167,26 @@ export function AppShell() {
     { defer: true },
   )
 
+  let prevOrderedAssetIds: number[] = []
   createEffect(
     () => library.assets(),
     (currentAssets) => {
-      workspace.reconcileSelection(currentAssets.map((a) => a.id))
-      const lbId = workspace.lightboxAssetId()
-      if (lbId !== null && !assetById().has(lbId)) {
+      let sameOrder = prevOrderedAssetIds.length === currentAssets.length
+      if (sameOrder) {
+        for (let i = 0; i < currentAssets.length; i += 1) {
+          if (prevOrderedAssetIds[i] !== currentAssets[i].id) {
+            sameOrder = false
+            break
+          }
+        }
+      }
+      if (!sameOrder) {
+        const nextIds = currentAssets.map((a) => a.id)
+        prevOrderedAssetIds = nextIds
+        workspace.reconcileSelection(nextIds)
+      }
+      const lbId = untrack(workspace.lightboxAssetId)
+      if (lbId !== null && !untrack(assetById).has(lbId)) {
         workspace.closeLightbox()
       }
     },
@@ -147,6 +235,11 @@ export function AppShell() {
 
   return (
     <div
+      data-file-drop-target=""
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
       class={css({
         h: 'screen',
         bg: 'bg.canvas',
@@ -201,7 +294,9 @@ export function AppShell() {
               <TopBar />
 
               <Show when={workspace.filterBarOpen() && (library.hasRoots() || library.assets().length > 0)}>
-                <FilterBar />
+                <Loading fallback={null}>
+                  <FilterBar />
+                </Loading>
               </Show>
 
               <Banner
@@ -213,7 +308,11 @@ export function AppShell() {
 
             <Show
               when={library.hasRoots() || library.assets().length > 0 || library.activeCollection() !== null}
-              fallback={<EmptyLibraryState />}
+              fallback={
+                <Show when={library.initialized()}>
+                  <EmptyLibraryState />
+                </Show>
+              }
             >
               <Show
                 when={library.assets().length > 0}
@@ -238,11 +337,13 @@ export function AppShell() {
                   >
                     <Show when={library.activeCollection()}>
                       {(col) => (
-                        <CollectionHeader
-                          collection={col()}
-                          filteredCount={0}
-                          hasActiveFilters={library.hasActiveFilters()}
-                        />
+                        <Loading fallback={null}>
+                          <CollectionHeader
+                            collection={col()}
+                            filteredCount={0}
+                            hasActiveFilters={library.hasActiveFilters()}
+                          />
+                        </Loading>
                       )}
                     </Show>
                     <div
@@ -297,11 +398,13 @@ export function AppShell() {
                   header={
                     <Show when={library.activeCollection()}>
                       {(col) => (
-                        <CollectionHeader
-                          collection={col()}
-                          filteredCount={library.assets().length}
-                          hasActiveFilters={library.hasActiveFilters()}
-                        />
+                        <Loading fallback={null}>
+                          <CollectionHeader
+                            collection={col()}
+                            filteredCount={library.assets().length}
+                            hasActiveFilters={library.hasActiveFilters()}
+                          />
+                        </Loading>
                       )}
                     </Show>
                   }
@@ -330,43 +433,113 @@ export function AppShell() {
                 />
               </Show>
 
-              <BatchActionBar />
+              <Show when={workspace.isMultiSelect() && !workspace.lightboxOpen()}>
+                <Loading fallback={null}>
+                  <BatchActionBar />
+                </Loading>
+              </Show>
             </Show>
           </div>
 
-          <Show when={hasPhotos()}>
-            <InspectorPanel
-              open={browseInspectorOpen()}
-              compact={workspace.isCompactInspector()}
-              mode="browse"
-              asset={selectedAsset()}
-              selectedAssets={selectedAssets()}
-              detail={(() => {
-                const id = workspace.primarySelectedAssetId()
-                return id !== null ? (library.detailById[id] ?? null) : null
-              })()}
-              detailLoading={
-                workspace.primarySelectedAssetId() !== null &&
-                library.detailLoadingId() === workspace.primarySelectedAssetId()
-              }
+          <Show when={hasPhotos() && inspectorLatched()}>
+            <Loading fallback={null}>
+              <InspectorPanel
+                open={browseInspectorOpen()}
+                compact={workspace.isCompactInspector()}
+                mode="browse"
+                asset={selectedAsset()}
+                selectedAssets={selectedAssets()}
+                detail={(() => {
+                  const id = workspace.primarySelectedAssetId()
+                  return id !== null ? (library.detailById[id] ?? null) : null
+                })()}
+                detailLoading={
+                  workspace.primarySelectedAssetId() !== null &&
+                  library.detailLoadingId() === workspace.primarySelectedAssetId()
+                }
+                allTags={library.tags()}
+                allCollections={library.collections()}
+                targetCollectionId={library.targetCollectionId()}
+                onLoadDetail={(id) => {
+                  void library.loadAssetDetail(id)
+                }}
+                onClose={() => workspace.closeBrowseInspector()}
+                onSetRating={library.setAssetRating}
+                onSetPickStatus={library.setAssetPickStatus}
+                onBatchSetRating={(ids, rating) => {
+                  library.applyRating(ids, rating)
+                }}
+                onBatchSetPickStatus={(ids, pickStatus) => {
+                  library.applyPickStatus(ids, pickStatus)
+                }}
+                onGetSelectionTags={library.getSelectionTags}
+                onBatchUpdateTags={library.batchUpdateAssetTags}
+                onSelectCollection={(cid) => library.selectCollection(cid)}
+                onGetSelectionCollections={library.getSelectionCollections}
+                onAddAssetsToCollection={(cid, ids) => library.addAssetsToCollection(cid, ids)}
+                onRemoveAssetsFromCollection={(cid, ids) => library.removeAssetsFromCollection(cid, ids)}
+                onCreateCollection={(title, ids, setAsTarget) =>
+                  library.createCollection(title, '', { initialAssetIds: ids, setAsTarget })
+                }
+                onSetTargetCollection={(cid) => library.setTargetCollection(cid)}
+                onRelocateMissing={(ids) => {
+                  void library.relocateMissingAssets(ids)
+                }}
+                onPurgeMissing={(ids) => workspace.setPurgeMissingIds([...ids])}
+                onRevealInFileManager={(id) => {
+                  void library.revealAssetInFileManager?.(id)
+                }}
+                onCopyPath={(id) => {
+                  void library.copyAssetPath?.(id)
+                }}
+                onUpdateTextMetadata={library.updateAssetTextMetadata}
+                onUpdateExifOverride={library.updateAssetExifOverride}
+              />
+            </Loading>
+          </Show>
+        </div>
+      </HotkeysProvider>
+
+      <HotkeysProvider scope="drag" exclusive enabled={workspace.draggingCollection()}>
+        {null}
+      </HotkeysProvider>
+
+      <Show when={workspace.lightboxOpen() && activeLightboxAsset()}>
+        {(asset) => (
+          <Loading fallback={null}>
+            <LightboxView
+              assets={library.assets()}
+              activeAssetId={asset().id}
+              thumbEpoch={library.thumbEpoch()}
+              chromeHidden={workspace.lightboxChromeHidden()}
+              inspectorOpen={workspace.lightboxInspectorOpen()}
+              compactInspector={workspace.isCompactInspector()}
+              showTrafficLightInset={workspace.showTrafficLightInset()}
+              windowFocused={workspace.windowFocused()}
+              exportProgress={library.exportProgress()}
+              detail={library.detailById[asset().id] ?? null}
+              detailLoading={library.detailLoadingId() === asset().id}
               allTags={library.tags()}
               allCollections={library.collections()}
               targetCollectionId={library.targetCollectionId()}
+              getGridTileRect={workspace.getGridTileRect}
+              ensureGridAssetVisible={workspace.ensureGridAssetVisible}
+              onSelectAsset={workspace.selectLightboxAsset}
+              onClose={workspace.closeLightbox}
+              onToggleChrome={workspace.toggleLightboxChrome}
+              onToggleInspector={workspace.toggleLightboxInspector}
+              onCloseInspector={workspace.closeLightboxInspector}
               onLoadDetail={(id) => {
                 void library.loadAssetDetail(id)
               }}
-              onClose={() => workspace.closeBrowseInspector()}
               onSetRating={library.setAssetRating}
               onSetPickStatus={library.setAssetPickStatus}
-              onBatchSetRating={(ids, rating) => {
-                library.applyRating(ids, rating)
-              }}
-              onBatchSetPickStatus={(ids, pickStatus) => {
-                library.applyPickStatus(ids, pickStatus)
-              }}
               onGetSelectionTags={library.getSelectionTags}
               onBatchUpdateTags={library.batchUpdateAssetTags}
-              onSelectCollection={(cid) => library.selectCollection(cid)}
+              onSelectCollection={(cid) => {
+                workspace.closeLightbox()
+                library.selectCollection(cid)
+              }}
               onGetSelectionCollections={library.getSelectionCollections}
               onAddAssetsToCollection={(cid, ids) => library.addAssetsToCollection(cid, ids)}
               onRemoveAssetsFromCollection={(cid, ids) => library.removeAssetsFromCollection(cid, ids)}
@@ -378,77 +551,116 @@ export function AppShell() {
                 void library.relocateMissingAssets(ids)
               }}
               onPurgeMissing={(ids) => workspace.setPurgeMissingIds([...ids])}
+              onRevealInFileManager={(id) => {
+                void library.revealAssetInFileManager?.(id)
+              }}
+              onCopyPath={(id) => {
+                void library.copyAssetPath?.(id)
+              }}
               onUpdateTextMetadata={library.updateAssetTextMetadata}
               onUpdateExifOverride={library.updateAssetExifOverride}
+              onExport={() => workspace.openExportDialog({ kind: 'selection', assetIds: [asset().id] })}
             />
-          </Show>
-        </div>
-      </HotkeysProvider>
-
-      <HotkeysProvider scope="drag" exclusive enabled={workspace.draggingCollection()}>
-        {null}
-      </HotkeysProvider>
-
-      <Show when={workspace.lightboxOpen() && activeLightboxAsset()}>
-        {(asset) => (
-          <LightboxView
-            assets={library.assets()}
-            activeAssetId={asset().id}
-            thumbEpoch={library.thumbEpoch()}
-            chromeHidden={workspace.lightboxChromeHidden()}
-            inspectorOpen={workspace.lightboxInspectorOpen()}
-            compactInspector={workspace.isCompactInspector()}
-            showTrafficLightInset={workspace.showTrafficLightInset()}
-            detail={library.detailById[asset().id] ?? null}
-            detailLoading={library.detailLoadingId() === asset().id}
-            allTags={library.tags()}
-            allCollections={library.collections()}
-            targetCollectionId={library.targetCollectionId()}
-            getGridTileRect={workspace.getGridTileRect}
-            ensureGridAssetVisible={workspace.ensureGridAssetVisible}
-            onSelectAsset={workspace.selectLightboxAsset}
-            onClose={workspace.closeLightbox}
-            onToggleChrome={workspace.toggleLightboxChrome}
-            onToggleInspector={workspace.toggleLightboxInspector}
-            onCloseInspector={workspace.closeLightboxInspector}
-            onLoadDetail={(id) => {
-              void library.loadAssetDetail(id)
-            }}
-            onSetRating={library.setAssetRating}
-            onSetPickStatus={library.setAssetPickStatus}
-            onGetSelectionTags={library.getSelectionTags}
-            onBatchUpdateTags={library.batchUpdateAssetTags}
-            onSelectCollection={(cid) => {
-              workspace.closeLightbox()
-              library.selectCollection(cid)
-            }}
-            onGetSelectionCollections={library.getSelectionCollections}
-            onAddAssetsToCollection={(cid, ids) => library.addAssetsToCollection(cid, ids)}
-            onRemoveAssetsFromCollection={(cid, ids) => library.removeAssetsFromCollection(cid, ids)}
-            onCreateCollection={(title, ids, setAsTarget) =>
-              library.createCollection(title, '', { initialAssetIds: ids, setAsTarget })
-            }
-            onSetTargetCollection={(cid) => library.setTargetCollection(cid)}
-            onRelocateMissing={(ids) => {
-              void library.relocateMissingAssets(ids)
-            }}
-            onPurgeMissing={(ids) => workspace.setPurgeMissingIds([...ids])}
-            onUpdateTextMetadata={library.updateAssetTextMetadata}
-            onUpdateExifOverride={library.updateAssetExifOverride}
-            onExport={() => workspace.openExportDialog({ kind: 'selection', assetIds: [asset().id] })}
-          />
+          </Loading>
         )}
       </Show>
 
-      <CreateLibraryDialog />
-      <TagEditorDialog />
-      <CollectionPickerDialog />
-      <ExportDialog />
-      <CommandPalette />
-      <ShortcutsDialog />
-      <SettingsDialog />
-      <PurgeCacheDialog />
-      <PurgeMissingDialog />
+      <Show when={createLibLatched()}>
+        <Loading fallback={null}>
+          <CreateLibraryDialog />
+        </Loading>
+      </Show>
+      <Show when={tagEditorLatched()}>
+        <Loading fallback={null}>
+          <TagEditorDialog />
+        </Loading>
+      </Show>
+      <Show when={collectionPickerLatched()}>
+        <Loading fallback={null}>
+          <CollectionPickerDialog />
+        </Loading>
+      </Show>
+      <Show when={exportLatched()}>
+        <Loading fallback={null}>
+          <ExportDialog />
+        </Loading>
+      </Show>
+      <Show when={commandPaletteLatched()}>
+        <Loading fallback={null}>
+          <CommandPalette />
+        </Loading>
+      </Show>
+      <Show when={shortcutsLatched()}>
+        <Loading fallback={null}>
+          <ShortcutsDialog />
+        </Loading>
+      </Show>
+      <Show when={settingsLatched()}>
+        <Loading fallback={null}>
+          <SettingsDialog />
+        </Loading>
+      </Show>
+      <Show when={purgeCacheLatched()}>
+        <Loading fallback={null}>
+          <PurgeCacheDialog />
+        </Loading>
+      </Show>
+      <Show when={purgeMissingLatched()}>
+        <Loading fallback={null}>
+          <PurgeMissingDialog />
+        </Loading>
+      </Show>
+
+      <Show when={fileDragActive()}>
+        <div
+          aria-hidden="true"
+          class={css({
+            position: 'fixed',
+            inset: '0',
+            zIndex: 'modal',
+            pointerEvents: 'none',
+            bg: 'bg.scrim',
+            backdropFilter: 'auto',
+            backdropBlur: 'badge',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            p: '6',
+            transitionProperty: 'opacity',
+            transitionDuration: 'press',
+            transitionTimingFunction: 'out',
+            _starting: {
+              opacity: 0,
+            },
+            _reducedTransparency: {
+              backdropFilter: 'none',
+            },
+            _motionReduce: {
+              transitionDuration: 'instant',
+            },
+          })}
+        >
+          <div
+            class={css({
+              px: '6',
+              py: '6',
+              borderRadius: 'panel',
+              bg: 'bg.float',
+              border: 'accent',
+              boxShadow: 'float',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: '2',
+              textAlign: 'center',
+            })}
+          >
+            <FolderPlus size={22} class={css({ color: 'accent.default' })} />
+            <p class={css({ textStyle: 'title', color: 'fg.default' })}>{m().emptyLibrary.dropOverlayTitle}</p>
+            <p class={css({ textStyle: 'meta', color: 'fg.secondary' })}>{m().emptyLibrary.dropOverlayDesc}</p>
+          </div>
+        </div>
+      </Show>
 
       <ToastRegion topInset={workspace.topChromeHeight()} />
       <Toast
